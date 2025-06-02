@@ -1,0 +1,25 @@
+import {
+  IsArray,
+  IsNotEmpty,
+  ValidateNested,
+  IsNumber,
+  IsOptional,
+  IsString,
+} from 'class-validator';
+import { Type } from 'class-transformer';
+import { MedicamentDto } from './medicament.dto';
+
+export class CreateOrdonnanceDto {
+  @IsNumber()
+  @IsNotEmpty()
+  consultationId!: number;
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => MedicamentDto)
+  medicaments!: MedicamentDto[];
+
+  @IsOptional()
+  @IsString()
+  remarques?: string;
+}
