@@ -1,166 +1,246 @@
-// src/consultation/consultation.controller.ts
-import {
-  Controller,
-  Post,
-  Get,
-  Param,
-  Body,
-  Query,
-  Res,
-  ParseIntPipe,
-  UseGuards,
-} from '@nestjs/common';
-import { Response } from 'express';
-import {
-  ApiBearerAuth,
-  ApiTags,
-  ApiOperation,
-  ApiQuery,
-} from '@nestjs/swagger';
-import { plainToInstance } from 'class-transformer';
-
+import { Controller, Post, Get, Put, Delete, Body, Param, Query, UseGuards, ParseIntPipe, Patch } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam, ApiBody, ApiQuery } from '@nestjs/swagger';
 import { ConsultationService } from './consultation.service';
-import { IAService } from '../ia/ia.service';
 import { CreateConsultationDto } from './dto/create-consultation.dto';
-import { ValiderConsultationDto } from './dto/valider-consultation.dto';
+import { UpdateConsultationDto } from './dto/update-consultation.dto';
 import { GetConsultationsDto } from './dto/get-consultations.dto';
-import { OrdonnanceResponseDto } from '../ordonnance/dto/ordonnance-response.dto';
-
-import { StaffGuard } from '../staff/staff.guard';
-import { RolesInternes } from '../staff/decorators/roles-internes.decorator';
-import { GetStaff } from '../staff/decorators/get-staff.decorator';
-import { GetUser } from '../auth/decorators/get-user.decorator';
-import { StaffRole } from '../staff/staff.entity';
+import { ValiderConsultationDto } from './dto/valider-consultation.dto';
+import { ConsultationResponseDto } from './dto/consultation-response.dto';
+import { RequiredRoles } from '../security/guards/role-based.guard';
+import { RequireDepartmentScope } from '../staff/guards/department-scope.guard';
+import { UseStaffGuards } from '../staff/decorators/use-staff-guards.decorator';
+import { OwnershipGuard, RequireOwnership } from '../common/guards/ownership.guard';
+import { GetIdentity } from '../auth/decorators/get-identity.decorator';
+import { GetMembership } from '../staff/decorators/get-membership.decorator';
+import { Identity } from '../auth/entities/identity.entity';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import {
+  CONSULTATION_CREATE_ROLES,
+  CONSULTATION_READ_ROLES,
+  CONSULTATION_UPDATE_ROLES,
+  CONSULTATION_DELETE_ROLES,
+  CONSULTATION_VALIDATE_ROLES,
+} from '../staff/permissions/role-groups';
+import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
 
 @ApiTags('Consultations')
 @ApiBearerAuth('JWT')
-@UseGuards(StaffGuard)
+@UseStaffGuards()
 @Controller('consultations')
 export class ConsultationController {
   constructor(
     private readonly consultationService: ConsultationService,
-    private readonly iaService: IAService,
+    private readonly legacyService: LegacyCompatibilityService,
   ) {}
 
-  @Post(':patientId')
-  @RolesInternes(StaffRole.MEDECIN)
-  @ApiOperation({ summary: 'Créer une consultation' })
-  async createConsultation(
-    @Param('patientId', ParseIntPipe) patientId: number,
-    @Body() createDto: CreateConsultationDto,
-    @GetStaff('userId') userId: number,
+  // ✅ CRÉATION - MEDECIN_SIMPLE et au-dessus
+  @Post()
+  @RequireDepartmentScope()
+  @RequiredRoles(...CONSULTATION_CREATE_ROLES)
+  @ApiOperation({ 
+    summary: 'Créer une consultation',
+    description: 'Permet aux médecins de créer une nouvelle consultation'
+  })
+  @ApiBody({
+    type: CreateConsultationDto,
+    description: 'Données de la consultation à créer',
+  })
+  @ApiResponse({
+    status: 201,
+    type: ConsultationResponseDto,
+    description: 'Consultation créée avec succès',
+  })
+  @ApiResponse({ status: 403, description: 'Accès refusé' })
+  async create(
+    @GetIdentity() identity: Identity,
+    @GetMembership() membership: StaffMembership,
+    @Body() dto: CreateConsultationDto,
   ) {
-    return this.consultationService.createWithHistory(createDto, userId);
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    // Utiliser directement le membership ID (UUID) du nouveau système
+    return await this.consultationService.create(dto, membership, userId);
   }
 
+  // ✅ LECTURE - Tous sauf MEDECIN_STAGIAIRE, INFIRMIER_STAGIAIRE
   @Get()
-  @RolesInternes(StaffRole.MEDECIN, StaffRole.INFIRMIER, StaffRole.ADMIN_LOCAL)
+  @RequireDepartmentScope()
+  @RequiredRoles(...CONSULTATION_READ_ROLES)
   @ApiOperation({
-    summary: 'Lister mes consultations (pagination, recherche, filtres)',
+    summary: 'Lister les consultations avec pagination et filtres',
+    description: 'Accessible aux médecins, infirmiers et administrateurs locaux'
   })
-  async getMyConsultations(
-    @GetStaff('userId') userId: number,
+  @ApiQuery({ name: 'page', required: false, type: 'number', description: 'Numéro de page' })
+  @ApiQuery({ name: 'limit', required: false, type: 'number', description: 'Nombre d\'éléments par page' })
+  @ApiQuery({ name: 'search', required: false, type: 'string', description: 'Terme de recherche' })
+  @ApiQuery({ name: 'startDate', required: false, type: 'string', description: 'Date de début (YYYY-MM-DD)' })
+  @ApiQuery({ name: 'endDate', required: false, type: 'string', description: 'Date de fin (YYYY-MM-DD)' })
+  @ApiResponse({
+    status: 200,
+    description: 'Liste paginée des consultations',
+  })
+  async getConsultations(
+    @GetMembership() membership: StaffMembership,
     @Query() query: GetConsultationsDto,
   ) {
-    return this.consultationService.findByUserPaginated(userId, query);
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return this.consultationService.findAllPaginated(userId, query);
   }
 
-  @Get('export.csv')
-  @RolesInternes(StaffRole.MEDECIN, StaffRole.ADMIN_LOCAL)
-  @ApiOperation({ summary: 'Exporter les consultations au format CSV' })
-  @ApiQuery({
-    name: 'search',
-    required: false,
-    description: 'Terme de recherche',
+  // ✅ LECTURE DÉTAILLÉE - Médecins, infirmiers, pharmaciens et admins locaux
+  @Get(':id')
+  @RequireDepartmentScope()
+  @RequiredRoles(...CONSULTATION_READ_ROLES)
+  @ApiOperation({ 
+    summary: 'Obtenir les détails d\'une consultation',
+    description: 'Récupère les informations détaillées d\'une consultation par son ID'
   })
-  @ApiQuery({ name: 'startDate', required: false, description: 'YYYY-MM-DD' })
-  @ApiQuery({ name: 'endDate', required: false, description: 'YYYY-MM-DD' })
-  async exportCsv(
-    @GetStaff('userId') userId: number,
-    @Query() query: GetConsultationsDto,
-    @Res() res: Response,
-  ) {
-    const csvBuffer = await this.consultationService.exportCsv(
-      userId,
-      query.search,
-      query.startDate,
-      query.endDate,
-    );
-    res
-      .type('text/csv')
-      .set('Content-Disposition', 'attachment; filename="consultations.csv"')
-      .send(csvBuffer);
-  }
-
-  // Correction à appliquer (PDF)
-  @Get(':id/pdf')
-  @RolesInternes(StaffRole.MEDECIN, StaffRole.ADMIN_LOCAL)
-  @ApiOperation({ summary: 'Exporter une consultation en PDF' })
-  async exportConsultationPdf(
+  @ApiParam({
+    name: 'id',
+    required: true,
+    type: Number,
+    description: 'ID de la consultation',
+  })
+  @ApiResponse({
+    status: 200,
+    type: ConsultationResponseDto,
+    description: 'Détails de la consultation',
+  })
+  @ApiResponse({ status: 404, description: 'Consultation non trouvée' })
+  async findOne(
     @Param('id', ParseIntPipe) id: number,
-    @GetStaff('userId') userId: number,
-    @Res() res: Response,
+    @GetMembership() membership: StaffMembership,
   ) {
-    const pdfBuffer = await this.consultationService.exportPdf(id, userId); // userId ajouté
-    res
-      .type('application/pdf')
-      .set(
-        'Content-Disposition',
-        `attachment; filename="consultation_${id}.pdf"`,
-      )
-      .send(pdfBuffer);
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.consultationService.findOne(id, userId);
   }
 
-  @Get(':id/examens')
-  @RolesInternes(StaffRole.MEDECIN, StaffRole.INFIRMIER, StaffRole.ADMIN_LOCAL)
-  @ApiOperation({ summary: "Lister les examens d'une consultation" })
-  async getExamensByConsultation(
+  // ✅ MODIFICATION - MEDECIN_SIMPLE et au-dessus
+  @Put(':id')
+  @RequireDepartmentScope()
+  @UseGuards(OwnershipGuard)
+  @RequireOwnership(true)
+  // NOTE: Role-based check intentionally handled in service (ownership + admin)
+  // Removed @RequiredRoles to avoid duplicate/incorrect RoleBasedGuard denial in some cases
+  @ApiOperation({ 
+    summary: 'Mettre à jour une consultation',
+    description: 'Permet aux médecins et administrateurs de modifier une consultation'
+  })
+  @ApiParam({
+    name: 'id',
+    required: true,
+    type: Number,
+    description: 'ID de la consultation à modifier',
+  })
+  @ApiBody({ 
+    type: UpdateConsultationDto, 
+    description: 'Données de modification de la consultation' 
+  })
+  @ApiResponse({
+    status: 200,
+    type: ConsultationResponseDto,
+    description: 'Consultation mise à jour avec succès',
+  })
+  @ApiResponse({ status: 404, description: 'Consultation non trouvée' })
+  @ApiResponse({ status: 403, description: 'Accès refusé' })
+  async update(
     @Param('id', ParseIntPipe) id: number,
-    @GetStaff('userId') userId: number,
+    @Body() dto: UpdateConsultationDto,
+    @GetIdentity() identity: Identity,
+    @GetMembership() membership: StaffMembership,
   ) {
-    return this.consultationService.getExamensByConsultationId(id, userId);
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.consultationService.update(id, dto, membership, userId);
   }
 
-  @Get(':id/ordonnances')
-  @RolesInternes(StaffRole.MEDECIN, StaffRole.ADMIN_LOCAL)
-  @ApiOperation({ summary: "Lister les ordonnances d'une consultation" })
-  async getOrdonnancesByConsultation(
+  // ✅ SUPPRESSION - MEDECIN_SIMPLE et au-dessus
+  @Delete(':id')
+  @RequireDepartmentScope()
+  @RequiredRoles(...CONSULTATION_DELETE_ROLES)
+  @ApiOperation({ 
+    summary: 'Supprimer une consultation',
+    description: 'Supprime une consultation. Réservé aux médecins et admins locaux.'
+  })
+  @ApiParam({
+    name: 'id',
+    required: true,
+    type: Number,
+    description: 'ID de la consultation à supprimer',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Consultation supprimée avec succès',
+  })
+  @ApiResponse({ status: 404, description: 'Consultation non trouvée' })
+  @ApiResponse({ status: 403, description: 'Accès refusé' })
+  async remove(
     @Param('id', ParseIntPipe) id: number,
-    @GetStaff('userId') userId: number,
-  ): Promise<{ message: string; data: OrdonnanceResponseDto[] }> {
-    const { message, data } =
-      await this.consultationService.getOrdonnancesByConsultationId(id, userId);
-    return {
-      message,
-      data: plainToInstance(OrdonnanceResponseDto, data, {
-        excludeExtraneousValues: true,
-      }),
-    };
+    @GetIdentity() identity: Identity,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.consultationService.remove(id, membership, userId);
   }
 
-  @Post('valider/:id')
-  @RolesInternes(StaffRole.MEDECIN)
-  @ApiOperation({ summary: 'Valider une consultation' })
+  // ✅ VALIDATION - MEDECIN_SIMPLE et au-dessus
+  @Patch(':id/valider')
+  @RequireDepartmentScope()
+  @RequiredRoles(...CONSULTATION_VALIDATE_ROLES)
+  @ApiOperation({ 
+    summary: 'Valider une consultation',
+    description: 'Permet aux médecins de valider une consultation'
+  })
+  @ApiParam({
+    name: 'id',
+    required: true,
+    type: Number,
+    description: 'ID de la consultation à valider',
+  })
+  @ApiBody({
+    type: ValiderConsultationDto,
+    description: 'Données de validation',
+  })
+  @ApiResponse({ status: 200, description: 'Consultation validée avec succès' })
+  @ApiResponse({ status: 404, description: 'Consultation non trouvée' })
   async validerConsultation(
     @Param('id', ParseIntPipe) id: number,
+    @GetIdentity() identity: Identity,
+    @GetMembership() membership: StaffMembership,
     @Body() dto: ValiderConsultationDto,
-    @GetStaff('userId') userId: number,
   ) {
-    return this.consultationService.validerConsultation(id, userId, dto);
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return this.consultationService.validerConsultation(id, membership, userId, dto);
   }
 
-  @Post(':id/ia')
-  @RolesInternes(StaffRole.MEDECIN)
-  @ApiOperation({ summary: 'Analyser une consultation avec IA' })
-  async analyseConsultationIA(
+  // ✅ EXAMENS - Tous sauf MEDECIN_STAGIAIRE, INFIRMIER_STAGIAIRE
+  @Get(':id/examens')
+  @RequiredRoles(...CONSULTATION_READ_ROLES)
+  @ApiOperation({ 
+    summary: 'Lister les examens d\'une consultation',
+    description: 'Récupère tous les examens associés à une consultation'
+  })
+  @ApiResponse({ status: 200, description: 'Liste des examens récupérée' })
+  async getExamensByConsultation(
     @Param('id', ParseIntPipe) id: number,
-    @GetStaff('userId') userId: number,
+    @GetMembership() membership: StaffMembership,
   ) {
-    return this.iaService.analyseConsultationComplete(id, userId);
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return this.consultationService.getExamensByConsultationId(id, userId, membership.id);
   }
 
-  @Post()
-  async create(@Body() dto: CreateConsultationDto, @GetUser() user) {
-    return this.consultationService.createWithHistory(dto, user.id);
+  // ✅ ORDONNANCES - Tous sauf MEDECIN_STAGIAIRE, INFIRMIER_STAGIAIRE
+  @Get(':id/ordonnances')
+  @RequiredRoles(...CONSULTATION_READ_ROLES)
+  @ApiOperation({ 
+    summary: 'Lister les ordonnances d\'une consultation',
+    description: 'Récupère toutes les ordonnances associées à une consultation'
+  })
+  @ApiResponse({ status: 200, description: 'Liste des ordonnances récupérée' })
+  async getOrdonnancesByConsultation(
+    @Param('id', ParseIntPipe) id: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return this.consultationService.getOrdonnancesByConsultationId(id, userId);
   }
+
 }

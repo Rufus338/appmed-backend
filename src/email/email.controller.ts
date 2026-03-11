@@ -1,37 +1,71 @@
 // src/email/email.controller.ts
-import {
-  Controller,
-  Post,
-  Body,
-  BadRequestException,
-} from '@nestjs/common';
-import {
-  ApiTags,
-  ApiOperation,
-  ApiResponse,
-} from '@nestjs/swagger';
+import { Controller, Post, Body, BadRequestException, UseGuards } from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse, ApiBody } from '@nestjs/swagger';
+import { ThrottlerGuard, Throttle } from '@nestjs/throttler';
 import { EmailService } from './email.service';
 import { SendVerificationDto } from './dto/send-verification.dto';
 
 @ApiTags('Email')
 @Controller('email')
+@UseGuards(ThrottlerGuard) // Rate limiting global
 export class EmailController {
   constructor(private readonly emailService: EmailService) {}
 
+  // ✅ Rate limiting : 3 tentatives par heure
+  @Throttle({ default: { limit: 3, ttl: 3600000 } })
   @Post('send-verification')
-  @ApiOperation({ summary: 'Envoyer un email de vérification' })
-  @ApiResponse({ status: 204, description: 'Envoyé avec succès' })
-  async send(
-    @Body() dto: SendVerificationDto,
-  ): Promise<void> {
+  @ApiOperation({ 
+    summary: 'Envoyer un email de vérification',
+    description: 'Envoie un email de vérification. Maximum 3 tentatives par heure.'
+  })
+  @ApiBody({ type: SendVerificationDto })
+  @ApiResponse({ status: 200, description: 'Email de vérification envoyé avec succès' })
+  @ApiResponse({ status: 429, description: 'Trop de tentatives (3 max par heure)' })
+  async send(@Body() dto: SendVerificationDto): Promise<{ message: string }> {
     await this.emailService.sendVerificationEmail(dto.email);
+    return { message: 'Email de vérification envoyé avec succès' };
+  }
+
+  // ✅ Réenvoi email de vérification
+  @Throttle({ default: { limit: 3, ttl: 3600000 } })
+  @Post('resend-verification')
+  @ApiOperation({ 
+    summary: 'Réenvoyer l\'email de vérification',
+    description: 'Réenvoie l\'email de vérification si l\'email n\'est pas déjà vérifié. Maximum 3 tentatives par heure.'
+  })
+  @ApiBody({ type: SendVerificationDto })
+  @ApiResponse({ status: 200, description: 'Email de vérification renvoyé avec succès' })
+  @ApiResponse({ status: 400, description: 'Email déjà vérifié' })
+  @ApiResponse({ status: 404, description: 'Email non trouvé' })
+  @ApiResponse({ status: 429, description: 'Trop de tentatives (3 max par heure)' })
+  async resendVerification(@Body() dto: SendVerificationDto): Promise<{ message: string }> {
+    await this.emailService.resendVerificationEmail(dto.email);
+    return { message: 'Email de vérification renvoyé avec succès' };
   }
 
   @Post('confirm')
-  @ApiOperation({ summary: 'Confirmer l’email avec un token' })
-  @ApiResponse({ status: 204, description: 'Confirmé avec succès' })
-  async confirm(@Body('token') token: string): Promise<void> {
+  @ApiOperation({ summary: 'Confirmer l\'email avec un token' })
+  @ApiResponse({ status: 200, description: 'Email confirmé avec succès' })
+  @ApiResponse({ status: 400, description: 'Token invalide ou expiré' })
+  async confirm(@Body('token') token: string): Promise<{ message: string }> {
     if (!token) throw new BadRequestException('Token manquant');
     await this.emailService.confirmEmail(token);
+    return { message: 'Email confirmé avec succès' };
+  }
+
+  // ✅ Endpoint de test SMTP (pour diagnostic)
+  @Post('test-smtp')
+  @ApiOperation({ 
+    summary: 'Tester la connexion SMTP',
+    description: 'Teste si la connexion SMTP est fonctionnelle et envoie un email de test à l\'adresse spécifiée'
+  })
+  @ApiBody({ schema: { properties: { email: { type: 'string' } } } })
+  @ApiResponse({ status: 200, description: 'Email de test envoyé avec succès' })
+  @ApiResponse({ status: 500, description: 'Erreur de connexion SMTP' })
+  async testSmtp(@Body() dto: { email: string }): Promise<{ message: string; success: boolean }> {
+    if (!dto.email) throw new BadRequestException('Email requis');
+    
+    const result = await this.emailService.testSmtpConnection(dto.email);
+    return result;
   }
 }

@@ -1,0 +1,76 @@
+--- /dev/null
++++ b/src/migrations/1763629000000-AddPerformanceIndexes.ts
+@@ -0,0 +1,72 @@
++import { MigrationInterface, QueryRunner } from 'typeorm';
++
++/**
++ * ✅ 4.3: Migration pour créer les index de performance
++ * Améliore les performances des requêtes de recherche et de filtrage
++ */
++export class AddPerformanceIndexes1763629000000 implements MigrationInterface {
++  name = 'AddPerformanceIndexes1763629000000';
++
++  public async up(queryRunner: QueryRunner): Promise<void> {
++    // Index full-text pour recherche de patients (nom + prénom)
++    // ✅ Correction: Utiliser camelCase (firstName, lastName) avec guillemets pour PostgreSQL
++    await queryRunner.query(`
++      CREATE INDEX IF NOT EXISTS idx_patient_search 
++      ON patient 
++      USING gin(to_tsvector('french', coalesce("firstName", '') || ' ' || coalesce("lastName", '')));
++    `);
++
++    // Index sur les dates de consultation pour filtrage rapide
++    await queryRunner.query(`
++      CREATE INDEX IF NOT EXISTS idx_consultation_date 
++      ON consultation("createdAt");
++    `);
++
++    // Index composite pour factures (userId + dateFacture)
++    await queryRunner.query(`
++      CREATE INDEX IF NOT EXISTS idx_facture_user_date 
++      ON facture("userId", "dateFacture");
++    `);
++
++    // Index sur userId pour patients (multi-tenancy)
++    await queryRunner.query(`
++      CREATE INDEX IF NOT EXISTS idx_patient_user_id 
++      ON patient("userId");
++    `);
++
++    // Index sur isArchived pour filtrage rapide
++    await queryRunner.query(`
++      CREATE INDEX IF NOT EXISTS idx_patient_archived 
++      ON patient("isArchived") 
++      WHERE "isArchived" = false;
++    `);
++
++    // Index sur createdAt pour tri rapide
++    await queryRunner.query(`
++      CREATE INDEX IF NOT EXISTS idx_patient_created_at 
++      ON patient("createdAt" DESC);
++    `);
++
++    // Index sur consultation patientId pour jointures
++    await queryRunner.query(`
++      CREATE INDEX IF NOT EXISTS idx_consultation_patient_id 
++      ON consultation("patientId");
++    `);
++
++    // Index sur consultation userId (multi-tenancy)
++    await queryRunner.query(`
++      CREATE INDEX IF NOT EXISTS idx_consultation_user_id 
++      ON consultation("userId");
++    `);
++  }
++
++  public async down(queryRunner: QueryRunner): Promise<void> {
++    await queryRunner.query(`DROP INDEX IF EXISTS idx_patient_search;`);
++    await queryRunner.query(`DROP INDEX IF EXISTS idx_consultation_date;`);
++    await queryRunner.query(`DROP INDEX IF EXISTS idx_facture_user_date;`);
++    await queryRunner.query(`DROP INDEX IF EXISTS idx_patient_user_id;`);
++    await queryRunner.query(`DROP INDEX IF EXISTS idx_patient_archived;`);
++    await queryRunner.query(`DROP INDEX IF EXISTS idx_patient_created_at;`);
++    await queryRunner.query(`DROP INDEX IF EXISTS idx_consultation_patient_id;`);
++    await queryRunner.query(`DROP INDEX IF EXISTS idx_consultation_user_id;`);
++  }
++}

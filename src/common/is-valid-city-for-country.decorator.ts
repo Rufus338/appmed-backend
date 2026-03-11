@@ -19,7 +19,7 @@ export function IsValidCityForCountry(
       target: object.constructor,
       propertyName,
       constraints: [countryProperty],
-      options: validationOptions,
+      options: validationOptions || {},
       validator: {
         validate(city: any, args: ValidationArguments) {
           const [countryPropName] = args.constraints;

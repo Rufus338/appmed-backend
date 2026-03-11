@@ -10,9 +10,9 @@ import { Type } from 'class-transformer';
 import { MedicamentDto } from './medicament.dto';
 
 export class CreateOrdonnanceDto {
+  @IsOptional()
   @IsNumber()
-  @IsNotEmpty()
-  consultationId!: number;
+  consultationId?: number;
 
   @IsArray()
   @ValidateNested({ each: true })
@@ -22,4 +22,9 @@ export class CreateOrdonnanceDto {
   @IsOptional()
   @IsString()
   remarques?: string;
+
+  // Contexte hospitalisation (optionnel si consultationId présent)
+  @IsOptional()
+  @IsNumber()
+  hospitalizationId?: number;
 }

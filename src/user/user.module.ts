@@ -1,20 +1,32 @@
 import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { JwtModule } from '@nestjs/jwt';
 import { User } from './user.entity';
 import { PasswordHistory } from './password-history.entity';
 import { UserService } from './user.service';
 import { UserController } from './user.controller';
-import { SecurityModule } from '../security/security.module'; // <-- AJOUT
+import { SecurityModule } from '../security/security.module';
 import { LoggerModule } from '../common/logger/logger.module';
+import { AuditModule } from '../audit/audit.module';
+import { NotificationModule } from '../notification/notification.module';
+import { AdminLocalStructureGuard } from './guards/admin-local-structure.guard';
+import { Identity } from '../auth/entities/identity.entity';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([User, PasswordHistory]),
+    TypeOrmModule.forFeature([User, PasswordHistory, Identity, StaffMembership]),
+    JwtModule.register({
+      secret: process.env.JWT_SECRET || 'fallback-secret',
+      signOptions: { expiresIn: process.env.JWT_EXPIRATION || '3600s' } as any,
+    }),
     forwardRef(() => SecurityModule),
-    LoggerModule, // <-- AJOUT
+    AuditModule,
+    forwardRef(() => NotificationModule), // Pour NotificationService
+    LoggerModule,
   ],
   controllers: [UserController],
-  providers: [UserService],
+  providers: [UserService, AdminLocalStructureGuard],
   exports: [UserService],
 })
 export class UserModule {}

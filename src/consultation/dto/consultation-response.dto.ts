@@ -1,142 +1,180 @@
-import { Expose, Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
-import { PatientResponseDto } from '../../patient/dto/patient-response.dto';
-import { Departement } from './create-consultation.dto';
-
-export class OrdonnanceValideeDto {
-  @ApiProperty() @Expose() nom!: string;
-  @ApiProperty() @Expose() dosage!: string;
-  @ApiProperty() @Expose() frequence!: string;
-}
+import { Type, Expose } from 'class-transformer';
+import { ScoresCliniquesDto } from './scores-cliniques.dto';
+import { SignesVitauxDto } from './signes-vitaux.dto';
 
 export class ConsultationResponseDto {
-  @ApiProperty({ type: PatientResponseDto })
   @Expose()
-  @Type(() => PatientResponseDto)
-  patient!: PatientResponseDto;
-
-  @ApiProperty()
-  @Expose()
+  @ApiProperty({ example: 1 })
   id!: number;
 
-  @ApiProperty()
-  @Expose()
-  patientId!: number;
+  @ApiProperty({ example: 1 })
+  patientId?: number;
 
-  @ApiProperty()
-  @Expose()
-  userId!: number;
+  @ApiProperty({ example: 1 })
+  medecinId?: number;
 
-  @ApiProperty({ enum: Departement })
-  @Expose()
-  departement!: Departement;
+  @ApiProperty({ example: '201cdd74-eaf6-4687-8e04-cde42148c0b4', required: false })
+  medecinMembershipId?: string;
 
-  @ApiProperty()
-  @Expose()
-  nomMedecin!: string;
+  @ApiProperty({ example: 1 })
+  userId?: number;
 
-  @ApiProperty({ required: false })
-  @Expose()
-  plaintesPrincipales?: string;
+  @ApiProperty({ example: 1 })
+  departmentId?: number;
 
-  @ApiProperty({ required: false })
-  @Expose()
+  @ApiProperty({ example: 'Douleur thoracique aiguë' })
+  motifEtPlaintes?: string;
+
+  @ApiProperty({ example: 'Patient de 65 ans avec antécédents cardiovasculaires' })
   histoireMaladie?: string;
 
-  @ApiProperty({ required: false })
-  @Expose()
+  @ApiProperty({ example: 'HTA, diabète type 2, tabagisme' })
   antecedents?: string;
 
-  @ApiProperty({ required: false })
-  @Expose()
+  @ApiProperty({ example: 'Compléments d\'anamnèse' })
   complementAnamnese?: string;
 
-  @ApiProperty({ required: false })
-  @Expose()
+  @ApiProperty({ example: 'Patient conscient, orienté, en bon état général' })
   etatGeneral?: string;
 
-  @ApiProperty({ required: false })
-  @Expose()
-  signesVitaux?: string;
+  @ApiProperty({ 
+    required: false, 
+    type: SignesVitauxDto,
+    description: 'Structure JSON des signes vitaux structurés',
+    example: {
+      tensionArterielle: {
+        systolique: 140,
+        diastolique: 90,
+        position: 'ASSIS',
+        bras: 'DROIT'
+      },
+      frequenceCardiaque: {
+        valeur: 80,
+        rythme: 'REGULIER'
+      },
+      temperature: {
+        valeur: 37.2,
+        voie: 'AXILLAIRE'
+      }
+    }
+  })
+  @Type(() => SignesVitauxDto)
+  signesVitaux?: SignesVitauxDto;
 
-  @ApiProperty({ required: false })
-  @Expose()
+  @ApiProperty({ example: 'Pas de signes méningés' })
   teteEtCou?: string;
 
-  @ApiProperty({ required: false })
-  @Expose()
+  @ApiProperty({ example: 'Auscultation cardiaque normale' })
   thorax?: string;
 
-  @ApiProperty({ required: false })
-  @Expose()
+  @ApiProperty({ example: 'Abdomen souple, non douloureux' })
   abdomen?: string;
 
-  @ApiProperty({ required: false })
-  @Expose()
+  @ApiProperty({ example: 'Membres supérieurs normaux' })
   membreSuperieur?: string;
 
-  @ApiProperty({ required: false })
-  @Expose()
+  @ApiProperty({ example: 'Membres inférieurs normaux' })
   membreInferieur?: string;
 
-  @ApiProperty({ required: false })
-  @Expose()
+  @ApiProperty({ example: 'Autres particularités' })
   autresParticularites?: string;
 
-  @ApiProperty({ required: false })
-  @Expose()
-  brouillonResumeIA?: string;
+  @ApiProperty({ required: false, type: ScoresCliniquesDto })
+  @Type(() => ScoresCliniquesDto)
+  scoresCliniques?: ScoresCliniquesDto;
 
-  @ApiProperty({ required: false })
-  @Expose()
-  hypothesesDiagnostiquesManuelles?: string;
+  @ApiProperty({ example: {} })
+  examenNeurologiqueComplet?: any;
 
-  @ApiProperty({ required: false })
-  @Expose()
-  priseEnChargeManuelle?: string;
+  @ApiProperty({ example: {} })
+  examenPsychiatrique?: any;
 
-  @ApiProperty()
-  @Expose()
+  @ApiProperty({ example: {} })
+  analyseIA?: any;
+
+  // ❌ SUPPRIMÉ : analyseClinique
+
+  @ApiProperty({ enum: ['NON_PRECISE', 'FAIBLE', 'MODEREE', 'ELEVEE', 'CRITIQUE'] })
+  niveauUrgence?: string;
+
+  @ApiProperty({ example: false })
   isValidated!: boolean;
 
-  @ApiProperty({
-    required: false,
-    type: [OrdonnanceValideeDto],
-    example: [{ nom: 'Paracétamol', dosage: '500mg', frequence: '3x/j' }],
-  })
-  @Expose()
-  @Type(() => OrdonnanceValideeDto)
-  ordonnanceValidee?: OrdonnanceValideeDto[];
+  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
+  dateValidation?: Date;
 
-  @ApiProperty({ required: false, type: [String] })
-  @Expose()
-  examensValides?: string[];
+  @ApiProperty({ example: 'Pneumonie communautaire', description: 'Hypothèse diagnostique' })
+  hypotheseDiagnostique?: string; // ✅ RENOMMÉ : diagnosticsConfirmes → hypotheseDiagnostique
 
-  @ApiProperty({ required: false, type: [String] })
-  @Expose()
-  diagnosticsConfirmes?: string[];
+  @ApiProperty({ example: 'Antibiothérapie orale', description: 'Prise en charge proposée' })
+  priseEnCharge?: string; // ✅ RENOMMÉ : planTraitement → priseEnCharge
 
-  @ApiProperty({ required: false, type: [String] })
-  @Expose()
-  examensSignificatifs?: string[];
+  @ApiProperty({ example: 25 })
+  tempsConsultation?: number;
 
-  @ApiProperty({ required: false, type: [Object] })
-  @Expose()
-  ordonnances?: any[];
+  @ApiProperty({ example: {} })
+  metriquesQualite?: any;
 
-  @ApiProperty({ required: false, type: [Object] })
-  @Expose()
-  examens?: any[];
+  @ApiProperty({ enum: ['GUERISON', 'AMELIORATION', 'STABILISATION', 'AGGRAVATION', 'DECES', 'TRANSFERT', 'ABANDON'] })
+  outcome?: string;
 
-  @ApiProperty({ required: false, type: [Object] })
-  @Expose()
-  actesChirurgicaux?: any[];
+  // ❌ SUPPRIMÉ : examensSignificatifs
 
-  @ApiProperty()
-  @Expose()
+  @ApiProperty({ example: 'REGISTERED' })
+  status?: string;
+
+  @ApiProperty({ example: 1 })
+  hospitalizationDepartmentId?: number;
+
+  // ❌ SUPPRIMÉ : facteursBiologiques
+
+  @ApiProperty({ example: 'Surveillance clinique' })
+  suiviConsultation?: string;
+
+  @ApiProperty({ example: '2024-01-15T10:00:00Z' })
   createdAt!: Date;
 
-  @ApiProperty()
-  @Expose()
+  @ApiProperty({ example: '2024-01-15T10:30:00Z' })
   updatedAt!: Date;
+
+  // Relations
+  @ApiProperty({ 
+    example: { 
+      id: 1, 
+      nom: 'Dupont', 
+      prenom: 'Jean', 
+      sexe: 'male',
+      dateOfBirth: '1980-01-01'
+    },
+    description: 'Informations du patient'
+  })
+  patient?: any;
+
+  @ApiProperty({ 
+    example: { 
+      id: '201cdd74-eaf6-4687-8e04-cde42148c0b4', 
+      identity: {
+        fullName: 'Dr Pierre Martin',
+        prenom: 'Pierre',
+        nom: 'Martin',
+        email: 'pierre.martin@example.com'
+      },
+      role: 'MEDECIN'
+    },
+    description: 'Informations du médecin'
+  })
+  medecin?: any;
+
+  @ApiProperty({ example: [] })
+  examens!: any[];
+
+  @ApiProperty({ example: [] })
+  ordonnances!: any[];
+
+  @ApiProperty({ example: [] })
+  actesChirurgicaux!: any[];
+
+  @ApiProperty({ example: [] })
+  hospitalizations!: any[];
 }

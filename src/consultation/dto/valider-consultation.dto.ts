@@ -1,29 +1,71 @@
-import { IsString, IsOptional, IsArray, ValidateNested } from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
+import { IsOptional, IsString, IsBoolean, IsEnum, IsNumber, ValidateNested, IsArray } from 'class-validator';
 import { Type } from 'class-transformer';
-import { MedicamentDto } from '../../ordonnance/dto/medicament.dto'; // ✅ Import partagé
+import { ScoresCliniquesDto } from './scores-cliniques.dto';
+
+export enum ConsultationOutcome {
+  GUERISON = 'GUERISON',
+  AMELIORATION = 'AMELIORATION',
+  STABILISATION = 'STABILISATION',
+  AGGRAVATION = 'AGGRAVATION',
+  DECES = 'DECES',
+  TRANSFERT = 'TRANSFERT',
+  ABANDON = 'ABANDON'
+}
+
+export enum NiveauUrgence {
+  NON_PRECISE = 'NON_PRECISE',
+  FAIBLE = 'FAIBLE',
+  MODEREE = 'MODEREE',
+  ELEVEE = 'ELEVEE',
+  CRITIQUE = 'CRITIQUE'
+}
 
 export class ValiderConsultationDto {
+  @ApiProperty({ required: false, example: true })
+  @IsOptional()
+  @IsBoolean()
+  isValidated?: boolean;
+
+  @ApiProperty({ required: false, example: '2024-01-15T10:30:00Z' })
+  @IsOptional()
+  dateValidation?: Date;
+
+  @ApiProperty({ required: false, example: 'Pneumonie communautaire confirmée', description: 'Hypothèse diagnostique' })
+  @IsOptional()
   @IsString()
-  priseEnCharge!: string;
+  hypotheseDiagnostique?: string; // ✅ RENOMMÉ : diagnosticsConfirmes → hypotheseDiagnostique
 
+  @ApiProperty({ required: false, example: 'Antibiothérapie orale pendant 7 jours', description: 'Prise en charge proposée' })
   @IsOptional()
   @IsString()
-  resume?: string;
+  priseEnCharge?: string; // ✅ RENOMMÉ : planTraitement → priseEnCharge
 
+  @ApiProperty({ required: false, example: 25 })
   @IsOptional()
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  diagnosticsConfirmes?: string[];
+  @IsNumber()
+  tempsConsultation?: number;
 
+  @ApiProperty({ required: false, type: ScoresCliniquesDto })
   @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  signesPositifs?: string[];
+  @ValidateNested()
+  @Type(() => ScoresCliniquesDto)
+  scoresCliniques?: ScoresCliniquesDto;
 
+  @ApiProperty({ required: false, enum: NiveauUrgence })
   @IsOptional()
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => MedicamentDto)
-  ordonnance?: MedicamentDto[];
+  @IsEnum(NiveauUrgence)
+  niveauUrgence?: NiveauUrgence;
+
+  @ApiProperty({ required: false, enum: ConsultationOutcome })
+  @IsOptional()
+  @IsEnum(ConsultationOutcome)
+  outcome?: ConsultationOutcome;
+
+  // ❌ SUPPRIMÉ : examensSignificatifs
+
+  @ApiProperty({ required: false, example: 'Surveillance clinique quotidienne' })
+  @IsOptional()
+  @IsString()
+  suiviConsultation?: string;
 }

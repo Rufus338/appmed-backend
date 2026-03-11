@@ -1,36 +1,61 @@
-import { Module, MiddlewareConsumer, NestModule } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { JwtModule } from '@nestjs/jwt';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { Consultation } from './consultation.entity';
+import { Patient } from '../patient/patient.entity';
+import { Staff } from '../staff/staff.entity';
+import { User } from '../user/user.entity';
+import { Examen } from '../examens/examens.entity'; // ✅ FIX: Ajouter Examen
+import { Ordonnance } from '../ordonnance/ordonnance.entity'; // ✅ FIX: Ajouter Ordonnance
+import { StaffIdentityMapping } from '../staff/entities/staff-identity-mapping.entity';
+
+// Services and Controllers
 import { ConsultationService } from './consultation.service';
 import { ConsultationController } from './consultation.controller';
-import { JwtMiddleware } from '../auth/jwt.middleware';
-import { Patient } from '../patient/patient.entity';
-import { Examen } from '../examens/examens.entity';
-import { Ordonnance } from '../ordonnance/ordonnance.entity';
-import { IAModule } from '../ia/ia.module'; // pour IAService
-import { DossierMedicalModule } from '../dossier-medical/dossier-medical.module'; // pour DossierMedicalService
-import { StaffModule } from '../staff/staff.module'; // pour StaffGuard et JwtService
-import { ConsultationPolicy } from '../common/policies/consultation.policy'; // policy d'accès
-import { JwtModule } from '@nestjs/jwt';
-import compression from 'compression';
+
+// External modules
+import { StaffModule } from '../staff/staff.module';
+import { SecurityModule } from '../security/security.module';
+import { AuditModule } from '../audit/audit.module';
+import { NotificationModule } from '../notification/notification.module';
+import { PublicIdConverter } from '../common/utils/public-id-converter.helper';
+import { DashboardModule } from '../dashboard/dashboard.module';
+import { Identity } from '../auth/entities/identity.entity';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Consultation, Patient, Examen, Ordonnance]),
-    IAModule,
-    DossierMedicalModule,
-    StaffModule,
-    JwtModule.register({
-      secret: process.env.JWT_SECRET,
-      signOptions: { expiresIn: process.env.JWT_EXPIRATION || '3600s' },
+    TypeOrmModule.forFeature([
+      Consultation,
+      Patient,
+      Staff,
+      User,
+      Examen, // ✅ FIX: Ajouter Examen pour ExamenRepository
+      Ordonnance, // ✅ FIX: Ajouter Ordonnance pour OrdonnanceRepository
+      StaffIdentityMapping, // ✅ Pour récupérer legacy staff ID depuis membership
+      Identity,
+      StaffMembership,
+    ]),
+    forwardRef(() => StaffModule),
+    forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
+    AuditModule,
+    forwardRef(() => NotificationModule), // ✅ Notifications temps réel
+    DashboardModule, // ✅ Pour invalider le cache du dashboard
+    JwtModule.registerAsync({
+      imports: [ConfigModule],
+      useFactory: (configService: ConfigService) => ({
+        secret: configService.get<string>('JWT_SECRET') || 'fallback-secret',
+        signOptions: { expiresIn: configService.get<string>('JWT_EXPIRES_IN') || '3600s' } as any,
+      }),
+      inject: [ConfigService],
+    }),
+    ConfigModule.forRoot({
+      isGlobal: true,
     }),
   ],
   controllers: [ConsultationController],
-  providers: [ConsultationService, ConsultationPolicy],
-  exports: [ConsultationService], // Doit être présent
+  providers: [ConsultationService, PublicIdConverter],
+  exports: [ConsultationService]
 })
-export class ConsultationModule implements NestModule {
-  configure(consumer: MiddlewareConsumer) {
-    consumer.apply(JwtMiddleware).forRoutes('consultations');
-  }
-}
+export class ConsultationModule {}

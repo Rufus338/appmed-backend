@@ -5,40 +5,93 @@ import {
   ManyToOne,
   CreateDateColumn,
   UpdateDateColumn,
+  JoinColumn,
 } from 'typeorm';
 import { Consultation } from '../consultation/consultation.entity';
-import { Staff } from '../staff/staff.entity';
+import { Hospitalization } from '../hospitalization/hospitalization.entity';
+import { HospitalizationFollowUp } from '../hospitalization/hospitalization-followup.entity';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { User } from '../user/user.entity';
 
 @Entity()
 export class Ordonnance {
   @PrimaryGeneratedColumn()
   id!: number;
 
-  @Column({ type: 'jsonb' })
+  @Column({ type: 'simple-json', nullable: true, default: null }) // Remplacement de "jsonb" par "simple-json"
   medicaments!: {
     nom: string;
     forme: string;
-    dose: string;
     frequence: string;
-    duree: string;
+    dci?: string;
+    dosage?: string;
+    duree?: string;
+    voieAdministration?: string;
+    indication?: string;
   }[];
 
   @Column({ type: 'text', nullable: true })
   remarques?: string;
 
+  // ========================================
+  // SECTION ASSOCIATIONS
+  // ========================================
+
   @ManyToOne(() => Consultation, (consultation) => consultation.ordonnances, {
     onDelete: 'CASCADE',
+    nullable: true,
   })
-  consultation!: Consultation;
+  @JoinColumn({ name: 'consultationId' })
+  consultation?: Consultation;
 
-  @ManyToOne(() => Staff, { nullable: true, onDelete: 'SET NULL' })
-  validatedBy?: Staff;
+  @Column({ name: 'consultationId', nullable: true })
+  consultationId?: number;
 
-  @Column({ type: 'timestamp', nullable: true })
+  @ManyToOne(() => Hospitalization, (hospitalization) => hospitalization.ordonnances, {
+    onDelete: 'CASCADE',
+    nullable: true,
+  })
+  @JoinColumn({ name: 'hospitalizationId' })
+  hospitalization?: Hospitalization;
+
+  @Column({ name: 'hospitalizationId', nullable: true })
+  hospitalizationId?: number;
+
+  @ManyToOne(() => HospitalizationFollowUp, (followUp) => followUp.ordonnances, {
+    onDelete: 'CASCADE',
+    nullable: true,
+  })
+  @JoinColumn({ name: 'hospitalizationFollowUpId' })
+  hospitalizationFollowUp?: HospitalizationFollowUp;
+
+  @Column({ name: 'hospitalizationFollowUpId', nullable: true })
+  hospitalizationFollowUpId?: number;
+
+  @ManyToOne(() => StaffMembership, { nullable: true, onDelete: 'SET NULL' })
+  validatedByMembership?: StaffMembership;
+
+  @Column({ type: 'uuid', name: 'validatedByMembershipId', nullable: true })
+  validatedByMembershipId?: string;
+
+  @Column({ type: 'timestamp', nullable: true }) // Utilisation de timestamp pour PostgreSQL
   validatedAt?: Date;
 
   @Column({ type: 'text', nullable: true })
   commentaireValidation?: string;
+
+  // ========================================
+  // SECTION SÉCURITÉ CRÉATEUR-ONLY
+  // ========================================
+  @Column({ type: 'uuid', name: 'createdByMembershipId', nullable: false })
+  createdByMembershipId!: string;
+  
+  // ✅ Isolation multi-tenant
+  @ManyToOne(() => User, { nullable: true, onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'userId' })
+  user?: User;
+  
+  @Column({ name: 'userId', nullable: true })
+  userId?: number;
 
   @CreateDateColumn()
   createdAt!: Date;

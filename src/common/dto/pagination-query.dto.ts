@@ -1,4 +1,4 @@
-import { IsOptional, IsInt, Min, Max, IsEnum } from 'class-validator';
+import { IsOptional, IsInt, Min, Max, IsEnum, IsString } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -22,14 +22,14 @@ export class PaginationQueryDto {
   @ApiPropertyOptional({
     description: 'Number of items per page',
     minimum: 1,
-    maximum: 100,
+    maximum: 1000,
     default: 10,
   })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(100)
+  @Max(1000)
   limit?: number = 10;
 
   @ApiPropertyOptional({
@@ -40,6 +40,13 @@ export class PaginationQueryDto {
   @IsOptional()
   @IsEnum(SortOrder)
   sort?: SortOrder = SortOrder.DESC;
+
+  @ApiPropertyOptional({
+    description: 'Search term for filtering results',
+  })
+  @IsOptional()
+  @IsString()
+  search?: string;
 }
 
 export interface PaginatedResponse<T> {

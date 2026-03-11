@@ -3,76 +3,298 @@ import {
   IsIn,
   IsOptional,
   IsInt,
-  MinLength,
   ValidateNested,
   IsArray,
+  IsObject,
+  IsNumber,
+  IsBoolean,
+  IsEnum,
+  IsDateString,
+  Min,
+  Max,
+  ValidateIf,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
-import { ExamenType } from '../examens.entity';
+import { 
+  ExamenType, 
+  ExamenNature,
+  ExamenStatus, 
+  ExamenPriorite, 
+  ResultatStructure, 
+  InterpretationIA,
+  FichierResultat
+} from '../examens.entity';
 
-export class ExamenComplementaireValideDto {
-  @ApiProperty() @IsString() titre!: string;
-  @ApiProperty({ enum: ExamenType })
-  @IsIn(Object.values(ExamenType))
-  type!: ExamenType;
-  @ApiProperty() @IsString() description!: string;
+/**
+ * DTOs pour les résultats structurés simplifiés
+ */
+export class ParametreLaboDto {
+  @ApiProperty({ description: 'Nom du paramètre' })
+  @IsString()
+  nom!: string;
+
+  @ApiProperty({ description: 'Valeur mesurée' })
+  valeur!: string | number;
+
+  @ApiProperty({ description: 'Unité de mesure', required: false })
+  @IsOptional()
+  @IsString()
+  unite?: string;
+
+  @ApiProperty({ description: 'Valeur normale de référence' })
+  @IsString()
+  valeurNormale!: string;
+
+  @ApiProperty({ 
+    description: 'Statut du paramètre',
+    enum: ['NORMAL', 'ELEVE', 'DIMINUE', 'CRITIQUE']
+  })
+  @IsEnum(['NORMAL', 'ELEVE', 'DIMINUE', 'CRITIQUE'])
+  statut!: 'NORMAL' | 'ELEVE' | 'DIMINUE' | 'CRITIQUE';
 }
 
-export class OrdonnanceValideeDto {
-  @ApiProperty() @IsString() nom!: string;
-  @ApiProperty() @IsString() forme!: string;
-  @ApiProperty() @IsString() dose!: string;
-  @ApiProperty() @IsString() frequence!: string;
-  @ApiProperty() @IsString() duree!: string;
+export class ResultatLaboDto {
+  @ApiProperty({ type: [ParametreLaboDto] })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ParametreLaboDto)
+  parametres!: ParametreLaboDto[];
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  resume?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  methodeAnalyse?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  laboratoire?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsDateString()
+  datePrelevement?: Date;
+}
+
+/**
+ * DTO pour les fichiers de résultats
+ */
+export class FichierResultatDto {
+  @ApiProperty({ description: 'Nom du fichier' })
+  @IsString()
+  nom!: string;
+
+  @ApiProperty({ description: 'Chemin du fichier' })
+  @IsString()
+  chemin!: string;
+
+  @ApiProperty({ 
+    description: 'Type de fichier',
+    enum: ['PDF', 'IMAGE', 'DOCUMENT']
+  })
+  @IsEnum(['PDF', 'IMAGE', 'DOCUMENT'])
+  type!: 'PDF' | 'IMAGE' | 'DOCUMENT';
+
+  @ApiProperty({ description: 'Taille du fichier en bytes' })
+  @IsNumber()
+  taille!: number;
+
+  @ApiProperty({ description: 'Date d\'upload' })
+  @IsDateString()
+  dateUpload!: Date;
+
+  @ApiProperty({ description: 'Description optionnelle', required: false })
+  @IsOptional()
+  @IsString()
+  description?: string;
+}
+
+/**
+ * DTO pour l'interprétation IA simplifiée
+ */
+export class EvaluationCliniqueDto {
+  @ApiProperty({ enum: ['NORMAL', 'ANORMAL', 'CRITIQUE'] })
+  @IsEnum(['NORMAL', 'ANORMAL', 'CRITIQUE'])
+  normalite!: 'NORMAL' | 'ANORMAL' | 'CRITIQUE';
+
+  @ApiProperty({ enum: ['BASSE', 'MOYENNE', 'HAUTE', 'CRITIQUE'] })
+  @IsEnum(['BASSE', 'MOYENNE', 'HAUTE', 'CRITIQUE'])
+  urgence!: 'BASSE' | 'MOYENNE' | 'HAUTE' | 'CRITIQUE';
+}
+
+export class DiagnosticSuggereDto {
+  @ApiProperty()
+  @IsString()
+  diagnostic!: string;
+
+  @ApiProperty({ minimum: 0, maximum: 100 })
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  probabilite!: number;
+}
+
+export class InterpretationIADto {
+  @ApiProperty()
+  @IsString()
+  resume!: string;
+
+  @ApiProperty({ type: EvaluationCliniqueDto })
+  @ValidateNested()
+  @Type(() => EvaluationCliniqueDto)
+  evaluation!: EvaluationCliniqueDto;
+
+  @ApiProperty({ type: [DiagnosticSuggereDto], required: false })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => DiagnosticSuggereDto)
+  diagnosticsSuggeres?: DiagnosticSuggereDto[];
 }
 
 export class CreateExamenDto {
-  @ApiProperty({ example: 5, description: 'ID de la consultation concernée' })
+  // ========================================
+  // SECTION ASSOCIATIONS
+  // ========================================
+
+  @ApiProperty({ 
+    example: 5, 
+    description: 'ID de la consultation concernée (obligatoire si pas d\'hospitalisation)',
+    required: false 
+  })
+  @ValidateIf(o => !o.hospitalisationId)
   @Type(() => Number)
   @IsInt()
-  consultationId!: number;
+  consultationId?: number;
+
+  @ApiProperty({ 
+    example: 3, 
+    description: 'ID de l\'hospitalisation concernée (obligatoire si pas de consultation)',
+    required: false 
+  })
+  @ValidateIf(o => !o.consultationId)
+  @Type(() => Number)
+  @IsInt()
+  hospitalisationId?: number;
+
+  @ApiProperty({ example: 3, description: 'ID du patient', required: false })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  patientId?: number;
+
+  @ApiProperty({ example: 'uuid-here', description: 'ID du membership du médecin prescripteur (UUID)', required: false })
+  @IsOptional()
+  @IsString()
+  prescripteurMembershipId?: string;
+
+  @ApiProperty({ example: 'uuid-here', description: 'ID du membership du technicien/biologiste (UUID)', required: false })
+  @IsOptional()
+  @IsString()
+  technicienMembershipId?: string;
+
+  // ========================================
+  // SECTION DEMANDE
+  // ========================================
 
   @ApiProperty({
-    example: ExamenType.LABO,
+    example: ExamenType.BIOLOGIE,
     enum: ExamenType,
-    description: 'Type global de l’examen',
+    description: 'Type d\'examen simplifié',
   })
   @IsIn(Object.values(ExamenType))
   type!: ExamenType;
 
-  @ApiProperty({ example: 'Hématologie', description: 'Nature spécifique' })
-  @IsString()
-  @MinLength(2)
-  nature!: string;
-
-  @ApiProperty({ example: 'CRP', description: 'Élément exact recherché' })
-  @IsString()
-  @MinLength(2)
-  elementRecherche!: string;
+  @ApiProperty({
+    example: ExamenNature.CRP,
+    enum: ExamenNature,
+    description: 'Nature de l\'examen simplifiée',
+  })
+  @IsIn(Object.values(ExamenNature))
+  nature!: ExamenNature;
 
   @ApiProperty({ example: 'Analyse sanguine de routine', required: false })
   @IsOptional()
   @IsString()
   description?: string;
 
+  @ApiProperty({ 
+    enum: ExamenStatus, 
+    default: ExamenStatus.DEMANDE,
+    required: false 
+  })
+  @IsOptional()
+  @IsIn(Object.values(ExamenStatus))
+  status?: ExamenStatus;
+
+  @ApiProperty({ 
+    enum: ExamenPriorite, 
+    default: ExamenPriorite.NORMALE,
+    required: false 
+  })
+  @IsOptional()
+  @IsIn(Object.values(ExamenPriorite))
+  priorite?: ExamenPriorite;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsDateString()
+  datePrevue?: Date;
+
+  @ApiProperty({ example: 'Patient à jeun depuis 12h', required: false })
+  @IsOptional()
+  @IsString()
+  instructions?: string;
+
+  // ========================================
+  // SECTION RÉSULTATS
+  // ========================================
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsDateString()
+  dateRealisation?: Date;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsDateString()
+  dateReceptionResultats?: Date;
+
+  @ApiProperty({
+    required: false,
+    description: 'Résultats structurés simplifiés',
+    type: ResultatLaboDto,
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ResultatLaboDto)
+  resultatsStructures?: ResultatLaboDto;
+
   @ApiProperty({ example: 'Résultat: CRP à 25mg/L', required: false })
   @IsOptional()
   @IsString()
   resultats?: string;
 
-  @ApiProperty({ example: 'uploads/analyses/crp_26-04.pdf', required: false })
-  @IsOptional()
-  @IsString()
-  fichier?: string;
-
   @ApiProperty({
     required: false,
-    description: 'Interprétation IA brute',
-    type: Object,
+    description: 'Fichiers de résultats (PDF, images)',
+    type: [FichierResultatDto],
   })
   @IsOptional()
-  interpretationIA?: any;
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => FichierResultatDto)
+  fichiersResultats?: FichierResultatDto[];
+
+  // ========================================
+  // SECTION VALIDATION MÉDICALE
+  // ========================================
 
   @ApiProperty({
     required: false,
@@ -84,30 +306,31 @@ export class CreateExamenDto {
   @IsString({ each: true })
   diagnosticsConfirmes?: string[];
 
-  @ApiProperty({ required: false, description: 'Prise en charge manuelle' })
+  @ApiProperty({ required: false, description: 'Prise en charge' })
   @IsOptional()
   @IsString()
-  priseEnChargeManuelle?: string;
+  priseEnCharge?: string;
+
+  // ========================================
+  // SECTION INTERPRÉTATION IA
+  // ========================================
 
   @ApiProperty({
     required: false,
-    description: 'Examens complémentaires validés',
-    type: [ExamenComplementaireValideDto],
+    description: 'Interprétation IA simplifiée',
+    type: InterpretationIADto,
   })
   @IsOptional()
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => ExamenComplementaireValideDto)
-  examensComplementairesValides?: ExamenComplementaireValideDto[];
+  @ValidateNested()
+  @Type(() => InterpretationIADto)
+  interpretationIA?: InterpretationIADto;
 
-  @ApiProperty({
-    required: false,
-    description: 'Ordonnance validée',
-    type: [OrdonnanceValideeDto],
-  })
+  // ========================================
+  // SECTION OBSERVATIONS INFIRMIÈRES
+  // ========================================
+
+  @ApiProperty({ required: false, description: 'Notes infirmières' })
   @IsOptional()
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => OrdonnanceValideeDto)
-  ordonnanceValidee?: OrdonnanceValideeDto[];
+  @IsString()
+  notesInfirmieres?: string;
 }

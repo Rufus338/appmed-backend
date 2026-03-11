@@ -1,7 +1,22 @@
-import { Repository, FindOptionsWhere, DeepPartial, ObjectLiteral, FindOptionsOrder } from 'typeorm';
-import { NotFoundException, BadRequestException, Logger, InternalServerErrorException } from '@nestjs/common';
+import {
+  Repository,
+  FindOptionsWhere,
+  DeepPartial,
+  ObjectLiteral,
+  FindOptionsOrder,
+} from 'typeorm';
+import {
+  NotFoundException,
+  BadRequestException,
+  Logger,
+  InternalServerErrorException,
+} from '@nestjs/common';
 import { AppLogger } from '../logger/logger.service';
-import { PaginationQueryDto, SortOrder } from '../dto/pagination-query.dto';
+import {
+  PaginationQueryDto,
+  SortOrder,
+  PaginatedResponse,
+} from '../dto/pagination-query.dto';
 
 /**
  * Service de base abstrait fournissant les opérations CRUD communes
@@ -19,16 +34,24 @@ export abstract class BaseService<T extends ObjectLiteral> {
    * @throws NotFoundException si l'entité n'existe pas
    */
   async findOneById(id: number): Promise<T> {
-    const entity = await this.repository.findOne({
-      where: { id } as unknown as FindOptionsWhere<T>,
-    });
+    try {
+      const entity = await this.repository.findOne({ where: { id } as any });
 
-    if (!entity) {
-      this.logger.error(`${this.entityName} with id ${id} not found`, 'EntityNotFound');
-      throw new NotFoundException(`${this.entityName} not found`);
+      if (!entity) {
+        throw new BadRequestException(
+          `${this.entityName} with id ${id} not found`,
+        );
+      }
+
+      return entity;
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+
+      this.logger.error(`Error finding ${this.entityName} by ID`, error);
+      throw new InternalServerErrorException(
+        `Error finding ${this.entityName}`,
+      );
     }
-
-    return entity;
   }
 
   /**
@@ -38,13 +61,16 @@ export abstract class BaseService<T extends ObjectLiteral> {
   async create(createDto: DeepPartial<T>): Promise<T> {
     try {
       const entity = this.repository.create(createDto);
-      const saved = await this.repository.save(entity);
-      this.logger.log(`Created ${this.entityName} with id ${saved['id']}`);
-      return saved;
+      return await this.repository.save(entity);
     } catch (error: unknown) {
-      const trace = error instanceof Error ? error.stack || error.message : 'Unknown error';
-      this.logger.error(`Error creating ${this.entityName}`, trace);
-      throw new BadRequestException(`Error creating ${this.entityName}`);
+      const errorMessage =
+        error instanceof Error ? error.message : 'Unknown error';
+      const errorStack = error instanceof Error ? error.stack : undefined;
+      this.logger.error(
+        `Failed to create ${this.entityName}: ${errorMessage}`,
+        errorStack,
+      );
+      throw error;
     }
   }
 
@@ -54,19 +80,21 @@ export abstract class BaseService<T extends ObjectLiteral> {
    * @throws BadRequestException si la mise à jour échoue
    */
   async update(id: number, updateDto: DeepPartial<T>): Promise<T> {
-    const entity = await this.findOneById(id);
-
     try {
-      const updated = await this.repository.save({
-        ...entity,
-        ...updateDto,
-      });
-      this.logger.log(`Updated ${this.entityName} with id ${id}`);
-      return updated;
-    } catch (error: unknown) {
-      const trace = error instanceof Error ? error.stack || error.message : 'Unknown error';
-      this.logger.error(`Error updating ${this.entityName}`, trace);
-      throw new BadRequestException(`Error updating ${this.entityName}`);
+      const entity = await this.findOneById(id);
+
+      // Apply updates
+      Object.assign(entity, updateDto);
+
+      // Save and return updated entity
+      return await this.repository.save(entity);
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+
+      this.logger.error(`Error updating ${this.entityName}`, error);
+      throw new InternalServerErrorException(
+        `Error updating ${this.entityName}`,
+      );
     }
   }
 
@@ -75,15 +103,16 @@ export abstract class BaseService<T extends ObjectLiteral> {
    * @throws NotFoundException si l'entité n'existe pas
    */
   async remove(id: number): Promise<void> {
-    const entity = await this.findOneById(id);
-
     try {
+      const entity = await this.findOneById(id);
       await this.repository.remove(entity);
-      this.logger.log(`Removed ${this.entityName} with id ${id}`);
-    } catch (error: unknown) {
-      const trace = error instanceof Error ? error.stack || error.message : 'Unknown error';
-      this.logger.error(`Error removing ${this.entityName}`, trace);
-      throw new BadRequestException(`Error removing ${this.entityName}`);
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+
+      this.logger.error(`Error removing ${this.entityName}`, error);
+      throw new InternalServerErrorException(
+        `Error removing ${this.entityName}`,
+      );
     }
   }
 
@@ -95,14 +124,19 @@ export abstract class BaseService<T extends ObjectLiteral> {
       return await this.repository.findAndCount({
         skip: (page - 1) * limit,
         take: limit,
+        order: { createdAt: 'DESC' } as any,
       });
-    } catch (error: unknown) {
-      const trace = error instanceof Error ? error.stack || error.message : 'Unknown error';
-      this.logger.error(`Error fetching ${this.entityName} list`, trace);
-      throw new BadRequestException(`Error fetching ${this.entityName} list`);
+    } catch (error) {
+      this.logger.error(`Error finding all ${this.entityName}`, error);
+      throw new InternalServerErrorException(
+        `Error finding ${this.entityName} list`,
+      );
     }
   }
 
+  /**
+   * Paginate entities with sorting and filtering
+   */
   protected async paginate(
     options: {
       where?: FindOptionsWhere<T>;
@@ -112,68 +146,89 @@ export abstract class BaseService<T extends ObjectLiteral> {
     },
     paginationQuery: PaginationQueryDto,
   ) {
-    const { page = 1, limit = 10 } = paginationQuery;
-    const skip = (page - 1) * limit;
-
     try {
-      const [items, total] = await this.repository.findAndCount({
-        ...options,
+      const { page = 1, limit = 10, sort = SortOrder.DESC } = paginationQuery;
+      const skip = (page - 1) * limit;
+
+      const findOptions: any = {
+        order: options.order || this.buildOrder('createdAt' as any, sort),
         skip,
         take: limit,
-      });
+      };
+
+      if (options.where) {
+        findOptions.where = options.where;
+      }
+      if (options.relations) {
+        findOptions.relations = options.relations;
+      }
+      if (options.select) {
+        findOptions.select = options.select as any;
+      }
+
+      const [data, total] = await this.repository.findAndCount(findOptions);
 
       return {
-        items,
+        data,
         meta: {
           total,
           page,
           limit,
+          totalPages: Math.ceil(total / limit),
         },
       };
     } catch (error) {
       this.logger.error(
-        `Error during pagination: ${error.message}`,
-        error.stack,
+        'BaseService',
+        `Error during pagination: ${error instanceof Error ? error.message : 'Unknown error'}`,
       );
-      throw error;
+      throw new InternalServerErrorException('Error during pagination');
     }
   }
 
+  /**
+   * Build order object for sorting
+   */
   protected buildOrder<K extends keyof T>(
     defaultSortField: K,
     sort: SortOrder = SortOrder.DESC,
   ): FindOptionsOrder<T> {
-    return {
-      [defaultSortField]: sort,
-    } as FindOptionsOrder<T>;
+    return { [defaultSortField]: sort } as FindOptionsOrder<T>;
   }
 
+  /**
+   * Build where clause for filtering
+   */
   protected buildWhere(
     conditions: Partial<Record<keyof T, any>>,
   ): FindOptionsWhere<T> {
-    return Object.entries(conditions).reduce((acc, [key, value]) => {
-      if (value !== undefined && value !== null) {
-        acc[key] = value;
-      }
-      return acc;
-    }, {} as FindOptionsWhere<T>);
+    return conditions as FindOptionsWhere<T>;
   }
 
+  /**
+   * Handle pagination errors
+   */
   protected async handlePaginationError(error: Error) {
-    this.logger.error(
-      'BaseService',
-      `Error during pagination: ${error.message}`,
-      error.stack,
+    this.logger.error('Pagination error', error);
+    throw new InternalServerErrorException(
+      'Error processing pagination request',
     );
-    throw new InternalServerErrorException('Error during pagination');
   }
 
-  protected buildWhereClause(filters: Record<string, any>): FindOptionsWhere<T> {
-    return Object.entries(filters).reduce((acc, [key, value]) => {
+  /**
+   * Build where clause from filters
+   */
+  protected buildWhereClause(
+    filters: Record<string, any>,
+  ): FindOptionsWhere<T> {
+    const whereClause = {} as Record<string, any>;
+
+    Object.entries(filters).forEach(([key, value]) => {
       if (value !== undefined && value !== null) {
-        acc[key as keyof T] = value;
+        whereClause[key] = value;
       }
-      return acc;
-    }, {} as FindOptionsWhere<T>);
+    });
+
+    return whereClause as FindOptionsWhere<T>;
   }
-} 
+}

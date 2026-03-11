@@ -3,7 +3,8 @@ import { IsNotEmpty, IsNumberString, IsString, Length } from 'class-validator';
 
 export class Login2faDto {
   @ApiProperty({
-    description: 'User ID returned after successful password login when 2FA is required',
+    description:
+      'User ID returned after successful password login when 2FA is required',
     example: 1,
   })
   @IsNotEmpty()
@@ -18,4 +19,4 @@ export class Login2faDto {
   @IsNumberString()
   @Length(6, 6, { message: 'Le code 2FA doit contenir 6 chiffres.' })
   code!: string;
-} 
+}

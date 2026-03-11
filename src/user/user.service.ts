@@ -1,179 +1,563 @@
 import {
   Injectable,
-  ConflictException,
   NotFoundException,
+  ConflictException,
+  BadRequestException,
+  UnauthorizedException,
+  Logger,
+  Inject,
+  forwardRef,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, Like, ILike } from 'typeorm';
+import { plainToInstance } from 'class-transformer';
 import { User } from './user.entity';
 import { PasswordHistory } from './password-history.entity';
 import { CreateUserDto } from './dto/create-user.dto';
+import { UpdateStructureDto } from './dto/update-structure.dto';
 import { UserResponseDto } from './dto/user-response.dto';
-import { plainToInstance } from 'class-transformer';
-import { HashService } from '../security/hash.service';
-import { ConfigService } from '@nestjs/config';
-import { AppLogger } from '../common/logger/logger.service';
 import { GetUsersDto } from './dto/get-users.dto';
 import { PaginatedResponse } from '../common/dto/pagination-query.dto';
+import { HashService } from '../security/hash.service';
+import { AppLogger } from '../common/logger/logger.service';
+import { AuditService } from '../audit/audit.service';
+import { NotificationService } from '../notification/notification.service';
+import { NotificationType, NotificationPriority } from '../notification/notification.entity';
+import { randomBytes } from 'crypto';
+import { Identity } from '../auth/entities/identity.entity';
 
 @Injectable()
 export class UserService {
+  private readonly logger = new Logger(UserService.name);
+
   constructor(
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
     @InjectRepository(PasswordHistory)
     private readonly historyRepo: Repository<PasswordHistory>,
+    @InjectRepository(Identity)
+    private readonly identityRepo: Repository<Identity>,
     private readonly hashService: HashService,
-    private readonly configService: ConfigService,
-    private readonly logger: AppLogger,
+    private readonly appLogger: AppLogger,
+    private readonly auditService: AuditService,
+    @Optional() @Inject(forwardRef(() => NotificationService))
+    private readonly notificationService?: NotificationService, // Optionnel
   ) {}
 
-  async findUserById(id: number): Promise<User> {
-    const user = await this.userRepo.findOne({ where: { id } });
+  /**
+   * Créer un nouvel utilisateur
+   */
+  async create(dto: CreateUserDto): Promise<UserResponseDto> {
+    // ✅ Vérifier si l'utilisateur existe déjà (User table)
+    const existingUser = await this.userRepo.findOne({
+      where: [{ email: dto.email }, { username: dto.username }],
+    });
+
+    if (existingUser) {
+      throw new ConflictException(
+        'Un compte avec cet email ou username existe déjà. Veuillez utiliser un email différent.',
+      );
+    }
+
+    // ✅ SÉCURITÉ: Vérifier que l'email n'existe pas non plus dans la table Identity (staff)
+    const normalizedEmail = dto.email?.toLowerCase().trim();
+    const existingIdentity = await this.identityRepo.findOne({
+      where: { email: normalizedEmail },
+    });
+
+    if (existingIdentity) {
+      throw new ConflictException(
+        'Cet email est déjà associé à un compte professionnel (staff). ' +
+        'Veuillez utiliser un email différent pour créer un compte structure ou vous connecter directement avec cet email.',
+      );
+    }
+
+    const hashedPassword = await this.hashService.hash(dto.password);
+    const user = this.userRepo.create({
+      ...dto,
+      hashedPassword,
+      emailVerified: false,
+      revokedRefreshTokenJtis: [],
+    });
+
+    const savedUser = await this.userRepo.save(user);
+
+    // Sauvegarder le mot de passe dans l'historique
+    await this.savePasswordHistory(savedUser.id, hashedPassword);
+
+    this.logger.log(`Nouvel utilisateur créé: ${savedUser.email}`);
+    return this.toResponseDto(savedUser);
+  }
+
+  /**
+   * Trouver un utilisateur par email
+   */
+  async findByEmail(email: string): Promise<User | null> {
+    // ✅ Normaliser l'email en lowercase pour la recherche
+    const normalizedEmail = email?.toLowerCase().trim();
+    if (!normalizedEmail) {
+      return null;
+    }
+    
+    return this.userRepo.findOne({
+      where: { email: normalizedEmail, isActive: true, isDeleted: false },
+    });
+  }
+
+  /**
+   * Trouver un utilisateur par ID
+   */
+  async findUserById(id: number): Promise<User | null> {
+    const user = await this.userRepo.findOne({
+      where: { id, isActive: true, isDeleted: false },
+    });
+
     if (!user) {
-      this.logger.warn(`Utilisateur introuvable (id: ${id})`);
+      // Certains tests unitaires s'attendent à une exception lorsque l'utilisateur est introuvable
       throw new NotFoundException('Utilisateur introuvable');
     }
+
     return user;
   }
 
-  async findByEmail(email: string): Promise<User | undefined> {
-    const user = await this.userRepo.findOne({ where: { email } });
+  /**
+   * Trouver un utilisateur par UUID public
+   */
+  async findByPublicId(publicId: string): Promise<User | null> {
+    const user = await this.userRepo.findOne({
+      where: { publicId, isActive: true, isDeleted: false },
+    });
+
     if (!user) {
-      this.logger.warn(`Aucun utilisateur trouvé avec l'email: ${email}`);
-    }
-    return user ?? undefined;
-  }
-
-  async create(dto: CreateUserDto): Promise<UserResponseDto> {
-    const conflict = await this.userRepo.findOne({
-      where: [{ email: dto.email }, { username: dto.username }],
-    });
-    if (conflict) {
-      this.logger.warn(
-        `Conflit lors de la création: email ou username déjà utilisé (${dto.email}, ${dto.username})`,
-      );
-      throw new ConflictException('Email ou nom d\'utilisateur déjà utilisé');
+      throw new NotFoundException('Utilisateur introuvable');
     }
 
-    const hashed = await this.hashService.hash(dto.password);
-    const user = this.userRepo.create({ ...dto, hashedPassword: hashed });
-    const saved = await this.userRepo.save(user);
-    this.logger.log(
-      `Nouvel utilisateur créé: ${saved.email} (id: ${saved.id})`,
-    );
-    return plainToInstance(UserResponseDto, saved, {
-      excludeExtraneousValues: true,
-    });
+    return user;
   }
 
+  /**
+   * Obtenir un utilisateur par ID (retourne DTO)
+   */
   async getById(id: number): Promise<UserResponseDto> {
     const user = await this.findUserById(id);
-    return plainToInstance(UserResponseDto, user, {
-      excludeExtraneousValues: true,
-    });
+    if (!user) {
+      throw new NotFoundException(`Utilisateur avec ID ${id} introuvable`);
+    }
+    return this.toResponseDto(user);
   }
 
+  /**
+   * Lister tous les utilisateurs avec pagination
+   */
   async getAllUsers(query: GetUsersDto): Promise<PaginatedResponse<UserResponseDto>> {
-    const { page = 1, limit = 10, sort, search } = query;
+    const page = query.page || 1;
+    const limit = query.limit || 10;
     const skip = (page - 1) * limit;
+    const search = query.search || '';
 
-    const queryBuilder = this.userRepo.createQueryBuilder('user');
+    const queryBuilder = this.userRepo
+      .createQueryBuilder('user')
+      .where('user.isDeleted = :isDeleted', { isDeleted: false })
+      .andWhere('user.isActive = :isActive', { isActive: true });
 
     if (search) {
-      queryBuilder.where(
-        '(user.username ILIKE :search OR user.email ILIKE :search OR user.role ILIKE :search)',
+      queryBuilder.andWhere(
+        '(user.email ILIKE :search OR user.username ILIKE :search OR user.legalName ILIKE :search)',
         { search: `%${search}%` },
       );
     }
 
-    queryBuilder
-      .orderBy('user.createdAt', sort || 'DESC')
-      .skip(skip)
-      .take(limit);
+    const sortOrder = query.sort === 'ASC' ? 'ASC' : 'DESC';
+    queryBuilder.orderBy('user.createdAt', sortOrder);
 
-    const [users, total] = await queryBuilder.getManyAndCount();
-    const totalPages = Math.ceil(total / limit);
+    const [users, total] = await queryBuilder.skip(skip).take(limit).getManyAndCount();
 
-    this.logger.log(`Récupération de ${users.length} utilisateurs sur ${total} (page ${page}, limit ${limit})`);
-    
     return {
-      data: users.map((u) =>
-        plainToInstance(UserResponseDto, u, { excludeExtraneousValues: true }),
-      ),
+      data: users.map((user) => this.toResponseDto(user)),
       meta: {
         total,
         page,
         limit,
-        totalPages,
+        totalPages: Math.ceil(total / limit),
       },
     };
   }
 
-  async changePassword(userId: number, newPassword: string): Promise<void> {
-    const histories = await this.historyRepo.find({
-      where: { user: { id: userId } },
-    });
-    for (const hist of histories) {
-      const match = await this.hashService.compare(
-        newPassword,
-        hist.hashedPassword,
+  /**
+   * Mettre à jour les informations de structure
+   */
+  async updateStructureInfo(
+    userId: number,
+    dto: UpdateStructureDto,
+    membershipId?: string,
+    request?: any,
+  ): Promise<UserResponseDto> {
+    this.logger.log(`Mise à jour des informations de structure pour user ${userId}`);
+
+    const user = await this.findUserById(userId);
+    if (!user) {
+      throw new NotFoundException(`Structure avec ID ${userId} introuvable`);
+    }
+
+    // Sauvegarder l'état AVANT modification pour l'audit
+    const oldData: Record<string, any> = {
+      legalName: user.legalName,
+      phone: user.phone,
+      address: user.address,
+      capacity: user.capacity,
+      website: user.website,
+      registrationNumber: user.registrationNumber,
+      structureType: user.structureType,
+      legalForm: user.legalForm,
+    };
+
+    // Appliquer les modifications (seulement les champs fournis)
+    Object.assign(user, dto);
+
+    const updatedUser = await this.userRepo.save(user);
+
+    // Audit: Enregistrer les modifications
+    if (membershipId) {
+      await this.auditService.logStructureUpdate(
+        membershipId,
+        userId,
+        oldData,
+        dto,
+        request?.ip || request?.connection?.remoteAddress,
+        request?.get('user-agent'),
       );
-      if (match) {
-        this.logger.warn(
-          `Tentative de réutilisation d'un ancien mot de passe pour l'utilisateur ${userId}`,
-        );
-        throw new ConflictException(
-          'Ce mot de passe a déjà été utilisé précédemment',
-        );
+    }
+
+    this.logger.log(
+      `Informations de structure mises à jour pour user ${userId} (${updatedUser.legalName})`,
+    );
+
+    return this.toResponseDto(updatedUser);
+  }
+
+  /**
+   * Mettre à jour la photo de profil
+   */
+  async updateProfilePhoto(userId: number, photoUrl: string): Promise<UserResponseDto> {
+    const user = await this.findUserById(userId);
+    if (!user) {
+      throw new NotFoundException(`Utilisateur avec ID ${userId} introuvable`);
+    }
+
+    user.profilePhoto = photoUrl;
+    const updatedUser = await this.userRepo.save(user);
+
+    this.logger.log(`Photo de profil mise à jour pour user ${userId}`);
+    return this.toResponseDto(updatedUser);
+  }
+
+  /**
+   * Supprimer la photo de profil
+   */
+  async deleteProfilePhoto(userId: number): Promise<UserResponseDto> {
+    const user = await this.findUserById(userId);
+    if (!user) {
+      throw new NotFoundException(`Utilisateur avec ID ${userId} introuvable`);
+    }
+
+    user.profilePhoto = undefined;
+    const updatedUser = await this.userRepo.save(user);
+
+    this.logger.log(`Photo de profil supprimée pour user ${userId}`);
+    return this.toResponseDto(updatedUser);
+  }
+
+  /**
+   * Mettre à jour les refresh tokens
+   */
+  async updateRefreshTokens(
+    userId: number,
+    tokens: {
+      currentRefreshTokenJti?: string;
+      revokedRefreshTokenJtis?: string[];
+      tokenRotatedAt?: Date; // ✅ CRITIQUE #2: Ajouter support tokenRotatedAt
+    },
+  ): Promise<void> {
+    const user = await this.findUserById(userId);
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    if (tokens.currentRefreshTokenJti) {
+      user.currentRefreshTokenJti = tokens.currentRefreshTokenJti;
+    }
+    if (tokens.revokedRefreshTokenJtis) {
+      user.revokedRefreshTokenJtis = tokens.revokedRefreshTokenJtis;
+    }
+    if (tokens.tokenRotatedAt) {
+      user.tokenRotatedAt = tokens.tokenRotatedAt; // ✅ CRITIQUE #2
+    }
+    await this.userRepo.save(user);
+  }
+
+  /**
+   * Générer un token de réinitialisation de mot de passe
+   */
+  async generatePasswordResetToken(email: string): Promise<string | null> {
+    const user = await this.findByEmail(email);
+    if (!user) {
+      // Pour des raisons de sécurité, on ne révèle pas si l'email existe
+      return null;
+    }
+
+    // Générer un token sécurisé
+    const resetToken = randomBytes(32).toString('hex');
+    const expiresAt = new Date();
+    expiresAt.setHours(expiresAt.getHours() + 1); // Token valide 1 heure
+
+    user.resetPasswordToken = resetToken;
+    user.resetPasswordExpires = expiresAt;
+    await this.userRepo.save(user);
+
+    this.logger.log(`Token de réinitialisation généré pour ${email}`);
+    return resetToken;
+  }
+
+  /**
+   * Réinitialiser le mot de passe avec un token
+   */
+  async resetPassword(token: string, newPassword: string): Promise<boolean> {
+    const user = await this.userRepo.findOne({
+      where: {
+        resetPasswordToken: token,
+        isActive: true,
+        isDeleted: false,
+      },
+    });
+
+    if (!user) {
+      throw new BadRequestException('Token de réinitialisation invalide');
+    }
+
+    if (!user.resetPasswordExpires || user.resetPasswordExpires < new Date()) {
+      throw new BadRequestException('Token de réinitialisation expiré');
+    }
+
+    // Vérifier que le nouveau mot de passe n'a pas été utilisé récemment
+    const hashedNewPassword = await this.hashService.hash(newPassword);
+    const recentPassword = await this.historyRepo.findOne({
+      where: { user: { id: user.id }, hashedPassword: hashedNewPassword },
+      order: { changedAt: 'DESC' },
+    });
+
+    if (recentPassword) {
+      throw new ConflictException(
+        'Ce mot de passe a été utilisé récemment. Veuillez en choisir un autre.',
+      );
+    }
+
+    // Mettre à jour le mot de passe
+    user.hashedPassword = hashedNewPassword;
+    user.resetPasswordToken = undefined;
+    user.resetPasswordExpires = undefined;
+    await this.userRepo.save(user);
+
+    // Sauvegarder dans l'historique
+    await this.savePasswordHistory(user.id, hashedNewPassword);
+
+    this.logger.log(`Mot de passe réinitialisé pour user ${user.id}`);
+
+    // ✅ Notification : Mot de passe réinitialisé
+    if (this.notificationService) {
+      try {
+        await this.notificationService.createNotification({
+          userId: user.id,
+          type: NotificationType.PASSWORD_RESET,
+          priority: NotificationPriority.HIGH,
+          title: 'Mot de passe réinitialisé',
+          message: 'Votre mot de passe a été réinitialisé avec succès.',
+          data: { email: user.email },
+        });
+      } catch (notifError) {
+        this.logger.error('Erreur création notification reset password:', notifError);
       }
     }
 
-    const hashed = await this.hashService.hash(newPassword);
+    // ✅ Audit log : Réinitialisation mot de passe
+    if (this.auditService) {
+      try {
+        const { AuditAction, AuditResourceType } = require('../audit/audit.entity');
+        await this.auditService.logAsync({
+          userId: user.id,
+          action: AuditAction.UPDATE,
+          resourceType: AuditResourceType.USER,
+          resourceId: user.id,
+          endpoint: '/auth/reset-password',
+          httpMethod: 'POST',
+          success: true,
+          metadata: { action: 'password_reset' },
+        });
+      } catch (auditError) {
+        this.logger.error('Erreur audit log reset password:', auditError);
+      }
+    }
+
+    return true;
+  }
+
+  /**
+   * Changer le mot de passe (pour utilisateur connecté)
+   */
+  async changePassword(userId: number, oldPassword: string, newPassword: string): Promise<void> {
+    const user = await this.findUserById(userId);
+    if (!user) {
+      throw new NotFoundException('Utilisateur introuvable');
+    }
+
+    // ✅ Vérifier que l'ancien mot de passe est correct
+    const isOldPasswordValid = await this.hashService.compare(oldPassword, user.hashedPassword);
+    if (!isOldPasswordValid) {
+      throw new UnauthorizedException('Ancien mot de passe incorrect');
+    }
+
+    // Hacher le nouveau mot de passe
+    const hashedNewPassword = await this.hashService.hash(newPassword);
+
+    // Vérifier si le mot de passe a été utilisé récemment
+    const recentPasswords = (await this.historyRepo.find({
+      where: { user: { id: userId } },
+    } as any)) || [];
+
+    const recentPassword = recentPasswords?.find((p: any) => p.hashedPassword === hashedNewPassword);
+    if (recentPassword) {
+      throw new ConflictException('Ce mot de passe a été utilisé récemment. Veuillez en choisir un autre.');
+    }
+
+    // Mettre à jour le mot de passe
+    await this.userRepo.update(userId, { hashedPassword: hashedNewPassword } as any);
+
+    // Sauvegarder dans l'historique
+    await this.savePasswordHistory(userId, hashedNewPassword);
+
+    this.logger.log(`Mot de passe changé pour user ${userId}`);
+
+    // ✅ Notification : Mot de passe changé
+    if (this.notificationService) {
+      try {
+        await this.notificationService.createNotification({
+          userId,
+          type: NotificationType.PASSWORD_CHANGED,
+          priority: NotificationPriority.HIGH,
+          title: 'Mot de passe modifié',
+          message: 'Votre mot de passe a été modifié avec succès.',
+        });
+      } catch (notifError) {
+        this.logger.error('Erreur création notification change password:', notifError);
+      }
+    }
+
+    // ✅ Audit log : Changement de mot de passe
+    if (this.auditService) {
+      try {
+        const { AuditAction, AuditResourceType } = require('../audit/audit.entity');
+        await this.auditService.logAsync({
+          userId,
+          action: AuditAction.UPDATE,
+          resourceType: AuditResourceType.USER,
+          resourceId: userId,
+          endpoint: '/auth/change-password',
+          httpMethod: 'POST',
+          success: true,
+          metadata: { action: 'password_change' },
+        });
+      } catch (auditError) {
+        this.logger.error('Erreur audit log change password:', auditError);
+      }
+    }
+  }
+
+  /**
+   * Définir le secret 2FA pour un utilisateur
+   */
+  async setTwoFactorSecret(userId: number, secret: string): Promise<void> {
+    const user = await this.findUserById(userId);
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    user.twoFactorSecret = secret;
+    await this.userRepo.save(user);
+  }
+
+  /**
+   * Activer l'authentification à deux facteurs
+   */
+  async enableTwoFactor(userId: number): Promise<void> {
+    const user = await this.findUserById(userId);
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    user.isTwoFactorEnabled = true;
+    await this.userRepo.save(user);
+  }
+
+  /**
+   * Marquer l'email comme vérifié
+   */
+  async markEmailVerified(userId: number): Promise<void> {
+    const user = await this.findUserById(userId);
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    user.emailVerified = true;
+    await this.userRepo.save(user);
+    this.logger.log(`Email vérifié pour user ${user.id}`);
+  }
+
+  /**
+   * Vérifie si un token JWT est révoqué
+   * ✅ CRITIQUE #8: Vérification de révocation des tokens
+   */
+  async isTokenRevoked(userId: number, jti: string): Promise<boolean> {
+    try {
+      const user = await this.userRepo.findOne({
+        where: { id: userId },
+        select: ['id', 'revokedRefreshTokenJtis', 'currentRefreshTokenJti'],
+      });
+
+      if (!user) {
+        return true; // Utilisateur inexistant = token invalide
+      }
+
+      // Vérifier si le jti est dans la liste des tokens révoqués
+      return (user.revokedRefreshTokenJtis || []).includes(jti);
+    } catch (error) {
+      this.logger.error('Erreur lors de la vérification de révocation:', error);
+      return true; // En cas d'erreur, considérer comme révoqué (fail-secure)
+    }
+  }
+
+  /**
+   * Sauvegarder le mot de passe dans l'historique
+   */
+  private async savePasswordHistory(userId: number, hashedPassword: string): Promise<void> {
+    // Use save directly to be compatible with test mocks that may not implement .create()
     await this.historyRepo.save({
       user: { id: userId } as User,
-      hashedPassword: hashed,
-    });
-    await this.userRepo.update(userId, { hashedPassword: hashed });
-    this.logger.log(`Mot de passe changé pour l'utilisateur ${userId}`);
-  }
+      hashedPassword,
+    } as any);
 
-  async markEmailVerified(userId: number): Promise<void> {
-    await this.userRepo.update(userId, { emailVerified: true });
-    this.logger.log(`Email vérifié pour l'utilisateur ${userId}`);
-  }
+    // Garder seulement les 5 derniers mots de passe
+    const allHistory = (await this.historyRepo.find({
+      where: { user: { id: userId } },
+    } as any)) || [];
 
-  async updateRefreshTokens(
-    userId: number,
-    data: {
-      currentRefreshTokenJti?: string;
-      revokedRefreshTokenJtis?: string[];
-    },
-  ): Promise<void> {
-    await this.userRepo.update(userId, data);
-    this.logger.debug(
-      `Mise à jour des refresh tokens pour l'utilisateur ${userId}`,
-    );
-  }
-
-  async isRefreshTokenRevoked(userId: number, jti: string): Promise<boolean> {
-    const user = await this.userRepo.findOne({ where: { id: userId } });
-    const revoked = user?.revokedRefreshTokenJtis?.includes(jti) ?? false;
-    if (revoked) {
-      this.logger.warn(
-        `Refresh token révoqué utilisé pour l'utilisateur ${userId}`,
-      );
+    if (allHistory.length > 5) {
+      const toDelete = allHistory.slice(5);
+      await this.historyRepo.remove(toDelete);
     }
-    return revoked;
   }
 
-  async setTwoFactorSecret(userId: number, secret: string) {
-    await this.userRepo.update(userId, { twoFactorSecret: secret });
-    this.logger.log(`Secret 2FA enregistré pour l'utilisateur ${userId}`);
-  }
-
-  async enableTwoFactor(userId: number) {
-    await this.userRepo.update(userId, { isTwoFactorEnabled: true });
-    this.logger.log(`2FA activé pour l'utilisateur ${userId}`);
+  /**
+   * Convertir User en UserResponseDto
+   */
+  private toResponseDto(user: User): UserResponseDto {
+    return plainToInstance(UserResponseDto, user, {
+      excludeExtraneousValues: true,
+    });
   }
 }

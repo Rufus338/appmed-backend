@@ -1,0 +1,331 @@
+{
+  "info": {
+    "name": "IA Interpretation Test - AppMed",
+    "description": "Collection pour tester l'interprétation IA avec Patient 31 et Consultation 17",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. 🔐 Connexion Staff",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "if (pm.response.code === 201) {",
+              "    const responseJson = pm.response.json();",
+              "    const token = responseJson.access_token || responseJson.data?.access_token;",
+              "    pm.environment.set('staff_token', token);",
+              "    console.log('✅ Token staff sauvegardé:', token);",
+              "    pm.test('Staff login successful', function () {",
+              "        pm.response.to.have.status(201);",
+              "    });",
+              "} else {",
+              "    pm.test('Staff login failed', function () {",
+              "        pm.response.to.have.status(201);",
+              "    });",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"jeanne.martin@hopital-central.com\",\n  \"password\": \"MedecinPass2024!\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/staff/login",
+          "host": ["{{base_url}}"],
+          "path": ["api", "staff", "login"]
+        }
+      }
+    },
+    {
+      "name": "2. 🔐 Connexion Utilisateur (optionnel)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "if (pm.response.code === 201) {",
+              "    const responseJson = pm.response.json();",
+              "    const token = responseJson.access_token || responseJson.data?.access_token;",
+              "    pm.environment.set('user_token', token);",
+              "    console.log('✅ Token utilisateur sauvegardé:', token);",
+              "    pm.test('User login successful', function () {",
+              "        pm.response.to.have.status(201);",
+              "    });",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"dr.mutombo@hopital.com\",\n  \"password\": \"MotDePasse123!\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/auth/login",
+          "host": ["{{base_url}}"],
+          "path": ["api", "auth", "login"]
+        }
+      }
+    },
+    {
+      "name": "3. 🏥 Récupérer Patient 31",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "if (pm.response.code === 200) {",
+              "    const responseJson = pm.response.json();",
+              "    console.log('✅ Patient trouvé:', responseJson.data);",
+              "    pm.environment.set('patient_data', JSON.stringify(responseJson.data));",
+              "    pm.test('Patient retrieved successfully', function () {",
+              "        pm.response.to.have.status(200);",
+              "        pm.expect(responseJson.data.id).to.eql(31);",
+              "        pm.expect(responseJson.data.firstName).to.eql('Jean');",
+              "        pm.expect(responseJson.data.lastName).to.eql('Mutombo');",
+              "    });",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{staff_token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/patients/31",
+          "host": ["{{base_url}}"],
+          "path": ["api", "patients", "31"]
+        }
+      }
+    },
+    {
+      "name": "4. 🤖 INTERPRÉTATION IA - Route Principale",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "if (pm.response.code === 201) {",
+              "    const responseJson = pm.response.json();",
+              "    console.log('🤖 Interprétation IA:', responseJson.data.resultatIA);",
+              "    pm.environment.set('ia_interpretation', responseJson.data.resultatIA);",
+              "    pm.test('IA interpretation successful', function () {",
+              "        pm.response.to.have.status(201);",
+              "        pm.expect(responseJson.data).to.have.property('resultatIA');",
+              "        pm.expect(responseJson.data).to.have.property('prompt');",
+              "    });",
+              "    ",
+              "    // Vérifier le contenu de l'interprétation",
+              "    pm.test('IA interpretation contains expected content', function () {",
+              "        const interpretation = responseJson.data.resultatIA;",
+              "        pm.expect(interpretation).to.include('Jean Mutombo');",
+              "        pm.expect(interpretation).to.include('Analyse IA');",
+              "        pm.expect(interpretation).to.include('Recommandations');",
+              "    });",
+              "} else {",
+              "    console.log('❌ Erreur IA:', pm.response.text());",
+              "}"
+            ],
+            "type": "text/javascript"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{staff_token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"consultationId\": 17\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/ia/analyse-consultation",
+          "host": ["{{base_url}}"],
+          "path": ["api", "ia", "analyse-consultation"]
+        }
+      }
+    },
+    {
+      "name": "5A. 📋 IA par Consultation (Alternative)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{staff_token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"consultationId\": 17\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/consultations/17/ia",
+          "host": ["{{base_url}}"],
+          "path": ["api", "consultations", "17", "ia"]
+        }
+      }
+    },
+    {
+      "name": "5B. 🔬 IA Interprétation Examen",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{staff_token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"examenId\": 17\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/ia/interpretation-examen/17",
+          "host": ["{{base_url}}"],
+          "path": ["api", "ia", "interpretation-examen", "17"]
+        }
+      }
+    },
+    {
+      "name": "5C. 🧪 IA Examen (GET)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{staff_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/examens/17/ia",
+          "host": ["{{base_url}}"],
+          "path": ["api", "examens", "17", "ia"]
+        }
+      }
+    },
+    {
+      "name": "6A. 📊 Liste Consultations",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{staff_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/consultations",
+          "host": ["{{base_url}}"],
+          "path": ["api", "consultations"]
+        }
+      }
+    },
+    {
+      "name": "6B. 👥 Liste Patients",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{staff_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/patients",
+          "host": ["{{base_url}}"],
+          "path": ["api", "patients"]
+        }
+      }
+    },
+    {
+      "name": "6C. 🔬 Liste Examens",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{staff_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/examens",
+          "host": ["{{base_url}}"],
+          "path": ["api", "examens"]
+        }
+      }
+    },
+    {
+      "name": "6D. 📋 Dossiers Médicaux",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{staff_token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/dossiers-medicaux",
+          "host": ["{{base_url}}"],
+          "path": ["api", "dossiers-medicaux"]
+        }
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:3000"
+    }
+  ]
+} 

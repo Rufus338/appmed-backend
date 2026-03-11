@@ -1,0 +1,102 @@
+groups:
+  - name: appmed-alerts
+    rules:
+      # Alerte pour haute utilisation CPU
+      - alert: HighCPUUsage
+        expr: 100 - (avg by (instance) (irate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Utilisation CPU élevée sur {{ $labels.instance }}"
+          description: "L'utilisation CPU est de {{ $value }}% depuis 5 minutes"
+
+      # Alerte pour haute utilisation mémoire
+      - alert: HighMemoryUsage
+        expr: (node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes) / node_memory_MemTotal_bytes * 100 > 85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Utilisation mémoire élevée sur {{ $labels.instance }}"
+          description: "L'utilisation mémoire est de {{ $value }}% depuis 5 minutes"
+
+      # Alerte pour espace disque faible
+      - alert: LowDiskSpace
+        expr: (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 < 10
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Espace disque faible sur {{ $labels.instance }}"
+          description: "Il reste seulement {{ $value }}% d'espace disque"
+
+      # Alerte pour erreurs HTTP élevées
+      - alert: HighHTTPErrorRate
+        expr: rate(http_requests_total{status=~"5.."}[5m]) / rate(http_requests_total[5m]) * 100 > 5
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Taux d'erreurs HTTP élevé"
+          description: "{{ $value }}% des requêtes HTTP retournent des erreurs 5xx"
+
+      # Alerte pour latence élevée
+      - alert: HighLatency
+        expr: histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m])) > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Latence élevée détectée"
+          description: "Le 95e percentile de latence est de {{ $value }}s"
+
+      # Alerte pour Redis indisponible
+      - alert: RedisDown
+        expr: up{job="redis"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Redis est indisponible"
+          description: "Le service Redis n'est pas accessible"
+
+      # Alerte pour utilisation Redis élevée
+      - alert: HighRedisMemoryUsage
+        expr: redis_memory_used_bytes / redis_memory_max_bytes * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Utilisation mémoire Redis élevée"
+          description: "Redis utilise {{ $value }}% de sa mémoire"
+
+      # Alerte pour base de données lente
+      - alert: SlowDatabaseQueries
+        expr: rate(database_query_duration_seconds_sum[5m]) / rate(database_query_duration_seconds_count[5m]) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Requêtes de base de données lentes"
+          description: "La durée moyenne des requêtes est de {{ $value }}s"
+
+      # Alerte pour cache miss élevé
+      - alert: HighCacheMissRate
+        expr: rate(cache_misses_total[5m]) / (rate(cache_hits_total[5m]) + rate(cache_misses_total[5m])) * 100 > 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Taux de cache miss élevé"
+          description: "{{ $value }}% des requêtes ne trouvent pas de cache"
+
+      # Alerte pour application down
+      - alert: AppMedDown
+        expr: up{job="appmed-backend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Application AppMed indisponible"
+          description: "L'application backend n'est pas accessible" 

@@ -15,9 +15,14 @@ export class RefreshStrategy extends PassportStrategy(Strategy, 'jwt-refresh') {
     configService: ConfigService,
     private readonly userService: UserService,
   ) {
+    const refreshSecret = configService.get<string>('JWT_REFRESH_SECRET');
+    if (!refreshSecret) {
+      throw new Error('JWT_REFRESH_SECRET is required but not configured');
+    }
+    
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
-      secretOrKey: configService.get<string>('JWT_REFRESH_SECRET'),
+      secretOrKey: refreshSecret,
       passReqToCallback: false, // on ne transmet pas le req (sauf si tu veux du device info)
       ignoreExpiration: false,
     });

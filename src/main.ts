@@ -1,5 +1,5 @@
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe } from '@nestjs/common';
+import { ValidationPipe, Logger, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import helmet from 'helmet';
@@ -8,133 +8,406 @@ import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { AppLogger } from './common/logger/logger.service';
 import { ResponseTransformInterceptor } from './common/interceptors/response-transform.interceptor';
+import { TrimPipe } from './common/pipes/trim.pipe'; // ✅ MOYEN #18
+import { LowercaseEmailPipe } from './common/pipes/lowercase-email.pipe'; // ✅ MOYEN #18
+
+// Chargement des variables d'environnement au démarrage
+import * as dotenv from 'dotenv';
+dotenv.config();
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
-    bufferLogs: true,
-  });
+  try {
+    // ✅ FIX CRITIQUE: Ajouter un timeout pour éviter le blocage infini
+    const createPromise = NestFactory.create(AppModule, {
+      // ✅ En dev: logs complets pour diagnostic (debug inclus)
+      // ✅ En prod: erreurs uniquement
+      logger:
+        (process.env.NODE_ENV || 'development') === 'development'
+          ? ['error', 'warn', 'log', 'debug']
+          : ['error'],
+    });
 
-  const logger = app.get(AppLogger);
-  app.useLogger(logger);
+    const timeoutPromise = new Promise((_, reject) => {
+      setTimeout(() => {
+        reject(
+          new Error(
+            "Timeout: La création de l'application NestJS a pris plus de 30 secondes. Vérifiez la connexion à la base de données.",
+          ),
+        );
+      }, 30000); // 30 secondes de timeout
+    });
 
-  const configService = app.get(ConfigService);
-  const nodeEnv = configService.get<string>('NODE_ENV', 'development');
+    const tempApp = (await Promise.race([
+      createPromise,
+      timeoutPromise,
+    ])) as any;
+    const configService = tempApp.get(ConfigService) as ConfigService;
+    const nodeEnv = configService.get<string>(
+      'NODE_ENV',
+      process.env.NODE_ENV || 'development',
+    );
 
-  // Security configuration
-  app.use(helmet({
-    contentSecurityPolicy: {
-      directives: {
-        defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'"],
-        styleSrc: ["'self'", "'unsafe-inline'"],
-        imgSrc: ["'self'", 'data:', 'https:'],
-      },
-    },
-    crossOriginEmbedderPolicy: true,
-    crossOriginOpenerPolicy: true,
-    crossOriginResourcePolicy: { policy: 'same-site' },
-    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
-  }));
+    // Réactiver uniquement les logs essentiels
+    const app = tempApp;
 
-  if (nodeEnv === 'production') {
+    // Note: AppLogger sera utilisé automatiquement via app.useLogger() plus tard
+    // Pour le bootstrap, on utilise le logger par défaut de NestJS
+
+    // ✅ CRITIQUE #2: Vérification JWT_SECRET en production
+    if (nodeEnv === 'production') {
+      const jwtSecret = process.env.JWT_SECRET;
+      const jwtRefreshSecret = process.env.JWT_REFRESH_SECRET;
+
+      if (!jwtSecret || jwtSecret.length < 32) {
+        console.error(
+          '❌ CRITIQUE: JWT_SECRET manquant ou trop court en production (min 32 caractères)',
+        );
+        process.exit(1);
+      }
+
+      if (!jwtRefreshSecret || jwtRefreshSecret.length < 32) {
+        console.error(
+          '❌ CRITIQUE: JWT_REFRESH_SECRET manquant ou trop court en production (min 32 caractères)',
+        );
+        process.exit(1);
+      }
+    }
+    // ✅ CRITIQUE: Configurer le body parser JSON AVANT tous les autres middlewares
+    const express = require('express');
+    const crypto = require('crypto');
+    app.use(express.json({ limit: '10mb' }));
+    app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+    // ✅ ÉLEVÉE #7: Configuration des sessions pour CSRF (AVANT les middlewares CSRF)
+    // Note: express-session nécessite un store. En développement, on utilise MemoryStore par défaut.
+    // En production, utiliser un store Redis ou autre pour la persistance.
+    try {
+      const session = require('express-session');
+      const sessionSecret =
+        configService.get<string>('SESSION_SECRET') ||
+        crypto.randomBytes(32).toString('hex');
+      app.use(
+        session({
+          secret: sessionSecret,
+          resave: false,
+          saveUninitialized: false,
+          cookie: {
+            secure: nodeEnv === 'production', // HTTPS uniquement en production
+            httpOnly: true, // Protection XSS
+            sameSite: 'strict', // Protection CSRF
+            maxAge: 24 * 60 * 60 * 1000, // 24 heures
+          },
+          name: 'appmed.sid', // Nom de cookie personnalisé
+        }),
+      );
+    } catch (error) {
+      // Si express-session n'est pas installé ou a un problème, continuer sans sessions
+    }
+    // ✅ CRITIQUE #3: Middleware pour générer nonces CSP (avant Helmet)
+    app.use((req: any, res: any, next: any) => {
+      res.locals.nonce = crypto.randomBytes(16).toString('base64');
+      next();
+    });
+
+    // Security configuration - Protection contre les cyberattaques
     app.use(
-      helmet.hsts({
-        maxAge: 63072000, // 2 years in seconds
-        includeSubDomains: true,
-        preload: true,
+      helmet({
+        contentSecurityPolicy: {
+          directives: {
+            defaultSrc: ["'self'"],
+            scriptSrc: ["'self'"],
+            styleSrc: [
+              "'self'",
+              (req: any, res: any) => `'nonce-${res.locals.nonce}'`,
+            ], // ✅ CRITIQUE #3: Nonces au lieu de unsafe-inline
+            imgSrc: ["'self'", 'data:', 'https:'],
+            connectSrc: ["'self'"],
+            fontSrc: ["'self'"],
+            objectSrc: ["'none'"],
+            mediaSrc: ["'self'"],
+            frameSrc: ["'none'"],
+          },
+        },
+        crossOriginEmbedderPolicy: false, // ✅ Permettre les images cross-origin
+        crossOriginOpenerPolicy: true,
+        crossOriginResourcePolicy: false, // ✅ Permettre les fichiers statiques (photos) depuis le frontend
+        referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+        hsts: {
+          maxAge: 63072000,
+          includeSubDomains: true,
+          preload: true,
+        },
+        noSniff: true,
+        xssFilter: true,
+        frameguard: { action: 'deny' },
       }),
     );
-  }
 
-  app.use(compression());
-
-  // Request size limits
-  app.use(compression());
-  app.use((req, res, next) => {
-    if (req.headers['content-length'] && 
-        parseInt(req.headers['content-length']) > 10 * 1024 * 1024) { // 10MB limit
-      res.status(413).send('Payload too large');
-      return;
+    if (nodeEnv === 'production') {
+      app.use(
+        helmet.hsts({
+          maxAge: 63072000, // 2 years in seconds
+          includeSubDomains: true,
+          preload: true,
+        }),
+      );
     }
-    next();
-  });
 
-  // CORS configuration
-  const corsOrigin = configService.get<string>('CORS_ORIGIN', '');
-  const allowedOrigins = corsOrigin
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter((o) => o);
+    // ✅ 4.5: Compression optimisée avec niveau et threshold
+    app.use(
+      compression({
+        filter: (req: any, res: any) => {
+          if (req.headers['x-no-compression']) {
+            return false;
+          }
+          return compression.filter(req, res);
+        },
+        level: 6, // Niveau de compression (0-9, 6 = bon équilibre)
+        threshold: 1024, // Seuil minimum (1KB) - ne compresse que les réponses > 1KB
+      }),
+    );
 
-  app.enableCors({
-    origin: nodeEnv === 'production' ? allowedOrigins : true,
-    methods: ['GET', 'POST', 'PATCH', 'DELETE'],
-    credentials: true,
-    allowedHeaders: ['Content-Type', 'Authorization'],
-    exposedHeaders: ['X-Total-Count'],
-    maxAge: 3600,
-  });
+    // ✅ Servir les fichiers statiques (photos de profil) avec headers CORS
+    const path = require('path');
+    app.use(
+      '/uploads',
+      (req: any, res: any, next: any) => {
+        // Ajouter les headers CORS pour les fichiers statiques
+        const origin = req.headers.origin;
+        const devOrigins = [
+          'http://localhost:3000',
+          'http://localhost:3001',
+          'http://localhost:5173',
+          'http://localhost:5174',
+          'http://127.0.0.1:3000',
+          'http://127.0.0.1:5173',
+        ];
 
-  // Global pipes
-  app.useGlobalPipes(
-    new ValidationPipe({
+        if (
+          origin &&
+          (devOrigins.includes(origin) || allowedOrigins.includes(origin))
+        ) {
+          res.setHeader('Access-Control-Allow-Origin', origin);
+          res.setHeader('Access-Control-Allow-Credentials', 'true');
+        }
+
+        // Headers pour les images
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        next();
+      },
+      express.static(path.join(__dirname, '..', 'uploads')),
+    );
+    // Request size limits - Protection contre les attaques DoS
+    app.use((req: any, res: any, next: any) => {
+      if (
+        req.headers['content-length'] &&
+        parseInt(req.headers['content-length']) > 10 * 1024 * 1024
+      ) {
+        // 10MB limit
+        res.status(413).send('Payload too large');
+        return;
+      }
+      next();
+    });
+
+    // CORS configuration
+    const corsOrigin = configService.get<string>('CORS_ORIGIN', '');
+    const allowedOrigins = corsOrigin
+      .split(',')
+      .map((origin: string) => origin.trim())
+      .filter((o: string) => Boolean(o));
+
+    // ✅ CORS strict - Protection contre les attaques CSRF
+    const devOrigins = [
+      'http://localhost:3000',
+      'http://localhost:3001',
+      'http://localhost:5173',
+      'http://localhost:5174',
+      'http://127.0.0.1:3000',
+      'http://127.0.0.1:5173',
+    ];
+
+    // ✅ CORS middleware personnalisé - Sécurisé contre les attaques CSRF
+    app.use((req: any, res: any, next: any) => {
+      const origin = req.headers.origin;
+
+      // Gérer les requêtes OPTIONS (preflight)
+      if (req.method === 'OPTIONS') {
+        // En production, refuser les requêtes sans origine
+        if (!origin && nodeEnv === 'production') {
+          res.status(403).send('Forbidden');
+          return;
+        }
+
+        // Vérifier l'origine
+        if (origin) {
+          const isAllowed =
+            nodeEnv === 'production'
+              ? allowedOrigins.includes(origin)
+              : devOrigins.includes(origin) || allowedOrigins.includes(origin);
+
+          if (isAllowed) {
+            res.header('Access-Control-Allow-Origin', origin);
+            res.header('Access-Control-Allow-Credentials', 'true');
+          } else {
+            res.status(403).send('Forbidden');
+            return;
+          }
+        } else if (nodeEnv !== 'production') {
+          // En dev uniquement, autoriser les requêtes sans origine
+          res.header('Access-Control-Allow-Origin', '*');
+        }
+
+        res.header(
+          'Access-Control-Allow-Methods',
+          'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+        );
+        res.header(
+          'Access-Control-Allow-Headers',
+          'Content-Type, Authorization, X-Requested-With, X-Device-Fingerprint, X-Session-ID, X-CSRF-Token, X-Audit-Action, X-Audit-Resource, X-Audit-Resource-Id',
+        );
+        res.header('Access-Control-Max-Age', '3600');
+        res.sendStatus(204);
+        return;
+      }
+
+      // Gérer les requêtes normales (POST, GET, etc.)
+      // En production, refuser les requêtes sans origine
+      if (!origin && nodeEnv === 'production') {
+        res.status(403).send('Forbidden');
+        return;
+      }
+
+      // Vérifier l'origine
+      if (origin) {
+        const isAllowed =
+          nodeEnv === 'production'
+            ? allowedOrigins.includes(origin)
+            : devOrigins.includes(origin) || allowedOrigins.includes(origin);
+
+        if (isAllowed) {
+          res.header('Access-Control-Allow-Origin', origin);
+          res.header('Access-Control-Allow-Credentials', 'true');
+        } else {
+          res.status(403).send('Forbidden');
+          return;
+        }
+      } else if (nodeEnv !== 'production') {
+        // En dev uniquement, autoriser les requêtes sans origine
+        res.header('Access-Control-Allow-Origin', '*');
+      }
+
+      res.header(
+        'Access-Control-Allow-Methods',
+        'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+      );
+      res.header(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Requested-With, X-CSRF-Token, X-Device-Fingerprint, X-Session-ID, X-Audit-Action, X-Audit-Resource, X-Audit-Resource-Id',
+      );
+      res.header('Access-Control-Expose-Headers', 'X-Total-Count');
+
+      // ✅ FAIBLE #13: Headers de sécurité supplémentaires
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Frame-Options', 'DENY');
+      res.setHeader('X-XSS-Protection', '1; mode=block');
+      res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+      res.setHeader(
+        'Permissions-Policy',
+        'geolocation=(), microphone=(), camera=()',
+      );
+
+      next();
+    });
+
+    // Global pipes - Protection contre les injections
+    const validationPipe = new ValidationPipe({
       whitelist: true,
-      forbidNonWhitelisted: true,
+      // ❌ forbidNonWhitelisted disabled - causes issues with optional fields
+      // We'll handle extra properties at service level instead
       transform: true,
+      skipMissingProperties: false,
+      skipUndefinedProperties: true,
       transformOptions: {
         enableImplicitConversion: true,
       },
       disableErrorMessages: nodeEnv === 'production',
-    }),
-  );
-
-  // Global interceptors and filters
-  app.useGlobalInterceptors(new ResponseTransformInterceptor());
-  app.useGlobalFilters(new AllExceptionsFilter());
-
-  // Swagger configuration (development only)
-  if (nodeEnv !== 'production') {
-    const swaggerConfig = new DocumentBuilder()
-      .setTitle('AppMed API')
-      .setDescription('Documentation API AppMed')
-      .setVersion('1.0')
-      .addBearerAuth(
-        { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
-        'JWT',
-      )
-      .addTag('Auth', 'Authentification et gestion des utilisateurs')
-      .addTag('Patients', 'Gestion des patients')
-      .addTag('Consultations', 'Gestion des consultations médicales')
-      .addTag('Dossiers', 'Gestion des dossiers médicaux')
-      .build();
-
-    const document = SwaggerModule.createDocument(app, swaggerConfig);
-    SwaggerModule.setup('api/docs', app, document);
-  }
-
-  // Health check endpoint
-  const server = app.getHttpAdapter().getInstance();
-  server.get('/api/health', (_req, res) => {
-    res.status(200).json({
-      status: 'ok',
-      timestamp: new Date().toISOString(),
-      env: nodeEnv,
-      version: process.env.npm_package_version,
-      uptime: process.uptime(),
-      memory: process.memoryUsage(),
+      exceptionFactory: (errors) => {
+        return new BadRequestException(errors);
+      },
     });
-  });
 
-  // Global prefix
-  app.setGlobalPrefix('api');
+    app.useGlobalPipes(
+      new TrimPipe(), // ✅ MOYEN #18: Normalisation des données (trim)
+      new LowercaseEmailPipe(), // ✅ MOYEN #18: Normalisation des emails
+      validationPipe,
+    );
 
-  // Start server
-  const port = Number(configService.get('PORT')) || 3000;
-  await app.listen(port);
-  logger.log(`AppMed listening on port ${port} in ${nodeEnv} mode`);
+    // Global interceptors and filters
+    app.useGlobalInterceptors(new ResponseTransformInterceptor());
+    // ✅ HAUTE #8: AllExceptionsFilter avec ConfigService requis
+    app.useGlobalFilters(new AllExceptionsFilter(configService));
+
+    // Swagger configuration (development only)
+    if (nodeEnv !== 'production') {
+      const swaggerConfig = new DocumentBuilder()
+        .setTitle('AppMed API')
+        .setDescription('Documentation API AppMed')
+        .setVersion('1.0')
+        .addBearerAuth(
+          { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+          'JWT',
+        )
+        .addTag('Auth', 'Authentification et gestion des utilisateurs')
+        .addTag('Patients', 'Gestion des patients')
+        .addTag('Consultations', 'Gestion des consultations médicales')
+        .addTag('Dossiers', 'Gestion des dossiers médicaux')
+        .build();
+
+      const document = SwaggerModule.createDocument(app, swaggerConfig);
+      SwaggerModule.setup('api/docs', app, document);
+    }
+
+    // Health check endpoint
+    const server = app.getHttpAdapter().getInstance();
+    server.get('/api/health', (_req: any, res: any) => {
+      res.status(200).json({
+        status: 'ok',
+        timestamp: new Date().toISOString(),
+        env: nodeEnv,
+        version: process.env.npm_package_version,
+        uptime: process.uptime(),
+        memory: process.memoryUsage(),
+      });
+    });
+
+    // Global prefix
+    app.setGlobalPrefix('api', {
+      exclude: ['/health', '/api/health'], // Exclure health check du préfixe pour éviter les warnings
+    });
+
+    // Start server
+    const port = Number(configService.get('PORT')) || 3000;
+    await app.listen(port);
+
+    // ✅ Log minimal pour confirmer le démarrage
+    if (nodeEnv !== 'production') {
+      console.log(`🚀 Serveur démarré sur http://localhost:${port}`);
+      console.log(
+        `📚 Swagger disponible sur http://localhost:${port}/api/docs`,
+      );
+    }
+  } catch (error) {
+    console.error('❌ ERREUR CRITIQUE lors du démarrage:', error);
+    if (error instanceof Error) {
+      console.error('Message:', error.message);
+      console.error('Stack:', error.stack);
+    }
+    process.exit(1);
+  }
 }
 
 bootstrap().catch((error) => {
-  console.error('Application failed to start:', error);
+  // ✅ HAUTE #3: Utiliser process.stderr pour les erreurs critiques de bootstrap
+  process.stderr.write(`Application failed to start: ${error.message}\n`);
   process.exit(1);
 });

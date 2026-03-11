@@ -1,0 +1,31 @@
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -118,7 +118,16 @@
+     );
+   }
+ 
+-  app.use(compression());
++  // ✅ 4.5: Compression optimisée avec niveau et threshold
++  app.use(compression({
++    filter: (req: any, res: any) => {
++      if (req.headers['x-no-compression']) {
++        return false;
++      }
++      return compression.filter(req, res);
++    },
++    level: 6, // Niveau de compression (0-9, 6 = bon équilibre)
++    threshold: 1024, // Seuil minimum (1KB) - ne compresse que les réponses > 1KB
++  }));
+ 
+   // ✅ Servir les fichiers statiques (photos de profil)
+   const express = require('express');
+@@ -127,8 +136,6 @@
+   logger.debug('📁 Dossier uploads accessible via /uploads');
+ 
+   // Request size limits
+-  app.use(compression());
+-  app.use((req: any, res: any, next: any) => {
+     app.use((req: any, res: any, next: any) => {
+       if (
+         req.headers['content-length'] &&
+

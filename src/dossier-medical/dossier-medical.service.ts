@@ -40,18 +40,23 @@ export class DossierMedicalService {
 
     if (!user) throw new ForbiddenException('Utilisateur introuvable');
 
-    const dossier = this.dossierRepo.create({
+    const dossierData: any = {
       patient,
       user,
       typeSource: dto.typeSource,
       source: dto.source,
       resume: dto.resume,
-      priseEnCharge: dto.priseEnCharge,
       ordonnance: dto.ordonnance ?? [],
       diagnosticsConfirmes: dto.diagnosticsConfirmes ?? [],
       examensSignificatifs: dto.examensSignificatifs ?? [],
       isArchived: false,
-    });
+    };
+
+    if (dto.priseEnCharge) {
+      dossierData.priseEnCharge = dto.priseEnCharge;
+    }
+
+    const dossier = this.dossierRepo.create(dossierData);
     const saved = await this.dossierRepo.save(dossier);
     return {
       message: 'Dossier médical créé avec succès',
@@ -65,11 +70,19 @@ export class DossierMedicalService {
    * Liste paginée des dossiers médicaux d'un utilisateur (hors archives)
    */
   async findAllByUser(userId: number, query: GetDossiersDto) {
-    const { page = 1, limit = 10, search, startDate, endDate, sort = 'DESC' } = query;
-    
+    const {
+      page = 1,
+      limit = 10,
+      search,
+      startDate,
+      endDate,
+      sort = 'DESC',
+    } = query;
+
     const qb = this.dossierRepo
       .createQueryBuilder('d')
-      .where('d.userId = :userId AND d.isArchived = false', { userId });
+      .leftJoin('d.user', 'u')
+      .where('u.id = :userId AND d.isArchived = false', { userId });
 
     if (search) {
       qb.andWhere(
@@ -111,7 +124,14 @@ export class DossierMedicalService {
     });
     if (!patient) throw new ForbiddenException('Accès interdit au patient');
 
-    const { page = 1, limit = 10, search, startDate, endDate, sort = 'DESC' } = query;
+    const {
+      page = 1,
+      limit = 10,
+      search,
+      startDate,
+      endDate,
+      sort = 'DESC',
+    } = query;
 
     const qb = this.dossierRepo
       .createQueryBuilder('d')
@@ -181,9 +201,17 @@ export class DossierMedicalService {
 
   /**
    * Méthodes internes pour usage IA, Examens, etc.
+   * ⚠️ ATTENTION: Cette méthode est utilisée en interne par d'autres services
+   * qui ont déjà vérifié le tenant. Pour un usage externe, utiliser findOneSecure().
+   * 
+   * Pour plus de sécurité, on pourrait ajouter un paramètre userId optionnel :
+   * async findOne(id: number, userId?: number): Promise<DossierMedical>
    */
   async findOne(id: number): Promise<DossierMedical> {
-    const dossier = await this.dossierRepo.findOne({ where: { id } });
+    const dossier = await this.dossierRepo.findOne({ 
+      where: { id },
+      relations: ['user', 'patient'] // ✅ Charger les relations pour vérification si nécessaire
+    });
     if (!dossier) throw new NotFoundException('Dossier médical introuvable');
     return dossier;
   }
@@ -197,12 +225,20 @@ export class DossierMedicalService {
     query: GetDossiersDto,
     format: 'csv' | 'pdf',
   ): Promise<Buffer> {
-    const { page = 1, limit = 1000, search, startDate, endDate, sort = 'DESC' } = query;
-    
+    const {
+      page = 1,
+      limit = 1000,
+      search,
+      startDate,
+      endDate,
+      sort = 'DESC',
+    } = query;
+
     const qb = this.dossierRepo
       .createQueryBuilder('d')
       .leftJoinAndSelect('d.patient', 'patient')
-      .where('d.userId = :userId AND d.isArchived = false', { userId });
+      .leftJoin('d.user', 'u')
+      .where('u.id = :userId AND d.isArchived = false', { userId });
 
     if (search) {
       qb.andWhere(

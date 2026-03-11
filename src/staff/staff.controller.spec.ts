@@ -2,13 +2,26 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { StaffController } from './staff.controller';
 import { StaffService } from './staff.service';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { Staff } from './staff.entity';
+import { Staff, StaffRole } from './staff.entity';
+import { StaffMembership } from './entities/staff-membership.entity';
+import { StaffIdentityMapping } from './entities/staff-identity-mapping.entity';
+import { Identity } from '../auth/entities/identity.entity';
+import { User } from '../user/user.entity';
 import { UserRole } from '../user/user.entity';
-import { StaffRole } from './staff.entity';
+import { StaffGuard } from './staff.guard';
+import { JwtService } from '@nestjs/jwt';
+import { Reflector } from '@nestjs/core';
+import { ConfigService } from '@nestjs/config';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { InvitationService } from './services/invitation.service';
+import { AccessDecisionService } from '../security/access-decision.service';
+import { BreakGlassService } from '../security/break-glass.service';
+import { LegacyCompatibilityService } from './services/legacy-compatibility.service';
 
 // Mock services
 const mockStaffService = () => ({
   findAllByUser: jest.fn(),
+  findAll: jest.fn(),
   create: jest.fn(),
 });
 
@@ -25,14 +38,107 @@ describe('StaffController', () => {
           useFactory: mockStaffService,
         },
         {
+          provide: InvitationService,
+          useValue: {
+            createInvitation: jest.fn(),
+            acceptInvitation: jest.fn(),
+            getStructureInvitations: jest.fn(),
+            cancelInvitation: jest.fn(),
+          },
+        },
+        {
           provide: getRepositoryToken(Staff),
-          useValue: {},
+          useValue: {
+            findOne: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(User),
+          useValue: {
+            findOne: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(StaffIdentityMapping),
+          useValue: {
+            findOne: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(Identity),
+          useValue: {
+            findOne: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(StaffMembership),
+          useValue: {
+            findOne: jest.fn(),
+          },
+        },
+        {
+          provide: AccessDecisionService,
+          useValue: {
+            decide: jest.fn().mockResolvedValue({ allowed: true }),
+          },
+        },
+        {
+          provide: BreakGlassService,
+          useValue: {
+            isBreakGlassActive: jest.fn().mockReturnValue(false),
+            getActiveSessions: jest.fn().mockReturnValue([]),
+          },
+        },
+        StaffGuard,
+        {
+          provide: JwtService,
+          useValue: {
+            verify: jest.fn(),
+            verifyAsync: jest.fn(),
+          },
+        },
+        {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn((key: string) => {
+              if (key === 'JWT_SECRET') return 'test-secret';
+              return undefined;
+            }),
+          },
+        },
+        Reflector,
+        {
+          provide: CACHE_MANAGER,
+          useValue: {
+            get: () => 'any value',
+            set: () => jest.fn(),
+          },
+        },
+        {
+          provide: LegacyCompatibilityService,
+          useValue: {
+            getUserIdFromStructureId: jest.fn().mockResolvedValue(1),
+            getLegacyStaffIdFromMembership: jest.fn().mockResolvedValue(1),
+            convertMembershipToLegacyStaff: jest.fn(),
+            resolveUserStructure: jest
+              .fn()
+              .mockResolvedValue({ user: { id: 1 }, userId: 1 }),
+            resolveBatchMemberships: jest.fn(),
+            isMigrated: jest.fn(),
+            getMigrationStats: jest.fn(),
+          },
         },
       ],
     }).compile();
 
     controller = module.get<StaffController>(StaffController);
     service = module.get<StaffService>(StaffService);
+
+    const userRepo = module.get(getRepositoryToken(User));
+    jest.spyOn(userRepo, 'findOne').mockResolvedValue({
+      id: 1,
+      publicId: 'test-structure-id',
+    });
   });
 
   it('should be defined', () => {
@@ -40,75 +146,55 @@ describe('StaffController', () => {
   });
 
   it('should find all staff members for a user', async () => {
-    const staffList = [{
-      id: 1,
-      nom: 'John Doe',
-      email: 'johndoe@example.com',
-      role: StaffRole.MEDECIN,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    }];
-    jest.spyOn(service, 'findAllByUser').mockResolvedValue({
-      message: 'Liste des membres du staff',
+    const staffList = [
+      {
+        id: 1,
+        publicId: 'pub-001',
+        nom: 'John Doe',
+        email: 'johndoe@example.com',
+        role: StaffRole.MEDECIN,
+        telephone: '+1234567890',
+        positionTitle: 'Médecin',
+        matricule: 'MAT-001',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ];
+    jest.spyOn(service, 'findAll').mockResolvedValue({
+      message: 'Staff members retrieved successfully',
       data: staffList,
     });
 
-    const user = {
-      id: 1,
-      username: 'admin',
-      email: 'admin@example.com',
-      country: 'Country',
-      city: 'City',
-      hashedPassword: 'hashedpassword',
-      role: UserRole.ADMIN,
-      emailVerified: true,
-      phoneVerified: false,
-      revokedRefreshTokenJtis: [],
-      isTwoFactorEnabled: false,
-      passwordHistory: [],
-      patients: [],
-      consultations: [],
-      dossiers: [],
-      actesChirurgicaux: [],
-      staff: [],
-      emailTokens: [],
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      isActive: true,
-      isDeleted: false,
-    };
+    const staff: StaffMembership = {
+      id: 'test-membership-id',
+      identityId: 'test-identity-id',
+      structureId: 'test-structure-id',
+      status: 'active',
+      roles: [{ role: StaffRole.MEDECIN_SIMPLE, active: true }],
+      getActiveRoles: () => [{ role: StaffRole.MEDECIN_SIMPLE, active: true }],
+      isCurrentlyActive: () => true,
+    } as any;
 
-    const result = await controller.findAll(user);
+    const result = await controller.findAll(staff, {});
     expect(result.data).toEqual(staffList);
   });
 
   it('should throw an error if no staff members found', async () => {
-    const user = {
-      id: 1,
-      username: 'admin',
-      email: 'admin@example.com',
-      country: 'Country',
-      city: 'City',
-      hashedPassword: 'hashedpassword',
-      role: UserRole.ADMIN,
-      emailVerified: true,
-      phoneVerified: false,
-      revokedRefreshTokenJtis: [],
-      isTwoFactorEnabled: false,
-      passwordHistory: [],
-      patients: [],
-      consultations: [],
-      dossiers: [],
-      actesChirurgicaux: [],
-      staff: [],
-      emailTokens: [],
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      isActive: true,
-      isDeleted: false,
-    };
-    jest.spyOn(service, 'findAllByUser').mockRejectedValue(new Error('No staff members found'));
+    const staff: StaffMembership = {
+      id: 'test-membership-id',
+      identityId: 'test-identity-id',
+      structureId: 'test-structure-id',
+      status: 'active',
+      roles: [{ role: StaffRole.MEDECIN_SIMPLE, active: true }],
+      getActiveRoles: () => [{ role: StaffRole.MEDECIN_SIMPLE, active: true }],
+      isCurrentlyActive: () => true,
+    } as any;
+    jest
+      .spyOn(service, 'findAll')
+      .mockRejectedValue(new Error('No staff members found'));
 
-    await expect(controller.findAll(user)).rejects.toThrow('No staff members found');
+    await expect(controller.findAll(staff, {})).rejects.toThrow(
+      'No staff members found',
+    );
   });
-}); 
+});

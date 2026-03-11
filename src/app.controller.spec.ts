@@ -25,7 +25,7 @@ describe('AppController', () => {
     jest.spyOn(appService, 'getHello').mockImplementation(() => 'Hello World!');
 
     // Vérifie que le contrôleur retourne la valeur attendue
-      expect(appController.getHello()).toBe('Hello World!');
+    expect(appController.getHello()).toBe('Hello World!');
   });
 });
 

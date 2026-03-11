@@ -5,7 +5,6 @@ import {
   Param,
   Delete,
   Body,
-  UseGuards,
   ParseIntPipe,
   Query,
   Res,
@@ -22,39 +21,51 @@ import {
   ApiQuery,
   ApiResponse,
 } from '@nestjs/swagger';
-import { StaffGuard } from '../staff/staff.guard';
-import { GetStaff } from '../staff/decorators/get-staff.decorator';
-import { RolesInternes } from '../staff/decorators/roles-internes.decorator';
-import { Staff, StaffRole } from '../staff/staff.entity';
+import { RequiredRoles } from '../security/guards/role-based.guard';
+import { UseStaffGuards } from '../staff/decorators/use-staff-guards.decorator';
 import { DossierMedicalResponseDto } from './dto/dossier-medical-response.dto';
 import { plainToInstance } from 'class-transformer';
 import { Response } from 'express';
+import { GetMembership } from '../staff/decorators/get-membership.decorator';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
+import {
+  DOSSIER_READ_ROLES,
+  DOSSIER_WRITE_ROLES,
+  ADMIN_ONLY_ROLES,
+} from '../staff/permissions/role-groups';
 
 @ApiTags('Dossiers Médicaux')
 @ApiBearerAuth('JWT')
 @Controller('dossiers-medicaux')
-@UseGuards(StaffGuard)
+@UseStaffGuards()
 export class DossierMedicalController {
-  constructor(private readonly dossierService: DossierMedicalService) {}
+  constructor(
+    private readonly dossierService: DossierMedicalService,
+    private readonly legacyService: LegacyCompatibilityService,
+  ) {}
 
   @Post()
-  @RolesInternes(StaffRole.MEDECIN)
+  @RequiredRoles(...DOSSIER_WRITE_ROLES)
   @ApiOperation({ summary: 'Créer un nouveau dossier médical' })
   @ApiResponse({ type: DossierMedicalResponseDto })
   async create(
     @Body() dto: CreateDossierMedicalDto,
-    @GetStaff() staff: Staff,
+    @GetMembership() membership: StaffMembership,
   ) {
-    const dossier = await this.dossierService.create(dto, staff.user.id);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const dossier = await this.dossierService.create(dto, userId);
     return plainToInstance(DossierMedicalResponseDto, dossier, {
       excludeExtraneousValues: true,
     });
   }
 
   @Get('patient/:id')
-  @RolesInternes(StaffRole.MEDECIN, StaffRole.INFIRMIER, StaffRole.ADMIN_LOCAL)
+  @RequiredRoles(...DOSSIER_READ_ROLES)
   @ApiOperation({
-    summary: 'Lister les dossiers médicaux d\'un patient (paginés)',
+    summary: "Lister les dossiers médicaux d'un patient (paginés)",
   })
   @ApiParam({ name: 'id', description: 'ID du patient' })
   @ApiQuery({ name: 'page', required: false, type: Number })
@@ -67,12 +78,15 @@ export class DossierMedicalController {
   async findByPatient(
     @Param('id', ParseIntPipe) patientId: number,
     @Query() query: GetDossiersDto,
-    @GetStaff() staff: Staff,
+    @GetMembership() membership: StaffMembership,
   ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     const result = await this.dossierService.findByPatient(
       patientId,
-      staff.user.id,
-      query
+      userId,
+      query,
     );
     return {
       ...result,
@@ -83,8 +97,11 @@ export class DossierMedicalController {
   }
 
   @Get()
-  @RolesInternes(StaffRole.MEDECIN, StaffRole.INFIRMIER, StaffRole.ADMIN_LOCAL)
-  @ApiOperation({ summary: 'Lister tous les dossiers médicaux accessibles par le staff (paginés)' })
+  @RequiredRoles(...DOSSIER_READ_ROLES)
+  @ApiOperation({
+    summary:
+      'Lister tous les dossiers médicaux accessibles par le staff (paginés)',
+  })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'search', required: false })
@@ -94,9 +111,12 @@ export class DossierMedicalController {
   @ApiResponse({ type: DossierMedicalResponseDto, isArray: true })
   async findAllByUser(
     @Query() query: GetDossiersDto,
-    @GetStaff() staff: Staff,
+    @GetMembership() membership: StaffMembership,
   ) {
-    const result = await this.dossierService.findAllByUser(staff.user.id, query);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const result = await this.dossierService.findAllByUser(userId, query);
     return {
       ...result,
       data: plainToInstance(DossierMedicalResponseDto, result.items, {
@@ -106,7 +126,7 @@ export class DossierMedicalController {
   }
 
   @Get('export')
-  @RolesInternes(StaffRole.MEDECIN, StaffRole.ADMIN_LOCAL)
+  @RequiredRoles(...DOSSIER_READ_ROLES)
   @ApiOperation({ summary: 'Exporter les dossiers médicaux (CSV/PDF)' })
   @ApiQuery({ name: 'format', required: true, enum: ['csv', 'pdf'] })
   @ApiQuery({ name: 'page', required: false, type: Number })
@@ -119,10 +139,13 @@ export class DossierMedicalController {
     @Query() query: GetDossiersDto,
     @Query('format') format: 'csv' | 'pdf',
     @Res() res: Response,
-    @GetStaff() staff: Staff,
+    @GetMembership() membership: StaffMembership,
   ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     const file = await this.dossierService.exportDossiers(
-      staff.user.id,
+      userId,
       query,
       format,
     );
@@ -151,13 +174,16 @@ export class DossierMedicalController {
   }
 
   @Delete(':id')
-  @RolesInternes(StaffRole.MEDECIN)
+  @RequiredRoles(...ADMIN_ONLY_ROLES)
   @ApiOperation({ summary: 'Archiver un dossier médical' })
   @ApiParam({ name: 'id', description: 'ID du dossier médical' })
   async remove(
     @Param('id', ParseIntPipe) id: number,
-    @GetStaff() staff: Staff,
+    @GetMembership() membership: StaffMembership,
   ) {
-    return this.dossierService.remove(id, staff.user.id);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return this.dossierService.remove(id, userId);
   }
 }

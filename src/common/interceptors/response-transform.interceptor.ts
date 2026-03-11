@@ -3,9 +3,11 @@ import {
   NestInterceptor,
   ExecutionContext,
   CallHandler,
+  HttpException,
+  Logger,
 } from '@nestjs/common';
-import { Observable } from 'rxjs';
-import { map } from 'rxjs/operators';
+import { Observable, throwError } from 'rxjs';
+import { map, catchError } from 'rxjs/operators';
 import { classToPlain } from 'class-transformer';
 
 /**
@@ -13,14 +15,21 @@ import { classToPlain } from 'class-transformer';
  * - Supprime les champs sensibles (@Exclude())
  * - Transforme les entités en objets simples
  * - Ajoute une structure standard aux réponses
+ * - Gère les erreurs JWT correctement
  */
 @Injectable()
 export class ResponseTransformInterceptor implements NestInterceptor {
+  private readonly logger = new Logger(ResponseTransformInterceptor.name);
+
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     return next.handle().pipe(
       map((data) => {
         // Si la réponse est un tableau avec count (pagination)
-        if (Array.isArray(data) && data.length === 2 && typeof data[1] === 'number') {
+        if (
+          Array.isArray(data) &&
+          data.length === 2 &&
+          typeof data[1] === 'number'
+        ) {
           const [items, count] = data;
           return {
             status: context.switchToHttp().getResponse().statusCode,
@@ -39,6 +48,11 @@ export class ResponseTransformInterceptor implements NestInterceptor {
           timestamp: new Date().toISOString(),
         };
       }),
+      // 🔒 NOUVEAU : Gestion des erreurs JWT et autres
+      catchError((error) => {
+        // Ne pas tenter de transformer les erreurs, les laisser passer au filtre
+        return throwError(() => error);
+      }),
     );
   }
-} 
+}

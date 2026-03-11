@@ -3,12 +3,50 @@ import { ActeChirurgicalService } from './acte-chirurgical.service';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { ActeChirurgical } from './acte-chirurgical.entity';
 import { Repository } from 'typeorm';
-// Ajoute l'import du type User si besoin
 import { User } from '../user/user.entity';
+import { Patient } from '../patient/patient.entity';
+import { Consultation } from '../consultation/consultation.entity';
+import { DossierMedical } from '../dossier-medical/dossier-medical.entity';
+import { Staff, StaffRole } from '../staff/staff.entity';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { AuditService } from '../audit/audit.service';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
+import { SubscriptionLimitsService } from '../subscription/subscription-limits.service';
 
 describe('ActeChirurgicalService', () => {
   let service: ActeChirurgicalService;
-  let repo: Repository<ActeChirurgical>;
+  let acteRepo: Repository<ActeChirurgical>;
+  let patientRepo: Repository<Patient>;
+  let consultationRepo: Repository<Consultation>;
+  let dossierRepo: Repository<DossierMedical>;
+  let testingModule: TestingModule; // ✅ Fix: Variable pour le module de test
+
+  const mockUser: User = { id: 1 } as User;
+  const mockMembership: any = {
+    id: 'membership-1',
+    structureId: 'structure-1',
+    user: mockUser,
+    role: StaffRole.MEDECIN,
+    isActive: true,
+    isDeleted: false,
+    hasAdminRoles: jest.fn().mockReturnValue(false),
+    hasMedicalRoles: () => true,
+    isCurrentlyActive: () => true,
+  };
+  const mockStaff: Staff = {
+    id: 1,
+    user: mockUser,
+    role: StaffRole.MEDECIN,
+    isActive: true, // ✅ Fix: Ajouter isActive pour les tests
+    isDeleted: false, // ✅ Fix: Ajouter isDeleted pour les tests
+  } as Staff;
+  const mockPatient: Patient = { id: 1, user: mockUser } as Patient;
+  const mockConsultation: Consultation = {
+    id: 1,
+    patient: mockPatient,
+    user: mockUser,
+  } as Consultation;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -21,39 +59,445 @@ describe('ActeChirurgicalService', () => {
             findOne: jest.fn(),
             save: jest.fn(),
             create: jest.fn(),
+            remove: jest.fn(),
+            count: jest.fn().mockResolvedValue(0),
+            createQueryBuilder: jest.fn(() => ({
+              leftJoinAndSelect: jest.fn().mockReturnThis(),
+              where: jest.fn().mockReturnThis(),
+              andWhere: jest.fn().mockReturnThis(),
+              orderBy: jest.fn().mockReturnThis(),
+              skip: jest.fn().mockReturnThis(),
+              take: jest.fn().mockReturnThis(),
+              getManyAndCount: jest.fn(),
+              getOne: jest.fn().mockResolvedValue(null),
+            })),
+          },
+        },
+        {
+          provide: getRepositoryToken(Patient),
+          useValue: {
+            findOne: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(Consultation),
+          useValue: {
+            findOne: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(DossierMedical),
+          useValue: {
+            findOne: jest.fn(),
+            save: jest.fn(),
+            create: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(Staff),
+          useValue: {
+            findOne: jest.fn(),
+            find: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(StaffMembership),
+          useValue: {
+            find: jest.fn(),
+            findOne: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(User),
+          useValue: {
+            findOne: jest.fn(),
+          },
+        },
+        {
+          provide: AuditService,
+          useValue: {
+            logAsync: jest.fn(),
+          },
+        },
+        {
+          provide: CACHE_MANAGER,
+          useValue: {
+            get: jest.fn().mockResolvedValue(null),
+            set: jest.fn().mockResolvedValue(undefined),
+            del: jest.fn().mockResolvedValue(undefined),
+            reset: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        {
+          provide: CursorPaginationService,
+          useValue: {
+            paginate: jest.fn(),
+          },
+        },
+        {
+          provide: SubscriptionLimitsService,
+          useValue: {
+            checkLimit: jest.fn().mockResolvedValue(true),
+            checkSurgeryLimit: jest.fn().mockResolvedValue(undefined),
+            incrementUsage: jest.fn(),
           },
         },
       ],
     }).compile();
 
+    testingModule = module; // ✅ Fix: Sauvegarder la référence du module
     service = module.get<ActeChirurgicalService>(ActeChirurgicalService);
-    repo = module.get<Repository<ActeChirurgical>>(
+    acteRepo = module.get<Repository<ActeChirurgical>>(
       getRepositoryToken(ActeChirurgical),
     );
+    patientRepo = module.get<Repository<Patient>>(getRepositoryToken(Patient));
+    consultationRepo = module.get<Repository<Consultation>>(
+      getRepositoryToken(Consultation),
+    );
+    dossierRepo = module.get<Repository<DossierMedical>>(
+      getRepositoryToken(DossierMedical),
+    );
+
+    // ✅ Fix: Mocker staffRepo.findOne pour ensureStaffInStructure
+    const staffRepo = module.get<Repository<Staff>>(getRepositoryToken(Staff));
+    jest.spyOn(staffRepo, 'findOne').mockResolvedValue(mockStaff);
+
+    const userRepo = module.get<Repository<User>>(getRepositoryToken(User));
+    jest.spyOn(userRepo, 'findOne').mockResolvedValue(mockUser);
+
+    const membershipRepo = module.get<Repository<StaffMembership>>(
+      getRepositoryToken(StaffMembership),
+    );
+    jest
+      .spyOn(membershipRepo, 'find')
+      .mockImplementation(async (options: any) => {
+        const rawIds = options?.where?.id;
+        const normalizedIds = Array.isArray(rawIds)
+          ? rawIds
+          : Array.isArray(rawIds?._value)
+            ? rawIds._value
+            : Array.isArray(rawIds?.value)
+              ? rawIds.value
+              : [];
+        return normalizedIds.map((id: string) => ({ id })) as any;
+      });
   });
 
-  it('doit créer un acte chirurgical', async () => {
-    const createDto = {
-      dateOperation: new Date().toISOString(),
-      indication: 'Appendicite aiguë',
-      diagnosticPreOp: 'Appendicite',
-      typeIntervention: 'Chirurgie générale',
-      deroulement: 'Déroulement normal',
-      constats: 'Constats per-opératoires',
-      actesPoses: 'Appendicectomie réalisée',
-      surveillancePostOp: 'Surveillance standard',
-      chirurgienPrincipal: 'Dr X',
-      assistants: ['Dr Y', 'Dr Z'],
-      anesthesiste: 'Dr A',
-      patientId: 1,
-      consultationId: 2,
-    };
-    repo.create = jest.fn().mockReturnValue(createDto);
-    repo.save = jest.fn().mockResolvedValue({ id: 1, ...createDto });
-    const fakeUser: User = { id: 2 } as User;
-    const result = await service.create(createDto, fakeUser);
-    expect(repo.create).toHaveBeenCalledWith(createDto);
-    expect(repo.save).toHaveBeenCalled();
-    expect(result).toHaveProperty('id', 1);
+  describe('create', () => {
+    it('doit créer un acte chirurgical', async () => {
+      const createDto = {
+        dateOperation: new Date().toISOString(),
+        indication: 'Appendicite aiguë',
+        diagnosticPreOp: 'Appendicite',
+        typeIntervention: 'Chirurgie générale',
+        deroulement: 'Déroulement normal',
+        constats: 'Constats per-opératoires',
+        actesPoses: 'Appendicectomie réalisée',
+        surveillancePostOp: 'Surveillance standard',
+        chirurgienPrincipal: 'Dr X',
+        assistantMembershipIds: ['assistant-1', 'assistant-2'],
+        anesthesisteMembershipIds: ['anesthesiste-1'],
+        patientId: 1,
+        consultationId: 1,
+      };
+
+      jest.spyOn(patientRepo, 'findOne').mockResolvedValue(mockPatient);
+      jest
+        .spyOn(consultationRepo, 'findOne')
+        .mockResolvedValue(mockConsultation);
+      jest.spyOn(acteRepo, 'count').mockResolvedValue(0);
+
+      // Le service utilise new ActeChirurgical() au lieu de acteRepo.create()
+      const savedActe = {
+        id: 1,
+        patient: mockPatient,
+        consultation: mockConsultation,
+        medecin: mockUser,
+        dateOperation: new Date(createDto.dateOperation),
+        constats: createDto.constats,
+        typeIntervention: createDto.typeIntervention,
+        deroulement: createDto.deroulement,
+        indication: createDto.indication,
+        diagnosticPreOp: createDto.diagnosticPreOp,
+        actesPoses: createDto.actesPoses,
+        surveillancePostOp: createDto.surveillancePostOp,
+        chirurgienPrincipal: createDto.chirurgienPrincipal,
+        assistantMembershipIds: createDto.assistantMembershipIds,
+        anesthesisteMembershipIds: createDto.anesthesisteMembershipIds,
+      };
+
+      jest.spyOn(acteRepo, 'save').mockResolvedValue(savedActe as any);
+
+      const result = await service.create(
+        createDto,
+        mockMembership,
+        mockUser.id,
+      );
+
+      expect(patientRepo.findOne).toHaveBeenCalledWith({
+        where: { id: createDto.patientId, user: { id: mockUser.id } },
+      });
+      expect(consultationRepo.findOne).toHaveBeenCalledWith({
+        where: {
+          id: createDto.consultationId,
+          patient: { id: mockPatient.id },
+        },
+      });
+      expect(acteRepo.save).toHaveBeenCalled();
+      expect(result).toHaveProperty('id', 1);
+    });
+
+    it("devrait lancer une exception si le patient n'est pas trouvé", async () => {
+      const createDto = { patientId: 1 } as any;
+      jest.spyOn(patientRepo, 'findOne').mockResolvedValue(null);
+      jest.spyOn(acteRepo, 'count').mockResolvedValue(0);
+
+      await expect(
+        service.create(createDto, mockMembership, mockUser.id),
+      ).rejects.toThrow('Patient non trouvé');
+    });
+
+    it("devrait lancer une exception si la consultation n'est pas trouvée", async () => {
+      jest.spyOn(acteRepo, 'count').mockResolvedValue(0);
+      const createDto = {
+        patientId: 1,
+        consultationId: 1,
+        assistantIds: [1, 2], // ✅ Fix: Ajouter assistantIds pour passer la validation
+        anesthesisteIds: [3], // ✅ Fix: Ajouter anesthesisteIds pour passer la validation
+      } as any;
+      jest.spyOn(patientRepo, 'findOne').mockResolvedValue(mockPatient);
+      jest.spyOn(consultationRepo, 'findOne').mockResolvedValue(null);
+
+      await expect(
+        service.create(createDto, mockMembership, mockUser.id),
+      ).rejects.toThrow('Consultation liée non trouvée');
+    });
+  });
+
+  describe('findAll', () => {
+    it("devrait retourner une liste paginée d'actes chirurgicaux", async () => {
+      const actes = [{ id: 1 }, { id: 2 }];
+      const total = 2;
+      const getManyAndCount = jest.fn().mockResolvedValue([actes, total]);
+      const createQueryBuilder: any = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        skip: jest.fn().mockReturnThis(),
+        take: jest.fn().mockReturnThis(),
+        getManyAndCount,
+      };
+      jest
+        .spyOn(acteRepo, 'createQueryBuilder')
+        .mockReturnValue(createQueryBuilder);
+
+      const result = await service.findAll(
+        mockStaff,
+        1,
+        '2023-01-01',
+        '2023-12-31',
+        1,
+        10,
+      );
+
+      expect(result.data).toEqual(actes);
+      expect(result.total).toEqual(total);
+    });
+  });
+
+  describe('findOne', () => {
+    it('devrait retourner un acte chirurgical par id', async () => {
+      const mockActe = { id: 1, user: mockUser, patient: mockPatient } as any;
+      const queryBuilder = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(mockActe),
+      };
+      jest
+        .spyOn(acteRepo, 'createQueryBuilder')
+        .mockReturnValue(queryBuilder as any);
+
+      const result = await service.findOne(1, mockStaff);
+      expect(result).toEqual(mockActe);
+      expect(acteRepo.createQueryBuilder).toHaveBeenCalledWith('a');
+      expect(queryBuilder.where).toHaveBeenCalledWith('a.id = :id', { id: 1 });
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith('a.userId = :userId', {
+        userId: mockUser.id,
+      });
+    });
+
+    it("devrait lancer une exception si l'acte n'est pas trouvé", async () => {
+      const queryBuilder = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(null),
+      };
+      jest
+        .spyOn(acteRepo, 'createQueryBuilder')
+        .mockReturnValue(queryBuilder as any);
+
+      await expect(service.findOne(1, mockStaff)).rejects.toThrow(
+        'Acte chirurgical introuvable',
+      );
+    });
+  });
+
+  describe('update', () => {
+    it('devrait mettre à jour un acte chirurgical', async () => {
+      const updateDto = { indication: 'nouvelle' };
+      const mockActeWithAuthor = {
+        id: 1,
+        indication: 'ancienne',
+        medecin: { id: 1 },
+        createdByMembershipId: mockMembership.id,
+        user: mockUser,
+      } as any;
+      jest.spyOn(service, 'findOne').mockResolvedValue(mockActeWithAuthor);
+      jest
+        .spyOn(acteRepo, 'save')
+        .mockResolvedValue({ ...mockActeWithAuthor, ...updateDto } as any);
+
+      const result = await service.update(
+        1,
+        updateDto,
+        mockMembership,
+        mockUser.id,
+      );
+      expect(result.indication).toEqual('nouvelle');
+    });
+  });
+
+  describe('remove', () => {
+    it('devrait supprimer un acte chirurgical', async () => {
+      const adminStaff: StaffMembership = {
+        id: 'admin-membership-id',
+        identityId: 'admin-identity-id',
+        structureId: 'structure-1',
+        status: 'active',
+        roles: [{ role: StaffRole.ADMIN_LOCAL, active: true }],
+        getActiveRoles: () => [{ role: StaffRole.ADMIN_LOCAL, active: true }],
+        isCurrentlyActive: () => true,
+        hasAdminRoles: () => true,
+      } as any;
+      const mockActe = { id: 1, user: mockUser } as any;
+      jest.spyOn(service, 'findOne').mockResolvedValue(mockActe);
+      jest.spyOn(acteRepo, 'remove').mockResolvedValue(mockActe);
+      await service.remove(1, adminStaff, mockUser.id);
+      expect(acteRepo.remove).toHaveBeenCalledWith(mockActe);
+    });
+  });
+
+  describe('validate', () => {
+    it('devrait valider un acte et créer un nouveau dossier médical', async () => {
+      const acte = {
+        id: 1,
+        patient: { id: 1 },
+        indication: 'Appendicite',
+        typeIntervention: 'Chirurgie',
+        surveillancePostOp: 'RAS',
+        constats: 'RAS',
+        actesPoses: 'Appendicectomie',
+      };
+      jest.spyOn(service, 'findOne').mockResolvedValue(acte as any);
+      jest.spyOn(dossierRepo, 'findOne').mockResolvedValue(null);
+      jest.spyOn(dossierRepo, 'create').mockReturnValue({} as any);
+      jest.spyOn(dossierRepo, 'save').mockResolvedValue({} as any);
+
+      const mockActeWithUser = {
+        id: 1,
+        patient: { id: 1 },
+        user: mockUser,
+      } as any;
+      jest.spyOn(service, 'findOne').mockResolvedValue(mockActeWithUser);
+      const result = await service.validate(1, { user: { id: mockUser.id } });
+
+      expect(dossierRepo.create).toHaveBeenCalled();
+      expect(dossierRepo.save).toHaveBeenCalled();
+      expect(result).toEqual({
+        message: 'Acte validé et injecté dans le dossier médical.',
+      });
+    });
+
+    it('devrait valider un acte et mettre à jour un dossier médical existant', async () => {
+      const acte = {
+        id: 1,
+        patient: { id: 1 },
+        user: mockUser, // ✅ Fix: Ajouter user pour que le test fonctionne
+        indication: 'Appendicite',
+        typeIntervention: 'Chirurgie',
+        surveillancePostOp: 'RAS',
+        constats: 'RAS',
+        actesPoses: 'Appendicectomie',
+      };
+      const dossier = {
+        id: 1,
+        patient: { id: 1 },
+        diagnosticsConfirmes: [],
+        examensSignificatifs: [],
+      };
+      // ✅ Fix: Mocker findOne une seule fois avec toutes les propriétés nécessaires
+      jest.spyOn(service, 'findOne').mockResolvedValue(acte as any);
+      jest.spyOn(dossierRepo, 'findOne').mockResolvedValue(dossier as any);
+      jest.spyOn(dossierRepo, 'save').mockResolvedValue({} as any);
+
+      await service.validate(1, { user: { id: mockUser.id } });
+
+      expect(dossierRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          diagnosticsConfirmes: expect.arrayContaining([acte.constats]),
+        }),
+      );
+    });
+  });
+
+  describe('validerActe', () => {
+    it("devrait valider un acte et l'injecter dans le dossier", async () => {
+      const acte = {
+        id: 1,
+        valide: false,
+        injecteDansDossier: false,
+        patient: { id: 1 },
+        user: mockUser, // ✅ Fix: Ajouter user pour que le test fonctionne
+        dateOperation: new Date(),
+        chirurgienPrincipal: 'Dr. Strange',
+        constats: 'RAS',
+        surveillancePostOp: 'RAS',
+      };
+      // ✅ Fix: Mocker findOne une seule fois avec toutes les propriétés nécessaires
+      jest.spyOn(acteRepo, 'findOne').mockResolvedValue(acte as any);
+      jest.spyOn(dossierRepo, 'create').mockReturnValue({} as any);
+      jest.spyOn(dossierRepo, 'save').mockResolvedValue({} as any);
+      jest.spyOn(acteRepo, 'save').mockResolvedValue({
+        ...acte,
+        valide: true,
+        injecteDansDossier: true,
+      } as any);
+
+      const result = await service.validerActe(1, mockMembership, mockUser.id);
+
+      expect(acteRepo.findOne).toHaveBeenCalledWith({
+        where: { id: 1, user: { id: mockUser.id } },
+        relations: ['patient', 'medecinMembership'],
+      });
+      expect(dossierRepo.create).toHaveBeenCalled();
+      expect(dossierRepo.save).toHaveBeenCalled();
+      expect(acteRepo.save).toHaveBeenCalledWith({
+        ...acte,
+        valide: true,
+        injecteDansDossier: true,
+      });
+      expect(result.valide).toBe(true);
+      expect(result.injecteDansDossier).toBe(true);
+    });
+
+    it("devrait lancer une exception si l'acte à valider est introuvable", async () => {
+      jest.spyOn(acteRepo, 'findOne').mockResolvedValue(null);
+      await expect(
+        service.validerActe(1, mockMembership, mockUser.id),
+      ).rejects.toThrow('Acte non trouvé');
+    });
   });
 });

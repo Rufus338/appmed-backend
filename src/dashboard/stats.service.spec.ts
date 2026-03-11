@@ -5,64 +5,82 @@ import { Consultation } from '../consultation/consultation.entity';
 import { Patient } from '../patient/patient.entity';
 import { Examen } from '../examens/examens.entity';
 import { Ordonnance } from '../ordonnance/ordonnance.entity';
-
-// Création de mocks pour chaque repository avec createQueryBuilder
-const mockQueryBuilder = {
-  select: jest.fn().mockReturnThis(),
-  addSelect: jest.fn().mockReturnThis(),
-  where: jest.fn().mockReturnThis(),
-  andWhere: jest.fn().mockReturnThis(),
-  getRawMany: jest.fn().mockResolvedValue([]),
-  getRawOne: jest.fn().mockResolvedValue({}),
-  getCount: jest.fn().mockResolvedValue(42),
-};
-
-const mockConsultationRepo = {
-  createQueryBuilder: jest.fn().mockReturnValue({
-    ...mockQueryBuilder,
-    getCount: jest.fn().mockResolvedValue(42),
-  }),
-};
-const mockPatientRepo = {
-  createQueryBuilder: jest.fn().mockReturnValue({
-    ...mockQueryBuilder,
-    getCount: jest.fn().mockResolvedValue(42),
-  }),
-};
-const mockExamenRepo = {
-  createQueryBuilder: jest.fn().mockReturnValue({
-    ...mockQueryBuilder,
-    getCount: jest.fn().mockResolvedValue(42),
-  }),
-};
-const mockOrdonnanceRepo = {
-  createQueryBuilder: jest.fn().mockReturnValue({
-    ...mockQueryBuilder,
-    getCount: jest.fn().mockResolvedValue(42),
-  }),
-};
+import { Repository } from 'typeorm';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
 
 describe('StatsService', () => {
   let service: StatsService;
+  let consultationRepo: any;
+  let patientRepo: any;
+  let examenRepo: any;
+  let ordonnanceRepo: any;
 
   beforeEach(async () => {
+    // Créer des mocks plus simples avec les méthodes nécessaires
+    consultationRepo = {
+      createQueryBuilder: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getRawOne: jest.fn().mockResolvedValue({ count: '0' }),
+    };
+
+    patientRepo = {
+      createQueryBuilder: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getRawOne: jest.fn().mockResolvedValue({ count: '0' }),
+    };
+
+    examenRepo = {
+      createQueryBuilder: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getRawOne: jest.fn().mockResolvedValue({ count: '0' }),
+    };
+
+    ordonnanceRepo = {
+      createQueryBuilder: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getRawOne: jest.fn().mockResolvedValue({ count: '0' }),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         StatsService,
         {
           provide: getRepositoryToken(Consultation),
-          useValue: mockConsultationRepo,
+          useValue: consultationRepo,
         },
-        { provide: getRepositoryToken(Patient), useValue: mockPatientRepo },
-        { provide: getRepositoryToken(Examen), useValue: mockExamenRepo },
+        {
+          provide: getRepositoryToken(Patient),
+          useValue: patientRepo,
+        },
+        {
+          provide: getRepositoryToken(Examen),
+          useValue: examenRepo,
+        },
         {
           provide: getRepositoryToken(Ordonnance),
-          useValue: mockOrdonnanceRepo,
+          useValue: ordonnanceRepo,
+        },
+        {
+          provide: CACHE_MANAGER,
+          useValue: {
+            get: jest.fn().mockResolvedValue(null),
+            set: jest.fn().mockResolvedValue(undefined),
+            del: jest.fn().mockResolvedValue(undefined),
+            reset: jest.fn().mockResolvedValue(undefined),
+          },
         },
       ],
     }).compile();
 
-    service = module.get<StatsService>(StatsService);
+    service = module.get(StatsService);
   });
 
   it('should be defined', () => {
@@ -70,34 +88,70 @@ describe('StatsService', () => {
   });
 
   it('getConsultationStats retourne le bon count', async () => {
-    const result = await service.getConsultationStats(
-      1,
-      '2024-01-01',
-      '2024-12-31',
-    );
-    expect(result).toEqual({ count: 42 });
-    expect(mockConsultationRepo.createQueryBuilder).toHaveBeenCalledWith('c');
+    const mockResult = { count: 5 };
+    const mockQueryBuilder = {
+      leftJoin: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getRawOne: jest.fn().mockResolvedValue({ count: '5' }),
+    };
+    jest.spyOn(consultationRepo, 'createQueryBuilder').mockReturnValue(mockQueryBuilder as any);
+
+    const result = await service.getConsultationStats(1);
+    expect(result).toEqual(mockResult);
+    expect(consultationRepo.createQueryBuilder).toHaveBeenCalled();
+    expect(mockQueryBuilder.where).toHaveBeenCalledWith('u.id = :userId', { userId: 1 });
   });
 
   it('getPatientStats retourne le bon count', async () => {
-    const result = await service.getPatientStats(1, '2024-01-01', '2024-12-31');
-    expect(result).toEqual({ count: 42 });
-    expect(mockPatientRepo.createQueryBuilder).toHaveBeenCalledWith('p');
+    const mockResult = { count: 3 };
+    const mockQueryBuilder = {
+      leftJoin: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getRawOne: jest.fn().mockResolvedValue({ count: '3' }),
+    };
+    jest.spyOn(patientRepo, 'createQueryBuilder').mockReturnValue(mockQueryBuilder as any);
+
+    const result = await service.getPatientStats(1);
+    expect(result).toEqual(mockResult);
+    expect(patientRepo.createQueryBuilder).toHaveBeenCalled();
+    expect(mockQueryBuilder.where).toHaveBeenCalledWith('u.id = :userId', { userId: 1 });
   });
 
   it('getExamStats retourne le bon count', async () => {
-    const result = await service.getExamStats(1, '2024-01-01', '2024-12-31');
-    expect(result).toEqual({ count: 42 });
-    expect(mockExamenRepo.createQueryBuilder).toHaveBeenCalledWith('e');
+    const mockResult = { count: 7 };
+    const mockQueryBuilder = {
+      leftJoin: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getRawOne: jest.fn().mockResolvedValue({ count: '7' }),
+    };
+    jest.spyOn(examenRepo, 'createQueryBuilder').mockReturnValue(mockQueryBuilder as any);
+
+    const result = await service.getExamStats(1);
+    expect(result).toEqual(mockResult);
+    expect(examenRepo.createQueryBuilder).toHaveBeenCalled();
+    expect(mockQueryBuilder.where).toHaveBeenCalledWith('u.id = :userId', { userId: 1 });
   });
 
   it('getOrdonnanceStats retourne le bon count', async () => {
-    const result = await service.getOrdonnanceStats(
-      1,
-      '2024-01-01',
-      '2024-12-31',
-    );
-    expect(result).toEqual({ count: 42 });
-    expect(mockOrdonnanceRepo.createQueryBuilder).toHaveBeenCalledWith('o');
+    const mockResult = { count: 4 };
+    const mockQueryBuilder = {
+      leftJoin: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getRawOne: jest.fn().mockResolvedValue({ count: '4' }),
+    };
+    jest.spyOn(ordonnanceRepo, 'createQueryBuilder').mockReturnValue(mockQueryBuilder as any);
+
+    const result = await service.getOrdonnanceStats(1);
+    expect(result).toEqual(mockResult);
+    expect(ordonnanceRepo.createQueryBuilder).toHaveBeenCalled();
+    expect(mockQueryBuilder.where).toHaveBeenCalledWith('u.id = :userId', { userId: 1 });
   });
 });

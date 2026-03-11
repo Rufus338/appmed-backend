@@ -2,123 +2,675 @@ import {
   Injectable,
   NotFoundException,
   ForbiddenException,
+  BadRequestException,
+  Inject,
+  Logger,
+  Optional,
+  forwardRef,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Examen } from './examens.entity';
+import { 
+  Examen, 
+  ExamenStatus, 
+  ExamenPriorite, 
+  ExamenType,
+  ResultatStructure,
+  InterpretationIA,
+  FichierResultat
+} from './examens.entity';
 import { Consultation } from '../consultation/consultation.entity';
-import { DossierMedicalService } from '../dossier-medical/dossier-medical.service';
+import { HospitalizationFollowUp } from '../hospitalization/hospitalization-followup.entity';
 import { Ordonnance } from '../ordonnance/ordonnance.entity';
+import { ExamensIntegrationService } from './examens-integration.service';
 import { CreateExamenDto } from './dto/create-examen.dto';
 import { UpdateExamenDto } from './dto/update-examen.dto';
 import { ValiderExamenDto } from './dto/valider-examen.dto';
 import { GetExamensDto } from './dto/get-examens.dto';
-import * as fs from 'fs';
-import PDFDocument from 'pdfkit';
-import { parse } from 'json2csv';
-import { plainToInstance } from 'class-transformer';
 import { ExamensResponseDto } from './dto/examen-response.dto';
-
-// Fonction utilitaire pour découper un buffer en chunks
-function chunks(buffer: Buffer, size: number): Buffer[] {
-  const result: Buffer[] = [];
-  let offset = 0;
-  while (offset < buffer.length) {
-    result.push(buffer.slice(offset, offset + size));
-    offset += size;
-  }
-  return result;
-}
+import { plainToInstance } from 'class-transformer';
+import { Response } from 'express';
+import PDFDocument from 'pdfkit';
+import { parse as json2csv } from 'json2csv';
+import * as ExcelJS from 'exceljs';
+import * as fs from 'fs';
+import * as path from 'path';
+import { UpdateExamenResultatsDto } from './dto/update-examen-resultats.dto';
+import { AuditService } from '../audit/audit.service';
+import { AuditAction, AuditResourceType } from '../audit/audit.entity';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { StaffRole } from '../staff/entities/membership-role.entity';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { Cache } from 'cache-manager';
+import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
+import { DashboardCacheService } from '../dashboard/dashboard-cache.service';
+import { CursorPaginationResult } from '../common/pagination/cursor-pagination.dto';
+import { NotificationService } from '../notification/notification.service';
+import { NotificationType, NotificationPriority } from '../notification/notification.entity';
 
 @Injectable()
 export class ExamenService {
+  private readonly uploadDir = 'uploads/examens';
+  private readonly logger = new Logger(ExamenService.name);
+
   constructor(
     @InjectRepository(Examen)
     private readonly examenRepo: Repository<Examen>,
     @InjectRepository(Consultation)
     private readonly consultationRepo: Repository<Consultation>,
+    @InjectRepository(HospitalizationFollowUp)
+    private readonly followUpRepo: Repository<HospitalizationFollowUp>,
     @InjectRepository(Ordonnance)
     private readonly ordonnanceRepo: Repository<Ordonnance>,
-    private readonly dossierMedicalService: DossierMedicalService,
-  ) {}
+    @InjectRepository(StaffMembership)
+    private readonly membershipRepo: Repository<StaffMembership>,
+    private readonly examensIntegrationService: ExamensIntegrationService,
+    private readonly auditService: AuditService,
+    @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
+    private readonly cursorPaginationService: CursorPaginationService,
+    private readonly dashboardCacheService: DashboardCacheService,
+    @Optional() @Inject(forwardRef(() => NotificationService))
+    private readonly notificationService?: NotificationService,
+  ) {
+    // Créer le dossier d'upload s'il n'existe pas
+    if (!fs.existsSync(this.uploadDir)) {
+      fs.mkdirSync(this.uploadDir, { recursive: true });
+    }
+  }
 
-  async create(dto: CreateExamenDto, userId: number) {
-    const consultation = await this.consultationRepo.findOne({
-      where: { id: dto.consultationId, patient: { user: { id: userId } } },
-      relations: ['patient', 'patient.user'],
+  /**
+   * Créer un examen lié à un suivi d'hospitalisation
+   */
+  async createForFollowUp(dto: CreateExamenDto, followUpId: number, membership: StaffMembership, userId: number) {
+    if (!followUpId) {
+      throw new BadRequestException('followUpId est requis');
+    }
+    
+    // ✅ SÉCURITÉ: Vérifier que le suivi appartient au tenant
+    const followUp = await this.followUpRepo.findOne({
+      where: { 
+        id: followUpId,
+        hospitalization: {
+          patient: {
+            user: { id: userId } // ✅ Isolation tenant stricte
+          }
+        }
+      },
+      relations: [
+        'hospitalization', 
+        'hospitalization.patient', 
+        'hospitalization.patient.user', // ✅ Pour vérification tenant
+        'staffMembership',
+        'staffMembership.structure',
+      ],
     });
-    if (!consultation) throw new NotFoundException('Consultation non trouvée');
+    
+    if (!followUp) {
+      throw new NotFoundException('Suivi d\'hospitalisation non trouvé ou accès refusé');
+    }
 
-    const examen = this.examenRepo.create({
-      consultation,
+    // ✅ SÉCURITÉ: Vérification supplémentaire (le membership doit appartenir au même tenant)
+    if (followUp.staffMembershipId && followUp.staffMembership?.structureId !== membership.structureId) {
+      throw new ForbiddenException('Accès refusé : le membership du suivi n\'appartient pas à votre structure');
+    }
+
+    // ✅ Vérifier le prescripteur si fourni
+    let prescripteurMembership: StaffMembership | null = null;
+    if (dto.prescripteurMembershipId) {
+      prescripteurMembership = await this.membershipRepo.findOne({
+        where: { 
+          id: dto.prescripteurMembershipId,
+          structureId: membership.structureId,
+        },
+        relations: ['roles']
+      });
+      if (!prescripteurMembership) {
+        throw new NotFoundException(`Prescripteur membership avec l'ID ${dto.prescripteurMembershipId} non trouvé`);
+      }
+    } else {
+      // Utiliser le membership connecté par défaut
+      prescripteurMembership = membership;
+    }
+
+    const examenData: any = {
+      hospitalizationFollowUp: followUp,
+      hospitalizationFollowUpId: followUpId,
+      hospitalization: followUp.hospitalization,
+      hospitalisationId: followUp.hospitalization?.id,
+      patientId: followUp.hospitalization?.patient?.id,
+      userId: userId, // ✅ SÉCURITÉ: Isolation tenant
+      prescripteurMembership: { id: prescripteurMembership.id },
+      prescripteurMembershipId: prescripteurMembership.id,
+      createdByMembershipId: membership.id, // ✅ SÉCURITÉ: Ownership
       type: dto.type,
       nature: dto.nature,
-      elementRecherche: dto.elementRecherche,
       description: dto.description,
-      resultats: dto.resultats,
-      fichier: dto.fichier,
-    });
+      status: dto.status || ExamenStatus.DEMANDE,
+      priorite: dto.priorite || ExamenPriorite.NORMALE,
+      datePrescription: new Date(),
+      datePrevue: dto.datePrevue,
+      instructions: dto.instructions,
+    };
+
+    // Ajouter les données de résultats si disponibles
+    if (dto.resultats) {
+      examenData.resultats = dto.resultats;
+    }
+    if (dto.resultatsStructures) {
+      examenData.resultatsStructures = dto.resultatsStructures;
+    }
+    if (dto.fichiersResultats) {
+      examenData.fichiersResultats = dto.fichiersResultats;
+    }
+    if (dto.interpretationIA) {
+      examenData.interpretationIA = dto.interpretationIA;
+    }
+    if (dto.notesInfirmieres) {
+      examenData.notesInfirmieres = dto.notesInfirmieres;
+    }
+
+    const examen = this.examenRepo.create(examenData);
     const saved = await this.examenRepo.save(examen);
-    return plainToInstance(ExamensResponseDto, saved, {
+    const savedExamen = Array.isArray(saved) ? saved[0] : saved;
+
+    if (!savedExamen) {
+      throw new Error('Erreur lors de la sauvegarde de l\'examen');
+    }
+
+    // Recharger avec les relations pour enrichir avec les infos patient
+    const reloaded = await this.examenRepo.findOne({
+      where: { id: savedExamen.id },
+      relations: [
+        'hospitalizationFollowUp',
+        'hospitalizationFollowUp.hospitalization',
+        'hospitalizationFollowUp.hospitalization.patient',
+        'hospitalization',
+        'hospitalization.patient',
+      ],
+    });
+
+    const result = reloaded ? this.attachPatientInfo(reloaded) : savedExamen;
+
+    // Audit log pour la création via follow-up
+    await this.auditService.logAsync({
+      action: AuditAction.CREATE,
+      resourceType: AuditResourceType.EXAMEN,
+      resourceId: savedExamen.id,
+      membershipId: membership.id,
+      userId: userId,
+      endpoint: `/api/examens/follow-up/${followUpId}`,
+      httpMethod: 'POST',
+      newValues: {
+        id: savedExamen.id,
+        type: dto.type,
+        nature: dto.nature,
+        hospitalizationFollowUpId: followUpId,
+        patientId: followUp.hospitalization?.patient?.id,
+      },
+      metadata: {
+        message: 'Examen créé pour suivi d\'hospitalisation',
+      },
+    });
+
+    return result;
+  }
+
+  /**
+   * Créer un examen
+   */
+  async create(dto: CreateExamenDto, membership: StaffMembership, userId: number) {
+    if (!dto.consultationId) {
+      throw new BadRequestException('consultationId est requis');
+    }
+    
+    // ✅ SÉCURITÉ: Vérifier que la consultation appartient au tenant
+    const consultation = await this.consultationRepo.findOne({
+      where: { 
+        id: dto.consultationId,
+        user: { id: userId } // ✅ Isolation tenant stricte
+      },
+      relations: ['patient', 'patient.user', 'medecin', 'user'],
+    });
+    if (!consultation) throw new NotFoundException('Consultation non trouvée ou accès refusé');
+    
+    // ✅ SÉCURITÉ CRÉATEUR-ONLY: Vérifier que seul le créateur de la consultation peut ajouter des examens
+    if (consultation.createdByMembershipId && consultation.createdByMembershipId !== membership.id) {
+      // Permettre aussi au médecin prescripteur de la consultation
+      const isMedecinPrescripteur = consultation.medecin?.id === membership.id;
+      if (!isMedecinPrescripteur) {
+        throw new ForbiddenException('Seul le membership ayant créé cette consultation peut y ajouter des examens.');
+      }
+    }
+
+    // ✅ Vérifier le prescripteur si fourni
+    let prescripteurMembership: StaffMembership | null = null;
+    if (dto.prescripteurMembershipId) {
+      prescripteurMembership = await this.membershipRepo.findOne({
+        where: { 
+          id: dto.prescripteurMembershipId,
+          structureId: membership.structureId,
+        },
+        relations: ['roles']
+      });
+      if (!prescripteurMembership) {
+        throw new NotFoundException(`Prescripteur membership avec l'ID ${dto.prescripteurMembershipId} non trouvé`);
+      }
+    } else {
+      // Utiliser le membership connecté par défaut
+      prescripteurMembership = membership;
+    }
+
+    const examenData: any = {
+      consultation,
+      patientId: consultation.patient?.id,
+      userId: userId, // ✅ SÉCURITÉ: Isolation tenant
+      prescripteurMembership: { id: prescripteurMembership.id },
+      prescripteurMembershipId: prescripteurMembership.id,
+      createdByMembershipId: membership.id, // ✅ SÉCURITÉ: Ownership
+      type: dto.type,
+      nature: dto.nature,
+      description: dto.description,
+      status: dto.status || ExamenStatus.DEMANDE,
+      priorite: dto.priorite || ExamenPriorite.NORMALE,
+      datePrescription: new Date(),
+      datePrevue: dto.datePrevue,
+      instructions: dto.instructions,
+    };
+
+    // Ajouter les données de résultats si disponibles
+    if (dto.resultats) {
+      examenData.resultats = dto.resultats;
+    }
+    if (dto.resultatsStructures) {
+      examenData.resultatsStructures = dto.resultatsStructures;
+    }
+    if (dto.fichiersResultats) {
+      examenData.fichiersResultats = dto.fichiersResultats;
+    }
+    if (dto.interpretationIA) {
+      examenData.interpretationIA = dto.interpretationIA;
+    }
+    if (dto.notesInfirmieres) {
+      examenData.notesInfirmieres = dto.notesInfirmieres;
+    }
+
+    const examen = this.examenRepo.create(examenData);
+    const saved = await this.examenRepo.save(examen);
+    const savedExamen = Array.isArray(saved) ? saved[0] : saved;
+
+    if (!savedExamen) {
+      throw new Error('Erreur lors de la sauvegarde de l\'examen');
+    }
+
+    // Si l'examen a une interprétation IA, créer automatiquement un dossier médical
+    if (dto.interpretationIA) {
+      await this.examensIntegrationService.createDossierFromExamen(savedExamen, userId);
+    }
+
+    // Recharger avec les relations pour enrichir avec les infos patient
+    const reloaded = await this.examenRepo.findOne({
+      where: { id: savedExamen.id },
+      relations: [
+        'consultation',
+        'consultation.patient',
+        'hospitalization',
+        'hospitalization.patient',
+        'hospitalizationFollowUp',
+        'hospitalizationFollowUp.hospitalization',
+        'hospitalizationFollowUp.hospitalization.patient',
+      ],
+    });
+
+    const enriched = reloaded ? this.attachPatientInfo(reloaded) : savedExamen;
+
+    // Audit log pour la création
+    await this.auditService.logAsync({
+      action: AuditAction.CREATE,
+      resourceType: AuditResourceType.EXAMEN,
+      resourceId: savedExamen.id,
+      membershipId: membership.id,
+      userId: userId,
+      endpoint: '/api/examens',
+      httpMethod: 'POST',
+      newValues: {
+        id: savedExamen.id,
+        type: dto.type,
+        nature: dto.nature,
+        consultationId: dto.consultationId,
+        patientId: consultation.patient?.id,
+      },
+      metadata: {
+        message: 'Examen créé',
+      },
+    });
+
+    // ✅ Notification: Examen demandé
+    if (this.notificationService) {
+      try {
+        const patientName = consultation.patient 
+          ? `${consultation.patient.firstName} ${consultation.patient.lastName}`
+          : 'Patient';
+        
+        const priority = dto.priorite === ExamenPriorite.URGENTE 
+          ? NotificationPriority.URGENT 
+          : NotificationPriority.MEDIUM;
+        
+        const notificationType = dto.priorite === ExamenPriorite.URGENTE
+          ? NotificationType.EXAMEN_URGENT
+          : NotificationType.EXAMEN_REQUESTED;
+
+        // Notifier le labo (tous les memberships LABO du tenant)
+        const laboMemberships = await this.membershipRepo.find({
+          where: { 
+            structureId: membership.structureId,
+            status: 'ACTIVE' as any,
+          },
+          relations: ['roles']
+        });
+
+        const labos = laboMemberships.filter(m => {
+          return m.roles.some(r => r.role === StaffRole.LABORANTIN);
+        });
+
+        for (const laboMembership of labos) {
+          await this.notificationService.createNotification({
+            membershipId: laboMembership.id, // ✅ Utiliser membership ID
+            type: notificationType,
+            priority,
+            title: dto.priorite === ExamenPriorite.URGENTE ? '🚨 Examen URGENT demandé' : 'Nouvel examen demandé',
+            message: `${dto.type} - ${dto.nature} pour ${patientName}`,
+            data: {
+              examenId: savedExamen.id,
+              patientId: consultation.patient?.id,
+              type: dto.type,
+              nature: dto.nature,
+              priorite: dto.priorite,
+            },
+            link: `/examens/${savedExamen.id}`,
+          });
+        }
+      } catch (notifError) {
+        this.logger.error(`Erreur notification examen créé: ${notifError instanceof Error ? notifError.message : String(notifError)}`);
+      }
+    }
+
+    // ✅ Invalider le cache du dashboard après création
+    await this.dashboardCacheService.invalidateDashboardCache(userId);
+
+    return plainToInstance(ExamensResponseDto, enriched, {
       excludeExtraneousValues: true,
     });
   }
 
-  async getExamenById(id: number, userId: number) {
-    const examen = await this.examenRepo.findOne({
-      where: { id },
-      relations: [
-        'consultation',
-        'consultation.patient',
-        'consultation.patient.user',
-      ],
-    });
-    if (!examen) throw new NotFoundException('Examen introuvable');
-    if (examen.consultation.patient.user.id !== userId)
-      throw new ForbiddenException('Accès refusé');
-    return examen;
+  /**
+   * Uploader un fichier de résultat
+   */
+  async uploadFichierResultat(
+    examenId: number, 
+    userId: number, 
+    file: Express.Multer.File,
+    description?: string
+  ) {
+    const examen = await this.getExamenById(examenId, userId);
+    
+    // Vérifier le type de fichier
+    const allowedTypes = ['application/pdf', 'image/jpeg', 'image/png', 'image/gif'];
+    if (!allowedTypes.includes(file.mimetype)) {
+      throw new BadRequestException('Type de fichier non autorisé. Utilisez PDF ou images.');
+    }
+
+    // Vérifier la taille (max 10MB)
+    const maxSize = 10 * 1024 * 1024; // 10MB
+    if (file.size > maxSize) {
+      throw new BadRequestException('Fichier trop volumineux. Maximum 10MB.');
+    }
+
+    // Générer un nom de fichier unique
+    const timestamp = Date.now();
+    const extension = path.extname(file.originalname);
+    const fileName = `${examenId}_${timestamp}${extension}`;
+    const filePath = path.join(this.uploadDir, fileName);
+
+    // Sauvegarder le fichier
+    fs.writeFileSync(filePath, file.buffer);
+
+    // Créer l'objet fichier
+    const fichierResultat: FichierResultat = {
+      nom: file.originalname,
+      chemin: filePath,
+      type: file.mimetype === 'application/pdf' ? 'PDF' : 'IMAGE',
+      taille: file.size,
+      dateUpload: new Date(),
+      ...(description && { description }),
+    };
+
+    // Ajouter le fichier à l'examen
+    if (!examen.fichiersResultats) {
+      examen.fichiersResultats = [];
+    }
+    examen.fichiersResultats.push(fichierResultat);
+
+  await this.examenRepo.save(examen);
+
+    return {
+      message: 'Fichier uploadé avec succès',
+      fichier: {
+        nom: fichierResultat.nom,
+        type: fichierResultat.type,
+        taille: fichierResultat.taille,
+        dateUpload: fichierResultat.dateUpload,
+      }
+    };
   }
 
-  async validerExamen(id: number, userId: number, dto: ValiderExamenDto) {
+  /**
+   * Télécharger un fichier de résultat
+   */
+  async downloadFichierResultat(examenId: number, userId: number, fileName: string) {
+    const examen = await this.getExamenById(examenId, userId);
+    
+    if (!examen.fichiersResultats) {
+      throw new NotFoundException('Aucun fichier associé à cet examen.');
+    }
+
+  const fichier = examen.fichiersResultats.find((f: FichierResultat) => f.nom === fileName);
+    if (!fichier) {
+      throw new NotFoundException('Fichier non trouvé.');
+    }
+
+    if (!fs.existsSync(fichier.chemin)) {
+      throw new NotFoundException('Fichier introuvable sur le serveur.');
+    }
+
+    const fileBuffer = fs.readFileSync(fichier.chemin);
+    const stats = fs.statSync(fichier.chemin);
+
+    return {
+      buffer: fileBuffer,
+      filename: fichier.nom,
+      size: stats.size,
+      type: fichier.type,
+    };
+  }
+
+  /**
+   * Supprimer un fichier de résultat
+   */
+  async supprimerFichierResultat(examenId: number, userId: number, fileName: string) {
+    const examen = await this.getExamenById(examenId, userId);
+    
+    if (!examen.fichiersResultats) {
+      throw new NotFoundException('Aucun fichier associé à cet examen.');
+    }
+
+  const fichierIndex = examen.fichiersResultats.findIndex((f: FichierResultat) => f.nom === fileName);
+    if (fichierIndex === -1) {
+      throw new NotFoundException('Fichier non trouvé.');
+    }
+
+  const fichier = examen.fichiersResultats[fichierIndex];
+    if (!fichier) {
+      throw new NotFoundException('Fichier non trouvé.');
+    }
+
+    // Supprimer le fichier physique
+    if (fs.existsSync(fichier.chemin)) {
+      fs.unlinkSync(fichier.chemin);
+    }
+
+    // Supprimer de la liste
+    examen.fichiersResultats.splice(fichierIndex, 1);
+    await this.examenRepo.save(examen);
+
+    return {
+      message: 'Fichier supprimé avec succès',
+      fichierSupprime: fichier.nom
+    };
+  }
+
+  /**
+   * Lister les fichiers d'un examen
+   */
+  async listerFichiersResultat(examenId: number, userId: number) {
+    const examen = await this.getExamenById(examenId, userId);
+    
+    if (!examen.fichiersResultats) {
+      return { fichiers: [] };
+    }
+
+    return {
+      fichiers: examen.fichiersResultats.map((f: FichierResultat) => ({
+        nom: f.nom,
+        type: f.type,
+        taille: f.taille,
+        dateUpload: f.dateUpload,
+        description: f.description,
+      }))
+    };
+  }
+
+  /**
+   * ✅ OPTIMISÉ: Récupérer un examen par ID
+   * - QueryBuilder optimisé avec leftJoinAndSelect
+   * - Cache Redis (TTL: 300s)
+   * - Isolation tenant stricte
+   */
+  async getExamenById(id: number, userId: number) {
+    // ✅ Cache key
+    const cacheKey = `examen:${id}:${userId}`;
+    const cached = await this.cacheManager.get<any>(cacheKey);
+    if (cached) {
+      this.logger.debug(`Cache HIT for examen: ${cacheKey}`);
+      return cached;
+    }
+
+    // ✅ OPTIMISATION SQL: QueryBuilder optimisé pour éviter N+1
+    const examen = await this.examenRepo
+      .createQueryBuilder('examen')
+      .leftJoinAndSelect('examen.consultation', 'consultation')
+      .leftJoinAndSelect('consultation.patient', 'consultationPatient')
+      .leftJoinAndSelect('consultationPatient.user', 'consultationPatientUser')
+      .leftJoinAndSelect('consultation.medecin', 'medecinMembership')
+      .leftJoinAndSelect('consultation.user', 'consultationUser')
+      .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
+      .leftJoinAndSelect('hospitalization.patient', 'hospPatient')
+      .leftJoinAndSelect('hospPatient.user', 'hospPatientUser')
+      .leftJoinAndSelect('hospitalization.responsibleDoctorMembership', 'responsibleDoctorMembership')
+      .leftJoinAndSelect('examen.hospitalizationFollowUp', 'hospitalizationFollowUp')
+      .leftJoinAndSelect('hospitalizationFollowUp.hospitalization', 'hfuHospitalization')
+      .leftJoinAndSelect('hfuHospitalization.patient', 'hfuPatient')
+      .leftJoinAndSelect('examen.prescripteurMembership', 'prescripteurMembership')
+      .leftJoinAndSelect('examen.patient', 'patient')
+      .leftJoinAndSelect('patient.user', 'patientUser')
+      .leftJoinAndSelect('examen.user', 'examenUser')
+      .where('examen.id = :id', { id })
+      .andWhere(`(
+        examen.userId = :userId
+        OR consultationPatientUser.id = :userId
+        OR consultationUser.id = :userId
+        OR hospPatientUser.id = :userId
+        OR patientUser.id = :userId
+      )`, { userId })
+      .getOne();
+
+    if (!examen) {
+      throw new NotFoundException('Examen introuvable ou accès refusé');
+    }
+    
+    const result = this.attachPatientInfo(examen);
+    
+    // ✅ Mettre en cache (TTL: 300s = 5 minutes)
+    await this.cacheManager.set(cacheKey, result, 300 * 1000);
+    
+    return result;
+  }
+
+  /**
+   * Valider un examen
+   */
+  async validerExamen(id: number, membership: StaffMembership, userId: number, dto: ValiderExamenDto) {
     const examen = await this.getExamenById(id, userId);
     if (examen.isValidated) {
       return { message: 'Examen déjà validé.' };
     }
 
+    // Sauvegarder les anciennes valeurs pour l'audit
+    const oldValues = {
+      isValidated: examen.isValidated,
+      validatedAt: examen.validatedAt,
+      validatedByMembershipId: examen.validatedByMembershipId,
+      diagnosticsConfirmes: examen.diagnosticsConfirmes,
+      priseEnCharge: examen.priseEnCharge,
+    };
+
+    // Mise à jour de l'examen avec les données de validation
     examen.diagnosticsConfirmes = dto.diagnosticsConfirmes ?? [];
-    examen.priseEnChargeManuelle = dto.priseEnChargeManuelle ?? '';
-    examen.ordonnanceValidee = dto.ordonnanceValidee ?? [];
-    examen.examensComplementairesValides =
-      dto.examensComplementairesValides ?? [];
+    examen.priseEnCharge = dto.priseEnCharge ?? '';
     examen.isValidated = true;
+    examen.validatedAt = new Date();
+    examen.validatedByMembership = { id: membership.id } as StaffMembership;
+    examen.validatedByMembershipId = membership.id;
+    
     await this.examenRepo.save(examen);
 
-    const dossierDto = {
-      patientId: examen.consultation.patient.id,
-      typeSource: 'Examen',
-      source: `Examen ${examen.type} - ${examen.nature} (${examen.elementRecherche})`,
-      resume: [
-        examen.interpretationIA?.resume ?? '',
-        '\n\n🧠 Diagnostics confirmés :\n',
-        (examen.diagnosticsConfirmes ?? []).join(' / '),
-        '\n\n📝 Résultats :\n',
-        examen.resultats ?? '',
-      ].join('\n'),
-      priseEnCharge: examen.priseEnChargeManuelle,
-      ordonnance: (examen.ordonnanceValidee ?? []).map((med: any) => ({
-        ...med,
-        dosage: med.dose, // Ajoute la propriété 'dosage' attendue par MedicamentDto
-      })),
-      diagnosticsConfirmes: examen.diagnosticsConfirmes ?? [],
-      examensComplementairesValides: examen.examensComplementairesValides ?? [],
-    };
-    await this.dossierMedicalService.create(dossierDto, userId);
+    // Création automatique du dossier médical
+    await this.examensIntegrationService.createDossierFromExamen(examen, userId);
+
+    // Audit log pour la validation
+    await this.auditService.logAsync({
+      action: AuditAction.VALIDATE,
+      resourceType: AuditResourceType.EXAMEN,
+      resourceId: examen.id,
+      membershipId: undefined,
+      userId: userId,
+      endpoint: `/api/examens/${id}/valider`,
+      httpMethod: 'PUT',
+      oldValues,
+      newValues: {
+        isValidated: examen.isValidated,
+        validatedAt: examen.validatedAt,
+        validatedByMembershipId: examen.validatedByMembershipId,
+        diagnosticsConfirmes: examen.diagnosticsConfirmes,
+        priseEnCharge: examen.priseEnCharge,
+      },
+      metadata: {
+        message: 'Examen validé',
+      },
+    });
 
     return {
-      message: 'Examen validé avec succès et injecté dans le dossier médical.',
+      message: 'Examen validé avec succès et intégré au dossier médical.',
+      data: {
+        examenId: examen.id,
+        dossierCreated: true,
+        diagnosticsConfirmes: examen.diagnosticsConfirmes,
+      }
     };
   }
 
+  /**
+   * Mettre à jour l'interprétation IA
+   */
   async updateInterpretation(id: number, userId: number, interpretation: any) {
     const examen = await this.getExamenById(id, userId);
     examen.interpretationIA = interpretation;
@@ -126,160 +678,860 @@ export class ExamenService {
     return { message: 'Interprétation IA mise à jour.' };
   }
 
-  async update(id: number, userId: number, dto: UpdateExamenDto) {
+  /**
+   * Supprimer un examen
+   */
+  async remove(id: number, membership: StaffMembership, userId: number) {
+    // ✅ Utiliser QueryBuilder pour charger l'examen avec createdByStaffId
+    const examenEntity = await this.examenRepo
+      .createQueryBuilder('examen')
+      .leftJoinAndSelect('examen.consultation', 'consultation')
+      .leftJoinAndSelect('consultation.user', 'consultationUser')
+      .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
+      .leftJoinAndSelect('hospitalization.patient', 'hospPatient')
+      .leftJoinAndSelect('hospPatient.user', 'hospPatientUser')
+      .leftJoinAndSelect('examen.user', 'examenUser')
+      .where('examen.id = :id', { id })
+      .andWhere(`(
+        examen.userId = :userId
+        OR consultationUser.id = :userId
+        OR hospPatientUser.id = :userId
+      )`, { userId })
+      .getOne();
+
+    if (!examenEntity) {
+      throw new NotFoundException('Examen introuvable ou accès refusé');
+    }
+
+    // ✅ SÉCURITÉ: Seul ADMIN peut supprimer un examen
+    if (!membership.hasAdminRoles()) {
+      throw new ForbiddenException('Seul un administrateur peut supprimer un examen.');
+    }
+
     const examen = await this.getExamenById(id, userId);
-
-    // Mapping manuel pour éviter les effets de bord de Object.assign
-    if (dto.type !== undefined) examen.type = dto.type;
-    if (dto.nature !== undefined) examen.nature = dto.nature;
-    if (dto.elementRecherche !== undefined)
-      examen.elementRecherche = dto.elementRecherche;
-    if (dto.description !== undefined) examen.description = dto.description;
-    if (dto.resultats !== undefined) examen.resultats = dto.resultats;
-    if (dto.fichier !== undefined) examen.fichier = dto.fichier;
-
-    await this.examenRepo.save(examen);
-    return plainToInstance(ExamensResponseDto, examen, {
-      excludeExtraneousValues: true,
+    
+    // Audit log avant suppression
+    await this.auditService.logAsync({
+      action: AuditAction.DELETE,
+      resourceType: AuditResourceType.EXAMEN,
+      resourceId: id,
+      membershipId: membership.id, // ✅ Utiliser membership ID
+      userId: userId,
+      endpoint: `/api/examens/${id}`,
+      httpMethod: 'DELETE',
+      oldValues: {
+        id: examen.id,
+        type: examen.type,
+        nature: examen.nature,
+        patientId: examen.patientId,
+      },
+      metadata: {
+        message: 'Examen supprimé',
+      },
     });
+
+    await this.examenRepo.delete(id);
+    
+    // ✅ Invalider cache après suppression
+    await this.cacheManager.del(`examen:${id}:${userId}`);
+    await this.cacheManager.del(`examens:${userId}:*`);
+    
+    return { message: 'Examen supprimé avec succès.' };
   }
 
+  /**
+   * Mettre à jour un examen
+   */
+  async update(id: number, membership: StaffMembership, userId: number, dto: UpdateExamenDto) {
+    // ✅ Utiliser QueryBuilder pour charger l'examen avec createdByStaffId
+    const examenEntity = await this.examenRepo
+      .createQueryBuilder('examen')
+      .leftJoinAndSelect('examen.consultation', 'consultation')
+      .leftJoinAndSelect('consultation.user', 'consultationUser')
+      .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
+      .leftJoinAndSelect('hospitalization.patient', 'hospPatient')
+      .leftJoinAndSelect('hospPatient.user', 'hospPatientUser')
+      .leftJoinAndSelect('examen.user', 'examenUser')
+      .where('examen.id = :id', { id })
+      .andWhere(`(
+        examen.userId = :userId
+        OR consultationUser.id = :userId
+        OR hospPatientUser.id = :userId
+      )`, { userId })
+      .getOne();
+
+    if (!examenEntity) {
+      throw new NotFoundException('Examen introuvable ou accès refusé');
+    }
+
+    // ✅ SÉCURITÉ CRÉATEUR-ONLY: Vérifier ownership
+    if (examenEntity.createdByMembershipId && examenEntity.createdByMembershipId !== membership.id) {
+      throw new ForbiddenException('Seul le membership ayant créé cet examen peut le modifier.');
+    }
+
+    const examen = await this.getExamenById(id, userId);
+    
+    // Sauvegarder les anciennes valeurs pour l'audit
+    const oldValues = {
+      type: examen.type,
+      nature: examen.nature,
+      description: examen.description,
+      resultats: examen.resultats,
+      status: examen.status,
+      diagnosticsConfirmes: examen.diagnosticsConfirmes,
+      priseEnCharge: examen.priseEnCharge,
+    };
+    
+    // Mise à jour des champs autorisés
+    if (dto.type) examen.type = dto.type;
+    if (dto.nature) examen.nature = dto.nature;
+    if (dto.description) examen.description = dto.description;
+    if (dto.resultats) examen.resultats = dto.resultats;
+    if (dto.status !== undefined) examen.status = dto.status;
+    if (dto.diagnosticsConfirmes) {
+      examen.diagnosticsConfirmes = Array.isArray(dto.diagnosticsConfirmes) 
+        ? dto.diagnosticsConfirmes 
+        : [dto.diagnosticsConfirmes];
+    }
+    if (dto.priseEnCharge) examen.priseEnCharge = dto.priseEnCharge;
+    
+    await this.examenRepo.save(examen);
+    
+    // Recharger avec les relations pour enrichir avec les infos patient
+    const reloaded = await this.examenRepo.findOne({
+      where: { id },
+      relations: [
+        'consultation',
+        'consultation.patient',
+        'hospitalization',
+        'hospitalization.patient',
+        'hospitalizationFollowUp',
+        'hospitalizationFollowUp.hospitalization',
+        'hospitalizationFollowUp.hospitalization.patient',
+      ],
+    });
+    
+    // ✅ Invalider cache après modification
+    await this.cacheManager.del(`examen:${id}:${userId}`);
+    await this.cacheManager.del(`examens:${userId}:*`);
+
+    // Audit log pour la mise à jour
+    await this.auditService.logAsync({
+      action: AuditAction.UPDATE,
+      resourceType: AuditResourceType.EXAMEN,
+      resourceId: id,
+      membershipId: membership.id, // ✅ Utiliser membership ID
+      userId: userId,
+      endpoint: `/api/examens/${id}`,
+      httpMethod: 'PATCH',
+      oldValues,
+      newValues: {
+        type: examen.type,
+        nature: examen.nature,
+        description: examen.description,
+        resultats: examen.resultats,
+        status: examen.status,
+        diagnosticsConfirmes: examen.diagnosticsConfirmes,
+        priseEnCharge: examen.priseEnCharge,
+      },
+      metadata: {
+        message: 'Examen mis à jour',
+      },
+    });
+    
+    // Retourner l'examen mis à jour pour que le contrôleur puisse le mapper en DTO
+    return reloaded ? this.attachPatientInfo(reloaded) : examen;
+  }
+
+  /**
+   * ✅ OPTIMISÉ: Rechercher les examens d'un utilisateur
+   * Délègue à findAllPaginated pour réutiliser la logique optimisée (cursor-based + cache)
+   */
   async findByUser(userId: number, dto: GetExamensDto) {
-    const { page = 1, limit = 10, search, type, nature, sort = 'DESC' } = dto;
-    const qb = this.examenRepo
-      .createQueryBuilder('examen')
-      .leftJoinAndSelect('examen.consultation', 'consultation')
-      .leftJoinAndSelect('consultation.patient', 'patient')
-      .where('patient.userId = :userId', { userId });
-    if (search) {
-      qb.andWhere(
-        '(examen.resultats ILIKE :search OR examen.elementRecherche ILIKE :search)',
-        { search: `%${search}%` },
-      );
-    }
-    if (type) qb.andWhere('examen.type = :type', { type });
-    if (nature) qb.andWhere('examen.nature = :nature', { nature });
-    qb.orderBy('examen.createdAt', sort)
-      .skip((page - 1) * limit)
-      .take(limit);
-
-    const [items, total] = await qb.getManyAndCount();
-    return {
-      message: 'Examens paginés pour l'utilisateur',
-      total,
-      page,
-      limit,
-      data: plainToInstance(ExamensResponseDto, items, {
-        excludeExtraneousValues: true,
-      }),
-    };
+    // ✅ Réutiliser findAllPaginated qui est déjà optimisé avec cursor-based pagination et cache
+    return this.findAllPaginated(userId, dto);
   }
 
+  /**
+   * Rechercher les examens d'un patient
+   */
   async findByPatient(patientId: number, userId: number, dto: GetExamensDto) {
-    const { page = 1, limit = 10, search, type, nature, sort = 'DESC' } = dto;
+    const { page = 1, limit = 10, search, type, nature, status, sort = 'DESC' } = dto;
     const qb = this.examenRepo
       .createQueryBuilder('examen')
       .leftJoinAndSelect('examen.consultation', 'consultation')
       .leftJoinAndSelect('consultation.patient', 'patient')
-      .where('patient.id = :patientId AND patient.userId = :userId', {
-        patientId,
-        userId,
-      });
+      .leftJoinAndSelect('patient.user', 'user')
+      .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
+      .leftJoinAndSelect('hospitalization.patient', 'hpatient')
+      .leftJoinAndSelect('hpatient.user', 'huser')
+      // Filtrer STRICTEMENT par patientId (consultation OU hospitalisation)
+      .where('(patient.id = :patientId) OR (hpatient.id = :patientId)', { patientId });
+
     if (search) {
       qb.andWhere(
-        '(examen.resultats ILIKE :search OR examen.elementRecherche ILIKE :search)',
+        '(examen.description ILIKE :search OR examen.resultats ILIKE :search)',
         { search: `%${search}%` },
       );
     }
     if (type) qb.andWhere('examen.type = :type', { type });
     if (nature) qb.andWhere('examen.nature = :nature', { nature });
+    if (status) qb.andWhere('examen.status = :status', { status });
+
     qb.orderBy('examen.createdAt', sort)
       .skip((page - 1) * limit)
       .take(limit);
 
     const [items, total] = await qb.getManyAndCount();
+    const mapped = items.map((e: any) =>
+      this.attachPatientInfo({
+        ...e,
+        origin: e.consultationId ? 'consultation' : 'hospitalisation',
+      }),
+    );
     return {
-      message: 'Examens paginés du patient',
-      total,
-      page,
-      limit,
-      data: plainToInstance(ExamensResponseDto, items, {
+      items: plainToInstance(ExamensResponseDto, mapped, {
         excludeExtraneousValues: true,
       }),
+      meta: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
     };
   }
 
+  /**
+   * Récupérer le fichier d'un examen (pour compatibilité)
+   */
   async getExamenFile(id: number, userId: number) {
     const examen = await this.getExamenById(id, userId);
-    if (!examen.fichier) {
+    if (!examen.fichiersResultats || examen.fichiersResultats.length === 0) {
       throw new NotFoundException('Aucun fichier associé à cet examen.');
     }
-    const stats = fs.statSync(examen.fichier);
-    if (stats.size > 5 * 1024 * 1024) {
-      throw new ForbiddenException('Fichier trop volumineux (>5 Mo).');
+    
+    // Retourner le premier fichier pour compatibilité
+    const fichier = examen.fichiersResultats[0];
+    if (!fichier) {
+      throw new NotFoundException('Fichier introuvable.');
     }
-    return { filePath: examen.fichier };
+    
+    if (!fs.existsSync(fichier.chemin)) {
+      throw new NotFoundException('Fichier introuvable sur le serveur.');
+    }
+    
+    return fs.readFileSync(fichier.chemin);
   }
 
+  /**
+   * Exporter les examens
+   */
   async exportExamens(
     userId: number,
     dto: GetExamensDto,
-    format: 'csv' | 'pdf',
+    format: 'csv' | 'pdf' | 'xlsx',
   ) {
-    const { data } = await this.findByUser(userId, dto);
-    const examens = data as ExamensResponseDto[];
+    const { page = 1, limit = 1000, search, type, nature, sort = 'DESC' } = dto;
+    const qb = this.examenRepo
+      .createQueryBuilder('examen')
+      .leftJoinAndSelect('examen.consultation', 'consultation')
+      .leftJoinAndSelect('consultation.patient', 'patient')
+      .leftJoinAndSelect('patient.user', 'user')
+      .leftJoinAndSelect('consultation.medecin', 'medecinMembership')
+      .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
+      .leftJoinAndSelect('hospitalization.patient', 'hpatient')
+      .leftJoinAndSelect('hpatient.user', 'huser')
+      .leftJoinAndSelect('hospitalization.responsibleDoctorMembership', 'hdocMembership')
+      .leftJoinAndSelect('examen.prescripteurMembership', 'prescripteurMembership')
+      .where(`(
+        user.id = :userId
+        OR huser.id = :userId
+      )`, { userId });
 
+    if (search) {
+      qb.andWhere(
+        '(examen.description ILIKE :search OR examen.resultats ILIKE :search)',
+        { search: `%${search}%` },
+      );
+    }
+    if (type) qb.andWhere('examen.type = :type', { type });
+    if (nature) qb.andWhere('examen.nature = :nature', { nature });
+
+    qb.orderBy('examen.createdAt', sort)
+      .skip((page - 1) * limit)
+      .take(limit);
+
+    const examens = await qb.getMany();
+    return this.generateExportFile(examens, format);
+  }
+
+  private async generateExportFile(
+    examens: Examen[],
+    format: 'csv' | 'pdf' | 'xlsx',
+  ): Promise<Buffer> {
     if (format === 'csv') {
-      const fields = [
-        'id',
-        'type',
-        'nature',
-        'elementRecherche',
-        'resultats',
-        'diagnosticsConfirmes',
-        'priseEnChargeManuelle',
-        'isValidated',
-        'createdAt',
-      ];
-      const data = examens.map((e) => ({
-        ...e,
-        diagnosticsConfirmes: Array.isArray(e.diagnosticsConfirmes)
-          ? e.diagnosticsConfirmes.join(' / ')
-          : e.diagnosticsConfirmes || '',
-      }));
-      const csv = parse(data, { fields });
-      return Buffer.from(csv);
+      try {
+        // Implémentation manuelle du CSV pour plus de stabilité
+        const headers = ['ID', 'Patient', 'Type', 'Nature', 'Description', 'Resultats', 'Statut', 'Prescripteur', 'Origine', 'Date'];
+        
+        const rows = examens.map((e) => {
+          const patient = e.consultation?.patient
+            ? `${e.consultation.patient.firstName || ''} ${e.consultation.patient.lastName || ''}`.trim()
+            : e.hospitalization?.patient
+            ? `${e.hospitalization.patient.firstName || ''} ${e.hospitalization.patient.lastName || ''}`.trim()
+            : 'N/A';
+          
+          return [
+            e.id || '',
+            this.escapeCsvField(patient),
+            this.escapeCsvField(e.type || ''),
+            this.escapeCsvField(e.nature || ''),
+            this.escapeCsvField((e.description || '').substring(0, 200)),
+            this.escapeCsvField((e.resultats || '').substring(0, 200)),
+            this.escapeCsvField(e.status || ''),
+            this.escapeCsvField(e.prescripteurMembership?.id ?? 'N/A'),
+            e.consultationId ? 'Consultation' : 'Suivi hosp.',
+            e.createdAt ? e.createdAt.toISOString().slice(0, 10) : '',
+          ];
+        });
+        
+        const csvLines = [
+          headers.join(','),
+          ...rows.map(row => row.join(',')),
+        ];
+        
+        const csv = csvLines.join('\n');
+        return Buffer.from('\uFEFF' + csv, 'utf-8'); // BOM UTF-8 pour Excel
+      } catch (csvError) {
+        this.logger.error('CSV generation error:', csvError instanceof Error ? csvError.stack : csvError);
+        const errorMessage = csvError instanceof Error ? csvError.message : 'Erreur inconnue';
+        throw new Error(`Erreur lors de la génération du CSV: ${errorMessage}`);
+      }
     }
 
-    // PDF export
-    const doc = new PDFDocument();
-    const buffers: Buffer[] = [];
-    doc.on('data', (chunk) => buffers.push(chunk));
-    for (const e of examens) {
-      doc
-        .fontSize(12)
-        .text(`ID: ${e.id}`)
-        .text(`Type: ${e.type}`)
-        .text(`Nature: ${e.nature}`)
-        .text(`Élément recherché: ${e.elementRecherche}`)
-        .text(`Résultats: ${e.resultats || 'N/A'}`)
-        .text(
-          `Diagnostics confirmés: ${
-            Array.isArray(e.diagnosticsConfirmes)
-              ? e.diagnosticsConfirmes.join(' / ')
-              : e.diagnosticsConfirmes || 'N/A'
-          }`,
-        )
-        .text(`Prise en charge: ${e.priseEnChargeManuelle || 'N/A'}`)
-        .text(`Validé: ${e.isValidated ? 'Oui' : 'Non'}`)
-        .moveDown();
+    if (format === 'xlsx') {
+      const wb = new ExcelJS.Workbook();
+      wb.creator = 'AppMed';
+      wb.created = new Date();
+      const ws = wb.addWorksheet('Examens');
+
+      ws.columns = [
+        { header: 'ID', key: 'id', width: 10 },
+        { header: 'Patient', key: 'patient', width: 28 },
+        { header: 'Type', key: 'type', width: 16 },
+        { header: 'Nature', key: 'nature', width: 22 },
+        { header: 'Description', key: 'description', width: 32 },
+        { header: 'Résultats', key: 'resultats', width: 32 },
+        { header: 'Statut', key: 'statut', width: 14 },
+        { header: 'Prescripteur', key: 'prescripteur', width: 26 },
+        { header: 'Origine', key: 'origine', width: 16 },
+        { header: 'Créé le', key: 'createdAt', width: 16 },
+      ];
+      ws.getRow(1).font = { bold: true };
+      ws.getRow(1).alignment = { vertical: 'middle', horizontal: 'center' };
+      ws.getRow(1).height = 22;
+      ws.getRow(1).eachCell((cell: ExcelJS.Cell) => {
+        cell.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FF0D47A1' },
+        };
+        cell.font = { color: { argb: 'FFFFFFFF' }, bold: true };
+        cell.border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
+      });
+
+      examens.forEach((e) => {
+        const patient = e.consultation?.patient
+          ? `${e.consultation.patient.firstName} ${e.consultation.patient.lastName}`
+          : e.hospitalization?.patient
+          ? `${e.hospitalization.patient.firstName} ${e.hospitalization.patient.lastName}`
+          : '';
+        const prescripteur = e.prescripteurMembership?.id ?? '';
+        ws.addRow({
+          id: e.id,
+          patient,
+          type: e.type,
+          nature: e.nature,
+          description: e.description || '',
+          resultats: e.resultats || '',
+          statut: e.status,
+          prescripteur,
+          origine: e.consultationId ? 'Consultation' : 'Suivi d\'hosp.',
+          createdAt: e.createdAt.toISOString().slice(0, 10),
+        });
+      });
+
+      ws.eachRow((row: ExcelJS.Row, rowNumber: number) => {
+        if (rowNumber > 1 && rowNumber % 2 === 0) {
+          row.eachCell((cell: ExcelJS.Cell) => {
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5F5F5' } };
+          });
+        }
+      });
+
+      const buf = await wb.xlsx.writeBuffer();
+      return Buffer.from(buf);
     }
+
+    const doc = new PDFDocument();
+    const chunks: Uint8Array[] = [];
+    doc.on('data', (chunk) => chunks.push(chunk));
+    doc
+      .fontSize(18)
+      .text('Export Examens', { align: 'center' })
+      .moveDown();
+
+    examens.forEach((e, i) => {
+      doc.fontSize(11);
+      doc.text(`Examen #${e.id}`);
+      doc.text(`Patient : ${e.consultation?.patient ? `${e.consultation.patient.firstName} ${e.consultation.patient.lastName}` : e.hospitalization?.patient ? `${e.hospitalization.patient.firstName} ${e.hospitalization.patient.lastName}` : 'N/A'}`);
+      doc.text(`Type: ${e.type}`);
+      doc.text(`Nature: ${e.nature}`);
+      doc.text(`Description: ${e.description || 'N/A'}`);
+      doc.text(`Statut: ${e.status}`);
+      doc.text(`Origine: ${e.consultationId ? 'Consultation' : 'Suivi d\'hosp.'}`);
+      doc.text(`Prescripteur: ${e.prescripteurMembership?.id ?? 'N/A'}`);
+      doc.text(`Résultats: ${e.resultats || 'N/A'}`);
+      doc.text(
+        `Diagnostics confirmés: ${e.diagnosticsConfirmes?.join(', ') || 'Aucun'}`,
+      );
+      doc.text(`Validé: ${e.isValidated ? 'Oui' : 'Non'}`);
+      doc.text(`Date création: ${e.createdAt.toISOString().slice(0, 10)}`);
+      doc.moveDown();
+      if (i < examens.length - 1) doc.moveDown();
+    });
+
     doc.end();
     return new Promise<Buffer>((resolve) => {
-      doc.on('end', () => resolve(Buffer.concat(buffers)));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
     });
   }
+
+  async exportExamenUnitaire(
+    userId: number,
+    id: number,
+    format: 'csv' | 'pdf' | 'xlsx',
+  ) {
+    const examen = await this.getExamenById(id, userId);
+    return this.generateExportFile([examen], format);
+  }
+
+  async exportExamensParPatient(
+    userId: number,
+    patientId: number,
+    format: 'csv' | 'pdf' | 'xlsx',
+  ) {
+    const qb = this.examenRepo
+      .createQueryBuilder('examen')
+      .leftJoinAndSelect('examen.consultation', 'consultation')
+      .leftJoinAndSelect('consultation.patient', 'patient')
+      .leftJoinAndSelect('patient.user', 'user')
+      .leftJoinAndSelect('consultation.medecin', 'medecinMembership')
+      .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
+      .leftJoinAndSelect('hospitalization.patient', 'hpatient')
+      .leftJoinAndSelect('hpatient.user', 'huser')
+      .leftJoinAndSelect('hospitalization.responsibleDoctorMembership', 'hdocMembership')
+      .leftJoinAndSelect('examen.prescripteurMembership', 'prescripteurMembership')
+      .where('(patient.id = :patientId) OR (hpatient.id = :patientId)', { patientId })
+      .andWhere(`(
+        user.id = :userId OR huser.id = :userId
+      )`, { userId })
+      .orderBy('examen.createdAt', 'DESC');
+
+    const examens = await qb.getMany();
+    return this.generateExportFile(examens, format);
+  }
+
+  async exportExamensParConsultation(
+    userId: number,
+    consultationId: number,
+    format: 'csv' | 'pdf' | 'xlsx',
+  ) {
+    const qb = this.examenRepo
+      .createQueryBuilder('examen')
+      .leftJoinAndSelect('examen.consultation', 'consultation')
+      .leftJoinAndSelect('consultation.patient', 'patient')
+      .leftJoinAndSelect('patient.user', 'user')
+      .leftJoinAndSelect('consultation.medecin', 'medecinMembership')
+      .leftJoinAndSelect('examen.prescripteurMembership', 'prescripteurMembership')
+      .where('consultation.id = :consultationId', { consultationId })
+      .andWhere(`(user.id = :userId OR meduser.id = :userId OR prescripteurUser.id = :userId)`, { userId })
+      .orderBy('examen.createdAt', 'DESC');
+
+    const examens = await qb.getMany();
+    return this.generateExportFile(examens, format);
+  }
+
+  async exportExamensParSuivi(
+    userId: number,
+    followUpId: number,
+    format: 'csv' | 'pdf' | 'xlsx',
+  ) {
+    const qb = this.examenRepo
+      .createQueryBuilder('examen')
+      .leftJoinAndSelect('examen.hospitalizationFollowUp', 'followup')
+      .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
+      .leftJoinAndSelect('hospitalization.patient', 'hpatient')
+      .leftJoinAndSelect('hpatient.user', 'huser')
+      .leftJoinAndSelect('hospitalization.responsibleDoctorMembership', 'hdocMembership')
+      .leftJoinAndSelect('examen.prescripteurMembership', 'prescripteurMembership')
+      .where('examen.hospitalizationFollowUpId = :followUpId', { followUpId })
+      .andWhere(`(huser.id = :userId OR hdocuser.id = :userId OR prescripteurUser.id = :userId)`, { userId })
+      .orderBy('examen.createdAt', 'DESC');
+
+    const examens = await qb.getMany();
+    return this.generateExportFile(examens, format);
+  }
+
+  /**
+   * ✅ OPTIMISÉ: Récupérer tous les examens avec pagination cursor-based
+   * - Pagination cursor-based (plus efficace que skip/take)
+   * - Cache Redis (TTL: 60s)
+   * - QueryBuilder optimisé avec leftJoinAndSelect
+   * - Isolation tenant stricte
+   */
+  async findAllPaginated(
+    userId: number,
+    dto: GetExamensDto & { cursor?: string; limit?: number },
+  ) {
+    const limit = Math.min(dto.limit || 50, 100);
+    const cacheKey = `examens:${userId}:${dto.cursor || 'first'}:${limit}:${dto.patientId || ''}:${dto.consultationId || ''}:${dto.type || ''}:${dto.status || ''}`;
+    
+    // Vérifier le cache
+    const cached = await this.cacheManager.get<any>(cacheKey);
+    if (cached) {
+      this.logger.debug(`Cache HIT for examens list: ${cacheKey}`);
+      return cached;
+    }
+
+    // ✅ OPTIMISATION SQL: QueryBuilder optimisé
+    const queryBuilder = this.examenRepo
+      .createQueryBuilder('examen')
+      .leftJoinAndSelect('examen.consultation', 'consultation')
+      .leftJoinAndSelect('consultation.patient', 'consultationPatient')
+      .leftJoinAndSelect('consultationPatient.user', 'consultationPatientUser')
+      .leftJoinAndSelect('consultation.user', 'consultationUser')
+      .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
+      .leftJoinAndSelect('hospitalization.patient', 'hospPatient')
+      .leftJoinAndSelect('hospPatient.user', 'hospPatientUser')
+      .leftJoinAndSelect('examen.patient', 'patient')
+      .leftJoinAndSelect('patient.user', 'patientUser')
+      .leftJoinAndSelect('examen.user', 'examenUser')
+      .where(`(
+        examen.userId = :userId
+        OR consultationPatientUser.id = :userId
+        OR consultationUser.id = :userId
+        OR hospPatientUser.id = :userId
+        OR patientUser.id = :userId
+      )`, { userId });
+
+    // Filtres
+    if (dto.patientId) {
+      queryBuilder.andWhere('(consultationPatient.id = :patientId OR hospPatient.id = :patientId OR patient.id = :patientId)', {
+        patientId: dto.patientId,
+      });
+    }
+
+    if (dto.consultationId) {
+      queryBuilder.andWhere('consultation.id = :consultationId', {
+        consultationId: dto.consultationId,
+      });
+    }
+
+    if (dto.type) {
+      queryBuilder.andWhere('examen.type = :type', { type: dto.type });
+    }
+
+    if (dto.status) {
+      queryBuilder.andWhere('examen.status = :status', { status: dto.status });
+    }
+
+    if (dto.dateDebut) {
+      queryBuilder.andWhere('examen.datePrescription >= :dateDebut', {
+        dateDebut: dto.dateDebut,
+      });
+    }
+
+    if (dto.dateFin) {
+      queryBuilder.andWhere('examen.datePrescription <= :dateFin', {
+        dateFin: dto.dateFin,
+      });
+    }
+
+    if (dto.search) {
+      queryBuilder.andWhere(
+        '(examen.description ILIKE :search OR examen.nature ILIKE :search)',
+        { search: `%${dto.search}%` }
+      );
+    }
+
+    // ✅ PAGINATION CURSOR-BASED
+    const sort = dto.sort || 'DESC';
+    const result = await this.cursorPaginationService.paginate(
+      queryBuilder,
+      dto.cursor,
+      limit,
+      'id',
+      sort,
+    );
+
+    const mappedData = result.data.map((examen: any) => this.attachPatientInfo(examen));
+
+    const response = {
+      ...result,
+      data: plainToInstance(ExamensResponseDto, mappedData, {
+        excludeExtraneousValues: true,
+      }),
+    };
+
+    // ✅ Mettre en cache (TTL: 60s)
+    await this.cacheManager.set(cacheKey, response, 60 * 1000);
+
+    return response;
+  }
+
+  /**
+   * Récupérer tous les examens (pour compatibilité - déprécié, utiliser findAllPaginated)
+   */
   async findAll() {
-    return this.examenRepo.find();
+    return this.examenRepo.find({
+      relations: ['consultation', 'consultation.patient'],
+    });
+  }
+
+  /**
+   * Générer un template de résultat selon le type d'examen
+   */
+  async getResultatTemplate(type: ExamenType): Promise<Partial<ResultatStructure>> {
+    switch (type) {
+      case ExamenType.BIOLOGIE:
+        return {
+          parametres: [
+            {
+              nom: '',
+              valeur: '',
+              unite: '',
+              valeurNormale: '',
+              statut: 'NORMAL',
+            },
+          ],
+          resume: '',
+          methodeAnalyse: '',
+          laboratoire: '',
+          datePrelevement: new Date(),
+        } as ResultatStructure;
+
+      case ExamenType.IMAGERIE:
+        return {
+          resume: 'Examen d\'imagerie normal',
+          laboratoire: '',
+          datePrelevement: new Date(),
+        } as ResultatStructure;
+
+      case ExamenType.MICROBIOLOGIE:
+        return {
+          resume: 'Culture négative',
+          laboratoire: '',
+          datePrelevement: new Date(),
+        } as ResultatStructure;
+
+      default:
+        return {};
+    }
+  }
+
+  /**
+   * Interprétation IA contextuelle des résultats d'examen
+   */
+  async interpreterResultatsIA(examenId: number, userId: number) {
+    const examen = await this.getExamenById(examenId, userId);
+    
+    // Pour l'instant, retourner une interprétation simulée
+    // TODO: Intégrer avec ExamensIAService
+    const interpretationIA = {
+      resume: "Interprétation IA des résultats en cours de développement",
+      evaluation: {
+        normalite: "NORMAL" as const,
+        urgence: "BASSE" as const,
+      },
+      diagnosticsSuggeres: []
+    };
+
+    // Sauvegarder l'interprétation
+    examen.interpretationIA = interpretationIA;
+    await this.examenRepo.save(examen);
+
+    return {
+      message: 'Interprétation IA contextuelle générée avec succès',
+      interpretation: interpretationIA
+    };
+  }
+
+  /**
+   * Mettre à jour les résultats avec upload de fichiers
+   */
+  async updateResultatsAvecFichiers(
+    id: number,
+    userId: number,
+    updateDto: UpdateExamenResultatsDto,
+    files: { fichiers?: Express.Multer.File[] }
+  ) {
+    const examen = await this.getExamenById(id, userId);
+    
+    // Traiter les fichiers uploadés
+    const fichiersResultats: FichierResultat[] = [];
+    
+    if (files?.fichiers && files.fichiers.length > 0) {
+      for (const file of files.fichiers) {
+        // Uploader le fichier et récupérer les métadonnées
+        await this.uploadFichierResultat(id, userId, file, file.originalname);
+      }
+    }
+
+    // Mettre à jour l'examen avec les résultats et fichiers
+    const updateData: any = {
+      ...updateDto,
+      dateReceptionResultats: new Date(),
+      status: updateDto.status || ExamenStatus.TERMINE
+    };
+
+    // Ajouter les nouveaux fichiers aux fichiers existants
+    if (fichiersResultats.length > 0) {
+      const fichiersExistants = examen.fichiersResultats || [];
+      updateData.fichiersResultats = [...fichiersExistants, ...fichiersResultats];
+    }
+
+    await this.examenRepo.update(id, updateData);
+
+    // Récupérer l'examen mis à jour
+    const examenMisAJour = await this.getExamenById(id, userId);
+
+    return {
+      message: 'Résultats et fichiers mis à jour avec succès',
+      examen: examenMisAJour,
+      fichiersAjoutes: fichiersResultats.length
+    };
+  }
+
+  /**
+   * Mettre à jour les résultats d'un examen
+   */
+  async updateResultats(
+    id: number,
+    userId: number,
+    updateDto: UpdateExamenResultatsDto
+  ) {
+    const examen = await this.getExamenById(id, userId);
+    
+    const updateData: any = {
+      ...updateDto,
+      dateReceptionResultats: new Date(),
+      status: updateDto.status || ExamenStatus.TERMINE
+    };
+
+    await this.examenRepo.update(id, updateData);
+
+    // Récupérer l'examen mis à jour
+    const examenMisAJour = await this.getExamenById(id, userId);
+
+    // ✅ Notification: Résultats d'examen prêts
+    if (this.notificationService && updateDto.status === ExamenStatus.TERMINE) {
+      try {
+        // Récupérer l'examen avec ses relations pour les notifications
+        const examenComplet = await this.examenRepo.findOne({
+          where: { id },
+          relations: ['consultation', 'consultation.medecin', 'consultation.patient', 'prescripteurMembership'],
+        });
+
+        if (examenComplet) {
+          const patientName = examenComplet.consultation?.patient
+            ? `${examenComplet.consultation.patient.firstName} ${examenComplet.consultation.patient.lastName}`
+            : 'Patient';
+
+          // Notifier le médecin prescripteur
+          const medecinMembershipId =
+            examenComplet.prescripteurMembership?.id ||
+            examenComplet.consultation?.medecin?.id;
+          if (medecinMembershipId) {
+            await this.notificationService.createNotification({
+              membershipId: medecinMembershipId, // ✅ Utiliser membership ID
+              type: NotificationType.EXAMEN_RESULTS_READY,
+              priority: NotificationPriority.HIGH,
+              title: '📋 Résultats d\'examen disponibles',
+              message: `${examenComplet.type} - ${examenComplet.nature} pour ${patientName}`,
+              data: {
+                examenId: id,
+                patientId: examenComplet.consultation?.patient?.id,
+                type: examenComplet.type,
+                nature: examenComplet.nature,
+              },
+              link: `/examens/${id}`,
+            });
+          }
+        }
+      } catch (notifError) {
+        this.logger.error(`Erreur notification résultats prêts: ${notifError instanceof Error ? notifError.message : String(notifError)}`);
+      }
+    }
+
+    return {
+      message: 'Résultats mis à jour avec succès',
+      examen: examenMisAJour
+    };
+  }
+
+  /**
+   * Échapper un champ CSV pour gérer les virgules, guillemets et retours à la ligne
+   */
+  private escapeCsvField(field: string): string {
+    if (!field) return '';
+    
+    // Nettoyer les retours à la ligne
+    const cleaned = field.replace(/[\r\n]+/g, ' ').trim();
+    
+    // Si le champ contient des virgules, guillemets ou espaces, l'entourer de guillemets
+    if (cleaned.includes(',') || cleaned.includes('"') || cleaned.includes('\n')) {
+      // Échapper les guillemets doubles en les doublant
+      return `"${cleaned.replace(/"/g, '""')}"`;
+    }
+    
+    return cleaned;
+  }
+
+  /**
+   * Enrichir un examen avec les informations du patient
+   */
+  private attachPatientInfo(examen: any) {
+    const patient =
+      examen?.consultation?.patient ||
+      examen?.hospitalization?.patient ||
+      examen?.hospitalisation?.patient ||
+      examen?.hospitalizationFollowUp?.hospitalization?.patient ||
+      examen?.patient;
+
+    const patientId = patient?.id ?? examen?.patientId ?? null;
+    const patientFirstName = patient?.firstName ?? patient?.prenom ?? null;
+    const patientLastName = patient?.lastName ?? patient?.nom ?? null;
+
+    let patientFullName: string | null = null;
+    const composed = `${patientFirstName || ''} ${patientLastName || ''}`.trim();
+    if (composed) {
+      patientFullName = composed;
+    } else if (patient?.fullName) {
+      patientFullName = patient.fullName;
+    } else if (patient?.name) {
+      patientFullName = patient.name;
+    } else if (patientId) {
+      patientFullName = `Patient #${patientId}`;
+    }
+
+    return {
+      ...examen,
+      patientId,
+      patientFirstName,
+      patientLastName,
+      patientFullName,
+    };
   }
 }

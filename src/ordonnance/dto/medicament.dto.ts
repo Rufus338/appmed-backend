@@ -1,29 +1,44 @@
-import { IsString, IsNotEmpty } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import { IsString, IsNotEmpty, IsOptional } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class MedicamentDto {
-  @ApiProperty()
+  @ApiProperty({ description: 'Nom commercial du médicament' })
   @IsString()
   @IsNotEmpty()
-  nom!: string; // Molécule
+  nom!: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ description: 'Dénomination Commune Internationale' })
+  @IsOptional()
+  @IsString()
+  dci?: string;
+
+  @ApiProperty({ description: 'Forme pharmaceutique (comprimé, sirop, etc.)' })
   @IsString()
   @IsNotEmpty()
-  forme!: string; // Comprimé, injectable, etc.
+  forme!: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ description: 'Dosage du médicament (ex: 500mg, 10mg/ml)' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  dose!: string;
+  dosage?: string;
 
-  @ApiProperty()
+  @ApiProperty({ description: 'Fréquence d\'administration (ex: 2x/jour)' })
   @IsString()
   @IsNotEmpty()
   frequence!: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ description: 'Durée du traitement (ex: 7 jours)' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  duree!: string;
+  duree?: string;
+
+  @ApiPropertyOptional({ description: 'Voie d\'administration (orale, IV, IM, etc.)' })
+  @IsOptional()
+  @IsString()
+  voieAdministration?: string;
+
+  @ApiPropertyOptional({ description: 'Indication thérapeutique' })
+  @IsOptional()
+  @IsString()
+  indication?: string;
 }

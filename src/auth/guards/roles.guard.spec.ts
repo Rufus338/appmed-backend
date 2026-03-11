@@ -49,7 +49,9 @@ describe('RolesGuard', () => {
   });
 
   it('should deny access when user is not present', () => {
-    jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue([UserRole.ADMIN]);
+    jest
+      .spyOn(reflector, 'getAllAndOverride')
+      .mockReturnValue([UserRole.ADMIN]);
     expect(guard.canActivate(mockContext)).toBe(false);
   });
 
@@ -69,11 +71,13 @@ describe('RolesGuard', () => {
     });
 
     it('should allow ADMIN_LOCAL access to all staff roles', () => {
-      jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue([
-        StaffRole.MEDECIN,
-        StaffRole.INFIRMIER,
-        StaffRole.SECRETAIRE,
-      ]);
+      jest
+        .spyOn(reflector, 'getAllAndOverride')
+        .mockReturnValue([
+          StaffRole.MEDECIN,
+          StaffRole.INFIRMIER,
+          StaffRole.SECRETAIRE,
+        ]);
       expect(guard.canActivate(mockContext)).toBe(true);
     });
 
@@ -88,10 +92,9 @@ describe('RolesGuard', () => {
         getClass: () => ({}),
       } as ExecutionContext;
 
-      jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue([
-        StaffRole.INFIRMIER,
-        StaffRole.SECRETAIRE,
-      ]);
+      jest
+        .spyOn(reflector, 'getAllAndOverride')
+        .mockReturnValue([StaffRole.INFIRMIER, StaffRole.SECRETAIRE]);
       expect(guard.canActivate(mockContextMedecin)).toBe(true);
     });
 
@@ -106,11 +109,13 @@ describe('RolesGuard', () => {
         getClass: () => ({}),
       } as ExecutionContext;
 
-      jest.spyOn(reflector, 'getAllAndOverride')
+      jest
+        .spyOn(reflector, 'getAllAndOverride')
         .mockReturnValue([StaffRole.SECRETAIRE]);
       expect(guard.canActivate(mockContextInfirmier)).toBe(true);
 
-      jest.spyOn(reflector, 'getAllAndOverride')
+      jest
+        .spyOn(reflector, 'getAllAndOverride')
         .mockReturnValue([StaffRole.MEDECIN]);
       expect(guard.canActivate(mockContextInfirmier)).toBe(false);
     });
@@ -128,11 +133,13 @@ describe('RolesGuard', () => {
         getClass: () => ({}),
       } as ExecutionContext;
 
-      jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue([
-        StaffRole.MEDECIN,
-        StaffRole.INFIRMIER,
-        UserRole.USER,
-      ]);
+      jest
+        .spyOn(reflector, 'getAllAndOverride')
+        .mockReturnValue([
+          StaffRole.MEDECIN,
+          StaffRole.INFIRMIER,
+          UserRole.USER,
+        ]);
       expect(guard.canActivate(mockContextAdmin)).toBe(true);
     });
 
@@ -147,13 +154,15 @@ describe('RolesGuard', () => {
         getClass: () => ({}),
       } as ExecutionContext;
 
-      jest.spyOn(reflector, 'getAllAndOverride')
+      jest
+        .spyOn(reflector, 'getAllAndOverride')
         .mockReturnValue([UserRole.USER]);
       expect(guard.canActivate(mockContextUser)).toBe(true);
 
-      jest.spyOn(reflector, 'getAllAndOverride')
+      jest
+        .spyOn(reflector, 'getAllAndOverride')
         .mockReturnValue([UserRole.ADMIN]);
       expect(guard.canActivate(mockContextUser)).toBe(false);
     });
   });
-}); 
+});

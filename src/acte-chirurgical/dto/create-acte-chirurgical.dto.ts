@@ -4,6 +4,8 @@ import {
   IsDateString,
   IsArray,
   IsOptional,
+  ArrayNotEmpty,
+  IsInt,
 } from 'class-validator';
 
 export class CreateActeChirurgicalDto {
@@ -39,21 +41,47 @@ export class CreateActeChirurgicalDto {
   @IsString()
   surveillancePostOp!: string;
 
-  @IsNotEmpty()
-  @IsString()
-  chirurgienPrincipal!: string;
-
+  @ArrayNotEmpty()
   @IsArray()
   @IsString({ each: true })
-  assistants!: string[];
+  assistantMembershipIds!: string[];
 
-  @IsNotEmpty()
-  @IsString()
-  anesthesiste!: string;
+  @ArrayNotEmpty()
+  @IsArray()
+  @IsString({ each: true })
+  anesthesisteMembershipIds!: string[];
 
   @IsNotEmpty()
   patientId!: number;
 
   @IsOptional()
   consultationId?: number;
+
+  @IsOptional()
+  @IsString()
+  typeAnesthesie?: string;
+
+  @IsOptional()
+  @IsString()
+  scoreAsa?: string;
+
+  @IsOptional()
+  @IsDateString()
+  heureDebut?: string;
+
+  @IsOptional()
+  @IsDateString()
+  heureFin?: string;
+
+  @IsOptional()
+  @IsInt()
+  dureeMinutes?: number;
+
+  @IsOptional()
+  @IsString()
+  diagnosticPostOp?: string;
+
+  @IsOptional()
+  @IsString()
+  remarques?: string;
 }

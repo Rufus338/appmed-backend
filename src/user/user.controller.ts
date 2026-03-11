@@ -1,26 +1,51 @@
-import { Controller, Post, Body, Get, UseGuards, Param, ParseIntPipe, UseInterceptors, Query } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Body,
+  Get,
+  Patch,
+  Delete,
+  Param,
+  ParseIntPipe,
+  UseInterceptors,
+  Query,
+  UploadedFile,
+  BadRequestException,
+  Logger,
+  Req,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
 import {
   ApiTags,
   ApiBearerAuth,
   ApiOperation,
   ApiResponse,
+  ApiConsumes,
+  ApiBody,
 } from '@nestjs/swagger';
+import * as path from 'path';
 import { UserService } from './user.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UserResponseDto } from './dto/user-response.dto';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
-import { RolesGuard } from '../auth/guards/roles.guard';
-import { Roles } from '../auth/decorators/roles.decorator';
-import { UserRole } from '../user/user.entity';
+import { UpdateStructureDto } from './dto/update-structure.dto';
 import { GetUser } from '../auth/decorators/get-user.decorator';
 import { CacheInterceptor, CacheKey, CacheTTL } from '@nestjs/cache-manager';
 import { GetUsersDto } from './dto/get-users.dto';
 import { PaginatedResponse } from '../common/dto/pagination-query.dto';
+import { AdminLocalStructureGuard } from './guards/admin-local-structure.guard';
+import { RequiredRoles } from '../security/guards/role-based.guard';
+import { GetMembership } from '../staff/decorators/get-membership.decorator';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { UseStaffGuards } from '../staff/decorators/use-staff-guards.decorator';
+import { USER_MANAGEMENT_ROLES } from '../staff/permissions/role-groups';
 
 @ApiTags('Users')
 @Controller('users')
-@UseGuards(JwtAuthGuard, RolesGuard)
+@UseStaffGuards()
 export class UserController {
+  private readonly logger = new Logger(UserController.name);
+
   constructor(private readonly userService: UserService) {}
 
   @Post()
@@ -30,7 +55,10 @@ export class UserController {
     try {
       return await this.userService.create(dto);
     } catch (error) {
-      console.error('Error creating user:', error);
+      this.logger.error(
+        'Error creating user:',
+        error instanceof Error ? error.stack : error,
+      );
       throw error;
     }
   }
@@ -43,38 +71,235 @@ export class UserController {
     try {
       return await this.userService.getById(user.userId);
     } catch (error) {
-      console.error('Error fetching user profile:', error);
+      this.logger.error(
+        'Error fetching user profile:',
+        error instanceof Error ? error.stack : error,
+      );
       throw error;
     }
   }
 
   @Get()
-  @Roles(UserRole.ADMIN)
+  @RequiredRoles(...USER_MANAGEMENT_ROLES)
   @UseInterceptors(CacheInterceptor)
   @CacheKey('all_users')
   @CacheTTL(600)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Lister tous les utilisateurs (ADMIN)' })
-  @ApiResponse({ 
-    status: 200, 
+  @ApiOperation({ summary: 'Lister tous les utilisateurs (Admin uniquement)' })
+  @ApiResponse({
+    status: 200,
     description: 'Liste paginée des utilisateurs',
-    type: () => ({ data: [UserResponseDto], meta: { total: Number, page: Number, limit: Number, totalPages: Number } })
+    type: () => ({
+      data: [UserResponseDto],
+      meta: { total: Number, page: Number, limit: Number, totalPages: Number },
+    }),
   })
-  async getAllUsers(@Query() query: GetUsersDto): Promise<PaginatedResponse<UserResponseDto>> {
+  async getAllUsers(
+    @Query() query: GetUsersDto,
+  ): Promise<PaginatedResponse<UserResponseDto>> {
     return this.userService.getAllUsers(query);
   }
 
   @Get(':id')
-  @Roles(UserRole.ADMIN)
+  @RequiredRoles(...USER_MANAGEMENT_ROLES)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Récupérer un utilisateur par ID' })
   @ApiResponse({ status: 200, type: UserResponseDto })
-  async getById(@Param('id', ParseIntPipe) id: number): Promise<UserResponseDto> {
+  async getById(
+    @Param('id', ParseIntPipe) id: number,
+  ): Promise<UserResponseDto> {
     try {
       return await this.userService.getById(id);
     } catch (error) {
-      console.error('Error fetching user by ID:', error);
+      this.logger.error(
+        'Error fetching user by ID:',
+        error instanceof Error ? error.stack : error,
+      );
       throw error;
     }
+  }
+
+  /**
+   * 🏥 ENDPOINT SÉCURISÉ: Mise à jour des informations de structure
+   *
+   * Permissions:
+   * ✅ Accessible uniquement par ADMIN_HOPITAL
+   * ✅ L'admin ne peut modifier que SA propre structure
+   * ❌ Tous les autres rôles sont refusés
+   *
+   * Guards appliqués:
+   * 1. SecureAuthGuard + MembershipGuard: vérifie membership actif
+   * 2. AdminLocalStructureGuard: vérifie rôle ADMIN_HOPITAL + propriété structure
+   */
+  @Patch(':id/structure')
+  @RequiredRoles(...USER_MANAGEMENT_ROLES)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Mettre à jour les informations de structure (Admin uniquement)',
+    description:
+      'Permet à un administrateur d’hôpital de mettre à jour les informations de sa propre structure hospitalière. ' +
+      'Seul le rôle ADMIN_HOPITAL peut effectuer cette action, et uniquement sur la structure à laquelle il appartient.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Informations de structure mises à jour avec succès',
+    type: UserResponseDto,
+  })
+  @ApiResponse({
+    status: 401,
+    description: 'Non authentifié',
+  })
+  @ApiResponse({
+    status: 403,
+    description:
+      'Accès refusé - Seul un ADMIN_HOPITAL peut modifier sa propre structure',
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Structure introuvable',
+  })
+  async updateStructure(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateStructureDto,
+    @GetMembership() membership: StaffMembership,
+    @Req() request: any,
+  ): Promise<UserResponseDto> {
+    return await this.userService.updateStructureInfo(
+      id,
+      dto,
+      membership.id,
+      request,
+    );
+  }
+
+  // ========================================
+  // GESTION PHOTO DE PROFIL
+  // ========================================
+
+  @Post(':id/profile-photo')
+  @RequiredRoles(...USER_MANAGEMENT_ROLES)
+  @UseInterceptors(
+    FileInterceptor('photo', {
+      storage: diskStorage({
+        destination: './uploads/profile-photos',
+        filename: (req, file, cb) => {
+          const uniqueSuffix =
+            Date.now() + '-' + Math.round(Math.random() * 1e9);
+          const ext = path.extname(file.originalname);
+          cb(null, `profile-${uniqueSuffix}${ext}`);
+        },
+      }),
+      limits: {
+        fileSize: 5 * 1024 * 1024, // 5 MB
+      },
+      fileFilter: (req, file, cb) => {
+        // ✅ HAUTE #9: Validation stricte des fichiers uploadés
+        const allowedMimeTypes = [
+          'image/jpeg',
+          'image/jpg',
+          'image/png',
+          'image/webp',
+        ];
+        const allowedExtensions = ['.jpg', '.jpeg', '.png', '.webp'];
+
+        // Vérifier le type MIME
+        if (!allowedMimeTypes.includes(file.mimetype)) {
+          return cb(
+            new BadRequestException(
+              'Seuls les fichiers JPEG, PNG et WebP sont autorisés',
+            ),
+            false,
+          );
+        }
+
+        // Vérifier l'extension
+        const ext = path.extname(file.originalname).toLowerCase();
+        if (!allowedExtensions.includes(ext)) {
+          return cb(
+            new BadRequestException('Extension de fichier non autorisée'),
+            false,
+          );
+        }
+
+        // Vérifier la taille (déjà dans limits, mais double vérification)
+        if (file.size > 5 * 1024 * 1024) {
+          return cb(
+            new BadRequestException('Fichier trop volumineux (max 5 MB)'),
+            false,
+          );
+        }
+
+        cb(null, true);
+      },
+    }),
+  )
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Uploader une photo de profil pour la structure',
+    description: 'Seul un ADMIN_HOPITAL peut uploader la photo de sa structure',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        photo: {
+          type: 'string',
+          format: 'binary',
+          description: 'Fichier image (JPEG, PNG, WebP - max 5 MB)',
+        },
+      },
+    },
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Photo uploadée avec succès',
+    type: UserResponseDto,
+  })
+  @ApiResponse({
+    status: 400,
+    description: 'Fichier invalide (taille ou type)',
+  })
+  @ApiResponse({
+    status: 403,
+    description:
+      'Accès refusé - Seul un ADMIN_HOPITAL peut modifier sa structure',
+  })
+  async uploadProfilePhoto(
+    @Param('id', ParseIntPipe) id: number,
+    @UploadedFile() file: Express.Multer.File,
+  ): Promise<UserResponseDto> {
+    if (!file) {
+      throw new BadRequestException('Aucun fichier fourni');
+    }
+
+    // Construire l'URL de la photo
+    const photoUrl = `/uploads/profile-photos/${file.filename}`;
+
+    // Mettre à jour la base de données
+    return await this.userService.updateProfilePhoto(id, photoUrl);
+  }
+
+  @Delete(':id/profile-photo')
+  @RequiredRoles(...USER_MANAGEMENT_ROLES)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Supprimer la photo de profil de la structure',
+    description: 'Seul un admin peut supprimer la photo de sa structure',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Photo supprimée avec succès',
+    type: UserResponseDto,
+  })
+  @ApiResponse({
+    status: 403,
+    description:
+      'Accès refusé - Seul un ADMIN_HOPITAL peut modifier sa structure',
+  })
+  async deleteProfilePhoto(
+    @Param('id', ParseIntPipe) id: number,
+  ): Promise<UserResponseDto> {
+    return await this.userService.deleteProfilePhoto(id);
   }
 }

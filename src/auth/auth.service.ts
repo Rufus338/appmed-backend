@@ -1,5 +1,5 @@
 // src/auth/auth.service.ts
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable, UnauthorizedException, Inject, forwardRef, Optional } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { v4 as uuidv4 } from 'uuid';
@@ -13,6 +13,11 @@ import { User } from '../user/user.entity';
 import { AppLogger } from '../common/logger/logger.service'; // <-- Ajoute cet import
 import { UserRole } from '../user/user.entity';
 import { TwoFactorAuthService } from './2fa/2fa.service';
+import { EmailService } from '../email/email.service';
+import { NotificationService } from '../notification/notification.service';
+import { AuditService } from '../audit/audit.service';
+import { NotificationType, NotificationPriority } from '../notification/notification.entity';
+import { AuditAction, AuditResourceType } from '../audit/audit.entity';
 
 @Injectable()
 export class AuthService {
@@ -21,13 +26,66 @@ export class AuthService {
     private readonly hashService: HashService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
-    private readonly logger: AppLogger, // <-- Injecte le logger ici
+    private readonly logger: AppLogger,
     private readonly twoFactorAuthService: TwoFactorAuthService,
+    private readonly emailService: EmailService,
+    @Optional() @Inject(forwardRef(() => NotificationService))
+    private readonly notificationService?: NotificationService, // Optionnel pour éviter erreurs circulaires
+    @Optional() @Inject(forwardRef(() => AuditService))
+    private readonly auditService?: AuditService, // Optionnel
   ) {}
 
   async signup(dto: CreateUserDto) {
-    this.logger.log(`Nouvelle inscription: ${dto.email}`); // Exemple d'utilisation
-    return this.userService.create(dto);
+    this.logger.log(`Nouvelle inscription: ${dto.email}`);
+    const user = await this.userService.create(dto);
+    
+    // ✅ Envoi automatique de l'email de vérification après création
+    try {
+      await this.emailService.sendVerificationEmail(user.email);
+      this.logger.log(`Email de vérification envoyé automatiquement à ${user.email}`);
+    } catch (error) {
+      // Ne pas bloquer l'inscription si l'email échoue
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      this.logger.error(`Échec envoi email de vérification pour ${user.email}: ${errorMessage}`);
+    }
+
+    // ✅ Notification : Compte créé
+    if (this.notificationService) {
+      try {
+        await this.notificationService.createNotification({
+          userId: user.id,
+          type: NotificationType.ACCOUNT_CREATED,
+          priority: NotificationPriority.HIGH,
+          title: 'Compte créé avec succès',
+          message: 'Votre compte AppMed a été créé. Veuillez vérifier votre email pour activer votre compte.',
+          data: { email: user.email },
+        });
+      } catch (notifError) {
+        const errorMessage = notifError instanceof Error ? notifError.message : String(notifError);
+        this.logger.error(`Erreur création notification signup: ${errorMessage}`);
+      }
+    }
+
+    // ✅ Audit log : Inscription
+    if (this.auditService) {
+      try {
+        await this.auditService.logAsync({
+          userId: user.id,
+          action: AuditAction.CREATE,
+          resourceType: AuditResourceType.USER,
+          resourceId: user.id,
+          endpoint: '/auth/signup',
+          httpMethod: 'POST',
+          success: true,
+          metadata: { email: dto.email, username: dto.username },
+        });
+      } catch (auditError) {
+        const errorMessage = auditError instanceof Error ? auditError.message : String(auditError);
+        this.logger.error(`Erreur audit log signup: ${errorMessage}`);
+      }
+    }
+    
+    return user;
   }
 
   async validateUser(email: string, pass: string): Promise<User> {
@@ -46,21 +104,43 @@ export class AuthService {
   private async issueTokens(
     user: User,
   ): Promise<{ accessToken: string; refreshToken: string }> {
+    // ✅ CRITIQUE #2: Vérification stricte JWT_REFRESH_SECRET
     const refreshSecret = this.configService.get<string>('JWT_REFRESH_SECRET');
+    if (!refreshSecret) {
+      this.logger.error('❌ JWT_REFRESH_SECRET non défini');
+      throw new Error('Configuration de sécurité invalide: JWT_REFRESH_SECRET manquant');
+    }
+    
     const refreshExpiresIn = this.configService.get<string>(
       'JWT_REFRESH_EXPIRES_IN',
     );
 
     // Rotate JTI
     const newJti = uuidv4();
-    const accessPayload = { sub: user.id, role: user.role as UserRole, jti: newJti };
-    const refreshPayload = { sub: user.id, jti: newJti };
-
+    const accessPayload = {
+      sub: user.id,
+      userId: user.id,
+      email: user.email,
+      role: user.role,
+      type: 'user' as const,
+      structureId: user.publicId,
+      jti: newJti,
+    };
+    const refreshPayload = {
+      sub: user.id,
+      userId: user.id,
+      email: user.email,
+      role: user.role,
+      type: 'user' as const,
+      structureId: user.publicId,
+      jti: newJti,
+    };
+    
     const accessToken = this.jwtService.sign(accessPayload);
     const refreshToken = this.jwtService.sign(refreshPayload, {
       secret: refreshSecret,
-      expiresIn: refreshExpiresIn,
-    });
+      expiresIn: refreshExpiresIn || '7d',
+    } as any);
 
     // Persist rotation: move old JTI to revoked list, update current JTI
     const oldJti = user.currentRefreshTokenJti;
@@ -83,8 +163,19 @@ export class AuthService {
     const user = await this.validateUser(dto.email, dto.password);
 
     if (!user.isActive || user.isDeleted) {
-      this.logger.warn(`Tentative de connexion pour un utilisateur inactif/supprimé: ${dto.email}`);
-      throw new UnauthorizedException('Compte utilisateur inactif ou supprimé.');
+      this.logger.warn(
+        `Tentative de connexion pour un utilisateur inactif/supprimé: ${dto.email}`,
+      );
+      throw new UnauthorizedException(
+        'Compte utilisateur inactif ou supprimé.',
+      );
+    }
+
+    // ✅ SÉCURITÉ: Vérification email optionnelle (désactivée par défaut pour permettre l'accès)
+    // L'utilisateur peut se connecter même si l'email n'est pas vérifié
+    // Un avertissement est loggé pour information
+    if (!user.emailVerified) {
+      this.logger.warn(`⚠️ Connexion autorisée pour email non vérifié: ${dto.email} (vérification email optionnelle)`);
     }
 
     if (user.isTwoFactorEnabled) {
@@ -95,17 +186,27 @@ export class AuthService {
   }
 
   async loginWith2fa(userId: number, twoFactorCode: string) {
-    this.logger.log(`Tentative de connexion 2FA pour l'utilisateur ID: ${userId}`);
+    this.logger.log(
+      `Tentative de connexion 2FA pour l'utilisateur ID: ${userId}`,
+    );
     const user = await this.userService.findUserById(userId);
 
     if (!user || !user.isActive || user.isDeleted) {
-      this.logger.warn(`Utilisateur inactif/supprimé ou introuvable lors de la connexion 2FA: ${userId}`);
-      throw new UnauthorizedException('Compte utilisateur invalide ou non trouvé.');
+      this.logger.warn(
+        `Utilisateur inactif/supprimé ou introuvable lors de la connexion 2FA: ${userId}`,
+      );
+      throw new UnauthorizedException(
+        'Compte utilisateur invalide ou non trouvé.',
+      );
     }
 
     if (!user.isTwoFactorEnabled || !user.twoFactorSecret) {
-      this.logger.warn(`2FA non activé ou secret manquant pour l'utilisateur: ${userId}`);
-      throw new UnauthorizedException('Authentification à deux facteurs non configurée pour cet utilisateur.');
+      this.logger.warn(
+        `2FA non activé ou secret manquant pour l'utilisateur: ${userId}`,
+      );
+      throw new UnauthorizedException(
+        'Authentification à deux facteurs non configurée pour cet utilisateur.',
+      );
     }
 
     const isCodeValid = this.twoFactorAuthService.verifyCode(
@@ -125,14 +226,41 @@ export class AuthService {
   async refresh(payload: { sub: number; jti: string }) {
     const { sub: userId, jti } = payload;
     const user = await this.userService.findUserById(userId);
+
+    if (!user) {
+      throw new UnauthorizedException('Utilisateur non trouvé');
+    }
+
     if (user.currentRefreshTokenJti !== jti) {
       throw new UnauthorizedException('Refresh token invalide');
     }
     return this.issueTokens(user);
   }
 
+  async refreshTokens(refreshToken: string) {
+    try {
+      const refreshSecret = this.configService.get<string>('JWT_REFRESH_SECRET');
+      if (!refreshSecret) {
+        throw new Error('JWT_REFRESH_SECRET non défini');
+      }
+      
+      const payload = this.jwtService.verify(refreshToken, { secret: refreshSecret }) as { sub: number; jti: string };
+      return this.refresh(payload);
+    } catch (error) {
+      if (error instanceof UnauthorizedException) {
+        throw error;
+      }
+      throw new UnauthorizedException('Refresh token invalide');
+    }
+  }
+
   async revoke(userId: number, jti: string) {
     const user = await this.userService.findUserById(userId);
+
+    if (!user) {
+      throw new UnauthorizedException('Utilisateur non trouvé');
+    }
+
     user.revokedRefreshTokenJtis = [
       ...(user.revokedRefreshTokenJtis || []),
       jti,
@@ -141,5 +269,85 @@ export class AuthService {
       revokedRefreshTokenJtis: user.revokedRefreshTokenJtis,
     });
     return { revoked: true };
+  }
+
+  /**
+   * Demande de réinitialisation de mot de passe
+   */
+  async forgotPassword(email: string): Promise<void> {
+    const token = await this.userService.generatePasswordResetToken(email);
+    
+    if (token) {
+      // Envoyer l'email avec le token
+      await this.emailService.sendPasswordResetEmail(email, token);
+      this.logger.log(`Email de réinitialisation envoyé à ${email}`);
+    } else {
+      // Ne pas révéler si l'email existe ou non
+      this.logger.warn(`Tentative de réinitialisation pour email inexistant: ${email}`);
+    }
+  }
+
+  /**
+   * Réinitialisation du mot de passe avec token
+   */
+  async resetPassword(token: string, newPassword: string): Promise<boolean> {
+    try {
+      const success = await this.userService.resetPassword(token, newPassword);
+      if (success) {
+        this.logger.log(`Mot de passe réinitialisé avec succès`);
+      }
+      return success;
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : 'Erreur inconnue';
+      this.logger.error(`Erreur lors de la réinitialisation: ${errorMessage}`);
+      throw error;
+    }
+  }
+
+  /**
+   * Changer le mot de passe (pour utilisateur connecté)
+   */
+  async changePassword(userId: number, oldPassword: string, newPassword: string): Promise<void> {
+    await this.userService.changePassword(userId, oldPassword, newPassword);
+    this.logger.log(`Mot de passe changé avec succès pour user ${userId}`);
+
+    // ✅ Notification : Mot de passe changé
+    if (this.notificationService) {
+      try {
+        const user = await this.userService.findUserById(userId);
+        if (user) {
+          await this.notificationService.createNotification({
+            userId: user.id,
+            type: NotificationType.PASSWORD_CHANGED,
+            priority: NotificationPriority.HIGH,
+            title: 'Mot de passe modifié',
+            message: 'Votre mot de passe a été modifié avec succès.',
+            data: { email: user.email },
+          });
+        }
+      } catch (notifError) {
+        const errorMessage = notifError instanceof Error ? notifError.message : String(notifError);
+        this.logger.error(`Erreur création notification change password: ${errorMessage}`);
+      }
+    }
+
+    // ✅ Audit log : Changement de mot de passe
+    if (this.auditService) {
+      try {
+        await this.auditService.logAsync({
+          userId,
+          action: AuditAction.UPDATE,
+          resourceType: AuditResourceType.USER,
+          resourceId: userId,
+          endpoint: '/auth/change-password',
+          httpMethod: 'POST',
+          success: true,
+          metadata: { action: 'password_change' },
+        });
+      } catch (auditError) {
+        const errorMessage = auditError instanceof Error ? auditError.message : String(auditError);
+        this.logger.error(`Erreur audit log change password: ${errorMessage}`);
+      }
+    }
   }
 }

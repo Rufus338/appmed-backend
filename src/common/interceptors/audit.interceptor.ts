@@ -11,14 +11,15 @@ import { tap } from 'rxjs/operators';
 export class AuditInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     const req = context.switchToHttp().getRequest();
-    const user = req.user?.userId;
+    // ✅ CORRIGÉ : Utiliser le fallback pour supporter différentes formes de req.user
+    const user = req.user?.userId ?? req.user?.sub ?? req.user?.id;
     const path = req.url;
     const method = req.method;
     const start = Date.now();
     return next.handle().pipe(
       tap(() => {
         const duration = Date.now() - start;
-        console.log(`[AUDIT] User:${user} ${method} ${path} ${duration}ms`);
+        // Log audit sans exposer les données utilisateur sensibles
       }),
     );
   }

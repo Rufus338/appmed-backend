@@ -1,0 +1,718 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { HospitalizationService } from './hospitalization.service';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import {
+  Hospitalization,
+  HospitalizationStatus,
+  DischargeType,
+} from './hospitalization.entity';
+import {
+  HospitalizationFollowUp,
+  FollowUpType,
+} from './hospitalization-followup.entity';
+import { Patient, Gender } from '../patient/patient.entity';
+import {
+  Consultation,
+  ConsultationOutcome,
+} from '../consultation/consultation.entity';
+import { Staff, StaffRole } from '../staff/staff.entity';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { Department, DepartmentType } from '../department/department.entity';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { AuditService } from '../audit/audit.service';
+import { User, UserRole } from '../user/user.entity';
+import { HospitalizationGateway } from './hospitalization.gateway';
+import { NotFoundException, BadRequestException } from '@nestjs/common';
+import { Repository, DeepPartial } from 'typeorm';
+import { AuditAction, AuditResourceType } from '../audit/audit.entity';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
+import { SubscriptionLimitsService } from '../subscription/subscription-limits.service';
+import { DashboardCacheService } from '../dashboard/dashboard-cache.service';
+import { NotificationService } from '../notification/notification.service';
+
+describe('HospitalizationService', () => {
+  let service: HospitalizationService;
+  let hospitalizationRepo: jest.Mocked<Repository<Hospitalization>>;
+  let followUpRepo: jest.Mocked<Repository<HospitalizationFollowUp>>;
+  let patientRepo: jest.Mocked<Repository<Patient>>;
+  let consultationRepo: jest.Mocked<Repository<Consultation>>;
+  let staffRepo: jest.Mocked<Repository<StaffMembership>>;
+  let departmentRepo: jest.Mocked<Repository<Department>>;
+  let userRepo: jest.Mocked<Repository<User>>;
+  let eventEmitter: jest.Mocked<EventEmitter2>;
+  let auditService: jest.Mocked<AuditService>;
+
+  const mockUser = {
+    id: 1,
+    username: 'testuser',
+    email: 'test@test.com',
+    country: 'FR',
+    city: 'Paris',
+    legalName: 'Test Hospital',
+    registrationNumber: 'REG-12345',
+    structureType: 'HOSPITAL' as any,
+    legalForm: 'SARL' as any,
+    address: '123 Test Street',
+    phone: '+1234567890',
+    hashedPassword: 'hashedPassword',
+    role: UserRole.USER,
+    emailVerified: true,
+    revokedRefreshTokenJtis: [],
+    isTwoFactorEnabled: false,
+    isActive: true,
+    isDeleted: false,
+    passwordHistory: [],
+    patients: [],
+    actesChirurgicaux: [],
+    staff: [],
+    emailTokens: [],
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    publicId: 'pub-user-001',
+    defaultCurrency: 'USD',
+    generatePublicId: jest.fn(),
+  } as any;
+
+  const mockPatient = {
+    id: 1,
+    firstName: 'John',
+    lastName: 'Doe',
+    dateOfBirth: new Date('1990-01-01'),
+    gender: Gender.MALE,
+    user: mockUser,
+    status: 'active' as any,
+    isArchived: false,
+    isTransferred: false,
+    consultations: [],
+    dossiers: [],
+    actesChirurgicaux: [],
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  } as Patient;
+
+  const mockDoctor = {
+    id: 1,
+    firstName: 'Dr',
+    lastName: 'House',
+    nom: 'House',
+    email: 'house@hospital.com',
+    password: 'hashedPassword',
+    role: StaffRole.MEDECIN,
+    user: mockUser,
+    isActive: true,
+    isDeleted: false,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    canManageStaff: () => false,
+    canAccessPatientData: () => true,
+    canPrescribe: () => true,
+    getDisplayName: () => 'Dr House',
+  } as Staff;
+
+  const mockDepartment = {
+    id: 1,
+    name: 'Cardiologie',
+    code: 'CARDIO',
+    type: DepartmentType.BOTH,
+    description: 'Service de cardiologie',
+    capacity: 20,
+    isActive: true,
+    staff: [],
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    hasSurgicalBlock: false,
+  } as any;
+
+  const mockMembership = {
+    id: '201cdd74-eaf6-4687-8e04-cde42148c0b4',
+    structureId: 'structure-1',
+    roles: [],
+    getActiveRoles: () => [],
+    isCurrentlyActive: () => true,
+    hasMedicalRoles: () => true,
+    hasAdminRoles: () => true,
+  } as any;
+
+  beforeEach(async () => {
+    const repoMockFactory = jest.fn(() => ({
+      find: jest.fn(),
+      findOne: jest.fn(),
+      create: jest.fn(),
+      save: jest.fn(),
+      remove: jest.fn(),
+      count: jest.fn().mockResolvedValue(0),
+      createQueryBuilder: jest.fn(() => ({
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(null),
+        getMany: jest.fn().mockResolvedValue([]),
+      })),
+    }));
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        HospitalizationService,
+        {
+          provide: getRepositoryToken(Hospitalization),
+          useFactory: repoMockFactory,
+        },
+        {
+          provide: getRepositoryToken(HospitalizationFollowUp),
+          useFactory: repoMockFactory,
+        },
+        {
+          provide: getRepositoryToken(Patient),
+          useFactory: repoMockFactory,
+        },
+        {
+          provide: getRepositoryToken(Consultation),
+          useFactory: repoMockFactory,
+        },
+        {
+          provide: getRepositoryToken(StaffMembership),
+          useFactory: repoMockFactory,
+        },
+        {
+          provide: getRepositoryToken(Staff),
+          useFactory: repoMockFactory,
+        },
+        {
+          provide: getRepositoryToken(Department),
+          useFactory: repoMockFactory,
+        },
+        {
+          provide: getRepositoryToken(User),
+          useFactory: repoMockFactory,
+        },
+        {
+          provide: EventEmitter2,
+          useValue: {
+            emit: jest.fn(),
+          },
+        },
+        {
+          provide: AuditService,
+          useValue: {
+            logAsync: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        {
+          provide: HospitalizationGateway,
+          useValue: {
+            emitToRoom: jest.fn(),
+            emitToAll: jest.fn(),
+          },
+        },
+        {
+          provide: CACHE_MANAGER,
+          useValue: {
+            get: jest.fn().mockResolvedValue(null),
+            set: jest.fn().mockResolvedValue(undefined),
+            del: jest.fn().mockResolvedValue(undefined),
+            reset: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        {
+          provide: CursorPaginationService,
+          useValue: {
+            paginate: jest.fn(),
+          },
+        },
+        {
+          provide: SubscriptionLimitsService,
+          useValue: {
+            checkLimit: jest.fn().mockResolvedValue(true),
+            checkHospitalizationLimit: jest.fn().mockResolvedValue(undefined),
+            incrementUsage: jest.fn(),
+          },
+        },
+        {
+          provide: DashboardCacheService,
+          useValue: {
+            invalidateStats: jest.fn(),
+            invalidateDashboardCache: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        {
+          provide: NotificationService,
+          useValue: {
+            createNotification: jest.fn(),
+          },
+        },
+      ],
+    }).compile();
+
+    service = module.get<HospitalizationService>(HospitalizationService);
+    hospitalizationRepo = module.get(getRepositoryToken(Hospitalization));
+    followUpRepo = module.get(getRepositoryToken(HospitalizationFollowUp));
+    patientRepo = module.get(getRepositoryToken(Patient));
+    consultationRepo = module.get(getRepositoryToken(Consultation));
+    staffRepo = module.get(getRepositoryToken(StaffMembership));
+    departmentRepo = module.get(getRepositoryToken(Department));
+    userRepo = module.get(getRepositoryToken(User));
+    eventEmitter = module.get(EventEmitter2);
+    auditService = module.get(AuditService);
+
+    // Mock userRepo.findOne pour retourner mockUser quand on cherche par id
+    userRepo.findOne = jest.fn((options: any) => {
+      if (options?.where?.id === mockUser.id) {
+        return Promise.resolve(mockUser);
+      }
+      return Promise.resolve(null);
+    }) as any;
+    (userRepo as any).findOne = jest.fn().mockResolvedValue(mockUser);
+  });
+
+  it('should be defined', () => {
+    expect(service).toBeDefined();
+  });
+
+  describe('findAll', () => {
+    it('should return an array of hospitalizations', async () => {
+      const mockHospitalizations = [
+        {
+          id: 1,
+          patient: mockPatient,
+          responsibleDoctorMembership: { id: mockMembership.id },
+          responsibleDoctorMembershipId: mockMembership.id,
+          department: mockDepartment,
+          user: mockUser,
+          admissionReason: 'Chest pain',
+          admissionDate: new Date(),
+          status: HospitalizationStatus.ADMITTED,
+          examens: [],
+          ordonnances: [],
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          createdByMembershipId: mockMembership.id,
+        },
+      ] as unknown as Hospitalization[];
+
+      hospitalizationRepo.find.mockResolvedValue(mockHospitalizations);
+
+      const result = await service.findAll(mockUser);
+      expect(result).toEqual(mockHospitalizations);
+      expect(hospitalizationRepo.find).toHaveBeenCalledWith({
+        where: { user: { id: mockUser.id } },
+        relations: [
+          'patient',
+          'responsibleDoctorMembership',
+          'originConsultation',
+          'department',
+        ],
+        order: { admissionDate: 'DESC' },
+      });
+    });
+  });
+
+  describe('create', () => {
+    it('should create a new hospitalization', async () => {
+      const createDto = {
+        patientId: 1,
+        responsibleDoctorMembershipId: mockMembership.id,
+        departmentId: 1,
+        admissionReason: 'Chest pain',
+        admissionDate: new Date(),
+        room: '101',
+        bed: 'A',
+        medicalNotes: 'Initial observation required',
+        treatmentPlan: 'Monitor vitals',
+      };
+
+      patientRepo.findOne.mockResolvedValue(mockPatient);
+      staffRepo.findOne.mockResolvedValue(mockMembership);
+      departmentRepo.findOne.mockResolvedValue(mockDepartment);
+
+      const mockHospitalization = {
+        id: 1,
+        patient: mockPatient,
+        responsibleDoctorMembership: {
+          id: mockMembership.id,
+          identityId: 'test-identity-id',
+          structureId: 'structure-1',
+          status: 'active',
+          roles: [],
+          identity: mockUser,
+          startDate: new Date(),
+          careTeams: [],
+          getActiveRoles: () => [],
+          isCurrentlyActive: () => true,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          validateMembership: jest.fn(),
+          hasRole: jest.fn(),
+          getPrimaryRole: jest.fn(),
+          activate: jest.fn(),
+          suspend: jest.fn(),
+          terminate: jest.fn(),
+          removePendingRequests: jest.fn(),
+        },
+        responsibleDoctorMembershipId: mockMembership.id,
+        department: mockDepartment,
+        user: mockUser,
+        admissionReason: createDto.admissionReason,
+        admissionDate: createDto.admissionDate,
+        status: HospitalizationStatus.ADMITTED,
+        room: createDto.room,
+        bed: createDto.bed,
+        medicalNotes: createDto.medicalNotes,
+        treatmentPlan: createDto.treatmentPlan,
+        examens: [],
+        ordonnances: [],
+        followups: [],
+        createdByMembershipId: mockMembership.id,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      } as unknown as Hospitalization;
+
+      hospitalizationRepo.create.mockReturnValue(mockHospitalization);
+      hospitalizationRepo.save.mockResolvedValue(mockHospitalization);
+      hospitalizationRepo.count.mockResolvedValue(0);
+      patientRepo.findOne.mockResolvedValue(mockPatient);
+      departmentRepo.findOne.mockResolvedValue(mockDepartment);
+      staffRepo.findOne.mockResolvedValue(mockMembership);
+
+      const result = await service.create(
+        createDto,
+        mockMembership,
+        mockUser.id,
+      );
+
+      expect(result).toEqual(mockHospitalization);
+      expect(auditService.logAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: AuditAction.CREATE,
+          resourceType: AuditResourceType.HOSPITALIZATION,
+          resourceId: mockHospitalization.id,
+          userId: mockUser.id,
+          endpoint: '/api/hospitalizations',
+          httpMethod: 'POST',
+          membershipId: mockMembership.id,
+          newValues: expect.objectContaining({
+            id: mockHospitalization.id,
+            patientId: mockPatient.id,
+            departmentId: mockDepartment.id,
+            responsibleDoctorMembershipId: mockMembership.id,
+          }),
+          metadata: expect.objectContaining({
+            message: 'Hospitalisation créée',
+            patientId: mockPatient.id,
+            departmentId: mockDepartment.id,
+          }),
+        }),
+      );
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        'patient.hospitalized',
+        expect.any(Object),
+      );
+    });
+
+    it('should throw NotFoundException when patient not found', async () => {
+      const createDto = {
+        patientId: 999,
+        responsibleDoctorMembershipId: mockMembership.id,
+        departmentId: 1,
+        admissionReason: 'Test',
+        admissionDate: new Date(),
+      };
+
+      patientRepo.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.create(createDto, mockMembership, mockUser.id),
+      ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('updateStatus', () => {
+    it('should update hospitalization status', async () => {
+      const mockHospitalization = {
+        id: 1,
+        patient: mockPatient,
+        responsibleDoctorMembership: { id: mockMembership.id },
+        responsibleDoctorMembershipId: mockMembership.id,
+        department: mockDepartment,
+        user: mockUser,
+        admissionReason: 'Initial reason',
+        admissionDate: new Date(),
+        status: HospitalizationStatus.ADMITTED,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      } as Hospitalization;
+
+      const updatedHospitalization = {
+        ...mockHospitalization,
+        status: HospitalizationStatus.IN_TREATMENT,
+      } as Hospitalization;
+
+      const queryBuilder = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(mockHospitalization),
+      };
+      hospitalizationRepo.createQueryBuilder.mockReturnValue(
+        queryBuilder as any,
+      );
+      hospitalizationRepo.save.mockResolvedValue(updatedHospitalization);
+
+      const result = await service.updateStatus(
+        1,
+        HospitalizationStatus.IN_TREATMENT,
+        'Patient started treatment',
+        mockUser,
+      );
+
+      expect(result.status).toBe(HospitalizationStatus.IN_TREATMENT);
+      expect(hospitalizationRepo.save).toHaveBeenCalled();
+    });
+  });
+
+  describe('dischargePatient', () => {
+    it('should discharge a patient', async () => {
+      const mockHospitalization = {
+        id: 1,
+        patient: mockPatient,
+        responsibleDoctorMembership: { id: mockMembership.id },
+        responsibleDoctorMembershipId: mockMembership.id,
+        department: mockDepartment,
+        user: mockUser,
+        admissionReason: 'Initial reason',
+        admissionDate: new Date(),
+        status: HospitalizationStatus.PENDING_DISCHARGE,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      } as Hospitalization;
+
+      const dischargedHospitalization = {
+        ...mockHospitalization,
+        status: HospitalizationStatus.DISCHARGED,
+        dischargeType: DischargeType.NORMAL,
+        dischargeSummary: 'Patient recovered well',
+        dischargeDate: new Date(),
+      } as Hospitalization;
+
+      const queryBuilder = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(mockHospitalization),
+      };
+      hospitalizationRepo.createQueryBuilder.mockReturnValue(
+        queryBuilder as any,
+      );
+      hospitalizationRepo.save.mockResolvedValue(dischargedHospitalization);
+
+      const result = await service.dischargePatient(
+        1,
+        DischargeType.NORMAL,
+        'Patient recovered well',
+        mockUser,
+      );
+
+      expect(result.status).toBe(HospitalizationStatus.DISCHARGED);
+      expect(hospitalizationRepo.save).toHaveBeenCalled();
+      expect(eventEmitter.emit).toHaveBeenCalledWith('patient.discharged', {
+        hospitalizationId: mockHospitalization.id,
+        patientId: mockPatient.id,
+        dischargeType: DischargeType.NORMAL,
+        dischargeSummary: 'Patient recovered well',
+      });
+    });
+
+    it('should throw BadRequestException when trying to discharge non-pending patient', async () => {
+      const mockHospitalization = {
+        id: 1,
+        patient: mockPatient,
+        responsibleDoctorMembership: { id: mockMembership.id },
+        responsibleDoctorMembershipId: mockMembership.id,
+        department: mockDepartment,
+        user: mockUser,
+        admissionReason: 'Initial reason',
+        admissionDate: new Date(),
+        status: HospitalizationStatus.DISCHARGED, // Déjà déchargé
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      } as Hospitalization;
+
+      const queryBuilder = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(mockHospitalization),
+      };
+      hospitalizationRepo.createQueryBuilder.mockReturnValue(
+        queryBuilder as any,
+      );
+
+      await expect(
+        service.dischargePatient(1, DischargeType.NORMAL, 'Test', mockUser),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('getFollowUps', () => {
+    it('should return follow-ups for a hospitalization', async () => {
+      const mockHospitalization = {
+        id: 1,
+        patient: mockPatient,
+        responsibleDoctorMembership: { id: mockMembership.id },
+        responsibleDoctorMembershipId: mockMembership.id,
+        department: mockDepartment,
+        user: mockUser,
+        admissionReason: 'Initial reason',
+        admissionDate: new Date(),
+        status: HospitalizationStatus.ADMITTED,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      } as Hospitalization;
+
+      const mockFollowUps = [
+        {
+          id: 1,
+          hospitalization: mockHospitalization,
+          staffMembership: { id: mockMembership.id },
+          staffMembershipId: mockMembership.id,
+          dateTime: new Date(),
+          type: FollowUpType.ROUTINE,
+          notes: 'Patient stable',
+          alertDoctor: false,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ] as HospitalizationFollowUp[];
+
+      hospitalizationRepo.findOne.mockResolvedValue(mockHospitalization);
+      const queryBuilder = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(mockHospitalization),
+      };
+      hospitalizationRepo.createQueryBuilder.mockReturnValue(
+        queryBuilder as any,
+      );
+      followUpRepo.find.mockResolvedValue(mockFollowUps);
+
+      const result = await service.getFollowUps(1, mockUser);
+      expect(result).toEqual(mockFollowUps);
+      expect(followUpRepo.find).toHaveBeenCalled();
+    });
+  });
+
+  describe('getHospitalizationStatsByDepartment', () => {
+    it('should return hospitalization statistics by department', async () => {
+      const mockUser = { id: 1 } as User;
+      const mockStats = [
+        {
+          departmentId: '1',
+          departmentName: 'Médecine Interne',
+          departmentCode: 'MED_INT',
+          totalHospitalizations: '15',
+          admitted: '5',
+          inTreatment: '3',
+          stable: '4',
+          critical: '1',
+          pendingDischarge: '2',
+          discharged: '10',
+          transferred: '0',
+        },
+      ];
+
+      const mockTotalStats = {
+        totalHospitalizations: '15',
+        activeHospitalizations: '15',
+        dischargedHospitalizations: '10',
+      };
+
+      (hospitalizationRepo as any).createQueryBuilder = jest
+        .fn()
+        .mockReturnValue({
+          select: jest.fn().mockReturnThis(),
+          leftJoin: jest.fn().mockReturnThis(),
+          where: jest.fn().mockReturnThis(),
+          andWhere: jest.fn().mockReturnThis(),
+          setParameter: jest.fn().mockReturnThis(),
+          groupBy: jest.fn().mockReturnThis(),
+          orderBy: jest.fn().mockReturnThis(),
+          getRawMany: jest.fn().mockResolvedValue(mockStats),
+          getRawOne: jest.fn().mockResolvedValue(mockTotalStats),
+        });
+
+      const result =
+        await service.getHospitalizationStatsByDepartment(mockUser);
+
+      expect(result).toEqual({
+        period: { startDate: null, endDate: null },
+        summary: {
+          totalDepartments: 1,
+          totalHospitalizations: 15,
+          activeHospitalizations: 15,
+          dischargedHospitalizations: 10,
+        },
+        byDepartment: [
+          {
+            departmentId: 1,
+            departmentName: 'Médecine Interne',
+            departmentCode: 'MED_INT',
+            totalHospitalizations: 15,
+            byStatus: {
+              admitted: 5,
+              inTreatment: 3,
+              stable: 4,
+              critical: 1,
+              pendingDischarge: 2,
+              discharged: 10,
+              transferred: 0,
+            },
+            activePatients: 15,
+          },
+        ],
+      });
+    });
+  });
+
+  describe('getCurrentHospitalizedPatientsByDepartment', () => {
+    it('should return current hospitalized patients by department', async () => {
+      const mockUser = { id: 1 } as User;
+      const mockStats = [
+        {
+          departmentId: '1',
+          departmentName: 'Médecine Interne',
+          departmentCode: 'MED_INT',
+          currentPatients: '8',
+        },
+      ];
+
+      (hospitalizationRepo as any).createQueryBuilder = jest
+        .fn()
+        .mockReturnValue({
+          select: jest.fn().mockReturnThis(),
+          leftJoin: jest.fn().mockReturnThis(),
+          where: jest.fn().mockReturnThis(),
+          andWhere: jest.fn().mockReturnThis(),
+          groupBy: jest.fn().mockReturnThis(),
+          orderBy: jest.fn().mockReturnThis(),
+          getRawMany: jest.fn().mockResolvedValue(mockStats),
+        });
+
+      const result =
+        await service.getCurrentHospitalizedPatientsByDepartment(mockUser);
+
+      expect(result).toEqual({
+        totalActivePatients: 8,
+        departments: [
+          {
+            departmentId: 1,
+            departmentName: 'Médecine Interne',
+            departmentCode: 'MED_INT',
+            currentPatients: 8,
+          },
+        ],
+      });
+    });
+  });
+});

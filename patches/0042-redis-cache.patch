@@ -1,0 +1,29 @@
+--- a/src/app.module.ts
++++ b/src/app.module.ts
+@@ -147,6 +147,7 @@
+     // ========================================
+     // 2. CACHE ADAPTATIF
+     // ========================================
++    // ✅ 4.2: Cache Redis distribué en production, fallback mémoire en développement
+     CacheModule.registerAsync({
+       isGlobal: true,
+       imports: [ConfigModule],
+@@ -162,6 +163,7 @@
+         // Redis en production, mémoire en développement
+         if (nodeEnv === 'production' && redisHost) {
+           try {
++            // Dépendance: cache-manager-redis-store (optionnel, fallback sur mémoire si non disponible)
+             const redisStore = require('cache-manager-redis-store');
+             return {
+               ...baseConfig,
+@@ -170,6 +172,7 @@
+               port: configService.get('REDIS_PORT'),
+               password: configService.get('REDIS_PASSWORD'),
+             };
+           } catch (error) {
++            // Fallback gracieux sur cache mémoire si Redis n'est pas disponible
+             console.warn('⚠️ Redis non disponible, utilisation du cache mémoire');
+             return baseConfig;
+           }
+         }
+

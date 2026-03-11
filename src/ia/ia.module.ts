@@ -1,22 +1,50 @@
-import { Module } from '@nestjs/common';
-import { IAService } from './ia.service';
-import { IAController } from './ia.controller';
-import { ConfigModule } from '@nestjs/config';
+import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { JwtModule } from '@nestjs/jwt';
+
+import { IAController } from './ia.controller';
+import { IAService } from './ia.service';
+import { StaffModule } from '../staff/staff.module';
+import { SecurityModule } from '../security/security.module';
+import { ConsultationModule } from '../consultation/consultation.module';
+import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
+
+// Entités nécessaires
 import { Consultation } from '../consultation/consultation.entity';
 import { Examen } from '../examens/examens.entity';
 import { DossierMedical } from '../dossier-medical/dossier-medical.entity';
 import { Patient } from '../patient/patient.entity';
-import { LoggerModule } from '../common/logger/logger.module';
+import { Identity } from '../auth/entities/identity.entity';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
 
 @Module({
   imports: [
+    TypeOrmModule.forFeature([
+      Consultation,
+      Examen,
+      DossierMedical,
+      Patient,
+      Identity,
+      StaffMembership,
+    ]),
     ConfigModule,
-    TypeOrmModule.forFeature([Consultation, Examen, DossierMedical, Patient]),
-    LoggerModule, // <-- Ajout du LoggerModule
+    JwtModule.registerAsync({
+      imports: [ConfigModule],
+      useFactory: (configService: ConfigService) => ({
+        secret: configService.get<string>('JWT_SECRET', 'dev-secret'),
+        signOptions: {
+          expiresIn: configService.get<string>('JWT_EXPIRES_IN', '3600s'),
+        } as any,
+      }),
+      inject: [ConfigService],
+    }),
+    forwardRef(() => StaffModule),
+    forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
+    forwardRef(() => ConsultationModule),
   ],
   controllers: [IAController],
-  providers: [IAService],
-  exports: [IAService], // Doit être présent
+  providers: [IAService, LegacyCompatibilityService],
+  exports: [IAService, LegacyCompatibilityService],
 })
 export class IAModule {}

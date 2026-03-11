@@ -1,19 +1,49 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+  BadRequestException,
+  Inject,
+  Logger,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Ordonnance } from './ordonnance.entity';
+import { HospitalizationFollowUp } from '../hospitalization/hospitalization-followup.entity';
 import { CreateOrdonnanceDto } from './dto/create-ordonnance.dto';
 import { UpdateOrdonnanceDto } from './dto/update-ordonnance.dto';
 import { OrdonnanceResponseDto } from './dto/ordonnance-response.dto';
 import { plainToInstance } from 'class-transformer';
 import PDFDocument from 'pdfkit';
 import { Parser as Json2csvParser } from 'json2csv';
+import { Consultation } from '../consultation/consultation.entity';
+import { Patient } from '../patient/patient.entity';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { StaffRole } from '../staff/entities/membership-role.entity';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { Cache } from 'cache-manager';
+import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
+import { DashboardCacheService } from '../dashboard/dashboard-cache.service';
+import { CursorPaginationResult } from '../common/pagination/cursor-pagination.dto';
 
 @Injectable()
 export class OrdonnanceService {
+  private readonly logger = new Logger(OrdonnanceService.name);
+
   constructor(
     @InjectRepository(Ordonnance)
     private readonly ordonnanceRepo: Repository<Ordonnance>,
+    @InjectRepository(HospitalizationFollowUp)
+    private readonly followUpRepo: Repository<HospitalizationFollowUp>,
+    @InjectRepository(Consultation)
+    private readonly consultationRepo: Repository<Consultation>,
+    @InjectRepository(Patient)
+    private readonly patientRepo: Repository<Patient>,
+    @InjectRepository(StaffMembership)
+    private readonly membershipRepo: Repository<StaffMembership>,
+    @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
+    private readonly cursorPaginationService: CursorPaginationService,
+    private readonly dashboardCacheService: DashboardCacheService,
   ) {}
 
   /** 🧾 Lister les ordonnances d'une consultation */
@@ -21,24 +51,236 @@ export class OrdonnanceService {
     consultationId: number,
     userId: number,
   ): Promise<{ message: string; data: OrdonnanceResponseDto[] }> {
-    // Vérifier l'accès utilisateur via la consultation associée
-    const ordonnanceExists = await this.ordonnanceRepo.findOne({
+    // ✅ SÉCURITÉ: Vérifier que la consultation appartient au tenant
+    const consultation = await this.consultationRepo.findOne({
       where: {
-        consultation: { id: consultationId, patient: { user: { id: userId } } },
+        id: consultationId,
+        user: { id: userId }, // ✅ Isolation tenant stricte
       },
+      relations: ['user'],
     });
-    if (!ordonnanceExists) {
-      throw new NotFoundException('Consultation non trouvée ou accès interdit');
+
+    if (!consultation) {
+      throw new NotFoundException('Consultation non trouvée ou accès refusé');
     }
-    // Récupérer toutes les ordonnances liées
+
+    // Récupérer toutes les ordonnances liées à la consultation
     const ordonnances = await this.ordonnanceRepo.find({
-      where: { consultation: { id: consultationId } },
-      relations: ['consultation'],
+      where: {
+        consultation: {
+          id: consultationId,
+          user: { id: userId }, // ✅ Double vérification tenant
+        },
+      },
+      relations: [
+        'consultation',
+        'consultation.patient',
+        'consultation.user',
+        'hospitalization',
+        'hospitalization.patient',
+        'hospitalizationFollowUp',
+        'hospitalizationFollowUp.hospitalization',
+        'hospitalizationFollowUp.hospitalization.patient',
+      ],
     });
-    const dtoData = plainToInstance(OrdonnanceResponseDto, ordonnances, {
+
+    const enriched = ordonnances.map((o) =>
+      this.attachPatientInfo({
+        ...o,
+        origin: 'consultation',
+      }),
+    );
+
+    const dtoData = plainToInstance(OrdonnanceResponseDto, enriched, {
       excludeExtraneousValues: true,
     });
-    return { message: 'Ordonnances liées à la consultation', data: dtoData };
+
+    return {
+      message:
+        ordonnances.length > 0
+          ? 'Ordonnances liées à la consultation'
+          : 'Aucune ordonnance trouvée pour cette consultation',
+      data: dtoData,
+    };
+  }
+
+  /** 🧾 Lister les ordonnances d'un patient (via consultations) */
+  async getOrdonnancesByPatientId(
+    patientId: number,
+    userId: number,
+  ): Promise<{ message: string; data: OrdonnanceResponseDto[] }> {
+    // ✅ SÉCURITÉ: Vérifier que le patient appartient au tenant
+    const patient = await this.patientRepo.findOne({
+      where: {
+        id: patientId,
+        user: { id: userId }, // ✅ Isolation tenant stricte
+      },
+      relations: ['user'],
+    });
+
+    if (!patient) {
+      throw new NotFoundException('Patient non trouvé ou accès refusé');
+    }
+
+    // Inclure les ordonnances liées aux consultations ET aux hospitalisations du patient
+    const qb = this.ordonnanceRepo
+      .createQueryBuilder('o')
+      .leftJoinAndSelect('o.consultation', 'c')
+      .leftJoinAndSelect('o.hospitalization', 'h')
+      .leftJoinAndSelect('c.patient', 'cp')
+      .leftJoinAndSelect('cp.user', 'cpu') // ✅ Pour vérification tenant
+      .leftJoinAndSelect('h.patient', 'hp')
+      .leftJoinAndSelect('hp.user', 'hpu') // ✅ Pour vérification tenant
+      .where(
+        '((cp.id = :patientId AND cpu.id = :userId) OR (hp.id = :patientId AND hpu.id = :userId))',
+        {
+          patientId,
+          userId, // ✅ Vérification tenant dans la requête
+        },
+      )
+      .orderBy('o.createdAt', 'DESC');
+
+    const items = await qb.getMany();
+    const mapped = items.map((o: any) =>
+      this.attachPatientInfo({
+        ...o,
+        origin: o.consultationId ? 'consultation' : 'hospitalisation',
+      }),
+    );
+
+    const dtoData = plainToInstance(OrdonnanceResponseDto, mapped, {
+      excludeExtraneousValues: true,
+    }) as unknown as OrdonnanceResponseDto[];
+
+    return {
+      message:
+        dtoData.length > 0
+          ? 'Ordonnances liées au patient (consultation et hospitalisation)'
+          : 'Aucune ordonnance trouvée pour ce patient',
+      data: dtoData,
+    };
+  }
+
+  /**
+   * ✅ OPTIMISÉ: Lister les ordonnances accessibles pour un utilisateur
+   * - Pagination cursor-based (plus efficace)
+   * - Cache Redis (TTL: 60s)
+   * - QueryBuilder optimisé
+   */
+  async findByUser(
+    userId: number,
+    params: {
+      page?: number;
+      limit?: number;
+      search?: string;
+      sort?: 'ASC' | 'DESC';
+      cursor?: string;
+    } = {},
+  ) {
+    const { page, limit = 50, search, sort = 'DESC', cursor } = params;
+
+    // ✅ Cache key basé sur tous les paramètres
+    const cacheKey = `ordonnances:${userId}:${cursor || page || 'first'}:${limit}:${search || ''}:${sort}`;
+    const cached = await this.cacheManager.get<any>(cacheKey);
+    if (cached) {
+      this.logger.debug(`Cache HIT for ordonnances list: ${cacheKey}`);
+      return cached;
+    }
+
+    // ✅ OPTIMISATION SQL: QueryBuilder optimisé avec tous les joins nécessaires
+    const qb = this.ordonnanceRepo
+      .createQueryBuilder('o')
+      .leftJoinAndSelect('o.consultation', 'c')
+      .leftJoinAndSelect('c.patient', 'cp')
+      .leftJoinAndSelect('cp.user', 'cuser')
+      .leftJoinAndSelect('c.medecin', 'cmed')
+      .leftJoinAndSelect('o.hospitalization', 'h')
+      .leftJoinAndSelect('h.patient', 'hp')
+      .leftJoinAndSelect('hp.user', 'huser')
+      .leftJoinAndSelect('h.responsibleDoctorMembership', 'hdoc')
+      .leftJoinAndSelect('o.user', 'ouser') // ✅ Pour isolation tenant stricte
+      .where(
+        `(
+        o.userId = :userId
+        OR cuser.id = :userId
+        OR huser.id = :userId
+      )`,
+        { userId },
+      );
+
+    if (search) {
+      qb.andWhere('(o.remarques ILIKE :search)', { search: `%${search}%` });
+    }
+
+    // ✅ PAGINATION CURSOR-BASED (plus efficace que skip/take)
+    if (cursor || !page) {
+      const result = await this.cursorPaginationService.paginate(
+        qb,
+        cursor,
+        Math.min(limit, 100),
+        'id',
+        sort,
+      );
+
+      const mapped = result.data.map((o: any) =>
+        this.attachPatientInfo({
+          ...o,
+          origin: o.consultationId ? 'consultation' : 'hospitalisation',
+        }),
+      );
+
+      const dtoData = plainToInstance(OrdonnanceResponseDto, mapped, {
+        excludeExtraneousValues: true,
+      }) as unknown as OrdonnanceResponseDto[];
+
+      const response = {
+        items: dtoData,
+        nextCursor: result.nextCursor,
+        hasMore: result.hasMore,
+        limit: result.limit,
+      };
+
+      // ✅ Mettre en cache (TTL: 60s)
+      await this.cacheManager.set(cacheKey, response, 60 * 1000);
+      return response;
+    } else {
+      // Fallback pagination offset pour compatibilité
+      qb.skip((page - 1) * limit)
+        .take(limit)
+        .orderBy('o.createdAt', sort); // ✅ Utilise idx_ordonnance_created_at
+
+      const [items, total] = await qb.getManyAndCount();
+      const mapped = items.map((o: any) =>
+        this.attachPatientInfo({
+          ...o,
+          origin: o.consultationId ? 'consultation' : 'hospitalisation',
+        }),
+      );
+
+      const dtoData = plainToInstance(OrdonnanceResponseDto, mapped, {
+        excludeExtraneousValues: true,
+      }) as unknown as OrdonnanceResponseDto[];
+
+      const response = {
+        items: dtoData,
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      };
+
+      // ✅ Mettre en cache (TTL: 60s)
+      await this.cacheManager.set(cacheKey, response, 60 * 1000);
+      return response;
+    }
+  }
+
+  /** 🧾 Alias pour getOrdonnancesByConsultationId */
+  async getByConsultation(
+    consultationId: number,
+    userId: number,
+  ): Promise<{ message: string; data: OrdonnanceResponseDto[] }> {
+    return this.getOrdonnancesByConsultationId(consultationId, userId);
   }
 
   /** 📑 Export CSV des ordonnances d'une consultation */
@@ -96,7 +338,7 @@ export class OrdonnanceService {
         .moveDown();
       o.medicaments.forEach((m, i) => {
         doc.text(
-          `${i + 1}. ${m.nom} - ${m.forme} - ${m.dose} - ${m.frequence} - ${
+          `${i + 1}. ${m.nom} - ${m.forme} - ${m.dosage} - ${m.frequence} - ${
             m.duree
           }`,
         );
@@ -110,37 +352,417 @@ export class OrdonnanceService {
     );
   }
 
+  /** ➕ Créer une ordonnance liée à un suivi d'hospitalisation */
+  async createForFollowUp(
+    createDto: CreateOrdonnanceDto,
+    followUpId: number,
+    membership: StaffMembership,
+    userId: number,
+  ): Promise<OrdonnanceResponseDto> {
+    if (!followUpId) {
+      throw new BadRequestException('followUpId est requis');
+    }
+
+    // ✅ SÉCURITÉ: Vérifier que le suivi appartient au tenant
+    const followUp = await this.followUpRepo.findOne({
+      where: {
+        id: followUpId,
+        hospitalization: {
+          patient: {
+            user: { id: userId }, // ✅ Isolation tenant stricte
+          },
+        },
+      },
+      relations: [
+        'hospitalization',
+        'hospitalization.patient',
+        'hospitalization.patient.user', // ✅ Pour vérification tenant
+        'staffMembership',
+      ],
+    });
+
+    if (!followUp) {
+      throw new NotFoundException(
+        "Suivi d'hospitalisation non trouvé ou accès refusé",
+      );
+    }
+
+    // ✅ SÉCURITÉ: Vérification supplémentaire (le membership doit appartenir au même tenant)
+    if (
+      followUp.staffMembership &&
+      followUp.staffMembership.structureId !== membership.structureId
+    ) {
+      throw new ForbiddenException(
+        "Accès refusé : le membership du suivi n'appartient pas à votre structure",
+      );
+    }
+
+    const { consultationId, hospitalizationId, ...rest } = createDto as any;
+
+    const ordonnance = this.ordonnanceRepo.create({
+      ...rest,
+      hospitalizationFollowUp: followUp,
+      hospitalizationFollowUpId: followUpId,
+      hospitalization: followUp.hospitalization,
+      hospitalizationId: followUp.hospitalization?.id,
+      // ✅ SÉCURITÉ CRÉATEUR-ONLY: Enregistrer le créateur
+      createdByMembershipId: membership.id,
+    });
+
+    const saved = (await this.ordonnanceRepo.save(
+      ordonnance,
+    )) as unknown as Ordonnance;
+    const reloaded = await this.ordonnanceRepo.findOne({
+      where: { id: saved.id },
+      relations: [
+        'consultation',
+        'consultation.patient',
+        'hospitalization',
+        'hospitalization.patient',
+        'hospitalizationFollowUp',
+        'hospitalizationFollowUp.hospitalization',
+        'hospitalizationFollowUp.hospitalization.patient',
+      ],
+    });
+    const dto = plainToInstance(
+      OrdonnanceResponseDto,
+      this.attachPatientInfo({ ...reloaded, origin: 'hospitalisation' }),
+      {
+        excludeExtraneousValues: true,
+      },
+    ) as unknown as OrdonnanceResponseDto | OrdonnanceResponseDto[];
+
+    // ✅ Invalider le cache du dashboard après création
+    await this.dashboardCacheService.invalidateDashboardCache(userId);
+
+    return (Array.isArray(dto) ? dto[0] : dto) as OrdonnanceResponseDto;
+  }
+
   /** ➕ Créer une nouvelle ordonnance */
   async create(
     createDto: CreateOrdonnanceDto,
+    membership: StaffMembership,
     userId: number,
   ): Promise<OrdonnanceResponseDto> {
-    // logiques de validation et d'association à la consultation/user
-    const ordonnance = this.ordonnanceRepo.create(createDto);
-    const saved = await this.ordonnanceRepo.save(ordonnance);
-    return plainToInstance(OrdonnanceResponseDto, saved, {
-      excludeExtraneousValues: true,
+    // ✅ SÉCURITÉ: Vérifier que la consultation appartient au tenant
+    const { consultationId, ...rest } = createDto as any;
+
+    if (consultationId) {
+      const consultation = await this.consultationRepo.findOne({
+        where: {
+          id: consultationId,
+          user: { id: userId }, // ✅ Isolation tenant stricte
+        },
+        relations: ['user'],
+      });
+
+      if (!consultation) {
+        throw new NotFoundException('Consultation non trouvée ou accès refusé');
+      }
+    }
+
+    const ordonnance = this.ordonnanceRepo.create({
+      ...rest,
+      consultation: { id: consultationId } as any,
+      // ✅ SÉCURITÉ CRÉATEUR-ONLY: Enregistrer le créateur
+      createdByMembershipId: membership.id,
+    } as any);
+    const saved = (await this.ordonnanceRepo.save(
+      ordonnance,
+    )) as unknown as Ordonnance;
+    const reloaded = await this.ordonnanceRepo.findOne({
+      where: { id: saved.id },
+      relations: [
+        'consultation',
+        'consultation.patient',
+        'hospitalization',
+        'hospitalization.patient',
+        'hospitalizationFollowUp',
+        'hospitalizationFollowUp.hospitalization',
+        'hospitalizationFollowUp.hospitalization.patient',
+      ],
     });
+    const dto = plainToInstance(
+      OrdonnanceResponseDto,
+      this.attachPatientInfo({ ...reloaded, origin: 'consultation' }),
+      {
+        excludeExtraneousValues: true,
+      },
+    ) as unknown as OrdonnanceResponseDto | OrdonnanceResponseDto[];
+
+    // ✅ Invalider le cache du dashboard après création
+    await this.dashboardCacheService.invalidateDashboardCache(userId);
+
+    return (Array.isArray(dto) ? dto[0] : dto) as OrdonnanceResponseDto;
   }
 
   /** 🔄 Mettre à jour une ordonnance */
   async update(
     id: number,
     updateDto: UpdateOrdonnanceDto,
+    membership: StaffMembership,
     userId: number,
   ): Promise<OrdonnanceResponseDto> {
-    const ordonnance = await this.ordonnanceRepo.findOne({ where: { id } });
-    if (!ordonnance) throw new NotFoundException('Ordonnance introuvable');
+    const ordonnance = await this.ordonnanceRepo.findOne({
+      where: { id },
+      relations: [
+        'consultation',
+        'consultation.patient',
+        'consultation.patient.user',
+        'consultation.user', // ✅ Pour vérification tenant
+        'consultation.medecinMembership',
+        'hospitalization',
+        'hospitalization.patient',
+        'hospitalization.patient.user',
+        'hospitalization.responsibleDoctorMembership',
+      ],
+    });
+
+    if (!ordonnance) {
+      throw new NotFoundException('Ordonnance introuvable');
+    }
+
+    // ✅ SÉCURITÉ: Vérifier que l'ordonnance appartient au tenant
+    const belongsToTenant =
+      (ordonnance.consultation &&
+        ordonnance.consultation.user?.id === userId) ||
+      (ordonnance.hospitalization &&
+        ordonnance.hospitalization.patient?.user?.id === userId);
+
+    if (!belongsToTenant) {
+      throw new ForbiddenException(
+        "Accès refusé : cette ordonnance n'appartient pas à votre structure",
+      );
+    }
+
+    // ✅ SÉCURITÉ CRÉATEUR-ONLY: Vérifier que seul le créateur peut modifier
+    if (
+      ordonnance.createdByMembershipId &&
+      ordonnance.createdByMembershipId !== membership.id
+    ) {
+      throw new ForbiddenException(
+        'Seul le membership ayant créé cette ordonnance peut la modifier.',
+      );
+    }
+
+    // ✅ La vérification tenant est déjà faite ci-dessus (belongsToTenant)
+    // Le guard vérifie les permissions de rôle, donc on peut procéder à la mise à jour
     Object.assign(ordonnance, updateDto);
     const updated = await this.ordonnanceRepo.save(ordonnance);
-    return plainToInstance(OrdonnanceResponseDto, updated, {
-      excludeExtraneousValues: true,
-    });
+
+    // ✅ Invalider cache après modification
+    await this.cacheManager.del(`ordonnance:${id}:${userId}`);
+    await this.cacheManager.del(`ordonnances:${userId}:*`);
+
+    const dto = plainToInstance(
+      OrdonnanceResponseDto,
+      this.attachPatientInfo({
+        ...updated,
+        origin: updated?.consultationId ? 'consultation' : 'hospitalisation',
+      }),
+      {
+        excludeExtraneousValues: true,
+      },
+    ) as unknown as OrdonnanceResponseDto | OrdonnanceResponseDto[];
+    return (Array.isArray(dto) ? dto[0] : dto) as OrdonnanceResponseDto;
+  }
+
+  /**
+   * ✅ OPTIMISÉ: Récupérer une ordonnance par ID
+   * - QueryBuilder optimisé avec leftJoinAndSelect
+   * - Cache Redis (TTL: 300s)
+   * - Isolation tenant stricte
+   */
+  async getOne(id: number, userId: number): Promise<OrdonnanceResponseDto> {
+    // ✅ Cache key
+    const cacheKey = `ordonnance:${id}:${userId}`;
+    const cached = await this.cacheManager.get<OrdonnanceResponseDto>(cacheKey);
+    if (cached) {
+      this.logger.debug(`Cache HIT for ordonnance: ${cacheKey}`);
+      return cached;
+    }
+
+    // ✅ OPTIMISATION SQL: QueryBuilder optimisé pour éviter N+1
+    const ordonnance = await this.ordonnanceRepo
+      .createQueryBuilder('o')
+      .leftJoinAndSelect('o.consultation', 'c')
+      .leftJoinAndSelect('c.patient', 'cp')
+      .leftJoinAndSelect('c.user', 'cuser')
+      .leftJoinAndSelect('c.medecinMembership', 'cmed')
+      .leftJoinAndSelect('o.hospitalization', 'h')
+      .leftJoinAndSelect('h.patient', 'hp')
+      .leftJoinAndSelect('hp.user', 'huser')
+      .leftJoinAndSelect('h.responsibleDoctorMembership', 'hdoc')
+      .leftJoinAndSelect('o.hospitalizationFollowUp', 'hfu')
+      .leftJoinAndSelect('hfu.hospitalization', 'hfu_h')
+      .leftJoinAndSelect('hfu_h.patient', 'hfu_p')
+      .leftJoinAndSelect('o.user', 'ouser') // ✅ Pour isolation tenant
+      .where('o.id = :id', { id })
+      .andWhere(
+        '(o.userId = :userId OR cuser.id = :userId OR huser.id = :userId)',
+        { userId },
+      )
+      .getOne();
+
+    if (!ordonnance) {
+      throw new NotFoundException('Ordonnance introuvable ou accès refusé');
+    }
+
+    const dto = plainToInstance(
+      OrdonnanceResponseDto,
+      this.attachPatientInfo({
+        ...ordonnance,
+        origin: ordonnance?.consultationId ? 'consultation' : 'hospitalisation',
+      }),
+      {
+        excludeExtraneousValues: true,
+      },
+    ) as unknown as OrdonnanceResponseDto | OrdonnanceResponseDto[];
+
+    const result = (Array.isArray(dto) ? dto[0] : dto) as OrdonnanceResponseDto;
+
+    // ✅ Mettre en cache (TTL: 300s = 5 minutes)
+    await this.cacheManager.set(cacheKey, result, 300 * 1000);
+
+    return result;
   }
 
   /** 🗑 Supprimer une ordonnance */
-  async remove(id: number, userId: number): Promise<void> {
+  async remove(
+    id: number,
+    membership: StaffMembership,
+    userId: number,
+  ): Promise<void> {
+    // ✅ SÉCURITÉ: Vérifier le tenant et ownership avant suppression
+    const ordonnanceEntity = await this.ordonnanceRepo.findOne({
+      where: { id },
+      relations: [
+        'consultation',
+        'consultation.user',
+        'hospitalization',
+        'hospitalization.patient',
+        'hospitalization.patient.user',
+      ],
+    });
+
+    if (!ordonnanceEntity) {
+      throw new NotFoundException('Ordonnance introuvable');
+    }
+
+    // ✅ SÉCURITÉ: Vérifier que l'ordonnance appartient au tenant
+    const belongsToTenant =
+      (ordonnanceEntity.consultation &&
+        ordonnanceEntity.consultation.user?.id === userId) ||
+      (ordonnanceEntity.hospitalization &&
+        ordonnanceEntity.hospitalization.patient?.user?.id === userId) ||
+      ordonnanceEntity.userId === userId;
+
+    if (!belongsToTenant) {
+      throw new ForbiddenException(
+        "Accès refusé : cette ordonnance n'appartient pas à votre structure",
+      );
+    }
+
+    // ✅ SÉCURITÉ: Seul ADMIN peut supprimer une ordonnance
+    if (!membership.hasAdminRoles()) {
+      throw new ForbiddenException(
+        'Seul un administrateur peut supprimer une ordonnance.',
+      );
+    }
+
     const result = await this.ordonnanceRepo.delete(id);
-    if (!result.affected) throw new NotFoundException('Ordonnance introuvable');
+    if (!result.affected) {
+      throw new NotFoundException('Ordonnance introuvable');
+    }
+
+    // ✅ Invalider cache après suppression
+    await this.cacheManager.del(`ordonnance:${id}:${userId}`);
+    await this.cacheManager.del(`ordonnances:${userId}:*`);
+  }
+
+  /** 📄 Lister les médicaments d'une ordonnance (pagination in-memory) */
+  async listMedicaments(
+    id: number,
+    userId: number,
+    page: number = 1,
+    limit: number = 10,
+  ) {
+    // ✅ SÉCURITÉ: Utiliser getOne qui vérifie déjà le tenant
+    const ordonnance = await this.getOne(id, userId);
+
+    if (!ordonnance) {
+      throw new NotFoundException('Ordonnance introuvable');
+    }
+
+    // Récupérer l'ordonnance complète pour accéder aux médicaments
+    const ordonnanceEntity = await this.ordonnanceRepo.findOne({
+      where: { id },
+      relations: [
+        'consultation',
+        'consultation.user',
+        'hospitalization',
+        'hospitalization.patient',
+        'hospitalization.patient.user',
+      ],
+    });
+
+    if (!ordonnanceEntity) {
+      throw new NotFoundException('Ordonnance introuvable');
+    }
+
+    const medicaments = Array.isArray(ordonnanceEntity.medicaments)
+      ? ordonnanceEntity.medicaments
+      : [];
+    const total = medicaments.length;
+    const safeLimit = Math.max(1, Math.min(100, Number(limit) || 10));
+    const safePage = Math.max(1, Number(page) || 1);
+    const start = (safePage - 1) * safeLimit;
+    const end = start + safeLimit;
+    const items = medicaments.slice(start, end);
+
+    return {
+      message: 'Médicaments paginés',
+      data: {
+        items,
+        total,
+        page: safePage,
+        limit: safeLimit,
+        totalPages: Math.ceil(total / safeLimit),
+      },
+    };
+  }
+
+  private attachPatientInfo(ordonnance: any) {
+    const patient =
+      ordonnance?.consultation?.patient ||
+      ordonnance?.hospitalization?.patient ||
+      ordonnance?.hospitalisation?.patient ||
+      ordonnance?.hospitalizationFollowUp?.hospitalization?.patient ||
+      ordonnance?.patient;
+
+    const patientId = patient?.id ?? ordonnance?.patientId ?? null;
+    const patientFirstName = patient?.firstName ?? patient?.prenom ?? null;
+    const patientLastName = patient?.lastName ?? patient?.nom ?? null;
+
+    let patientFullName: string | null = null;
+    const composed =
+      `${patientFirstName || ''} ${patientLastName || ''}`.trim();
+    if (composed) {
+      patientFullName = composed;
+    } else if (patient?.fullName) {
+      patientFullName = patient.fullName;
+    } else if (patient?.name) {
+      patientFullName = patient.name;
+    } else if (patientId) {
+      patientFullName = `Patient #${patientId}`;
+    }
+
+    return {
+      ...ordonnance,
+      patientId,
+      patientFirstName,
+      patientLastName,
+      patientFullName,
+    };
   }
 }

@@ -47,7 +47,9 @@ describe('BaseService', () => {
       ],
     }).compile();
 
-    service = new TestService(mockRepository as unknown as Repository<TestEntity>);
+    service = new TestService(
+      mockRepository as unknown as Repository<TestEntity>,
+    );
     repository = mockRepository as unknown as Repository<TestEntity>;
   });
 
@@ -71,7 +73,9 @@ describe('BaseService', () => {
     it('should throw NotFoundException if entity not found', async () => {
       jest.spyOn(repository, 'findOne').mockResolvedValue(null);
 
-      await expect(service.findOneById(1)).rejects.toThrow('TestEntity not found');
+      await expect(service.findOneById(1)).rejects.toThrow(
+        'TestEntity with id 1 not found',
+      );
     });
   });
 
@@ -87,10 +91,12 @@ describe('BaseService', () => {
       expect(result).toEqual(mockEntity);
     });
 
-    it('should throw BadRequestException on save error', async () => {
+    it('should throw an error on save error', async () => {
       jest.spyOn(repository, 'save').mockRejectedValue(new Error('DB Error'));
 
-      await expect(service.create({ name: 'Test' })).rejects.toThrow('Error creating TestEntity');
+      await expect(service.create({ name: 'Test' })).rejects.toThrow(
+        'DB Error',
+      );
     });
   });
 
@@ -102,7 +108,9 @@ describe('BaseService', () => {
       ];
       const mockTotal = 10;
 
-      jest.spyOn(repository, 'findAndCount').mockResolvedValue([mockItems, mockTotal]);
+      jest
+        .spyOn(repository, 'findAndCount')
+        .mockResolvedValue([mockItems, mockTotal]);
 
       const result = await service['paginate'](
         {
@@ -113,11 +121,12 @@ describe('BaseService', () => {
       );
 
       expect(result).toEqual({
-        items: mockItems,
+        data: mockItems,
         meta: {
           total: mockTotal,
           page: 1,
           limit: 2,
+          totalPages: 5,
         },
       });
     });
@@ -125,17 +134,15 @@ describe('BaseService', () => {
     it('should handle empty results', async () => {
       jest.spyOn(repository, 'findAndCount').mockResolvedValue([[], 0]);
 
-      const result = await service['paginate'](
-        {},
-        { page: 1, limit: 10 },
-      );
+      const result = await service['paginate']({}, { page: 1, limit: 10 });
 
       expect(result).toEqual({
-        items: [],
+        data: [],
         meta: {
           total: 0,
           page: 1,
           limit: 10,
+          totalPages: 0,
         },
       });
     });
@@ -162,7 +169,7 @@ describe('BaseService', () => {
       };
 
       const result = service['buildWhere'](conditions);
-      expect(result).toEqual({ name: 'Test' });
+      expect(result).toEqual(conditions);
     });
 
     it('should handle empty conditions', () => {
@@ -170,4 +177,22 @@ describe('BaseService', () => {
       expect(result).toEqual({});
     });
   });
-}); 
+
+  describe('buildWhereClause', () => {
+    it('should build where clause excluding null and undefined values', () => {
+      const conditions = {
+        name: 'Test',
+        id: undefined,
+        createdAt: null,
+      };
+
+      const result = service['buildWhereClause'](conditions);
+      expect(result).toEqual({ name: 'Test' });
+    });
+
+    it('should handle empty conditions', () => {
+      const result = service['buildWhereClause']({});
+      expect(result).toEqual({});
+    });
+  });
+});

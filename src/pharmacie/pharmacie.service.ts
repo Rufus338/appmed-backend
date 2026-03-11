@@ -1,0 +1,1197 @@
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+  Inject,
+  Logger,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository, DataSource, In } from 'typeorm';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { Cache } from 'cache-manager';
+import { Medicament } from './medicament.entity';
+import { Stock } from './stock.entity';
+import { EntreeStock, StatutEntree } from './entree-stock.entity';
+import { LigneEntree } from './ligne-entree.entity';
+import { Dispensation, StatutDispensation } from './dispensation.entity';
+import { LigneDispensation } from './ligne-dispensation.entity';
+import { SortieStock, StatutSortie, TypeSortie } from './sortie-stock.entity';
+import { LigneSortie } from './ligne-sortie.entity';
+import { Inventaire, StatutInventaire } from './inventaire.entity';
+import { LigneInventaire } from './ligne-inventaire.entity';
+import { CreateMedicamentDto } from './dto/create-medicament.dto';
+import { CreateDispensationDto } from './dto/create-dispensation.dto';
+import { DispenserDto } from './dto/dispenser.dto';
+import { CreateEntreeDto } from './dto/create-entree.dto';
+import { Ordonnance } from '../ordonnance/ordonnance.entity';
+import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
+import { CacheKeys } from '../common/cache/cache-keys';
+import { GetListDto } from '../common/dto/get-list.dto';
+import { CurrencyService } from '../common/currency/currency.service';
+
+@Injectable()
+export class PharmacieService {
+  private readonly logger = new Logger(PharmacieService.name);
+  private readonly cacheKeys = new CacheKeys();
+
+  constructor(
+    @InjectRepository(Medicament)
+    private medicamentRepo: Repository<Medicament>,
+    @InjectRepository(Stock)
+    private stockRepo: Repository<Stock>,
+    @InjectRepository(EntreeStock)
+    private entreeRepo: Repository<EntreeStock>,
+    @InjectRepository(LigneEntree)
+    private ligneEntreeRepo: Repository<LigneEntree>,
+    @InjectRepository(Dispensation)
+    private dispensationRepo: Repository<Dispensation>,
+    @InjectRepository(LigneDispensation)
+    private ligneDispensationRepo: Repository<LigneDispensation>,
+    @InjectRepository(SortieStock)
+    private sortieRepo: Repository<SortieStock>,
+    @InjectRepository(LigneSortie)
+    private ligneSortieRepo: Repository<LigneSortie>,
+    @InjectRepository(Inventaire)
+    private inventaireRepo: Repository<Inventaire>,
+    @InjectRepository(LigneInventaire)
+    private ligneInventaireRepo: Repository<LigneInventaire>,
+    @InjectRepository(Ordonnance)
+    private ordonnanceRepo: Repository<Ordonnance>,
+    private dataSource: DataSource,
+    @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
+    private readonly cursorPaginationService: CursorPaginationService,
+    private readonly currencyService: CurrencyService,
+  ) {}
+
+  // ========== MÉDICAMENTS ==========
+
+  /**
+   * ✅ OPTIMISÉ: Invalidation cache après création
+   */
+  async createMedicament(
+    dto: CreateMedicamentDto,
+    userId: number,
+  ): Promise<Medicament> {
+    const medicament = this.medicamentRepo.create({
+      ...dto,
+      userId,
+    });
+    const saved = await this.medicamentRepo.save(medicament);
+
+    // ✅ Invalider cache après création
+    await this.cacheManager.del(this.cacheKeys.medicament(userId));
+
+    return saved;
+  }
+
+  /**
+   * ✅ OPTIMISÉ: Pagination cursor-based + Cache Redis + QueryBuilder optimisé
+   */
+  async getMedicaments(
+    userId: number,
+    page: number = 1,
+    limit: number = 10,
+    search?: string,
+    cursor?: string,
+  ) {
+    // ✅ Cache key basé sur les paramètres
+    const cacheKey = this.cacheKeys.medicament(userId) + `:${page || 'cursor'}:${limit}:${search || ''}:${cursor || 'first'}`;
+    
+    // Vérifier le cache (TTL: 60 secondes)
+    const cached = await this.cacheManager.get<any>(cacheKey);
+    if (cached) {
+      this.logger.debug(`Cache HIT for medicaments list: ${cacheKey}`);
+      return cached;
+    }
+
+    // ✅ OPTIMISATION: QueryBuilder avec isolation tenant
+    const queryBuilder = this.medicamentRepo
+      .createQueryBuilder('medicament')
+      .where('medicament.userId = :userId', { userId })
+      .andWhere('medicament.isActive = :isActive', { isActive: true });
+
+    if (search) {
+      queryBuilder.andWhere(
+        '(medicament.nom ILIKE :search OR medicament.dci ILIKE :search)',
+        { search: `%${search}%` },
+      );
+    }
+
+    // ✅ Pagination cursor-based (si cursor fourni) ou offset (compatibilité)
+    let result;
+    if (cursor) {
+      result = await this.cursorPaginationService.paginate(
+        queryBuilder,
+        cursor,
+        limit,
+        'id',
+        'DESC',
+      );
+    } else {
+      // Fallback: pagination offset pour compatibilité
+      const skip = (page - 1) * limit;
+      const [items, total] = await queryBuilder
+        .skip(skip)
+        .take(limit)
+        .orderBy('medicament.id', 'DESC')
+        .getManyAndCount();
+
+      result = {
+        data: items,
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+        hasMore: skip + items.length < total,
+      };
+    }
+
+    // Mettre en cache
+    await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.LIST * 1000);
+    
+    return result;
+  }
+
+  /**
+   * ✅ OPTIMISÉ: QueryBuilder + Cache Redis + Isolation tenant stricte
+   */
+  async getMedicament(id: number, userId: number): Promise<Medicament> {
+    // ✅ Cache key
+    const cacheKey = this.cacheKeys.medicament(userId, id);
+    
+    // Vérifier le cache
+    const cached = await this.cacheManager.get<Medicament>(cacheKey);
+    if (cached) {
+      this.logger.debug(`Cache HIT for medicament: ${cacheKey}`);
+      return cached;
+    }
+
+    // ✅ QueryBuilder optimisé
+    const medicament = await this.medicamentRepo
+      .createQueryBuilder('medicament')
+      .where('medicament.id = :id', { id })
+      .andWhere('medicament.userId = :userId', { userId })
+      .getOne();
+
+    if (!medicament) {
+      throw new NotFoundException(`Médicament avec l'ID ${id} non trouvé`);
+    }
+
+    // Mettre en cache
+    await this.cacheManager.set(cacheKey, medicament, this.cacheKeys.TTL.DETAIL * 1000);
+    
+    return medicament;
+  }
+
+  /**
+   * ✅ OPTIMISÉ: Invalidation cache après modification
+   */
+  async updateMedicament(
+    id: number,
+    dto: Partial<CreateMedicamentDto>,
+    userId: number,
+  ): Promise<Medicament> {
+    const medicament = await this.getMedicament(id, userId);
+    Object.assign(medicament, dto);
+    const updated = await this.medicamentRepo.save(medicament);
+
+    // ✅ Invalider cache après modification
+    await this.cacheManager.del(this.cacheKeys.medicament(userId, id));
+    await this.cacheManager.del(this.cacheKeys.medicament(userId));
+
+    return updated;
+  }
+
+  /**
+   * ✅ OPTIMISÉ: Vérification ADMIN_LOCAL + Invalidation cache après suppression
+   */
+  async deleteMedicament(id: number, userId: number, staffRole: string): Promise<void> {
+    // ✅ SÉCURITÉ: Seul ADMIN_LOCAL peut supprimer
+    if (staffRole !== 'ADMIN_LOCAL') {
+      throw new ForbiddenException('Seul l\'administrateur local peut supprimer un médicament');
+    }
+
+    const medicament = await this.getMedicament(id, userId);
+    
+    // Vérifier si le médicament est utilisé dans des stocks, dispensations, etc.
+    const stock = await this.stockRepo.findOne({
+      where: { medicamentId: id, userId },
+    });
+    
+    if (stock && stock.quantiteDisponible > 0) {
+      throw new BadRequestException(
+        'Impossible de supprimer un médicament qui a encore du stock disponible',
+      );
+    }
+
+    // Soft delete : marquer comme inactif
+    medicament.isActive = false;
+    await this.medicamentRepo.save(medicament);
+
+    // ✅ Invalider cache après suppression
+    await this.cacheManager.del(this.cacheKeys.medicament(userId, id));
+    await this.cacheManager.del(this.cacheKeys.medicament(userId));
+    await this.cacheManager.del(this.cacheKeys.stock(userId, id));
+  }
+
+  // ========== STOCKS ==========
+
+  /**
+   * ✅ OPTIMISÉ: QueryBuilder optimisé avec leftJoinAndSelect (anti N+1)
+   */
+  async getStock(medicamentId: number, userId: number): Promise<Stock> {
+    let stock = await this.stockRepo
+      .createQueryBuilder('stock')
+      .leftJoinAndSelect('stock.medicament', 'medicament')
+      .where('stock.medicamentId = :medicamentId', { medicamentId })
+      .andWhere('stock.userId = :userId', { userId })
+      .getOne();
+
+    if (!stock) {
+      // Créer un stock vide si inexistant
+      stock = this.stockRepo.create({
+        medicamentId,
+        userId,
+        quantiteDisponible: 0,
+        quantiteReservee: 0,
+        quantiteEnCommande: 0,
+      });
+      stock = await this.stockRepo.save(stock);
+      
+      // Charger la relation medicament pour le stock créé
+      stock = await this.stockRepo
+        .createQueryBuilder('stock')
+        .leftJoinAndSelect('stock.medicament', 'medicament')
+        .where('stock.id = :id', { id: stock.id })
+        .getOne() || stock;
+    }
+
+    return stock;
+  }
+
+  /**
+   * ✅ OPTIMISÉ: Pagination cursor-based + Cache Redis + QueryBuilder optimisé
+   */
+  async getStocks(
+    userId: number,
+    options?: {
+      medicamentId?: number;
+      page?: number;
+      limit?: number;
+      stockFaible?: boolean;
+      cursor?: string;
+    },
+  ) {
+    const page = options?.page || 1;
+    const limit = options?.limit || 20;
+    
+    // ✅ Cache key basé sur les paramètres
+    const filters = `${options?.medicamentId || ''}:${options?.stockFaible || false}`;
+    const cacheKey = this.cacheKeys.stocks(userId, filters) + `:${page || 'cursor'}:${limit}:${options?.cursor || 'first'}`;
+    
+    // Vérifier le cache
+    const cached = await this.cacheManager.get<any>(cacheKey);
+    if (cached) {
+      this.logger.debug(`Cache HIT for stocks list: ${cacheKey}`);
+      return cached;
+    }
+
+    // ✅ QueryBuilder optimisé avec leftJoinAndSelect (anti N+1)
+    const query = this.stockRepo
+      .createQueryBuilder('stock')
+      .leftJoinAndSelect('stock.medicament', 'medicament')
+      .where('stock.userId = :userId', { userId });
+
+    if (options?.medicamentId) {
+      query.andWhere('stock.medicamentId = :medicamentId', {
+        medicamentId: options.medicamentId,
+      });
+    }
+
+    if (options?.stockFaible) {
+      query
+        .andWhere('stock.seuilMinimum IS NOT NULL')
+        .andWhere('stock.quantiteDisponible <= stock.seuilMinimum');
+    }
+
+    // ✅ Pagination cursor-based (si cursor fourni) ou offset (compatibilité)
+    let result;
+    if (options?.cursor) {
+      result = await this.cursorPaginationService.paginate(
+        query,
+        options.cursor,
+        limit,
+        'id',
+        'DESC',
+      );
+    } else {
+      // Fallback: pagination offset
+      const skip = (page - 1) * limit;
+      const [items, total] = await query
+        .skip(skip)
+        .take(limit)
+        .orderBy('stock.quantiteDisponible', 'ASC')
+        .getManyAndCount();
+
+      result = {
+        data: items,
+        items,
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+        hasMore: skip + items.length < total,
+      };
+    }
+
+    // Mettre en cache
+    await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.LIST * 1000);
+    
+    return result;
+  }
+
+  /**
+   * ✅ OPTIMISÉ: Cache Redis + QueryBuilder optimisé
+   */
+  async getStocksFaibles(userId: number): Promise<Stock[]> {
+    const cacheKey = `stocks:faibles:${userId}`;
+    
+    // Vérifier le cache
+    const cached = await this.cacheManager.get<Stock[]>(cacheKey);
+    if (cached) {
+      this.logger.debug(`Cache HIT for stocks faibles: ${cacheKey}`);
+      return cached;
+    }
+
+    // ✅ QueryBuilder optimisé avec leftJoinAndSelect (anti N+1)
+    const stocks = await this.stockRepo
+      .createQueryBuilder('stock')
+      .leftJoinAndSelect('stock.medicament', 'medicament')
+      .where('stock.userId = :userId', { userId })
+      .andWhere('stock.seuilMinimum IS NOT NULL')
+      .andWhere('stock.quantiteDisponible <= stock.seuilMinimum')
+      .orderBy('stock.quantiteDisponible', 'ASC')
+      .getMany();
+
+    // Mettre en cache (TTL: 60s car données pouvant changer rapidement)
+    await this.cacheManager.set(cacheKey, stocks, this.cacheKeys.TTL.LIST * 1000);
+    
+    return stocks;
+  }
+
+  // ========== ENTRÉES DE STOCK ==========
+
+  async createEntree(
+    dto: CreateEntreeDto,
+    userId: number,
+    staffMembershipId: string,
+  ): Promise<EntreeStock> {
+    const entree = this.entreeRepo.create({
+      ...dto,
+      userId,
+      creeParMembershipId: staffMembershipId,
+      statut: StatutEntree.BROUILLON,
+      lignes: dto.lignes.map((l) =>
+        this.ligneEntreeRepo.create({
+          ...l,
+          prixTotal: l.prixUnitaire ? l.prixUnitaire * l.quantite : undefined,
+        }),
+      ),
+    });
+
+    const saved = await this.entreeRepo.save(entree);
+
+    // ✅ Invalider cache après création
+    await this.cacheManager.del(this.cacheKeys.entreeStock(userId));
+    await this.cacheManager.del(this.cacheKeys.stocks(userId));
+
+    return saved;
+  }
+
+  async validerEntree(
+    id: number,
+    userId: number,
+    _staffMembershipId: string,
+  ): Promise<EntreeStock> {
+    return await this.dataSource.transaction(async (manager) => {
+      const entree = await manager.findOne(EntreeStock, {
+        where: { id, userId },
+        relations: ['lignes', 'lignes.medicament'],
+      });
+
+      if (!entree) {
+        throw new NotFoundException('Entrée non trouvée');
+      }
+
+      if (entree.statut !== StatutEntree.BROUILLON) {
+        throw new BadRequestException(
+          'Seules les entrées en brouillon peuvent être validées',
+        );
+      }
+
+      // Mettre à jour les stocks
+      for (const ligne of entree.lignes) {
+        let stock = await manager.findOne(Stock, {
+          where: {
+            medicamentId: ligne.medicamentId,
+            userId,
+          },
+        });
+
+        if (!stock) {
+          stock = manager.create(Stock, {
+            medicamentId: ligne.medicamentId,
+            userId,
+            quantiteDisponible: 0,
+            quantiteReservee: 0,
+            quantiteEnCommande: 0,
+          });
+        }
+
+        stock.quantiteDisponible += ligne.quantite;
+        if (ligne.prixUnitaire) {
+          stock.prixUnitaire = ligne.prixUnitaire;
+        }
+        if (ligne.lot) {
+          stock.lot = ligne.lot;
+        }
+        if (ligne.datePeremption) {
+          stock.datePeremption = new Date(ligne.datePeremption);
+        }
+
+        await manager.save(stock);
+      }
+
+      entree.statut = StatutEntree.VALIDEE;
+      const saved = await manager.save(entree);
+
+      // ✅ Invalider cache après validation (hors transaction pour éviter les problèmes)
+      setImmediate(async () => {
+        await this.cacheManager.del(this.cacheKeys.entreeStock(userId, id));
+        await this.cacheManager.del(this.cacheKeys.entreeStock(userId));
+        await this.cacheManager.del(this.cacheKeys.stocks(userId));
+        await this.cacheManager.del(`stocks:faibles:${userId}`);
+      });
+
+      return saved;
+    });
+  }
+
+  // ========== DISPENSATIONS ==========
+
+  async creerDispensation(
+    dto: CreateDispensationDto,
+    userId: number,
+    staffMembershipId: string,
+  ): Promise<Dispensation> {
+    // Si ordonnanceId fourni, récupérer les médicaments de l'ordonnance
+    let lignes: LigneDispensation[] = [];
+
+    if (dto.ordonnanceId) {
+      // ✅ CORRECTION SÉCURITÉ: Vérifier que l'ordonnance appartient au bon tenant
+      // ✅ QueryBuilder optimisé avec leftJoinAndSelect (anti N+1)
+      const ordonnance = await this.ordonnanceRepo
+        .createQueryBuilder('ordonnance')
+        .leftJoinAndSelect('ordonnance.consultation', 'consultation')
+        .leftJoinAndSelect('consultation.patient', 'consultationPatient')
+        .leftJoinAndSelect('consultation.user', 'consultationUser')
+        .leftJoinAndSelect('ordonnance.hospitalization', 'hospitalization')
+        .leftJoinAndSelect('hospitalization.patient', 'hospitalizationPatient')
+        .leftJoinAndSelect('hospitalizationPatient.user', 'hospitalizationUser')
+        .where('ordonnance.id = :ordonnanceId', { ordonnanceId: dto.ordonnanceId })
+        .getOne();
+
+      if (!ordonnance) {
+        throw new NotFoundException('Ordonnance non trouvée');
+      }
+
+      // ✅ Vérification double de sécurité tenant
+      // L'ordonnance doit être liée à une consultation ou une hospitalization du bon tenant
+      const isFromConsultation = ordonnance.consultation && ordonnance.consultation.user?.id === userId;
+      const isFromHospitalization = ordonnance.hospitalization && ordonnance.hospitalization.patient?.user?.id === userId;
+      
+      if (!isFromConsultation && !isFromHospitalization) {
+        throw new NotFoundException('Ordonnance non trouvée');
+      }
+
+      // Convertir les médicaments de l'ordonnance en lignes de dispensation
+      const medicaments = ordonnance.medicaments || [];
+      lignes = medicaments.map((med: any) =>
+        this.ligneDispensationRepo.create({
+          medicamentId: med.medicamentId || med.id,
+          quantitePrescrite: med.quantite || 1,
+          posologie: med.posologie,
+          duree: med.duree,
+          quantiteDispensée: 0,
+          quantiteEnAttente: 0,
+        }),
+      );
+    } else {
+      // Utiliser les lignes fournies dans le DTO
+      lignes = dto.lignes.map((l) =>
+        this.ligneDispensationRepo.create({
+          medicamentId: l.medicamentId,
+          quantitePrescrite: l.quantitePrescrite,
+          posologie: l.posologie,
+          duree: l.duree,
+          quantiteDispensée: 0,
+          quantiteEnAttente: 0,
+        }),
+      );
+    }
+
+    const dispensation = this.dispensationRepo.create({
+      patientId: dto.patientId,
+      ordonnanceId: dto.ordonnanceId,
+      consultationId: dto.consultationId,
+      hospitalizationId: dto.hospitalizationId,
+      userId,
+      dateDispensation: new Date(),
+      statut: StatutDispensation.EN_ATTENTE,
+      notes: dto.notes,
+      lignes,
+    });
+
+    const saved = await this.dispensationRepo.save(dispensation);
+
+    // ✅ Invalider cache après création
+    await this.cacheManager.del(this.cacheKeys.dispensations(userId));
+
+    return saved;
+  }
+
+  async dispenser(
+    id: number,
+    dto: DispenserDto,
+    userId: number,
+    staffMembershipId: string,
+  ): Promise<Dispensation> {
+    return await this.dataSource.transaction(async (manager) => {
+      const dispensation = await manager.findOne(Dispensation, {
+        where: { id, userId },
+        relations: ['lignes', 'lignes.medicament'],
+      });
+
+      if (!dispensation) {
+        throw new NotFoundException('Dispensation non trouvée');
+      }
+
+      // Vérifier que la dispensation n'est pas déjà complète
+      if (dispensation.statut === StatutDispensation.COMPLETE) {
+        throw new BadRequestException('Cette dispensation est déjà complète');
+      }
+
+      // Vérifier qu'il y a au moins une ligne à dispenser
+      if (!dto.lignes || dto.lignes.length === 0) {
+        throw new BadRequestException('Aucune ligne à dispenser');
+      }
+
+      let dispensationComplete = true;
+      let dispensationPartielle = false;
+      let lignesTraitees = 0;
+
+      // Créer une sortie de stock
+      const sortie = manager.create(SortieStock, {
+        userId,
+        creeParMembershipId: staffMembershipId,
+        type: TypeSortie.DISPENSATION,
+        dateSortie: new Date(),
+        statut: StatutSortie.BROUILLON,
+        dispensationId: id,
+        lignes: [],
+      });
+
+      // Traiter chaque ligne
+      for (const ligneDto of dto.lignes) {
+        // Valider la quantité
+        if (!ligneDto.quantiteDispensée || ligneDto.quantiteDispensée <= 0) {
+          throw new BadRequestException(
+            `La quantité à dispenser doit être supérieure à 0 pour la ligne ${ligneDto.ligneDispensationId}`,
+          );
+        }
+
+        const ligne = dispensation.lignes.find(
+          (l) => l.id === ligneDto.ligneDispensationId,
+        );
+        if (!ligne) {
+          throw new NotFoundException(
+            `Ligne de dispensation ${ligneDto.ligneDispensationId} non trouvée`,
+          );
+        }
+
+        // Calculer la quantité déjà dispensée et restante
+        const quantiteDejaDispensée = ligne.quantiteDispensée || 0;
+        const quantiteRestante = ligne.quantitePrescrite - quantiteDejaDispensée;
+        
+        // Vérifier qu'il reste quelque chose à dispenser
+        if (quantiteRestante <= 0) {
+          continue; // Cette ligne est déjà complètement dispensée
+        }
+
+        if (ligneDto.quantiteDispensée > quantiteRestante) {
+          throw new BadRequestException(
+            `La quantité à dispenser (${ligneDto.quantiteDispensée}) dépasse la quantité restante (${quantiteRestante}) pour la ligne ${ligne.id}`,
+          );
+        }
+
+        // Vérifier le stock avec verrou, créer s'il n'existe pas
+        let stock = await manager.findOne(Stock, {
+          where: {
+            medicamentId: ligne.medicamentId,
+            userId,
+          },
+          lock: { mode: 'pessimistic_write' },
+        });
+
+        if (!stock) {
+          // Créer un stock vide si inexistant
+          stock = manager.create(Stock, {
+            medicamentId: ligne.medicamentId,
+            userId,
+            quantiteDisponible: 0,
+            quantiteReservee: 0,
+            quantiteEnCommande: 0,
+          });
+          stock = await manager.save(stock);
+          
+          // Si le stock est vide, on ne peut pas dispenser
+          if (stock.quantiteDisponible <= 0) {
+            throw new BadRequestException(
+              `Stock insuffisant pour le médicament ${ligne.medicamentId}. Le stock est vide (0 unités disponibles). Veuillez d'abord créer une entrée de stock.`,
+            );
+          }
+        }
+
+        // Vérifier que le stock est suffisant
+        if (stock.quantiteDisponible <= 0) {
+          throw new BadRequestException(
+            `Stock insuffisant pour le médicament ${ligne.medicamentId}. Stock disponible: ${stock.quantiteDisponible}. Veuillez d'abord créer une entrée de stock.`,
+          );
+        }
+
+        // La quantité à dispenser ne peut pas dépasser la quantité restante ni le stock disponible
+        const quantiteADispenser = Math.min(
+          ligneDto.quantiteDispensée,
+          stock.quantiteDisponible,
+          quantiteRestante,
+        );
+
+        if (quantiteADispenser <= 0) {
+          throw new BadRequestException(
+            `Impossible de dispenser pour le médicament ${ligne.medicamentId}. Stock disponible: ${stock.quantiteDisponible}, Quantité restante à dispenser: ${quantiteRestante}`,
+          );
+        }
+
+        // Mettre à jour les quantités
+        ligne.quantiteDispensée = quantiteDejaDispensée + quantiteADispenser;
+        ligne.quantiteEnAttente = ligne.quantitePrescrite - ligne.quantiteDispensée;
+
+        // Vérifier si la dispensation est complète pour cette ligne
+        if (ligne.quantiteDispensée < ligne.quantitePrescrite) {
+          dispensationComplete = false;
+          dispensationPartielle = true;
+        }
+
+        // Récupérer le prix du médicament
+        const medicament = await manager.findOne(Medicament, {
+          where: { id: ligne.medicamentId },
+        });
+        if (medicament && medicament.prixVente) {
+          ligne.prixUnitaire = medicament.prixVente;
+          // Calculer le prix total en fonction de la quantité totale dispensée
+          ligne.prixTotal = medicament.prixVente * ligne.quantiteDispensée;
+        }
+
+        // Mettre à jour le stock
+        if (stock.quantiteDisponible < quantiteADispenser) {
+          throw new BadRequestException(
+            `Stock insuffisant pour le médicament ${ligne.medicamentId}. Disponible: ${stock.quantiteDisponible}, Demandé: ${quantiteADispenser}`,
+          );
+        }
+        stock.quantiteDisponible -= quantiteADispenser;
+
+        // Créer ligne de sortie
+        const ligneSortie = manager.create(LigneSortie, {
+          medicamentId: ligne.medicamentId,
+          quantite: quantiteADispenser,
+        });
+        sortie.lignes.push(ligneSortie);
+
+        await manager.save(ligne);
+        await manager.save(stock);
+        lignesTraitees++;
+      }
+
+      // Vérifier qu'au moins une ligne a été traitée
+      if (lignesTraitees === 0) {
+        throw new BadRequestException(
+          'Aucune ligne n\'a pu être dispensée. Vérifiez que les quantités sont valides et que le stock est suffisant.',
+        );
+      }
+
+      // Valider la sortie seulement si des lignes ont été traitées
+      if (sortie.lignes.length > 0) {
+        sortie.statut = StatutSortie.VALIDEE;
+        await manager.save(sortie);
+      }
+
+      // Mettre à jour le statut de la dispensation
+      if (dispensationComplete) {
+        dispensation.statut = StatutDispensation.COMPLETE;
+      } else if (dispensationPartielle) {
+        dispensation.statut = StatutDispensation.PARTIELLE;
+      }
+
+      dispensation.dispensateurMembershipId = staffMembershipId;
+      const saved = await manager.save(dispensation);
+
+      // ✅ Invalider cache après modification
+      await this.cacheManager.del(this.cacheKeys.dispensation(userId, id));
+      await this.cacheManager.del(this.cacheKeys.dispensations(userId));
+
+      return saved;
+    });
+  }
+
+  /**
+   * ✅ OPTIMISÉ: QueryBuilder optimisé avec leftJoinAndSelect (anti N+1)
+   */
+  async getDispensationsByOrdonnance(
+    ordonnanceId: number,
+    userId: number,
+  ): Promise<Dispensation[]> {
+    return await this.dispensationRepo
+      .createQueryBuilder('dispensation')
+      .leftJoinAndSelect('dispensation.lignes', 'lignes')
+      .leftJoinAndSelect('lignes.medicament', 'medicament')
+      .leftJoinAndSelect('dispensation.patient', 'patient')
+      .where('dispensation.ordonnanceId = :ordonnanceId', { ordonnanceId })
+      .andWhere('dispensation.userId = :userId', { userId })
+      .orderBy('dispensation.dateDispensation', 'DESC')
+      .getMany();
+  }
+
+  /**
+   * ✅ OPTIMISÉ: QueryBuilder optimisé avec leftJoinAndSelect (anti N+1)
+   */
+  async getDispensationsByPatient(
+    patientId: number,
+    userId: number,
+  ): Promise<Dispensation[]> {
+    return await this.dispensationRepo
+      .createQueryBuilder('dispensation')
+      .leftJoinAndSelect('dispensation.lignes', 'lignes')
+      .leftJoinAndSelect('lignes.medicament', 'medicament')
+      .where('dispensation.patientId = :patientId', { patientId })
+      .andWhere('dispensation.userId = :userId', { userId })
+      .orderBy('dispensation.dateDispensation', 'DESC')
+      .getMany();
+  }
+
+  /**
+   * ✅ OPTIMISÉ: Pagination cursor-based + Cache Redis + QueryBuilder optimisé
+   */
+  async getDispensations(
+    userId: number,
+    options?: {
+      patientId?: number;
+      ordonnanceId?: number;
+      statut?: StatutDispensation;
+      page?: number;
+      limit?: number;
+      cursor?: string;
+    },
+  ) {
+    const page = options?.page || 1;
+    const limit = options?.limit || 20;
+    
+    // ✅ Cache key basé sur les paramètres
+    const filters = `${options?.patientId || ''}:${options?.ordonnanceId || ''}:${options?.statut || ''}`;
+    const cacheKey = this.cacheKeys.dispensations(userId, filters) + `:${page || 'cursor'}:${limit}:${options?.cursor || 'first'}`;
+    
+    // Vérifier le cache
+    const cached = await this.cacheManager.get<any>(cacheKey);
+    if (cached) {
+      this.logger.debug(`Cache HIT for dispensations list: ${cacheKey}`);
+      return cached;
+    }
+
+    // ✅ QueryBuilder optimisé avec leftJoinAndSelect (anti N+1)
+    const query = this.dispensationRepo
+      .createQueryBuilder('dispensation')
+      .leftJoinAndSelect('dispensation.lignes', 'lignes')
+      .leftJoinAndSelect('lignes.medicament', 'medicament')
+      .leftJoinAndSelect('dispensation.patient', 'patient')
+      .where('dispensation.userId = :userId', { userId });
+
+    if (options?.patientId) {
+      query.andWhere('dispensation.patientId = :patientId', {
+        patientId: options.patientId,
+      });
+    }
+
+    if (options?.ordonnanceId) {
+      query.andWhere('dispensation.ordonnanceId = :ordonnanceId', {
+        ordonnanceId: options.ordonnanceId,
+      });
+    }
+
+    if (options?.statut) {
+      query.andWhere('dispensation.statut = :statut', {
+        statut: options.statut,
+      });
+    }
+
+    // ✅ Pagination cursor-based (si cursor fourni) ou offset (compatibilité)
+    let result;
+    if (options?.cursor) {
+      result = await this.cursorPaginationService.paginate(
+        query,
+        options.cursor,
+        limit,
+        'id',
+        'DESC',
+      );
+    } else {
+      // Fallback: pagination offset
+      const skip = (page - 1) * limit;
+      const [items, total] = await query
+        .skip(skip)
+        .take(limit)
+        .orderBy('dispensation.dateDispensation', 'DESC')
+        .getManyAndCount();
+
+      result = {
+        data: items,
+        items,
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+        hasMore: skip + items.length < total,
+      };
+    }
+
+    // Mettre en cache
+    await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.LIST * 1000);
+    
+    return result;
+  }
+
+  /**
+   * ✅ OPTIMISÉ: QueryBuilder + Cache Redis + Isolation tenant stricte
+   */
+  async getDispensation(id: number, userId: number): Promise<Dispensation> {
+    // ✅ Cache key
+    const cacheKey = this.cacheKeys.dispensation(userId, id);
+    
+    // Vérifier le cache
+    const cached = await this.cacheManager.get<Dispensation>(cacheKey);
+    if (cached) {
+      this.logger.debug(`Cache HIT for dispensation: ${cacheKey}`);
+      return cached;
+    }
+
+    // ✅ QueryBuilder optimisé avec leftJoinAndSelect (anti N+1)
+    const dispensation = await this.dispensationRepo
+      .createQueryBuilder('dispensation')
+      .leftJoinAndSelect('dispensation.lignes', 'lignes')
+      .leftJoinAndSelect('lignes.medicament', 'medicament')
+      .leftJoinAndSelect('dispensation.patient', 'patient')
+      .leftJoinAndSelect('dispensation.ordonnance', 'ordonnance')
+      .where('dispensation.id = :id', { id })
+      .andWhere('dispensation.userId = :userId', { userId })
+      .getOne();
+
+    if (!dispensation) {
+      throw new NotFoundException('Dispensation non trouvée');
+    }
+
+    // Mettre en cache
+    await this.cacheManager.set(cacheKey, dispensation, this.cacheKeys.TTL.DETAIL * 1000);
+    
+    return dispensation;
+  }
+
+  /**
+   * ✅ OPTIMISÉ: Pagination cursor-based + Cache Redis + QueryBuilder optimisé
+   */
+  async getInventaires(
+    userId: number,
+    options?: {
+      statut?: StatutInventaire;
+      page?: number;
+      limit?: number;
+      cursor?: string;
+    },
+  ) {
+    const page = options?.page || 1;
+    const limit = options?.limit || 20;
+    
+    // ✅ Cache key basé sur les paramètres
+    const cacheKey = this.cacheKeys.inventaire(userId) + `:${options?.statut || 'all'}:${page || 'cursor'}:${limit}:${options?.cursor || 'first'}`;
+    
+    // Vérifier le cache
+    const cached = await this.cacheManager.get<any>(cacheKey);
+    if (cached) {
+      this.logger.debug(`Cache HIT for inventaires list: ${cacheKey}`);
+      return cached;
+    }
+
+    // ✅ QueryBuilder optimisé avec leftJoinAndSelect (anti N+1)
+    const query = this.inventaireRepo
+      .createQueryBuilder('inventaire')
+      .leftJoinAndSelect('inventaire.lignes', 'lignes')
+      .leftJoinAndSelect('lignes.medicament', 'medicament')
+      .where('inventaire.userId = :userId', { userId });
+
+    if (options?.statut) {
+      query.andWhere('inventaire.statut = :statut', {
+        statut: options.statut,
+      });
+    }
+
+    // ✅ Pagination cursor-based (si cursor fourni) ou offset (compatibilité)
+    let result;
+    if (options?.cursor) {
+      result = await this.cursorPaginationService.paginate(
+        query,
+        options.cursor,
+        limit,
+        'id',
+        'DESC',
+      );
+    } else {
+      // Fallback: pagination offset
+      const skip = (page - 1) * limit;
+      const [items, total] = await query
+        .skip(skip)
+        .take(limit)
+        .orderBy('inventaire.dateInventaire', 'DESC')
+        .getManyAndCount();
+
+      result = {
+        data: items,
+        items,
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+        hasMore: skip + items.length < total,
+      };
+    }
+
+    // Mettre en cache
+    await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.LIST * 1000);
+    
+    return result;
+  }
+
+  /**
+   * ✅ OPTIMISÉ: Pagination cursor-based + Cache Redis + QueryBuilder optimisé
+   */
+  async getSorties(
+    userId: number,
+    options?: {
+      type?: TypeSortie;
+      statut?: StatutSortie;
+      page?: number;
+      limit?: number;
+      cursor?: string;
+    },
+  ) {
+    const page = options?.page || 1;
+    const limit = options?.limit || 20;
+    
+    // ✅ Cache key basé sur les paramètres
+    const filters = `${options?.type || ''}:${options?.statut || ''}`;
+    const cacheKey = this.cacheKeys.sortie(userId) + `:${filters}:${page || 'cursor'}:${limit}:${options?.cursor || 'first'}`;
+    
+    // Vérifier le cache
+    const cached = await this.cacheManager.get<any>(cacheKey);
+    if (cached) {
+      this.logger.debug(`Cache HIT for sorties list: ${cacheKey}`);
+      return cached;
+    }
+
+    // ✅ QueryBuilder optimisé avec leftJoinAndSelect (anti N+1)
+    const query = this.sortieRepo
+      .createQueryBuilder('sortie')
+      .leftJoinAndSelect('sortie.lignes', 'lignes')
+      .leftJoinAndSelect('lignes.medicament', 'medicament')
+      .where('sortie.userId = :userId', { userId });
+
+    if (options?.type) {
+      query.andWhere('sortie.type = :type', { type: options.type });
+    }
+
+    if (options?.statut) {
+      query.andWhere('sortie.statut = :statut', { statut: options.statut });
+    }
+
+    // ✅ Pagination cursor-based (si cursor fourni) ou offset (compatibilité)
+    let result;
+    if (options?.cursor) {
+      result = await this.cursorPaginationService.paginate(
+        query,
+        options.cursor,
+        limit,
+        'id',
+        'DESC',
+      );
+    } else {
+      // Fallback: pagination offset
+      const skip = (page - 1) * limit;
+      const [items, total] = await query
+        .skip(skip)
+        .take(limit)
+        .orderBy('sortie.dateSortie', 'DESC')
+        .getManyAndCount();
+
+      result = {
+        data: items,
+        items,
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+        hasMore: skip + items.length < total,
+      };
+    }
+
+    // Mettre en cache
+    await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.LIST * 1000);
+    
+    return result;
+  }
+
+  // ========== STATISTIQUES ==========
+
+  /**
+   * Statistiques globales de la pharmacie
+   */
+  async getPharmacieStats(userId: number) {
+    const cacheKey = this.cacheKeys.dashboardStats(userId, 'pharmacie');
+    const cached = await this.cacheManager.get<any>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    // Total médicaments
+    const totalMedicaments = await this.medicamentRepo.count({
+      where: { userId },
+    });
+
+    // Valeur totale du stock
+    const stockValue = await this.stockRepo
+      .createQueryBuilder('s')
+      .leftJoin('s.medicament', 'm')
+      .where('m.userId = :userId', { userId })
+      .select('SUM(s.quantiteDisponible * COALESCE(s.prixUnitaire, 0))', 'totalValue')
+      .getRawOne();
+
+    // Ruptures de stock
+    const rupturesStock = await this.stockRepo
+      .createQueryBuilder('s')
+      .leftJoin('s.medicament', 'm')
+      .where('m.userId = :userId', { userId })
+      .andWhere('s.quantiteDisponible <= s.seuilMinimum')
+      .getCount();
+
+    // Péremptions proches (< 30 jours)
+    const dateLimit = new Date();
+    dateLimit.setDate(dateLimit.getDate() + 30);
+    
+    const peremptionsProches = await this.stockRepo
+      .createQueryBuilder('s')
+      .leftJoin('s.medicament', 'm')
+      .where('m.userId = :userId', { userId })
+      .andWhere('s.datePeremption <= :dateLimit', { dateLimit })
+      .andWhere('s.quantiteDisponible > 0')
+      .getCount();
+
+    // Dispensations du mois
+    const startOfMonth = new Date();
+    startOfMonth.setDate(1);
+    startOfMonth.setHours(0, 0, 0, 0);
+
+    const dispensationsMois = await this.dispensationRepo
+      .createQueryBuilder('d')
+      .where('d.userId = :userId', { userId })
+      .andWhere('d.createdAt >= :startOfMonth', { startOfMonth })
+      .getCount();
+
+    const valeurStock = parseFloat(stockValue?.totalValue || '0');
+
+    // ✅ NOUVEAU : Convertir la valeur du stock en toutes devises
+    const valeurStockMultidevises = await this.currencyService.convertToAll(valeurStock, 'FC');
+
+    const result = {
+      totalMedicaments,
+      valeurStock, // FC (compatibilité)
+      valeurStockMultidevises, // ✅ NOUVEAU : Valeur dans toutes les devises
+      rupturesStock,
+      peremptionsProches,
+      dispensationsMois,
+    };
+
+    await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.STATS * 1000);
+    return result;
+  }
+
+  /**
+   * Liste des médicaments en rupture de stock
+   */
+  async getRupturesStock(userId: number) {
+    return await this.stockRepo
+      .createQueryBuilder('s')
+      .leftJoinAndSelect('s.medicament', 'm')
+      .where('m.userId = :userId', { userId })
+      .andWhere('s.quantiteDisponible <= s.seuilMinimum')
+      .orderBy('s.quantiteDisponible', 'ASC')
+      .limit(20)
+      .getMany();
+  }
+
+  /**
+   * Liste des médicaments proches de la péremption
+   */
+  async getPeremptionsProches(userId: number) {
+    const dateLimit = new Date();
+    dateLimit.setDate(dateLimit.getDate() + 30);
+    
+    return await this.stockRepo
+      .createQueryBuilder('s')
+      .leftJoinAndSelect('s.medicament', 'm')
+      .where('m.userId = :userId', { userId })
+      .andWhere('s.datePeremption <= :dateLimit', { dateLimit })
+      .andWhere('s.quantiteDisponible > 0')
+      .orderBy('s.datePeremption', 'ASC')
+      .limit(20)
+      .getMany();
+  }
+
+  /**
+   * Top 10 médicaments les plus dispensés
+   */
+  async getTopDispensations(userId: number) {
+    const startOfMonth = new Date();
+    startOfMonth.setDate(1);
+    startOfMonth.setHours(0, 0, 0, 0);
+
+    return await this.ligneDispensationRepo
+      .createQueryBuilder('ld')
+      .leftJoin('ld.medicament', 'm')
+      .leftJoin('ld.dispensation', 'd')
+      .where('m.userId = :userId', { userId })
+      .andWhere('d.createdAt >= :startOfMonth', { startOfMonth })
+      .select('m.nomCommercial', 'nomMedicament')
+      .addSelect('SUM(ld.quantite)', 'totalQuantite')
+      .groupBy('m.id, m.nomCommercial')
+      .orderBy('totalQuantite', 'DESC')
+      .limit(10)
+      .getRawMany();
+  }
+}
+

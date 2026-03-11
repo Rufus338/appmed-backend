@@ -4,23 +4,36 @@ import {
   IsOptional,
   IsInt,
   Min,
+  Max,
   IsString,
   IsDateString,
   IsIn,
 } from 'class-validator';
 
 export class GetListDto {
+  // ✅ Pagination offset (compatibilité)
   @ApiProperty({ required: false, default: 1 })
   @IsOptional()
   @IsInt()
   @Min(1)
   page?: number;
 
-  @ApiProperty({ required: false, default: 10 })
+  @ApiProperty({ required: false, default: 10, maximum: 10000 })
   @IsOptional()
   @IsInt()
   @Min(1)
+  @Max(10000)
   limit?: number;
+
+  // ✅ Pagination cursor-based (optimale)
+  @ApiProperty({ 
+    required: false, 
+    description: 'Cursor pour pagination cursor-based (ID du dernier élément de la page précédente)',
+    example: '123'
+  })
+  @IsOptional()
+  @IsString()
+  cursor?: string;
 
   @ApiProperty({ required: false })
   @IsOptional()

@@ -1,0 +1,1 @@
+export const VERSIONING_OPTIONS = Symbol('VERSIONING_OPTIONS');

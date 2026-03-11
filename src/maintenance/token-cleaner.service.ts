@@ -23,18 +23,28 @@ export class TokenCleanerService {
    * Elle supprime les JTI de la liste `revokedRefreshTokenJtis` qui sont plus anciens
    * que la durée de validité d'un refresh token.
    */
-  @Cron(CronExpression.EVERY_DAY_AT_2AM, { name: 'cleanOldRevokedRefreshTokens' })
+  @Cron(CronExpression.EVERY_DAY_AT_2AM, {
+    name: 'cleanOldRevokedRefreshTokens',
+  })
   async handleCronCleanOldRevokedRefreshTokens() {
-    this.logger.log('Démarrage du nettoyage des anciens JTI de refresh tokens révoqués...');
-    let updatedCount = 0;
+    this.logger.log(
+      'Démarrage du nettoyage des anciens JTI de refresh tokens révoqués...',
+    );
+    const updatedCount = 0;
     let totalJtisProcessed = 0;
 
     try {
-      const refreshTokenValidityString = this.configService.get<string>('JWT_REFRESH_EXPIRES_IN', '7d');
-      const refreshTokenValidityMs = ms(refreshTokenValidityString);
+      const refreshTokenValidityString = this.configService.get<string>(
+        'JWT_REFRESH_EXPIRES_IN',
+        '7d',
+      );
+      const refreshTokenValidityMs = (ms as any)(refreshTokenValidityString || '7d');
 
-      if (!refreshTokenValidityMs) {
-        this.logger.error('Durée de validité du refresh token invalide ou non configurable. Annulation du nettoyage.');
+      if (!refreshTokenValidityMs || refreshTokenValidityMs <= 0) {
+        this.logger.error(
+          'Durée de validité du refresh token invalide ou non configurable. Annulation du nettoyage.',
+          'Token cleaner error',
+        );
         return;
       }
 
@@ -43,7 +53,10 @@ export class TokenCleanerService {
       });
 
       for (const user of allUsers) {
-        if (user.revokedRefreshTokenJtis && user.revokedRefreshTokenJtis.length > 0) {
+        if (
+          user.revokedRefreshTokenJtis &&
+          user.revokedRefreshTokenJtis.length > 0
+        ) {
           // Les JTIs sont des UUIDs, ils ne contiennent pas nativement de timestamp.
           // Pour faire un nettoyage basé sur l'âge, il faudrait stocker les JTIs révoqués
           // avec un timestamp de révocation, ou se baser sur l'hypothèse que les JTIs sont ajoutés
@@ -65,8 +78,11 @@ export class TokenCleanerService {
           // Pour l'instant, laissons cette tâche comme placeholder ou pour une logique future plus avancée.
           // On pourrait envisager de logger si la liste devient trop grande pour un utilisateur.
           totalJtisProcessed += user.revokedRefreshTokenJtis.length;
-          if (user.revokedRefreshTokenJtis.length > 50) { // Exemple de seuil
-            this.logger.warn(`L'utilisateur ${user.id} a ${user.revokedRefreshTokenJtis.length} JTI de refresh tokens révoqués. Envisager une stratégie de nettoyage.`);
+          if (user.revokedRefreshTokenJtis.length > 50) {
+            // Exemple de seuil
+            this.logger.warn(
+              `L'utilisateur ${user.id} a ${user.revokedRefreshTokenJtis.length} JTI de refresh tokens révoqués. Envisager une stratégie de nettoyage.`,
+            );
             // Pour une action de nettoyage (ex: garder les 20 plus récents si on suppose un ajout chronologique) :
             // user.revokedRefreshTokenJtis = user.revokedRefreshTokenJtis.slice(-20);
             // await this.userRepository.save(user); // Attention: `save` peut être lourd, `update` est mieux si possible
@@ -76,17 +92,19 @@ export class TokenCleanerService {
       }
 
       if (totalJtisProcessed > 0) {
-         this.logger.log(`Fin du traitement des JTI révoqués. ${totalJtisProcessed} JTI vérifiés. ${updatedCount} utilisateurs mis à jour.`);
+        this.logger.log(
+          `Fin du traitement des JTI révoqués. ${totalJtisProcessed} JTI vérifiés. ${updatedCount} utilisateurs mis à jour.`,
+        );
       } else {
-         this.logger.log('Aucun JTI de refresh token révoqué à traiter.');
+        this.logger.log('Aucun JTI de refresh token révoqué à traiter.');
       }
-
     } catch (error) {
       const err = error as Error; // Type assertion
       this.logger.error(
-          'Erreur lors du nettoyage des JTI de refresh tokens révoqués: ' + (err.message || JSON.stringify(err)),
-          err.stack
+        'Erreur lors du nettoyage des JTI de refresh tokens révoqués: ' +
+          (err.message || JSON.stringify(err)),
+        err.stack || 'No stack trace available',
       );
     }
   }
-} 
+}

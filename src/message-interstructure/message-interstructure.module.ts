@@ -1,28 +1,46 @@
 // src/message-interstructure/message-interstructure.module.ts
 
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { MessageInterStructure } from './message-interstructure.entity';
 import { MessageInterStructureService } from './message-interstructure.service';
 import { MessageInterStructureController } from './message-interstructure.controller';
 import { User } from '../user/user.entity';
 import { Patient } from '../patient/patient.entity';
-import { Staff } from '../staff/staff.entity';
-import { NotificationService } from '../notification/notification.service';
+import { Consultation } from '../consultation/consultation.entity';
+import { Examen } from '../examens/examens.entity';
+import { Ordonnance } from '../ordonnance/ordonnance.entity';
+import { Hospitalization } from '../hospitalization/hospitalization.entity';
+import { NotificationModule } from '../notification/notification.module';
 import { JwtModule } from '@nestjs/jwt';
 import { StaffModule } from '../staff/staff.module';
+import { SecurityModule } from '../security/security.module';
+import { Identity } from '../auth/entities/identity.entity';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([MessageInterStructure, User, Patient, Staff]),
+    TypeOrmModule.forFeature([
+      MessageInterStructure,
+      User,
+      Patient,
+      Consultation,
+      Examen,
+      Ordonnance,
+      Hospitalization,
+      Identity,
+      StaffMembership,
+    ]),
     JwtModule.register({
-      secret: process.env.JWT_SECRET,
-      signOptions: { expiresIn: process.env.JWT_EXPIRATION || '3600s' },
+      secret: process.env.JWT_SECRET || 'default_secret',
+      signOptions: { expiresIn: process.env.JWT_EXPIRATION || '3600s' } as any,
     }),
-    StaffModule,
+    forwardRef(() => StaffModule),
+    forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
+    NotificationModule,
   ],
   controllers: [MessageInterStructureController],
-  providers: [MessageInterStructureService, NotificationService],
+  providers: [MessageInterStructureService],
   exports: [MessageInterStructureService],
 })
 export class MessageInterStructureModule {}

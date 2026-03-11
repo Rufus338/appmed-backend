@@ -1,0 +1,1124 @@
+/**
+ * 📋 src/staff/permissions/role-groups.ts
+ *
+ * Groupes de rôles réutilisables pour l'RBAC du système SIH.
+ *
+ * ✅ OBJECTIF :
+ * - Centraliser les combinaisons récurrentes de StaffRole
+ * - Éliminer la duplication dans les @RequiredRoles(...)
+ * - Faciliter l'ajout de nouveaux rôles (ex. MEDECIN_SUPERVISEUR)
+ * - Rendre le code plus lisible et plus sûr
+ *
+ * 📌 RÈGLE :
+ * - Utiliser TOUJOURS ces constantes dans les controllers
+ * - Ne JAMAIS lister les rôles directement dans @RequiredRoles()
+ * - Mettre à jour ce fichier lors d'ajout de rôle
+ */
+
+import { StaffRole } from '../entities/membership-role.entity';
+
+// ============================================
+// 🔴 ADMINISTRATEURS UNIQUEMENT
+// ============================================
+
+/**
+ * Administrateur système et directeur médical.
+ * Droits maximaux : staff, structure, permissions.
+ */
+export const ADMIN_ONLY_ROLES = [
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+];
+
+/**
+ * Administrateur système strictement (ADMIN_HOPITAL).
+ * Utilisé pour les opérations critiques (suppression, audit, observabilité).
+ */
+export const SUPER_ADMIN_ONLY = [StaffRole.ADMIN_HOPITAL];
+
+// ============================================
+// 🔵 DIRECTION MÉDICALE
+// ============================================
+
+/**
+ * Direction médicale : administrateur + médecin directeur.
+ * Droits d'approbation des traitements, stats complètes, gestion staff.
+ */
+export const MEDICAL_DIRECTION_ROLES = [
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.MEDECIN_CHEF_SERVICE,
+];
+
+// ============================================
+// 🟢 MÉDECINS (tous niveaux)
+// ============================================
+
+/**
+ * Tous les médecins (direction, chef de service, superviseur, simple, stagiaires).
+ * Utilisé pour les droits génériques de prescription/diagnostic.
+ */
+export const ALL_MEDICAL_ROLES = [
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+  StaffRole.MEDECIN_STAGIAIRE,
+];
+
+/**
+ * Médecins seniors (sans stagiaires).
+ * Utilisé pour création/modification de prescriptions, validation.
+ */
+export const SENIOR_MEDICAL_ROLES = [
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+];
+
+/**
+ * Médecins responsables (chef de service et direction).
+ * Utilisé pour approbation, supervision, gestion d'équipe.
+ */
+export const MEDICAL_SUPERVISORY_ROLES = [
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+];
+
+/**
+ * Médecins simples et stagiaires.
+ * Utilisé pour créer/modifier du contenu, avec superviseur requis.
+ */
+export const JUNIOR_MEDICAL_ROLES = [
+  StaffRole.MEDECIN_SIMPLE,
+  StaffRole.MEDECIN_STAGIAIRE,
+];
+
+// ============================================
+// 🟡 INFIRMIERS (tous niveaux)
+// ============================================
+
+/**
+ * Tous les infirmiers (chef, superviseur, simple, stagiaires).
+ * Utilisé pour droits de soins génériques.
+ */
+export const ALL_NURSING_ROLES = [
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+  StaffRole.INFIRMIER_SIMPLE,
+  StaffRole.INFIRMIER_STAGIAIRE,
+];
+
+/**
+ * Infirmiers seniors (sans stagiaires).
+ * Utilisé pour validation, documentation de soins.
+ */
+export const SENIOR_NURSING_ROLES = [
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+  StaffRole.INFIRMIER_SIMPLE,
+];
+
+/**
+ * Infirmiers responsables (chef, superviseur).
+ * Utilisé pour coordination, validation, gestion d'équipe.
+ */
+export const NURSING_SUPERVISORY_ROLES = [
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+];
+
+/**
+ * Infirmiers simples et stagiaires.
+ * Utilisé pour exécution de soins avec supervision.
+ */
+export const JUNIOR_NURSING_ROLES = [
+  StaffRole.INFIRMIER_SIMPLE,
+  StaffRole.INFIRMIER_STAGIAIRE,
+];
+
+// ============================================
+// 🟣 PHARMACIENS & LABO
+// ============================================
+
+/**
+ * Pharmaciens (gestion des médicaments, dispensation, validation).
+ */
+export const PHARMACY_ROLES = [StaffRole.PHARMACIEN];
+
+/**
+ * Laborantins (traitement des échantillons, rapports).
+ */
+export const LAB_ROLES = [StaffRole.LABORANTIN];
+
+/**
+ * Pharmaciens + Laborantins.
+ * Utilisé pour lecture de données médicales.
+ */
+export const PHARMACY_AND_LAB_ROLES = [
+  StaffRole.PHARMACIEN,
+  StaffRole.LABORANTIN,
+];
+
+// ============================================
+// 🟠 SECRÉTAIRES & SUPPORT
+// ============================================
+
+/**
+ * Secrétaires (gestion administrative, rendez-vous, données patients).
+ */
+export const SECRETARY_ROLES = [StaffRole.SECRETAIRE];
+
+// ============================================
+// 📖 LECTURES CLINIQUES (MULTI-RÔLES)
+// ============================================
+
+/**
+ * Tous les rôles avec accès aux données patients (lecture).
+ * Pour endpoints GET de patients, consultations, ordonnances, examens.
+ * ✅ Inclut : médecins, infirmiers, pharmaciens, labo, secrétaires, admin.
+ */
+export const CLINICAL_READ_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Médecins
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+  StaffRole.MEDECIN_STAGIAIRE,
+
+  // Infirmiers
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+  StaffRole.INFIRMIER_SIMPLE,
+  StaffRole.INFIRMIER_STAGIAIRE,
+
+  // Supports
+  StaffRole.PHARMACIEN,
+  StaffRole.LABORANTIN,
+  StaffRole.SECRETAIRE,
+];
+
+// ============================================
+// ✍️ ÉCRITURES CLINIQUES (CRÉATION/MODIFICATION)
+// ============================================
+
+/**
+ * Rôles autorisés à CRÉER des données cliniques (consultations, ordonnances, examens).
+ * ✅ Inclut : médecins seniors, infirmiers seniors, pharmaciens, admin.
+ * ❌ Exclut : stagiaires, secrétaires.
+ */
+export const CLINICAL_WRITE_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Médecins seniors
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+
+  // Infirmiers seniors (pour documentation de soins)
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+  StaffRole.INFIRMIER_SIMPLE,
+
+  // Pharmaciens (ordonnances, stock)
+  StaffRole.PHARMACIEN,
+];
+
+/**
+ * Rôles autorisés à MODIFIER des données cliniques existantes.
+ * ✅ Généralement : créateur + superviseurs.
+ * ❌ Exclut : stagiaires, secrétaires.
+ */
+export const CLINICAL_UPDATE_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Médecins seniors
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+
+  // Infirmiers seniors
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+  StaffRole.INFIRMIER_SIMPLE,
+
+  // Pharmaciens
+  StaffRole.PHARMACIEN,
+];
+
+/**
+ * Rôles autorisés à SUPPRIMER des données cliniques (destruction logique).
+ * ✅ Réservé à : admin, direction médicale.
+ * ❌ Strictement contrôlé.
+ */
+export const CLINICAL_DELETE_ROLES = [
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+];
+
+// ============================================
+// 🏥 GESTION PATIENTS
+// ============================================
+
+/**
+ * Rôles autorisés à CRÉER un patient.
+ * ✅ Inclut : médecins, infirmiers seniors, secrétaires, admin.
+ */
+export const PATIENT_CREATE_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Médecins
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+
+  // Infirmiers seniors
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+  StaffRole.INFIRMIER_SIMPLE,
+
+  // Secrétaires
+  StaffRole.SECRETAIRE,
+];
+
+/**
+ * Rôles autorisés à LIRE les patients.
+ * ✅ Inclut : tous les rôles cliniques.
+ */
+export const PATIENT_READ_ROLES = CLINICAL_READ_ROLES;
+
+/**
+ * Rôles autorisés à MODIFIER les données patients.
+ * ✅ Inclut : médecins, infirmiers seniors, secrétaires, admin.
+ */
+export const PATIENT_UPDATE_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Médecins
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+
+  // Infirmiers seniors
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+  StaffRole.INFIRMIER_SIMPLE,
+
+  // Secrétaires
+  StaffRole.SECRETAIRE,
+];
+
+/**
+ * Rôles autorisés à ARCHIVER des patients.
+ * ✅ Réservé à : admin, direction médicale.
+ */
+export const PATIENT_DELETE_ROLES = [
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+];
+
+/**
+ * Rôles autorisés à TRANSFÉRER des patients.
+ * ✅ Inclut : médecins et infirmiers seniors, admin.
+ */
+export const PATIENT_TRANSFER_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Médecins seniors
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+
+  // Infirmiers seniors
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+];
+
+// ============================================
+// 📋 CONSULTATIONS & ORDONNANCES
+// ============================================
+
+/**
+ * Rôles autorisés à CRÉER une consultation.
+ * ✅ Réservé à : médecins seniors.
+ */
+export const CONSULTATION_CREATE_ROLES = SENIOR_MEDICAL_ROLES;
+
+/**
+ * Rôles autorisés à LIRE les consultations.
+ * ✅ Inclut : tous les rôles cliniques.
+ */
+export const CONSULTATION_READ_ROLES = CLINICAL_READ_ROLES;
+
+/**
+ * Rôles autorisés à MODIFIER une consultation.
+ * ✅ Médecins seniors + administrateurs (cohérent avec le service qui autorise isAdminLocal).
+ */
+export const CONSULTATION_UPDATE_ROLES = [
+  ...SENIOR_MEDICAL_ROLES,
+  StaffRole.ADMIN_HOPITAL,
+];
+
+/**
+ * Rôles autorisés à VALIDER une consultation.
+ * ✅ Réservé à : médecins seniors (créateur ou superviseur).
+ */
+export const CONSULTATION_VALIDATE_ROLES = SENIOR_MEDICAL_ROLES;
+
+/**
+ * Rôles autorisés à SUPPRIMER une consultation.
+ * ✅ Réservé à : admin, direction médicale.
+ */
+export const CONSULTATION_DELETE_ROLES = CLINICAL_DELETE_ROLES;
+
+/**
+ * Rôles autorisés à CRÉER une ordonnance.
+ * ✅ Inclut : médecins seniors, infirmiers seniors, pharmaciens.
+ */
+export const PRESCRIPTION_CREATE_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Médecins seniors
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+
+  // Infirmiers seniors
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+  StaffRole.INFIRMIER_SIMPLE,
+
+  // Pharmaciens
+  StaffRole.PHARMACIEN,
+];
+
+/**
+ * Rôles autorisés à LIRE les ordonnances.
+ * ✅ Inclut : tous les rôles cliniques.
+ */
+export const PRESCRIPTION_READ_ROLES = CLINICAL_READ_ROLES;
+
+/**
+ * Rôles autorisés à MODIFIER une ordonnance.
+ * ✅ Inclut : médecins seniors, infirmiers seniors, pharmaciens.
+ */
+export const PRESCRIPTION_UPDATE_ROLES = PRESCRIPTION_CREATE_ROLES;
+
+/**
+ * Rôles autorisés à SUPPRIMER une ordonnance.
+ * ✅ Réservé à : médecin directeur uniquement.
+ */
+export const PRESCRIPTION_DELETE_ROLES = [StaffRole.MEDECIN_DIRECTEUR];
+
+// ============================================
+// 🔬 EXAMENS & ACTES
+// ============================================
+
+/**
+ * Rôles autorisés à CRÉER un examen.
+ * ✅ Inclut : médecins, infirmiers seniors.
+ */
+export const EXAM_CREATE_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Médecins
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+
+  // Infirmiers seniors
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+  StaffRole.INFIRMIER_SIMPLE,
+];
+
+/**
+ * Rôles autorisés à LIRE les examens.
+ * ✅ Inclut : tous les rôles cliniques.
+ */
+export const EXAM_READ_ROLES = CLINICAL_READ_ROLES;
+
+/**
+ * Rôles autorisés à MODIFIER un examen.
+ * ✅ Inclut : médecins, infirmiers seniors, labo.
+ */
+export const EXAM_UPDATE_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Médecins
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+
+  // Infirmiers seniors
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+  StaffRole.INFIRMIER_SIMPLE,
+
+  // Labo
+  StaffRole.LABORANTIN,
+];
+
+/**
+ * Rôles autorisés à SUPPRIMER un examen.
+ * ✅ Inclut : médecins (tous niveaux), infirmiers seniors, admin.
+ * ❌ Exclut : stagiaires, support, secrétaires.
+ */
+export const EXAM_DELETE_ROLES = [
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+  StaffRole.INFIRMIER_SIMPLE,
+];
+
+// ============================================
+// 🏥 HOSPITALISATION & SUIVI
+// ============================================
+
+/**
+ * Rôles autorisés à CRÉER une hospitalisation.
+ * ✅ Inclut : médecins, admin.
+ */
+export const HOSPITALIZATION_CREATE_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Médecins
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+];
+
+/**
+ * Rôles autorisés à LIRE les hospitalisations.
+ * ✅ Inclut : tous les rôles cliniques.
+ */
+export const HOSPITALIZATION_READ_ROLES = CLINICAL_READ_ROLES;
+
+/**
+ * Rôles autorisés à MODIFIER une hospitalisation.
+ * ✅ Inclut : médecins, infirmiers seniors, admin.
+ */
+export const HOSPITALIZATION_UPDATE_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Médecins
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+
+  // Infirmiers seniors
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+  StaffRole.INFIRMIER_SIMPLE,
+];
+
+/**
+ * Rôles autorisés à SUPPRIMER une hospitalisation.
+ * ✅ Réservé à : admin, direction.
+ */
+export const HOSPITALIZATION_DELETE_ROLES = CLINICAL_DELETE_ROLES;
+
+// ============================================
+// 💊 PHARMACIE & STOCK
+// ============================================
+
+/**
+ * Rôles autorisés à CRÉER un médicament.
+ * ✅ Inclut : pharmaciens, infirmiers seniors, admin.
+ */
+export const MEDICATION_CREATE_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Infirmiers seniors
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+
+  // Pharmaciens
+  StaffRole.PHARMACIEN,
+
+  // Secrétaires (support)
+  StaffRole.SECRETAIRE,
+];
+
+/**
+ * Rôles autorisés à LIRE les médicaments.
+ * ✅ Inclut : tous les rôles cliniques.
+ */
+export const MEDICATION_READ_ROLES = CLINICAL_READ_ROLES;
+
+/**
+ * Rôles autorisés à MODIFIER un médicament.
+ * ✅ Inclut : pharmaciens, admin, direction.
+ */
+export const MEDICATION_UPDATE_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Pharmaciens
+  StaffRole.PHARMACIEN,
+];
+
+/**
+ * Rôles autorisés à SUPPRIMER un médicament.
+ * ✅ Réservé à : admin uniquement.
+ */
+export const MEDICATION_DELETE_ROLES = SUPER_ADMIN_ONLY;
+
+/**
+ * Rôles autorisés à GÉRER les stocks.
+ * ✅ Inclut : pharmaciens, secrétaires, admin.
+ */
+export const STOCK_MANAGEMENT_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Pharmaciens
+  StaffRole.PHARMACIEN,
+
+  // Secrétaires
+  StaffRole.SECRETAIRE,
+];
+
+// ============================================
+// 💊 DISPENSATIONS (DISTRIBUTION DE MÉDICAMENTS)
+// ============================================
+
+/**
+ * Rôles autorisés à CRÉER une dispensation.
+ * ✅ Inclut : médecins, infirmiers, pharmaciens, admin.
+ */
+export const DISPENSATION_CREATE_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Médecins
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+
+  // Infirmiers
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+  StaffRole.INFIRMIER_SIMPLE,
+
+  // Pharmaciens
+  StaffRole.PHARMACIEN,
+];
+
+/**
+ * Rôles autorisés à EFFECTUER une dispensation (dispenser).
+ * ✅ Inclut : infirmiers, pharmaciens, admin.
+ */
+export const DISPENSATION_DISPENSE_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+
+  // Infirmiers
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+  StaffRole.INFIRMIER_SIMPLE,
+
+  // Pharmaciens
+  StaffRole.PHARMACIEN,
+];
+
+/**
+ * Rôles autorisés à LIRE les dispensations.
+ * ✅ Inclut : tous les rôles cliniques.
+ */
+export const DISPENSATION_READ_ROLES = CLINICAL_READ_ROLES;
+
+// ============================================
+// 💳 FACTURATION
+// ============================================
+
+/**
+ * Rôles autorisés à CRÉER une facture.
+ * ✅ Inclut : secrétaires, pharmaciens, admin.
+ */
+export const BILLING_CREATE_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+
+  // Pharmaciens
+  StaffRole.PHARMACIEN,
+
+  // Secrétaires
+  StaffRole.SECRETAIRE,
+];
+
+// ============================================
+// 📰 ABONNEMENTS (SUBSCRIPTIONS)
+// ============================================
+
+/**
+ * Rôles autorisés à LIRE les abonnements.
+ * ✅ Inclut : admin, direction, secrétaires.
+ */
+export const SUBSCRIPTION_READ_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Secrétaires
+  StaffRole.SECRETAIRE,
+];
+
+/**
+ * Rôles autorisés à GÉRER les abonnements.
+ * ✅ Inclut : admin uniquement.
+ */
+export const SUBSCRIPTION_MANAGE_ROLES = [StaffRole.ADMIN_HOPITAL];
+
+/**
+ * Rôles autorisés à LIRE les factures.
+ * ✅ Inclut : tous les rôles cliniques.
+ */
+export const BILLING_READ_ROLES = CLINICAL_READ_ROLES;
+
+/**
+ * Rôles autorisés à MODIFIER une facture.
+ * ✅ Inclut : secrétaires, pharmaciens, admin.
+ */
+export const BILLING_UPDATE_ROLES = BILLING_CREATE_ROLES;
+
+/**
+ * Rôles autorisés à VALIDER une facture.
+ * ✅ Réservé à : admin.
+ */
+export const BILLING_VALIDATE_ROLES = [StaffRole.ADMIN_HOPITAL];
+
+/**
+ * Rôles autorisés à SUPPRIMER une facture.
+ * ✅ Réservé à : admin uniquement.
+ */
+export const BILLING_DELETE_ROLES = SUPER_ADMIN_ONLY;
+
+// ============================================
+// 📅 PLANIFICATION (SCHEDULES)
+// ============================================
+
+/**
+ * Rôles autorisés à CRÉER un programme.
+ * ✅ Réservé à : admin uniquement.
+ */
+export const SCHEDULE_CREATE_ROLES = SUPER_ADMIN_ONLY;
+
+/**
+ * Rôles autorisés à LIRE les programmes.
+ * ✅ Inclut : médecins, infirmiers, secrétaires, admin.
+ */
+export const SCHEDULE_READ_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Médecins
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+
+  // Infirmiers
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+  StaffRole.INFIRMIER_SIMPLE,
+
+  // Secrétaires
+  StaffRole.SECRETAIRE,
+];
+
+/**
+ * Rôles autorisés à MODIFIER un programme.
+ * ✅ Réservé à : médecins directeurs, chefs de service, admin.
+ */
+export const SCHEDULE_UPDATE_ROLES = [
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.MEDECIN_CHEF_SERVICE,
+];
+
+/**
+ * Rôles autorisés à SUPPRIMER un programme.
+ * ✅ Réservé à : admin uniquement.
+ */
+export const SCHEDULE_DELETE_ROLES = SUPER_ADMIN_ONLY;
+
+// ============================================
+// 🔔 NOTIFICATIONS & QUEUE
+// ============================================
+
+/**
+ * Rôles autorisés à LIRE les notifications.
+ * ✅ Inclut : tous les rôles cliniques.
+ */
+export const NOTIFICATION_READ_ROLES = CLINICAL_READ_ROLES;
+
+/**
+ * Rôles autorisés à GÉRER la file d'attente.
+ * ✅ Inclut : médecins, infirmiers, secrétaires, admin.
+ */
+export const QUEUE_MANAGEMENT_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Médecins
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+
+  // Infirmiers
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+  StaffRole.INFIRMIER_SIMPLE,
+
+  // Secrétaires
+  StaffRole.SECRETAIRE,
+];
+
+// ============================================
+// 🛡️ SÉCURITÉ & AUDIT
+// ============================================
+
+/**
+ * Rôles autorisés à CONSULTER l'audit.
+ * ✅ Réservé à : admin uniquement.
+ */
+export const AUDIT_READ_ROLES = SUPER_ADMIN_ONLY;
+
+/**
+ * Rôles autorisés à CONSULTER l'observabilité (métriques, logs).
+ * ✅ Réservé à : admin uniquement.
+ */
+export const OBSERVABILITY_ROLES = SUPER_ADMIN_ONLY;
+
+/**
+ * Rôles autorisés à GÉRER les staff.
+ * ✅ Réservé à : admin, direction.
+ */
+export const STAFF_MANAGEMENT_ROLES = ADMIN_ONLY_ROLES;
+
+/**
+ * Rôles autorisés à GÉRER les permissions & rôles.
+ * ✅ Réservé à : admin uniquement (ultra-sensible).
+ */
+export const PERMISSION_MANAGEMENT_ROLES = SUPER_ADMIN_ONLY;
+
+// ============================================
+// 📊 TABLEAUX DE BORD & STATS
+// ============================================
+
+/**
+ * Rôles autorisés à CONSULTER le dashboard admin.
+ * ✅ Réservé à : direction & admin.
+ */
+export const DASHBOARD_ADMIN_ROLES = ADMIN_ONLY_ROLES;
+
+/**
+ * Rôles autorisés à CONSULTER le dashboard standard.
+ * ✅ Inclut : tous les rôles cliniques + secrétaires.
+ */
+export const DASHBOARD_READ_ROLES = [
+  ...CLINICAL_READ_ROLES,
+  StaffRole.SECRETAIRE,
+];
+
+/**
+ * Rôles autorisés à CONSULTER les statistiques globales.
+ * ✅ Inclut : direction médicale, admin.
+ */
+export const STATS_GLOBAL_ROLES = MEDICAL_DIRECTION_ROLES;
+
+/**
+ * Rôles autorisés à CONSULTER les statistiques par département.
+ * ✅ Inclut : direction médicale, admin.
+ */
+export const STATS_DEPARTMENT_ROLES = MEDICAL_DIRECTION_ROLES;
+
+// ============================================
+// 📅 RENDEZ-VOUS (APPOINTMENTS)
+// ============================================
+
+/**
+ * Rôles autorisés à CRÉER un rendez-vous.
+ * ✅ Inclut : médecins, infirmiers, secrétaires, admin.
+ */
+export const APPOINTMENT_CREATE_ROLES = [
+  ...CLINICAL_WRITE_ROLES,
+  StaffRole.SECRETAIRE,
+];
+
+/**
+ * Rôles autorisés à LIRE les rendez-vous.
+ * ✅ Inclut : tous les rôles cliniques + secrétaires.
+ */
+export const APPOINTMENT_READ_ROLES = [
+  ...CLINICAL_READ_ROLES,
+  StaffRole.SECRETAIRE,
+];
+
+/**
+ * Rôles autorisés à MODIFIER un rendez-vous.
+ * ✅ Inclut : médecins, infirmiers, secrétaires, admin.
+ */
+export const APPOINTMENT_UPDATE_ROLES = APPOINTMENT_CREATE_ROLES;
+
+/**
+ * Rôles autorisés à SUPPRIMER un rendez-vous.
+ * ✅ Réservé à : admin, direction, secrétaires.
+ */
+export const APPOINTMENT_DELETE_ROLES = [
+  ...ADMIN_ONLY_ROLES,
+  StaffRole.SECRETAIRE,
+];
+
+// ============================================
+// 🏥 SUIVI D'HOSPITALISATION (FOLLOW-UP)
+// ============================================
+
+/**
+ * Rôles autorisés à CRÉER un suivi.
+ * ✅ Inclut : médecins, infirmiers.
+ */
+export const FOLLOWUP_CREATE_ROLES = CLINICAL_WRITE_ROLES;
+
+/**
+ * Rôles autorisés à LIRE les suivis.
+ * ✅ Inclut : tous les rôles cliniques.
+ */
+export const FOLLOWUP_READ_ROLES = CLINICAL_READ_ROLES;
+
+/**
+ * Rôles autorisés à MODIFIER un suivi.
+ * ✅ Inclut : médecins, infirmiers.
+ */
+export const FOLLOWUP_UPDATE_ROLES = CLINICAL_WRITE_ROLES;
+
+// ============================================
+// 📂 DOSSIER MÉDICAL
+// ============================================
+
+/**
+ * Rôles autorisés à CONSULTER le dossier médical complet.
+ * ✅ Inclut : médecins, infirmiers, admin.
+ */
+export const DOSSIER_READ_ROLES = CLINICAL_READ_ROLES;
+
+/**
+ * Rôles autorisés à MODIFIER le dossier médical.
+ * ✅ Inclut : médecins, infirmiers.
+ */
+export const DOSSIER_WRITE_ROLES = CLINICAL_WRITE_ROLES;
+
+// ============================================
+// 🏢 DÉPARTEMENTS
+// ============================================
+
+/**
+ * Rôles autorisés à GÉRER les départements.
+ * ✅ Réservé à : admin uniquement.
+ */
+export const DEPARTMENT_MANAGE_ROLES = SUPER_ADMIN_ONLY;
+
+/**
+ * Rôles autorisés à LIRE les départements.
+ * ✅ Inclut : tous les rôles.
+ */
+export const DEPARTMENT_READ_ROLES = CLINICAL_READ_ROLES;
+
+// ============================================
+// 🏥 ACTES CHIRURGICAUX
+// ============================================
+
+/**
+ * Rôles autorisés à CRÉER un acte chirurgical.
+ * ✅ Inclut : médecins (chirurgiens).
+ */
+export const ACTE_CHIRURGICAL_CREATE_ROLES = [
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+];
+
+/**
+ * Rôles autorisés à LIRE les actes chirurgicaux.
+ * ✅ Inclut : tous les rôles cliniques.
+ */
+export const ACTE_CHIRURGICAL_READ_ROLES = CLINICAL_READ_ROLES;
+
+/**
+ * Rôles autorisés à MODIFIER un acte chirurgical.
+ * ✅ Inclut : médecins.
+ */
+export const ACTE_CHIRURGICAL_UPDATE_ROLES = ACTE_CHIRURGICAL_CREATE_ROLES;
+
+/**
+ * Rôles autorisés à SUPPRIMER un acte chirurgical.
+ * ✅ Réservé à : admin uniquement.
+ */
+export const ACTE_CHIRURGICAL_DELETE_ROLES = SUPER_ADMIN_ONLY;
+
+// ============================================
+// 👥 UTILISATEURS (USERS)
+// ============================================
+
+/**
+ * Rôles autorisés à GÉRER les utilisateurs (création, suppression, liste).
+ * ✅ Réservé à : admin uniquement.
+ */
+export const USER_MANAGEMENT_ROLES = SUPER_ADMIN_ONLY;
+
+// ============================================
+// 🏥 SOINS INFIRMIERS (NURSE ACTIONS)
+// ============================================
+
+/**
+ * Rôles autorisés à EFFECTUER des actions de soins.
+ * ✅ Inclut : médecins, infirmiers.
+ */
+export const NURSE_ACTION_ROLES = CLINICAL_WRITE_ROLES;
+
+/**
+ * Rôles autorisés à LIRE les soins infirmiers.
+ * ✅ Inclut : tous les rôles cliniques.
+ */
+export const NURSE_READ_ROLES = CLINICAL_READ_ROLES;
+
+// ============================================
+// 💬 MESSAGERIE INTER-STRUCTURE
+// ============================================
+
+/**
+ * Rôles autorisés à UTILISER la messagerie.
+ * ✅ Inclut : direction, médecins, secrétaires.
+ */
+export const MESSAGE_ROLES = [
+  ...ADMIN_ONLY_ROLES,
+  ...ALL_MEDICAL_ROLES,
+  StaffRole.SECRETAIRE,
+];
+
+// ============================================
+// 🤖 IA & ANALYTICS
+// ============================================
+
+/**
+ * Rôles autorisés à UTILISER les services IA.
+ * ✅ Inclut : direction, médecins seniors, admin.
+ */
+export const IA_ACCESS_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Médecins seniors
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+];
+
+// ============================================
+// 📝 RAPPORTS & EXPORTS
+// ============================================
+
+/**
+ * Rôles autorisés à EXPORTER les données cliniques.
+ * ✅ Inclut : médecins seniors, secrétaires, infirmiers seniors, admin.
+ */
+export const DATA_EXPORT_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Médecins seniors
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.MEDECIN_SIMPLE,
+
+  // Infirmiers seniors
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+
+  // Secrétaires
+  StaffRole.SECRETAIRE,
+];
+
+// ============================================
+// 🔍 UTILITAIRES
+// ============================================
+
+/**
+ * Déterminer si un rôle peut lire des données sensibles (patients, consultations).
+ */
+export function hasReadAccess(role: StaffRole): boolean {
+  return CLINICAL_READ_ROLES.includes(role);
+}
+
+/**
+ * Déterminer si un rôle peut créer/modifier des données cliniques.
+ */
+export function hasWriteAccess(role: StaffRole): boolean {
+  return CLINICAL_WRITE_ROLES.includes(role);
+}
+
+/**
+ * Déterminer si un rôle peut administrer le système.
+ */
+export function isAdmin(role: StaffRole): boolean {
+  return ADMIN_ONLY_ROLES.includes(role);
+}
+
+/**
+ * Déterminer si un rôle est un superviseur (chef de service, superviseur).
+ */
+export function isSupervisor(role: StaffRole): boolean {
+  return (
+    MEDICAL_SUPERVISORY_ROLES.includes(role) ||
+    NURSING_SUPERVISORY_ROLES.includes(role)
+  );
+}
+
+/**
+ * Déterminer si un rôle est un stagiaire.
+ */
+export function isIntern(role: StaffRole): boolean {
+  return (
+    role === StaffRole.MEDECIN_STAGIAIRE ||
+    role === StaffRole.INFIRMIER_STAGIAIRE
+  );
+}

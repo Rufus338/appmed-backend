@@ -1,11 +1,9 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { Expose, Type } from 'class-transformer';
-import { ExamenType } from '../examens.entity';
-import { ExamenComplementaireDto } from './valider-examen.dto';
-import { OrdonnanceDto } from './valider-examen.dto';
+import { Expose } from 'class-transformer';
+import { ExamenType, ExamenNature } from '../examens.entity';
 
 export class ExamensResponseDto {
-  @ApiProperty({ description: 'Identifiant unique de l’examen' })
+  @ApiProperty({ description: 'Identifiant unique de l\'examen' })
   @Expose()
   id!: number;
 
@@ -13,99 +11,156 @@ export class ExamensResponseDto {
   @Expose()
   consultationId!: number;
 
-  @ApiProperty({
-    description: 'Identifiant de l’utilisateur ayant créé l’examen',
-  })
+  @ApiProperty({ description: "Identifiant de l'hospitalisation associée", required: false })
   @Expose()
-  userId!: number;
+  hospitalisationId?: number;
+
+  @ApiProperty({ description: "Identifiant du suivi d'hospitalisation associé", required: false })
+  @Expose()
+  hospitalizationFollowUpId?: number;
+
+  @ApiProperty({ description: 'Identifiant du patient' })
+  @Expose()
+  patientId!: number;
+
+  @ApiProperty({ required: false, description: 'Prénom du patient' })
+  @Expose()
+  patientFirstName?: string | null;
+
+  @ApiProperty({ required: false, description: 'Nom du patient' })
+  @Expose()
+  patientLastName?: string | null;
+
+  @ApiProperty({ required: false, description: 'Nom complet du patient' })
+  @Expose()
+  patientFullName?: string | null;
+
+  @ApiProperty({ description: "Origine de l'examen: consultation ou hospitalisation" })
+  @Expose()
+  origin!: 'consultation' | 'hospitalisation';
 
   @ApiProperty({
     enum: ExamenType,
-    description: 'Type d’examen (Labo, Imagerie, etc.)',
+    description: 'Type d\'examen simplifié',
   })
   @Expose()
   type!: ExamenType;
 
   @ApiProperty({
-    description: 'Nature exacte de l’examen (ex: Hématologie, Radiologie)',
+    enum: ExamenNature,
+    description: 'Nature de l\'examen simplifiée',
   })
   @Expose()
-  nature!: string;
+  nature!: ExamenNature;
 
-  @ApiProperty({
-    description: 'Élément recherché (ex: CRP, Glycémie, Scanner cérébral)',
-  })
-  @Expose()
-  elementRecherche!: string;
-
-  @ApiProperty({ required: false, description: 'Informations complémentaires' })
+  @ApiProperty({ required: false, description: 'Description de l\'examen' })
   @Expose()
   description?: string;
 
-  @ApiProperty({ required: false, description: 'Résultat de l’examen' })
+  @ApiProperty({ required: false, description: 'Statut de l\'examen' })
+  @Expose()
+  status?: string;
+
+  @ApiProperty({ required: false, description: 'Priorité de l\'examen' })
+  @Expose()
+  priorite?: string;
+
+  @ApiProperty({ required: false, description: 'Date de prescription' })
+  @Expose()
+  datePrescription?: Date;
+
+  @ApiProperty({ required: false, description: 'Date prévue de réalisation' })
+  @Expose()
+  datePrevue?: Date;
+
+  @ApiProperty({ required: false, description: 'Instructions spéciales' })
+  @Expose()
+  instructions?: string;
+
+  // ========================================
+  // SECTION RÉSULTATS
+  // ========================================
+
+  @ApiProperty({ required: false, description: 'Date de réalisation' })
+  @Expose()
+  dateRealisation?: Date;
+
+  @ApiProperty({ required: false, description: 'Date de réception des résultats' })
+  @Expose()
+  dateReceptionResultats?: Date;
+
+  @ApiProperty({ required: false, description: 'Résultats structurés' })
+  @Expose()
+  resultatsStructures?: any;
+
+  @ApiProperty({ required: false, description: 'Résultats textuels' })
   @Expose()
   resultats?: string;
 
-  @ApiProperty({
-    required: false,
-    description: 'URL du fichier joint (PDF, image, etc.)',
-    example: 'uploads/analyses/crp_26-04.pdf',
-  })
+  @ApiProperty({ required: false, description: 'Fichier associé' })
   @Expose()
   fichier?: string;
 
   @ApiProperty({
     required: false,
-    description: 'Interprétation IA brute (structure JSON optionnelle)',
-    type: Object,
+    description: 'Fichiers de résultats (PDF, images, documents)',
+    type: () => [Object],
   })
   @Expose()
-  interpretationIA?: any; // Remplace "any" par un type dédié si besoin
+  fichiersResultats?: {
+    nom: string;
+    chemin: string;
+    type: 'PDF' | 'IMAGE' | 'DOCUMENT';
+    taille: number;
+    dateUpload: Date;
+    description?: string;
+  }[];
 
-  @ApiProperty({
-    required: false,
-    description: 'Diagnostics confirmés (liste de chaînes)',
-    type: [String],
-  })
-  @Expose()
-  diagnosticsConfirmes?: string[];
+  // ========================================
+  // SECTION VALIDATION MÉDICALE
+  // ========================================
 
-  @ApiProperty({
-    required: false,
-    description: 'Prise en charge manuelle (texte libre)',
-  })
-  @Expose()
-  priseEnChargeManuelle?: string;
-
-  @ApiProperty({
-    required: false,
-    description: 'Examens complémentaires validés',
-    type: [ExamenComplementaireDto],
-  })
-  @Expose()
-  @Type(() => ExamenComplementaireDto)
-  examensComplementairesValides?: ExamenComplementaireDto[];
-
-  @ApiProperty({
-    required: false,
-    description: 'Ordonnance validée',
-    type: [OrdonnanceDto],
-  })
-  @Expose()
-  @Type(() => OrdonnanceDto)
-  ordonnanceValidee?: OrdonnanceDto[];
-
-  @ApiProperty({
-    description: 'Indique si l’examen a été validé par le médecin',
-  })
+  @ApiProperty({ description: 'Indique si l\'examen a été validé par le médecin' })
   @Expose()
   isValidated!: boolean;
 
-  @ApiProperty({ description: 'Date de création de l’examen' })
+  @ApiProperty({ required: false, description: 'Date de validation' })
+  @Expose()
+  validatedAt?: Date;
+
+  @ApiProperty({ required: false, description: 'Diagnostics confirmés' })
+  @Expose()
+  diagnosticsConfirmes?: string[];
+
+  @ApiProperty({ required: false, description: 'Prise en charge' })
+  @Expose()
+  priseEnCharge?: string;
+
+  // ========================================
+  // SECTION INTERPRÉTATION IA
+  // ========================================
+
+  @ApiProperty({ required: false, description: 'Interprétation IA' })
+  @Expose()
+  interpretationIA?: any;
+
+  // ========================================
+  // SECTION OBSERVATIONS INFIRMIÈRES
+  // ========================================
+
+  @ApiProperty({ required: false, description: 'Notes infirmières' })
+  @Expose()
+  notesInfirmieres?: string;
+
+  // ========================================
+  // SECTION TIMESTAMPS
+  // ========================================
+
+  @ApiProperty({ description: 'Date de création de l\'examen' })
   @Expose()
   createdAt!: Date;
 
-  @ApiProperty({ description: 'Date de dernière mise à jour de l’examen' })
+  @ApiProperty({ description: 'Date de dernière mise à jour de l\'examen' })
   @Expose()
   updatedAt!: Date;
 }

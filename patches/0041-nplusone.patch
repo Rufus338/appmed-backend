@@ -1,0 +1,102 @@
+﻿--- a/src/patient/patient.service.ts
++++ b/src/patient/patient.service.ts
+@@ -609,6 +609,7 @@ export class PatientService {
+   /**
+    * Retourne l'historique médical complet d'un patient
++   * ✅ 4.1: Optimisé avec QueryBuilder pour charger toutes les relations en une requête
+    */
+   async getPatientHistory(patientId: number, userId: number) {
+-    const patient = await this.patientRepo.findOne({
+-      where: { id: patientId, user: { id: userId }, isArchived: false },
+-      relations: [
+-        'consultations',
+-        'consultations.examens',
+-        'consultations.ordonnances',
+-        'actesChirurgicaux',
+-        'dossiers',
+-      ],
+-    });
++    // ✅ Utiliser QueryBuilder avec leftJoinAndSelect pour charger toutes les relations en une requête
++    const patient = await this.patientRepo
++      .createQueryBuilder('patient')
++      .leftJoinAndSelect('patient.consultations', 'consultations')
++      .leftJoinAndSelect('consultations.examens', 'examens')
++      .leftJoinAndSelect('consultations.ordonnances', 'ordonnances')
++      .leftJoinAndSelect('patient.actesChirurgicaux', 'actesChirurgicaux')
++      .leftJoinAndSelect('patient.dossiers', 'dossiers')
++      .where('patient.id = :patientId', { patientId })
++      .andWhere('patient.userId = :userId', { userId })
++      .andWhere('patient.isArchived = false')
++      .getOne();
+ 
+     if (!patient) {
+       throw new NotFoundException('Patient not found');
+     }
+ 
+-    // ✅ Les relations sont chargées via 'relations', donc ce sont des tableaux, pas des Promises
+-    // Trier l'historique par date
+-    // Type assertion nécessaire car l'entité définit consultations comme Promise mais elles sont chargées
+-    const consultations = (await Promise.resolve(patient.consultations)) || [];
++    // Les relations sont maintenant chargées directement (pas de Promise)
++    const consultations = (patient.consultations as any) || [];
+     const actesChirurgicaux = patient.actesChirurgicaux || [];
+     const dossiers = patient.dossiers || [];
+ 
+@@ -765,6 +766,7 @@ export class PatientService {
+   /**
+    * Calcule les statistiques par tranche d'âge
++   * ✅ 4.1: Optimisé avec QueryBuilder pour éviter N+1 - calcul SQL direct
+    */
+   private async getAgeGroupStats(userId: number) {
+-    const patients = await this.patientRepo.find({
+-      where: { user: { id: userId }, isArchived: false },
+-      select: ['dateOfBirth'],
+-    });
+-
+-    const now = new Date();
+-    const ageGroups = { '0-18': 0, '19-65': 0, '65+': 0 };
+-
+-    patients.forEach(patient => {
+-      const age = now.getFullYear() - new Date(patient.dateOfBirth).getFullYear();
+-      
+-      if (age <= 18) {
+-        ageGroups['0-18']++;
+-      } else if (age <= 65) {
+-        ageGroups['19-65']++;
+-      } else {
+-        ageGroups['65+']++;
+-      }
+-    });
+-
+-    return ageGroups;
++    // ✅ Utiliser QueryBuilder avec calcul SQL pour éviter de charger tous les patients
++    const ageGroups = await this.patientRepo
++      .createQueryBuilder('patient')
++      .select(
++        `CASE 
++          WHEN EXTRACT(YEAR FROM AGE(patient.dateOfBirth)) <= 18 THEN '0-18'
++          WHEN EXTRACT(YEAR FROM AGE(patient.dateOfBirth)) <= 65 THEN '19-65'
++          ELSE '65+'
++        END`,
++        'age_group',
++      )
++      .addSelect('COUNT(*)', 'count')
++      .where('patient.userId = :userId', { userId })
++      .andWhere('patient.isArchived = false')
++      .groupBy('age_group')
++      .getRawMany();
++
++    // Initialiser les groupes
++    const result = { '0-18': 0, '19-65': 0, '65+': 0 };
++    
++    // Mapper les résultats
++    ageGroups.forEach((row: any) => {
++      const group = row.age_group;
++      const count = parseInt(row.count, 10);
++      if (group in result) {
++        result[group as keyof typeof result] = count;
++      }
++    });
++
++    return result;
+   }

@@ -5,7 +5,9 @@ import {
   OneToMany,
   CreateDateColumn,
   UpdateDateColumn,
+  BeforeInsert,
 } from 'typeorm';
+import { randomUUID } from 'crypto';
 import { PasswordHistory } from './password-history.entity';
 import { Patient } from '../patient/patient.entity';
 import { ActeChirurgical } from '../acte-chirurgical/acte-chirurgical.entity';
@@ -17,9 +19,33 @@ export enum UserRole {
   USER = 'user',
 }
 
+export enum LegalForm {
+  SARL = 'SARL',
+  SA = 'SA',
+  ASSOCIATION = 'ASSOCIATION',
+  FONDATION = 'FONDATION',
+  COOPERATIVE = 'COOPERATIVE',
+  INDIVIDUAL = 'INDIVIDUAL',
+  OTHER = 'OTHER',
+}
+
+export enum StructureType {
+  HOSPITAL = 'HOSPITAL',
+  CLINIC = 'CLINIC',
+  MEDICAL_CENTER = 'MEDICAL_CENTER',
+  PRIVATE_PRACTICE = 'PRIVATE_PRACTICE',
+  PHARMACY = 'PHARMACY',
+  LABORATORY = 'LABORATORY',
+  OTHER = 'OTHER',
+}
+
 @Entity('user')
 export class User {
   @PrimaryGeneratedColumn() id!: number;
+
+  // ✅ UUID public pour masquer l'ID numérique dans les réponses API
+  @Column({ type: 'uuid', unique: true, nullable: false, name: 'public_id' })
+  publicId!: string;
 
   @Column({ unique: true, length: 50 })
   username!: string;
@@ -27,8 +53,79 @@ export class User {
   @Column({ unique: true, length: 100 })
   email!: string;
 
+  @Column({ length: 100, nullable: true })
+  name?: string;
+
   @Column({ length: 50 }) country!: string;
   @Column({ length: 50 }) city!: string;
+
+  // ✅ CHAMPS OBLIGATOIRES pour la structure de santé
+  @Column({ length: 200, nullable: false })
+  legalName!: string; // Nom légal de la structure
+
+  @Column({ length: 100, nullable: false })
+  registrationNumber!: string; // Numéro d'enregistrement/autorisation
+
+  @Column({ type: 'enum', enum: StructureType, nullable: false })
+  structureType!: StructureType; // Type de structure
+
+  @Column({ type: 'enum', enum: LegalForm, nullable: false })
+  legalForm!: LegalForm; // Forme juridique
+
+  @Column({ length: 500, nullable: false })
+  address!: string; // Adresse complète
+
+  @Column({ length: 20, nullable: false })
+  phone!: string; // Téléphone principal
+
+  // ✅ CHAMPS FACULTATIFS pour la structure de santé
+  @Column({ length: 100, nullable: true })
+  licenseNumber?: string; // Numéro de licence médicale
+
+  @Column({ length: 50, nullable: true })
+  taxId?: string; // Numéro d'identification fiscale
+
+  @Column({ length: 20, nullable: true })
+  fax?: string; // Numéro de fax
+
+  @Column({ length: 200, nullable: true })
+  website?: string; // Site web
+
+  @Column({ type: 'text', nullable: true })
+  specialties?: string; // Spécialités médicales (JSON ou texte)
+
+  @Column({ type: 'text', nullable: true })
+  services?: string; // Services offerts (JSON ou texte)
+
+  @Column({ type: 'int', nullable: true })
+  capacity?: number; // Capacité d'accueil (nombre de lits, etc.)
+
+  @Column({ type: 'text', nullable: true })
+  equipment?: string; // Équipements disponibles (JSON ou texte)
+
+  // ✅ Informations du directeur médical
+  @Column({ length: 100, nullable: true })
+  directorName?: string; // Nom du directeur médical
+
+  @Column({ length: 20, nullable: true })
+  directorPhone?: string; // Téléphone du directeur
+
+  @Column({ length: 100, nullable: true })
+  directorEmail?: string; // Email du directeur
+
+  // ✅ Contact pour la facturation
+  @Column({ length: 100, nullable: true })
+  billingContactName?: string; // Nom du contact facturation
+
+  @Column({ length: 100, nullable: true })
+  billingContactEmail?: string; // Email du contact facturation
+
+  @Column({ length: 20, nullable: true })
+  billingContactPhone?: string; // Téléphone du contact facturation
+
+  // ✅ Photo de profil de la structure
+  @Column({ length: 500, nullable: true })
+  profilePhoto?: string; // URL ou chemin vers la photo de profil
 
   @Column({ name: 'hashed_password', type: 'varchar', length: 60 })
   hashedPassword!: string;
@@ -59,12 +156,14 @@ export class User {
   })
   currentRefreshTokenJti?: string;
 
-  @Column('text', {
+  @Column('simple-array', {
     name: 'revoked_refresh_token_jtis',
-    array: true,
-    default: () => 'ARRAY[]::text[]',
+    nullable: true,
   })
   revokedRefreshTokenJtis!: string[];
+
+  @Column({ name: 'token_rotated_at', type: 'timestamp', nullable: true })
+  tokenRotatedAt?: Date; // ✅ CRITIQUE #2: Date de rotation des tokens
 
   @Column({ type: 'varchar', nullable: true })
   twoFactorSecret?: string;
@@ -90,6 +189,13 @@ export class User {
   @OneToMany(() => EmailToken, (et) => et.user, { cascade: true })
   emailTokens!: EmailToken[];
 
+  // Champs pour la réinitialisation de mot de passe
+  @Column({ name: 'reset_password_token', type: 'varchar', length: 64, nullable: true })
+  resetPasswordToken?: string;
+
+  @Column({ name: 'reset_password_expires', type: 'timestamp', nullable: true })
+  resetPasswordExpires?: Date;
+
   @CreateDateColumn()
   createdAt!: Date;
 
@@ -101,4 +207,16 @@ export class User {
 
   @Column({ type: 'boolean', default: false })
   isDeleted!: boolean;
+
+  // ✅ Devise par défaut de la structure
+  @Column({ name: 'default_currency', type: 'varchar', length: 10, default: 'FC' })
+  defaultCurrency!: string;
+
+  // ✅ Génération automatique de l'UUID avant insertion
+  @BeforeInsert()
+  generatePublicId() {
+    if (!this.publicId) {
+      this.publicId = randomUUID();
+    }
+  }
 }

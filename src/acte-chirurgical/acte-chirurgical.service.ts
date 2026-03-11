@@ -1,16 +1,26 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException, Inject, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository, MoreThanOrEqual } from 'typeorm';
+import { SubscriptionLimitsService } from '../subscription/subscription-limits.service';
 import { ActeChirurgical } from './acte-chirurgical.entity';
 import { CreateActeChirurgicalDto } from './dto/create-acte-chirurgical.dto';
 import { UpdateActeChirurgicalDto } from './dto/update-acte-chirurgical.dto';
-import { User } from '../user/user.entity';
 import { Patient } from '../patient/patient.entity';
 import { Consultation } from '../consultation/consultation.entity';
 import { DossierMedical } from '../dossier-medical/dossier-medical.entity';
+import { User } from '../user/user.entity';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { StaffRole } from '../staff/entities/membership-role.entity';
+import { AuditService } from '../audit/audit.service';
+import { AuditAction, AuditResourceType } from '../audit/audit.entity';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { Cache } from 'cache-manager';
+import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
 
 @Injectable()
 export class ActeChirurgicalService {
+  private readonly logger = new Logger(ActeChirurgicalService.name);
+
   constructor(
     @InjectRepository(ActeChirurgical)
     private readonly acteRepo: Repository<ActeChirurgical>,
@@ -23,57 +33,242 @@ export class ActeChirurgicalService {
 
     @InjectRepository(DossierMedical)
     private readonly dossierRepo: Repository<DossierMedical>,
+
+    @InjectRepository(StaffMembership)
+    private readonly membershipRepo: Repository<StaffMembership>,
+
+    @InjectRepository(User)
+    private readonly userRepository: Repository<User>,
+
+    private readonly auditService: AuditService,
+    @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
+    private readonly cursorPaginationService: CursorPaginationService,
+    private readonly subscriptionLimitsService: SubscriptionLimitsService,
   ) {}
 
-  async create(dto: CreateActeChirurgicalDto, user: User) {
+  private formatStaffName(membership: StaffMembership): string {
+    if (!membership) return 'Staff inconnu';
+    return membership.identity?.email || `Membership #${membership.id ?? 'unknown'}`;
+  }
+
+  /**
+   * Vérifie qu'un membership appartient bien à la structure.
+   */
+  private async ensureMembershipInStructure(membershipId: string, structureId: string): Promise<StaffMembership> {
+    const membership = await this.membershipRepo.findOne({
+      where: { id: membershipId, structureId },
+      relations: ['identity', 'roles'],
+    });
+
+    if (!membership) {
+      throw new NotFoundException('Membership introuvable ou hors structure');
+    }
+
+    return membership;
+  }
+
+  async create(createDto: CreateActeChirurgicalDto, membership: StaffMembership, userId: number) {
+    const structureId = membership.structureId;
+
+    if (!structureId) {
+      throw new BadRequestException('Structure inconnue');
+    }
+
+    // ✅ VÉRIFICATION LIMITE ABONNEMENT: Actes chirurgicaux ce mois
+    const startOfMonth = new Date();
+    startOfMonth.setDate(1);
+    startOfMonth.setHours(0, 0, 0, 0);
+
+    const user = await this.userRepository.findOne({
+      where: { publicId: structureId },
+    });
+
+    if (!user) {
+      throw new NotFoundException('Structure non trouvée');
+    }
+
+    const monthlySurgeryCount = await this.acteRepo.count({
+      where: {
+        user: { id: user.id },
+        createdAt: MoreThanOrEqual(startOfMonth),
+      },
+    });
+    await this.subscriptionLimitsService.checkSurgeryLimit(user.id, monthlySurgeryCount);
+    this.logger.log(`✅ Limite abonnement vérifiée: ${monthlySurgeryCount} actes chirurgicaux ce mois`);
+
     const patient = await this.patientRepo.findOne({
-      where: { id: dto.patientId, user: { id: user.id } },
+      where: { id: createDto.patientId, user: { id: user.id } },
     });
 
     if (!patient) {
-      throw new NotFoundException('Patient non trouvé');
+      throw new NotFoundException('Patient non trouvé ou accès non autorisé');
     }
 
-    let consultation: Consultation | undefined;
-    if (dto.consultationId) {
-      const found = await this.consultationRepo.findOne({
-        where: {
-          id: dto.consultationId,
-          patient: { id: patient.id },
-        },
-      });
-
-      if (!found) {
-        throw new NotFoundException('Consultation liée non trouvée');
-      }
-
-      consultation = found;
+    const whereCondition: any = { patient: { id: patient.id } };
+    if (createDto.consultationId) {
+      whereCondition.id = createDto.consultationId;
     }
 
-    const acte = this.acteRepo.create({
-      ...dto,
-      dateOperation: new Date(dto.dateOperation),
-      patient,
-      consultation,
-      user,
+    // NOTE: validations regarding assistant/anesthesiste lists moved AFTER consultation lookup
+
+    const uniqueAssistantMembershipIds = Array.from(new Set(createDto.assistantMembershipIds));
+    const uniqueAnesthesisteMembershipIds = Array.from(new Set(createDto.anesthesisteMembershipIds));
+
+    const consultation = await this.consultationRepo.findOne({
+      where: whereCondition,
     });
 
-    return this.acteRepo.save(acte);
+    if (!consultation) {
+      throw new NotFoundException('Consultation liée non trouvée');
+    }
+
+    // Le chirurgien est le membership connecté
+    const chirurgienMembership = membership;
+
+    // Exclure le chirurgien des listes d'assistants/anesthésistes s'il y figure
+    const filteredAnesthesisteMembershipIds = uniqueAnesthesisteMembershipIds.filter((id) => id !== chirurgienMembership.id);
+    const filteredAssistantMembershipIds = uniqueAssistantMembershipIds.filter((id) => id !== chirurgienMembership.id);
+
+    if (filteredAnesthesisteMembershipIds.includes(chirurgienMembership.id)) {
+      throw new BadRequestException('Le chirurgien ne peut pas être anesthésiste');
+    }
+
+    if (filteredAssistantMembershipIds.includes(chirurgienMembership.id)) {
+      throw new BadRequestException("Le chirurgien ne peut pas être assistant");
+    }
+
+    const anesthesistes = await this.membershipRepo.find({
+      where: {
+        id: In(filteredAnesthesisteMembershipIds),
+        structureId: structureId,
+      },
+      relations: ['identity', 'roles'],
+    });
+
+    if (anesthesistes.length !== filteredAnesthesisteMembershipIds.length) {
+      throw new NotFoundException('Certains anesthésistes sont introuvables dans la structure');
+    }
+
+    if (uniqueAssistantMembershipIds.some((id) => uniqueAnesthesisteMembershipIds.includes(id))) {
+      throw new BadRequestException("Un anesthésiste ne peut pas être assistant");
+    }
+
+    const assistants = await this.membershipRepo.find({
+      where: {
+        id: In(filteredAssistantMembershipIds),
+        structureId: structureId,
+      },
+      relations: ['identity', 'roles'],
+    });
+
+    if (assistants.length !== filteredAssistantMembershipIds.length) {
+      throw new NotFoundException('Certains assistants sont introuvables dans la structure');
+    }
+
+
+    const acte = new ActeChirurgical();
+    acte.patient = patient;
+    acte.consultation = consultation;
+    acte.medecinMembership = chirurgienMembership;
+    acte.medecinMembershipId = chirurgienMembership.id;
+    acte.user = user;
+    // ✅ SÉCURITÉ CRÉATEUR-ONLY: Enregistrer le créateur
+    acte.createdByMembershipId = membership.id;
+    acte.dateOperation = new Date(createDto.dateOperation);
+    acte.constats = createDto.constats;
+    acte.typeIntervention = createDto.typeIntervention;
+    acte.deroulement = createDto.deroulement;
+    acte.indication = createDto.indication;
+    acte.diagnosticPreOp = createDto.diagnosticPreOp;
+    acte.actesPoses = createDto.actesPoses;
+    acte.surveillancePostOp = createDto.surveillancePostOp;
+    acte.chirurgienPrincipal = this.formatStaffName(chirurgienMembership);
+    acte.chirurgienMembership = chirurgienMembership;
+    acte.chirurgienMembershipId = chirurgienMembership.id;
+    acte.anesthesisteMembershipIds = anesthesistes.map((a) => a.id);
+    acte.anesthesistes = anesthesistes.map((a) => this.formatStaffName(a));
+    acte.assistantMembershipIds = assistants.map((a) => a.id);
+    acte.assistants = assistants.map((a) => this.formatStaffName(a));
+
+    acte.typeAnesthesie = createDto.typeAnesthesie;
+    acte.scoreAsa = createDto.scoreAsa;
+
+    if (createDto.heureDebut) {
+      acte.heureDebut = new Date(createDto.heureDebut);
+    }
+
+    if (createDto.heureFin) {
+      acte.heureFin = new Date(createDto.heureFin);
+    }
+
+    if (createDto.dureeMinutes !== undefined) {
+      acte.dureeMinutes = createDto.dureeMinutes;
+    } else if (acte.heureDebut && acte.heureFin) {
+      const delta = Math.floor((acte.heureFin.getTime() - acte.heureDebut.getTime()) / 60000);
+      acte.dureeMinutes = Number.isFinite(delta) && delta >= 0 ? delta : undefined;
+    }
+
+    acte.diagnosticPostOp = createDto.diagnosticPostOp;
+
+    acte.type = 'PROTOCOLE_OPERATOIRE';
+    acte.description = '';
+    acte.remarques = createDto.remarques ?? acte.remarques;
+
+    const saved = await this.acteRepo.save(acte);
+
+    await this.auditService.logAsync({
+      action: AuditAction.CREATE,
+      resourceType: AuditResourceType.ACTE_CHIRURGICAL,
+      resourceId: saved.id,
+      membershipId: membership.id, // ✅ Utiliser membership ID
+      userId: userId,
+      httpMethod: 'POST',
+      endpoint: '/api/acte-chirurgical',
+      newValues: saved,
+      metadata: {
+        message: 'Protocole opératoire créé',
+      },
+    });
+
+    return saved;
   }
 
+  /**
+   * ✅ OPTIMISÉ: Lister les actes chirurgicaux avec pagination cursor-based
+   * - Pagination cursor-based (plus efficace)
+   * - Cache Redis (TTL: 60s)
+   * - QueryBuilder optimisé
+   */
   async findAll(
-    user: User,
+    userContext: { user: { id: number } },
     patientId?: number,
     startDate?: string,
     endDate?: string,
-    page: number = 1,
-    limit: number = 10,
+    page?: number,
+    limit: number = 50,
+    cursor?: string,
   ) {
+    const structureId = userContext?.user?.id;
+
+    if (!structureId) {
+      throw new BadRequestException('Structure inconnue');
+    }
+
+    // ✅ Cache key
+    const cacheKey = `actes:${structureId}:${cursor || page || 'first'}:${limit}:${patientId || ''}:${startDate || ''}:${endDate || ''}`;
+    const cached = await this.cacheManager.get<any>(cacheKey);
+    if (cached) {
+      this.logger.debug(`Cache HIT for actes list: ${cacheKey}`);
+      return cached;
+    }
+
+    // ✅ OPTIMISATION SQL: QueryBuilder optimisé avec leftJoinAndSelect
     const query = this.acteRepo
       .createQueryBuilder('a')
       .leftJoinAndSelect('a.patient', 'patient')
       .leftJoinAndSelect('a.consultation', 'consultation')
-      .where('a.userId = :userId', { userId: user.id });
+      .leftJoinAndSelect('a.user', 'user')
+      .where('a.userId = :userId', { userId: structureId });
 
     if (patientId) {
       query.andWhere('a.patientId = :patientId', { patientId });
@@ -87,108 +282,409 @@ export class ActeChirurgicalService {
       query.andWhere('a.dateOperation <= :endDate', { endDate });
     }
 
-    const [results, total] = await query
-      .orderBy('a.dateOperation', 'DESC')
-      .skip((page - 1) * limit)
-      .take(limit)
-      .getManyAndCount();
+    // ✅ PAGINATION CURSOR-BASED (plus efficace que skip/take)
+    if (cursor || !page) {
+      const result = await this.cursorPaginationService.paginate(
+        query,
+        cursor,
+        Math.min(limit, 100),
+        'id',
+        'DESC',
+      );
 
-    return {
-      data: results,
-      total,
-      currentPage: page,
-      totalPages: Math.ceil(total / limit),
-    };
+      const response = {
+        ...result,
+        data: result.data,
+      };
+
+      // ✅ Mettre en cache (TTL: 60s)
+      await this.cacheManager.set(cacheKey, response, 60 * 1000);
+      return response;
+    } else {
+      // Fallback pagination offset pour compatibilité
+      const [results, total] = await query
+        .orderBy('a.dateOperation', 'DESC')
+        .skip((page - 1) * limit)
+        .take(limit)
+        .getManyAndCount();
+
+      const response = {
+        data: results,
+        total,
+        currentPage: page,
+        totalPages: Math.ceil(total / limit),
+      };
+
+      // ✅ Mettre en cache (TTL: 60s)
+      await this.cacheManager.set(cacheKey, response, 60 * 1000);
+      return response;
+    }
   }
 
-  async findOne(id: number, user: User) {
-    const acte = await this.acteRepo.findOne({
-      where: { id, user: { id: user.id } },
-      relations: ['patient', 'consultation'],
-    });
+  /**
+   * ✅ OPTIMISÉ: Récupérer un acte chirurgical par ID
+   * - QueryBuilder optimisé avec leftJoinAndSelect
+   * - Cache Redis (TTL: 300s)
+   * - Isolation tenant stricte
+   */
+  async findOne(id: number, userContext: { user: { id: number } }) {
+    const structureId = userContext?.user?.id;
+
+    if (!structureId) {
+      throw new BadRequestException('Structure inconnue');
+    }
+
+    // ✅ Cache key
+    const cacheKey = `acte:${id}:${structureId}`;
+    const cached = await this.cacheManager.get<any>(cacheKey);
+    if (cached) {
+      this.logger.debug(`Cache HIT for acte: ${cacheKey}`);
+      return cached;
+    }
+
+    // ✅ OPTIMISATION SQL: QueryBuilder optimisé
+    const acte = await this.acteRepo
+      .createQueryBuilder('a')
+      .leftJoinAndSelect('a.patient', 'patient')
+      .leftJoinAndSelect('patient.user', 'patientUser')
+      .leftJoinAndSelect('a.consultation', 'consultation')
+      .leftJoinAndSelect('a.user', 'user')
+      .where('a.id = :id', { id })
+      .andWhere('a.userId = :userId', { userId: structureId })
+      .getOne();
 
     if (!acte) {
-      throw new NotFoundException('Acte chirurgical introuvable');
+      throw new NotFoundException('Acte chirurgical introuvable ou accès refusé');
     }
+
+    // ✅ Mettre en cache (TTL: 300s = 5 minutes)
+    await this.cacheManager.set(cacheKey, acte, 300 * 1000);
 
     return acte;
   }
 
-  async update(id: number, dto: UpdateActeChirurgicalDto, user: User) {
-    const acte = await this.findOne(id, user);
+  async update(id: number, dto: UpdateActeChirurgicalDto, membership: StaffMembership, userId: number) {
+    const acte = await this.findOne(id, { user: { id: userId } });
 
-    if (dto.dateOperation) {
-      dto.dateOperation = new Date(dto.dateOperation) as any;
+    // structureId (UUID publicId) pour les requêtes StaffMembership
+    const updateStructureId = membership.structureId;
+
+    const updatePayload: Partial<ActeChirurgical> = {};
+
+    // ✅ SÉCURITÉ CRÉATEUR-ONLY: Vérifier que seul le créateur peut modifier
+    const isCreator = acte.createdByMembershipId === membership.id || acte.medecinMembershipId === membership.id;
+    const isAdmin = membership.hasAdminRoles();
+    if (!isCreator && !isAdmin) {
+      throw new ForbiddenException('Seul le membership ayant créé le protocole peut le modifier.');
     }
 
-    Object.assign(acte, dto);
-    return this.acteRepo.save(acte);
-  }
+    if (dto.patientId && dto.patientId !== acte.patient?.id) {
+      throw new BadRequestException('Le patient associé à ce protocole ne peut pas être modifié.');
+    }
 
-  async remove(id: number, user: User) {
-    const acte = await this.findOne(id, user);
-    return this.acteRepo.remove(acte);
-  }
+      if (dto.patientId !== undefined && dto.patientId !== acte.patient.id) {
+      if (!isAdmin) {
+        throw new ForbiddenException('Modification du patient réservée à l’administrateur local.');
+      }
 
-  async validate(id: number, user: User) {
-    const acte = await this.findOne(id, user);
+      const newPatient = await this.patientRepo.findOne({
+        where: { id: dto.patientId, user: { id: userId } },
+      });
 
-    let dossier = await this.dossierRepo.findOne({
-      where: { patient: { id: acte.patient.id } },
+      if (!newPatient) {
+        throw new NotFoundException('Nouveau patient introuvable dans la structure');
+      }
+
+      updatePayload.patient = newPatient;
+
+      if (dto.consultationId === undefined) {
+        // set undefined instead of null to match entity typings
+        updatePayload.consultation = undefined as any;
+      }
+    }
+
+    if (dto.consultationId !== undefined) {
+      if (!dto.consultationId) {
+        // set undefined instead of null to match entity typings
+        updatePayload.consultation = undefined as any;
+      } else {
+        const consultation = await this.consultationRepo.findOne({
+          where: {
+            id: dto.consultationId,
+            patient: { id: (updatePayload.patient ?? acte.patient).id },
+          },
+        });
+
+        if (!consultation) {
+          throw new NotFoundException('Consultation liée introuvable pour ce patient');
+        }
+
+        updatePayload.consultation = consultation;
+      }
+    }
+
+    if (dto.dateOperation) {
+      updatePayload.dateOperation = new Date(dto.dateOperation) as any;
+    }
+
+    if (dto.indication !== undefined) {
+      updatePayload.indication = dto.indication === '' ? acte.indication : dto.indication;
+    }
+    if (dto.diagnosticPreOp !== undefined) {
+      updatePayload.diagnosticPreOp = dto.diagnosticPreOp === '' ? acte.diagnosticPreOp : dto.diagnosticPreOp;
+    }
+    if (dto.typeIntervention !== undefined) {
+      updatePayload.typeIntervention = dto.typeIntervention === '' ? acte.typeIntervention : dto.typeIntervention;
+    }
+    if (dto.deroulement !== undefined) {
+      updatePayload.deroulement = dto.deroulement;
+    }
+    if (dto.constats !== undefined) {
+      updatePayload.constats = dto.constats;
+    }
+    if (dto.actesPoses !== undefined) {
+      updatePayload.actesPoses = dto.actesPoses;
+    }
+    if (dto.surveillancePostOp !== undefined) {
+      updatePayload.surveillancePostOp = dto.surveillancePostOp;
+    }
+    if (dto.remarques !== undefined) {
+      updatePayload.remarques = dto.remarques;
+    }
+
+    if (dto.anesthesisteMembershipIds !== undefined) {
+      if (dto.anesthesisteMembershipIds.length === 0) {
+        throw new BadRequestException('Au moins un anesthésiste est requis');
+      }
+
+      const uniqueAnesthesisteMembershipIds = Array.from(new Set(dto.anesthesisteMembershipIds));
+
+      if (uniqueAnesthesisteMembershipIds.includes(acte.chirurgienMembershipId ?? '')) {
+        throw new BadRequestException('Le chirurgien ne peut pas être anesthésiste');
+      }
+
+      const anesthesistes = await this.membershipRepo.find({
+        where: {
+          id: In(uniqueAnesthesisteMembershipIds),
+          structureId: updateStructureId,
+        },
+        relations: ['identity', 'roles'],
+      });
+
+      if (anesthesistes.length !== uniqueAnesthesisteMembershipIds.length) {
+        throw new NotFoundException('Certains anesthésistes sont introuvables dans la structure');
+      }
+
+      updatePayload.anesthesisteMembershipIds = anesthesistes.map((a) => a.id);
+      updatePayload.anesthesistes = anesthesistes.map((a) => this.formatStaffName(a));
+    }
+
+    if (dto.assistantMembershipIds !== undefined) {
+      if (dto.assistantMembershipIds.length === 0) {
+        throw new BadRequestException("L'équipe chirurgicale doit comporter au moins un assistant");
+      }
+
+      const uniqueAssistantMembershipIds = Array.from(new Set(dto.assistantMembershipIds));
+
+      if (uniqueAssistantMembershipIds.includes(acte.chirurgienMembershipId ?? '')) {
+        throw new BadRequestException("Le chirurgien ne peut pas être assistant");
+      }
+
+      const anesthesisteRefs = dto.anesthesisteMembershipIds ?? acte.anesthesisteMembershipIds ?? [];
+      if (anesthesisteRefs.some((id: string) => uniqueAssistantMembershipIds.includes(id))) {
+        throw new BadRequestException("Un anesthésiste ne peut pas être assistant");
+      }
+
+      const assistants = await this.membershipRepo.find({
+        where: {
+          id: In(uniqueAssistantMembershipIds),
+          structureId: updateStructureId,
+        },
+        relations: ['identity', 'roles'],
+      });
+
+      if (assistants.length !== uniqueAssistantMembershipIds.length) {
+        throw new NotFoundException('Certains assistants sont introuvables dans la structure');
+      }
+
+      updatePayload.assistantMembershipIds = assistants.map((a) => a.id);
+      updatePayload.assistants = assistants.map((a) => this.formatStaffName(a));
+    }
+
+    if (dto.typeAnesthesie !== undefined) {
+      updatePayload.typeAnesthesie = dto.typeAnesthesie === '' ? acte.typeAnesthesie : dto.typeAnesthesie;
+    }
+
+    if (dto.scoreAsa !== undefined) {
+      updatePayload.scoreAsa = dto.scoreAsa === '' ? acte.scoreAsa : dto.scoreAsa;
+    }
+
+    if (dto.heureDebut !== undefined) {
+      updatePayload.heureDebut = dto.heureDebut ? new Date(dto.heureDebut) : undefined;
+    }
+
+    if (dto.heureFin !== undefined) {
+      updatePayload.heureFin = dto.heureFin ? new Date(dto.heureFin) : undefined;
+    }
+
+    if (dto.dureeMinutes !== undefined) {
+      updatePayload.dureeMinutes = dto.dureeMinutes;
+    } else if (
+      (dto.heureDebut !== undefined || dto.heureFin !== undefined) &&
+      (updatePayload.heureDebut ?? acte.heureDebut) &&
+      (updatePayload.heureFin ?? acte.heureFin)
+    ) {
+      const debut = (updatePayload.heureDebut ?? acte.heureDebut) as Date;
+      const fin = (updatePayload.heureFin ?? acte.heureFin) as Date;
+      const delta = Math.floor((fin.getTime() - debut.getTime()) / 60000);
+      updatePayload.dureeMinutes = Number.isFinite(delta) && delta >= 0 ? delta : acte.dureeMinutes;
+    }
+
+    if (dto.diagnosticPostOp !== undefined) {
+      updatePayload.diagnosticPostOp = dto.diagnosticPostOp === '' ? acte.diagnosticPostOp : dto.diagnosticPostOp;
+    }
+
+    if (dto.remarques !== undefined) {
+      updatePayload.remarques = dto.remarques === '' ? acte.remarques : dto.remarques;
+    }
+
+    const previous = JSON.parse(JSON.stringify(acte));
+
+    Object.assign(acte, updatePayload);
+    const saved = await this.acteRepo.save(acte);
+
+    // ✅ Invalider cache après modification
+    await this.cacheManager.del(`acte:${id}:${userId}`);
+    await this.cacheManager.del(`actes:${userId}:*`);
+
+    await this.auditService.logAsync({
+      action: AuditAction.UPDATE,
+      resourceType: AuditResourceType.ACTE_CHIRURGICAL,
+      resourceId: saved.id,
+      membershipId: membership.id, // ✅ Utiliser membership ID
+      userId: userId,
+      httpMethod: 'PATCH',
+      endpoint: `/api/acte-chirurgical/${id}`,
+      oldValues: previous,
+      newValues: saved,
+      metadata: {
+        message: 'Protocole opératoire modifié',
+      },
     });
+
+    return saved;
+  }
+
+  async remove(id: number, membership: StaffMembership, userId: number) {
+    // ✅ Utiliser les nouveaux rôles
+    if (!membership.hasAdminRoles()) {
+      throw new ForbiddenException('Seul un administrateur peut supprimer un protocole opératoire.');
+    }
+
+    const acte = await this.findOne(id, { user: { id: userId } });
+    const snapshot = JSON.parse(JSON.stringify(acte));
+
+    await this.acteRepo.remove(acte);
+
+    // ✅ Invalider cache après suppression
+    await this.cacheManager.del(`acte:${id}:${userId}`);
+    await this.cacheManager.del(`actes:${userId}:*`);
+
+    await this.auditService.logAsync({
+      action: AuditAction.DELETE,
+      resourceType: AuditResourceType.ACTE_CHIRURGICAL,
+      resourceId: id,
+      membershipId: membership.id, // ✅ Utiliser membership ID
+      userId: userId,
+      httpMethod: 'DELETE',
+      endpoint: `/api/acte-chirurgical/${id}`,
+      oldValues: snapshot,
+      metadata: {
+        message: 'Protocole opératoire supprimé',
+      },
+    });
+
+    return { message: 'Protocole opératoire supprimé.' };
+  }
+
+  async validate(id: number, userContext: { user: { id: number } }) {
+    const acte = await this.findOne(id, userContext);
+    const structureId = userContext?.user?.id || acte.user?.id;
+
+    // ✅ CRITIQUE: Vérifier que le dossier appartient au même tenant via le patient
+    let dossier = await this.dossierRepo.findOne({
+      where: { 
+        patient: { 
+          id: acte.patient.id,
+          user: { id: structureId } // ✅ Isolation tenant stricte
+        } 
+      },
+      relations: ['user', 'patient']
+    });
+
+  const resumeValue = `${acte.indication ?? ''} - ${acte.typeIntervention ?? ''}`.trim() || '-';
 
     if (!dossier) {
       dossier = this.dossierRepo.create({
         patient: { id: acte.patient.id } as any,
-        user: { id: user.id } as any,
+        user: { id: acte.user?.id } as any,
         source: 'chirurgie',
-        resume: `${acte.indication} - ${acte.typeIntervention}`,
+        resume: resumeValue,
         priseEnCharge: acte.surveillancePostOp,
         ordonnance: [],
-        diagnosticsConfirmes: [acte.constats],
-        examensSignificatifs: [acte.actesPoses],
+        diagnosticsConfirmes: acte.constats ? [acte.constats] : [],
+        examensSignificatifs: acte.actesPoses ? [acte.actesPoses] : [],
       });
     } else {
       dossier.source = 'chirurgie';
-      dossier.resume = `${acte.indication} - ${acte.typeIntervention}`;
+      dossier.resume = resumeValue;
       dossier.priseEnCharge = acte.surveillancePostOp;
       dossier.ordonnance = [];
 
       if (!dossier.diagnosticsConfirmes) {
         dossier.diagnosticsConfirmes = [];
       }
-      dossier.diagnosticsConfirmes.push(acte.constats);
+      if (acte.constats) {
+        dossier.diagnosticsConfirmes.push(acte.constats);
+      }
 
       if (!dossier.examensSignificatifs) {
         dossier.examensSignificatifs = [];
       }
-      dossier.examensSignificatifs.push(acte.actesPoses);
+      if (acte.actesPoses) {
+        dossier.examensSignificatifs.push(acte.actesPoses);
+      }
     }
 
     await this.dossierRepo.save(dossier);
 
     return { message: 'Acte validé et injecté dans le dossier médical.' };
   }
-  async validerActe(id: number, user: User) {
+
+  async validerActe(id: number, membership: StaffMembership, userId: number) {
     const acte = await this.acteRepo.findOne({
-      where: { id, user: { id: user.id } },
-      relations: ['patient'],
+      where: { id, user: { id: userId } },
+      relations: ['patient', 'medecinMembership'],
     });
 
     if (!acte) throw new NotFoundException('Acte non trouvé');
 
     acte.valide = true;
     acte.injecteDansDossier = true;
+    acte.validatedByMembership = membership;
+    acte.validatedByMembershipId = membership.id;
+    acte.validatedAt = new Date();
+
+    const dateStr = acte.dateOperation ? acte.dateOperation.toLocaleDateString() : 'date inconnue';
+    const chirurgien = acte.chirurgienPrincipal ?? (acte.medecinMembership ? this.formatStaffName(acte.medecinMembership) : 'Chirurgien inconnu');
 
     const dossier = this.dossierRepo.create({
-      patient: { id: acte.patient.id } as Patient, // ✅ éviter la surcharge stricte
+      patient: { id: acte.patient.id } as Patient,
       typeSource: 'ActeChirurgical',
-      source: `Acte du ${acte.dateOperation.toLocaleDateString()} - ${
-        acte.chirurgienPrincipal
-      }`,
-      resume: acte.constats,
+      source: `Acte du ${dateStr} - ${chirurgien}`,
+      resume: acte.constats ?? '',
       priseEnCharge: acte.surveillancePostOp,
-      ordonnance: [], // ✅ Mettre un tableau vide car l’acte n’a pas d’ordonnance
+      ordonnance: [],
     });
 
     await this.dossierRepo.save(dossier);

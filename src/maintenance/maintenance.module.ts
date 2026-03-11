@@ -16,4 +16,4 @@ import { LoggerModule } from '../common/logger/logger.module';
   ],
   providers: [TokenCleanerService, AppLogger],
 })
-export class MaintenanceModule {} 
+export class MaintenanceModule {}

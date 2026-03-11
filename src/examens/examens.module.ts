@@ -1,26 +1,46 @@
-import { Module, MiddlewareConsumer, NestModule } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ExamensController } from './examens.controller';
+import { ExamenService } from './examens.service';
+import { ExamensIAService } from './examens-ia.service';
+import { ExamensIntegrationService } from './examens-integration.service';
 import { Examen } from './examens.entity';
 import { Consultation } from '../consultation/consultation.entity';
+import { Hospitalization } from '../hospitalization/hospitalization.entity';
+import { HospitalizationFollowUp } from '../hospitalization/hospitalization-followup.entity';
 import { Ordonnance } from '../ordonnance/ordonnance.entity';
-import { ExamenService } from './examens.service';
-import { JwtMiddleware } from '../auth/jwt.middleware';
 import { DossierMedicalModule } from '../dossier-medical/dossier-medical.module';
+import { StaffModule } from '../staff/staff.module';
+import { SecurityModule } from '../security/security.module';
+import { JwtModule } from '@nestjs/jwt';
+import { ConfigModule } from '@nestjs/config';
 import { IAModule } from '../ia/ia.module';
-import { StaffModule } from '../staff/staff.module'; // Fournit StaffGuard et JwtService
+import { AuditModule } from '../audit/audit.module';
+import { NotificationModule } from '../notification/notification.module';
+import { PaginationModule } from '../common/pagination/pagination.module'; // ✅ Pagination cursor-based
+import { DashboardModule } from '../dashboard/dashboard.module';
+import { Identity } from '../auth/entities/identity.entity';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Examen, Consultation, Ordonnance]),
+    TypeOrmModule.forFeature([Examen, Consultation, Hospitalization, HospitalizationFollowUp, Ordonnance, Identity, StaffMembership]),
     DossierMedicalModule,
-    IAModule,
-    StaffModule, // Injection de StaffGuard (avec JwtService)
+    forwardRef(() => StaffModule),
+    forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
+    AuditModule,
+    forwardRef(() => NotificationModule), // ✅ Notifications temps réel
+    PaginationModule, // ✅ Pagination cursor-based
+    DashboardModule, // ✅ Pour invalider le cache du dashboard
+    JwtModule.register({
+      secret: process.env.JWT_SECRET || 'fallback-secret',
+      signOptions: { expiresIn: process.env.JWT_EXPIRATION || '3600s' } as any,
+    }),
+    ConfigModule,
+    IAModule
   ],
-  providers: [ExamenService],
-  exports: [ExamenService], // Correction ici
+  controllers: [ExamensController],
+  providers: [ExamenService, ExamensIAService, ExamensIntegrationService],
+  exports: [ExamenService, ExamensIAService, ExamensIntegrationService],
 })
-export class ExamensModule implements NestModule {
-  configure(consumer: MiddlewareConsumer) {
-    consumer.apply(JwtMiddleware).forRoutes('examens');
-    }
-  }
+export class ExamensModule {}

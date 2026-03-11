@@ -3,10 +3,15 @@ import { DossierMedicalService } from './dossier-medical.service';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DossierMedical } from './dossier-medical.entity';
 import { Repository } from 'typeorm';
+import { Patient } from '../patient/patient.entity';
+import { User } from '../user/user.entity';
+import { ForbiddenException } from '@nestjs/common';
 
 describe('DossierMedicalService', () => {
   let service: DossierMedicalService;
-  let repo: Repository<DossierMedical>;
+  let dossierRepo: Repository<DossierMedical>;
+  let patientRepo: Repository<Patient>;
+  let userRepo: Repository<User>;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -21,13 +26,27 @@ describe('DossierMedicalService', () => {
             create: jest.fn(),
           },
         },
+        {
+          provide: getRepositoryToken(Patient),
+          useValue: {
+            findOne: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(User),
+          useValue: {
+            findOne: jest.fn(),
+          },
+        },
       ],
     }).compile();
 
     service = module.get<DossierMedicalService>(DossierMedicalService);
-    repo = module.get<Repository<DossierMedical>>(
+    dossierRepo = module.get<Repository<DossierMedical>>(
       getRepositoryToken(DossierMedical),
     );
+    patientRepo = module.get<Repository<Patient>>(getRepositoryToken(Patient));
+    userRepo = module.get<Repository<User>>(getRepositoryToken(User));
   });
 
   it('doit créer un dossier médical', async () => {
@@ -38,33 +57,35 @@ describe('DossierMedicalService', () => {
       resume: 'Résumé',
     };
     const userId = 42;
-    repo.create = jest.fn().mockReturnValue({ ...createDto, userId });
-    repo.save = jest.fn().mockResolvedValue({ id: 1, ...createDto, userId });
+    const mockPatient = { id: 1 } as Patient;
+    const mockUser = { id: userId } as User;
+    const mockDossier = { ...createDto, user: mockUser, patient: mockPatient };
+
+    jest.spyOn(patientRepo, 'findOne').mockResolvedValue(mockPatient);
+    jest.spyOn(userRepo, 'findOne').mockResolvedValue(mockUser);
+    jest.spyOn(dossierRepo, 'create').mockReturnValue(mockDossier as any);
+    jest
+      .spyOn(dossierRepo, 'save')
+      .mockResolvedValue({ id: 1, ...mockDossier } as any);
+
     const result = await service.create(createDto, userId);
-    expect(repo.create).toHaveBeenCalledWith({ ...createDto, userId });
-    expect(repo.save).toHaveBeenCalled();
-    expect(result).toHaveProperty('id', 1);
-    expect(result).toHaveProperty('patientId', 1);
-    expect(result).toHaveProperty('userId', 42);
+    expect(patientRepo.findOne).toHaveBeenCalledWith({
+      where: { id: createDto.patientId, user: { id: userId } },
+    });
+    expect(userRepo.findOne).toHaveBeenCalledWith({ where: { id: userId } });
+    expect(dossierRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ resume: 'Résumé' }),
+    );
+    expect(dossierRepo.save).toHaveBeenCalled();
+    expect((result.data as any)?.id).toEqual(1);
   });
 
-  it('doit lever une erreur si patientId est manquant', async () => {
-    const createDto = {
-      typeSource: 'consultation',
-      source: 'consultation',
-      resume: 'Résumé',
-    };
+  it("doit lever une erreur si le patient n'appartient pas à l'utilisateur", async () => {
+    const createDto = { patientId: 1 } as any;
     const userId = 42;
-    await expect(service.create(createDto as any, userId)).rejects.toThrow();
-  });
-
-  it('doit lever une erreur si patientId est manquant', async () => {
-    const createDto = {
-      typeSource: 'consultation',
-      source: 'consultation',
-      resume: 'Résumé',
-    };
-    const userId = 42;
-    await expect(service.create(createDto as any, userId)).rejects.toThrow();
+    jest.spyOn(patientRepo, 'findOne').mockResolvedValue(null);
+    await expect(service.create(createDto, userId)).rejects.toThrow(
+      ForbiddenException,
+    );
   });
 });

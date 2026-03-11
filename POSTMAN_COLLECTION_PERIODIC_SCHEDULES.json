@@ -1,0 +1,468 @@
+{
+  "info": {
+    "name": "Periodic Schedules API",
+    "description": "Collection Postman pour tester le module Programmes Périodiques",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000/api",
+      "type": "string"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "scheduleId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "departmentId",
+      "value": "11",
+      "type": "string"
+    },
+    {
+      "key": "medecinChefId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "permanentId1",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "permanentId2",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "gardienId1",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "gardienId2",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Authentification",
+      "item": [
+        {
+          "name": "Unified Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    var jsonData = pm.response.json();",
+                  "    if (jsonData.data && jsonData.data.access_token) {",
+                  "        pm.collectionVariables.set('token', jsonData.data.access_token);",
+                  "    } else if (jsonData.access_token) {",
+                  "        pm.collectionVariables.set('token', jsonData.access_token);",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"tryphemasank@gmail.com\",\n  \"password\": \"Tryphene2024.\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/auth/unified-login",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "unified-login"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Départements",
+      "item": [
+        {
+          "name": "Get All Departments",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/department",
+              "host": ["{{baseUrl}}"],
+              "path": ["department"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Staff",
+      "item": [
+        {
+          "name": "Get All Staff",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/staff?limit=100",
+              "host": ["{{baseUrl}}"],
+              "path": ["staff"],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "100"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Programmes Périodiques",
+      "item": [
+        {
+          "name": "Create Periodic Schedule (WEEKLY - PERMANENCE)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201 || pm.response.code === 200) {",
+                  "    var jsonData = pm.response.json();",
+                  "    var schedule = jsonData.data || jsonData;",
+                  "    if (schedule.id) {",
+                  "        pm.collectionVariables.set('scheduleId', schedule.id.toString());",
+                  "    }",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"periodType\": \"WEEKLY\",\n  \"startDate\": \"2026-01-01\",\n  \"endDate\": \"2026-01-08\",\n  \"type\": \"PERMANENCE\",\n  \"departmentId\": {{departmentId}},\n  \"notes\": \"Programme hebdomadaire de test - PERMANENCE\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/periodic-schedules",
+              "host": ["{{baseUrl}}"],
+              "path": ["periodic-schedules"]
+            }
+          }
+        },
+        {
+          "name": "Create Periodic Schedule (MONTHLY - GARDE)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"periodType\": \"MONTHLY\",\n  \"startDate\": \"2026-01-01\",\n  \"endDate\": \"2026-01-31\",\n  \"type\": \"GARDE\",\n  \"departmentId\": {{departmentId}},\n  \"notes\": \"Programme mensuel de test - GARDE\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/periodic-schedules",
+              "host": ["{{baseUrl}}"],
+              "path": ["periodic-schedules"]
+            }
+          }
+        },
+        {
+          "name": "Create Periodic Schedule (WEEKLY - BLOC_OPERATOIRE)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"periodType\": \"WEEKLY\",\n  \"startDate\": \"2026-01-01\",\n  \"endDate\": \"2026-01-08\",\n  \"type\": \"BLOC_OPERATOIRE\",\n  \"departmentId\": {{departmentId}},\n  \"notes\": \"Programme hebdomadaire de test - BLOC_OPERATOIRE\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/periodic-schedules",
+              "host": ["{{baseUrl}}"],
+              "path": ["periodic-schedules"]
+            }
+          }
+        },
+        {
+          "name": "Get All Periodic Schedules",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/periodic-schedules?page=1&limit=10",
+              "host": ["{{baseUrl}}"],
+              "path": ["periodic-schedules"],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Periodic Schedule by ID",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/periodic-schedules/{{scheduleId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["periodic-schedules", "{{scheduleId}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Assignations Journalières",
+      "item": [
+        {
+          "name": "Add Daily Assignment (PERMANENCE)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"date\": \"2026-01-02\",\n  \"medecinChefId\": {{medecinChefId}},\n  \"permanents\": [\n    {\n      \"staffId\": {{permanentId1}},\n      \"shiftType\": \"JOURNEE_COMPLETE\",\n      \"notes\": \"Permanent principal\"\n    },\n    {\n      \"staffId\": {{permanentId2}},\n      \"shiftType\": \"MATIN\",\n      \"notes\": \"Permanent matin\"\n    }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/periodic-schedules/{{scheduleId}}/days",
+              "host": ["{{baseUrl}}"],
+              "path": ["periodic-schedules", "{{scheduleId}}", "days"]
+            }
+          }
+        },
+        {
+          "name": "Add Daily Assignment (GARDE)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"date\": \"2026-01-02\",\n  \"medecinChefId\": {{medecinChefId}},\n  \"gardiens\": [\n    {\n      \"staffId\": {{gardienId1}},\n      \"shiftType\": \"NUIT\",\n      \"notes\": \"Gardien de nuit\"\n    },\n    {\n      \"staffId\": {{gardienId2}},\n      \"shiftType\": \"GARDE_24H\",\n      \"notes\": \"Gardien 24h\"\n    }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/periodic-schedules/{{scheduleId}}/days",
+              "host": ["{{baseUrl}}"],
+              "path": ["periodic-schedules", "{{scheduleId}}", "days"]
+            }
+          }
+        },
+        {
+          "name": "Add Daily Assignment (BLOC_OPERATOIRE)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"date\": \"2026-01-02\",\n  \"blocStaffAssignments\": [\n    {\n      \"staffId\": {{medecinChefId}},\n      \"scheduleRole\": \"CHIRURGIEN\",\n      \"shiftType\": \"JOURNEE_COMPLETE\",\n      \"notes\": \"Chirurgien principal\"\n    },\n    {\n      \"staffId\": {{permanentId1}},\n      \"scheduleRole\": \"ANESTHESISTE\",\n      \"shiftType\": \"JOURNEE_COMPLETE\",\n      \"notes\": \"Anesthésiste\"\n    },\n    {\n      \"staffId\": {{permanentId2}},\n      \"scheduleRole\": \"INSTRUMENTISTE\",\n      \"shiftType\": \"MATIN\",\n      \"notes\": \"Instrumentiste matin\"\n    }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/periodic-schedules/{{scheduleId}}/days",
+              "host": ["{{baseUrl}}"],
+              "path": ["periodic-schedules", "{{scheduleId}}", "days"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Gestion des Statuts",
+      "item": [
+        {
+          "name": "Confirm Schedule",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/periodic-schedules/{{scheduleId}}/status?status=CONFIRMED",
+              "host": ["{{baseUrl}}"],
+              "path": ["periodic-schedules", "{{scheduleId}}", "status"],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "CONFIRMED"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Activate Schedule",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/periodic-schedules/{{scheduleId}}/status?status=ACTIVE",
+              "host": ["{{baseUrl}}"],
+              "path": ["periodic-schedules", "{{scheduleId}}", "status"],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "ACTIVE"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Cancel Schedule",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/periodic-schedules/{{scheduleId}}/status?status=CANCELLED",
+              "host": ["{{baseUrl}}"],
+              "path": ["periodic-schedules", "{{scheduleId}}", "status"],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "CANCELLED"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Suppression",
+      "item": [
+        {
+          "name": "Delete Periodic Schedule",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/periodic-schedules/{{scheduleId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["periodic-schedules", "{{scheduleId}}"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
+

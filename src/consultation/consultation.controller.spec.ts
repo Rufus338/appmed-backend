@@ -1,22 +1,32 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConsultationController } from './consultation.controller';
 import { ConsultationService } from './consultation.service';
+import { IAService } from '../ia/ia.service';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { StaffRole } from '../staff/entities/membership-role.entity';
+import { Reflector } from '@nestjs/core';
+import { JwtService } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { Consultation } from './consultation.entity';
-import { Gender } from '../patient/patient.entity';
-import { UserRole } from '../user/user.entity';
-import { ExamenType } from '../examens/examens.entity';
-
-// Mock services
-const mockConsultationService = () => ({
-  findOne: jest.fn(),
-  create: jest.fn(),
-  getExamensByConsultationId: jest.fn(),
-});
+import { User } from '../user/user.entity';
+import { Identity } from '../auth/entities/identity.entity';
+import { AccessDecisionService } from '../security/access-decision.service';
+import { BreakGlassService } from '../security/break-glass.service';
+import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
 
 describe('ConsultationController', () => {
   let controller: ConsultationController;
   let service: ConsultationService;
+  let iaService: IAService;
+  const mockStaff: StaffMembership = {
+    id: 'test-membership-id',
+    identityId: 'test-identity-id',
+    structureId: 'test-structure-id',
+    status: 'active',
+    roles: [{ role: StaffRole.MEDECIN_SIMPLE, active: true }],
+    getActiveRoles: () => [{ role: StaffRole.MEDECIN_SIMPLE, active: true }],
+    isCurrentlyActive: () => true,
+  } as any;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -24,123 +34,241 @@ describe('ConsultationController', () => {
       providers: [
         {
           provide: ConsultationService,
-          useFactory: mockConsultationService,
+          useValue: {
+            create: jest.fn(),
+            findAllPaginated: jest.fn(),
+            findOne: jest.fn(),
+            update: jest.fn(),
+            remove: jest.fn(),
+            validerConsultation: jest.fn(),
+            getExamensByConsultationId: jest.fn(),
+            getOrdonnancesByConsultationId: jest.fn(),
+          },
         },
         {
-          provide: getRepositoryToken(Consultation),
-          useValue: {},
+          provide: IAService,
+          useValue: {
+            analyseConsultationComplete: jest.fn(),
+          },
         },
+        {
+          provide: getRepositoryToken(User),
+          useValue: {
+            findOne: jest
+              .fn()
+              .mockResolvedValue({ id: 1, publicId: 'test-structure-id' }),
+          },
+        },
+        {
+          provide: getRepositoryToken(Identity),
+          useValue: {
+            findOne: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(StaffMembership),
+          useValue: {
+            findOne: jest.fn(),
+          },
+        },
+        {
+          provide: AccessDecisionService,
+          useValue: {
+            decide: jest.fn().mockResolvedValue({ allowed: true }),
+          },
+        },
+        {
+          provide: BreakGlassService,
+          useValue: {
+            isBreakGlassActive: jest.fn().mockReturnValue(false),
+            getActiveSessions: jest.fn().mockReturnValue([]),
+          },
+        },
+        { provide: Reflector, useValue: {} },
+        { provide: JwtService, useValue: { verify: jest.fn() } },
+        { provide: ConfigService, useValue: {} },
+        { provide: LegacyCompatibilityService, useValue: { getUserIdFromStructureId: jest.fn().mockResolvedValue(1) } },
       ],
     }).compile();
 
     controller = module.get<ConsultationController>(ConsultationController);
     service = module.get<ConsultationService>(ConsultationService);
+    iaService = module.get<IAService>(IAService);
   });
 
   it('should be defined', () => {
     expect(controller).toBeDefined();
   });
 
-  it('should get examens by consultation id', async () => {
-    const result = {
-      message: 'Success',
-      data: [{
-        id: 1,
-        type: ExamenType.LABO,
-        consultation: {
-          id: 1,
-          patient: {
-            id: 1,
-            firstName: 'John',
-            lastName: 'Doe',
-            dateOfBirth: new Date('1990-01-01'),
-            gender: Gender.MALE,
-            phone: '1234567890',
-            address: '123 Main St',
-            profession: 'Engineer',
-            antecedentsMedicaux: '',
-            antecedentsChirurgicaux: '',
-            antecedentsFamiliaux: '',
-            allergies: '',
-            isArchived: false,
-            user: {
-              id: 1,
-              username: 'johndoe',
-              email: 'johndoe@example.com',
-              country: 'Country',
-              city: 'City',
-              hashedPassword: 'hashedpassword',
-              role: UserRole.USER,
-              emailVerified: true,
-              phoneVerified: false,
-              revokedRefreshTokenJtis: [],
-              isTwoFactorEnabled: false,
-              passwordHistory: [],
-              patients: [],
-              consultations: [],
-              dossiers: [],
-              actesChirurgicaux: [],
-              staff: [],
-              emailTokens: [],
-              createdAt: new Date(),
-              updatedAt: new Date(),
-              isActive: true,
-              isDeleted: false,
-            },
-            consultations: [],
-            dossiers: [],
-            actesChirurgicaux: [],
-            createdAt: new Date(),
-            updatedAt: new Date(),
-          },
-          user: {
-            id: 2,
-            username: 'drsmith',
-            email: 'drsmith@example.com',
-            country: 'Country',
-            city: 'City',
-            hashedPassword: 'hashedpassword',
-            role: UserRole.ADMIN,
-            emailVerified: true,
-            phoneVerified: false,
-            revokedRefreshTokenJtis: [],
-            isTwoFactorEnabled: false,
-            passwordHistory: [],
-            patients: [],
-            consultations: [],
-            dossiers: [],
-            actesChirurgicaux: [],
-            staff: [],
-            emailTokens: [],
-            createdAt: new Date(),
-            updatedAt: new Date(),
-            isActive: true,
-            isDeleted: false,
-          },
-          departement: 'Cardiology',
-          nomMedecin: 'Dr. Smith',
-          isValidated: false,
-          ordonnances: [],
-          examens: [],
-          actesChirurgicaux: [],
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        },
-        nature: 'Routine',
-        elementRecherche: 'Blood Sugar',
-        isValidated: false,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      }],
-    };
-    jest.spyOn(service, 'getExamensByConsultationId').mockResolvedValue(result);
-
-    expect(await controller.getExamensByConsultation(1, 1)).toEqual(result);
+  describe('create', () => {
+    it('should call service.create and return the result', async () => {
+      const dto = {
+        patientId: 1,
+        departementId: 1,
+        medecinId: 1,
+        plaintesPrincipales: 'Fièvre',
+      };
+      const mockStaffObj = {
+        id: 'test-membership-id',
+        identityId: 'test-identity-id',
+        structureId: 'test-structure-id',
+        status: 'active',
+        roles: [{ role: StaffRole.MEDECIN_SIMPLE, active: true }],
+        getActiveRoles: () => [
+          { role: StaffRole.MEDECIN_SIMPLE, active: true },
+        ],
+        isCurrentlyActive: () => true,
+        user: { id: 1 },
+      } as any;
+      const mockIdentity = {
+        id: 'test-identity-id',
+      } as any;
+      const result = {
+        message: 'Consultation successfully created',
+        data: { id: 1, ...dto },
+      };
+      jest.spyOn(service, 'create').mockResolvedValue(result as any);
+      // @ts-ignore
+      expect(await controller.create(mockIdentity, mockStaffObj, dto)).toEqual(result);
+      expect(service.create).toHaveBeenCalledWith(dto, mockStaffObj, 1);
+    });
   });
 
-  it('should throw an error if examens not found', async () => {
-    jest.spyOn(service, 'getExamensByConsultationId').mockRejectedValue(new Error('Examens not found'));
-
-    await expect(controller.getExamensByConsultation(1, 1)).rejects.toThrow('Examens not found');
+  describe('getConsultations', () => {
+    it('should call service.findAllPaginated and return the result', async () => {
+      const mockStaffObj = {
+        id: 'test-membership-id',
+        identityId: 'test-identity-id',
+        structureId: 'test-structure-id',
+        status: 'active',
+        roles: [{ role: StaffRole.MEDECIN_SIMPLE, active: true }],
+        getActiveRoles: () => [
+          { role: StaffRole.MEDECIN_SIMPLE, active: true },
+        ],
+        isCurrentlyActive: () => true,
+        user: { id: 1 },
+      } as any;
+      const result = {
+        message: 'Consultations paginées',
+        data: [],
+        total: 0,
+        page: 1,
+        limit: 10,
+      };
+      jest.spyOn(service, 'findAllPaginated').mockResolvedValue(result as any);
+      // @ts-ignore
+      expect(
+        await controller.getConsultations(mockStaffObj, { page: 1, limit: 10 }),
+      ).toEqual(result);
+      expect(service.findAllPaginated).toHaveBeenCalledWith(
+        mockStaffObj.user.id,
+        { page: 1, limit: 10 },
+      );
+    });
   });
-}); 
+
+  describe('validerConsultation', () => {
+    it('should call service.validerConsultation and return the result', async () => {
+      const mockStaffObj = {
+        id: 'test-membership-id',
+        identityId: 'test-identity-id',
+        structureId: 'test-structure-id',
+        status: 'active',
+        roles: [{ role: StaffRole.MEDECIN_SIMPLE, active: true }],
+        getActiveRoles: () => [
+          { role: StaffRole.MEDECIN_SIMPLE, active: true },
+        ],
+        isCurrentlyActive: () => true,
+        user: { id: 1 },
+      } as any;
+      const mockIdentity = {
+        id: 'test-identity-id',
+      } as any;
+      const dto = {};
+      const result = {
+        message: 'Consultation validée',
+        consultation: { id: 1 },
+      };
+      jest
+        .spyOn(service, 'validerConsultation')
+        .mockResolvedValue(result as any);
+      // @ts-ignore
+      expect(
+        await controller.validerConsultation(
+          1,
+          mockIdentity,
+          mockStaffObj,
+          dto,
+        ),
+      ).toEqual(result);
+      expect(service.validerConsultation).toHaveBeenCalledWith(
+        1,
+        mockStaffObj,
+        1,
+        dto,
+      );
+    });
+  });
+
+  describe('getExamensByConsultation', () => {
+    it('should call service.getExamensByConsultationId and return the result', async () => {
+      const mockStaffObj = {
+        id: 'test-membership-id',
+        identityId: 'test-identity-id',
+        structureId: 'test-structure-id',
+        status: 'active',
+        roles: [{ role: StaffRole.MEDECIN_SIMPLE, active: true }],
+        getActiveRoles: () => [
+          { role: StaffRole.MEDECIN_SIMPLE, active: true },
+        ],
+        isCurrentlyActive: () => true,
+        user: { id: 1 },
+      } as any;
+      const result = { message: 'Examens liés à la consultation', data: [] };
+      jest
+        .spyOn(service, 'getExamensByConsultationId')
+        .mockResolvedValue(result as any);
+      // @ts-ignore
+      expect(
+        await controller.getExamensByConsultation(1, mockStaffObj),
+      ).toEqual(result);
+      expect(service.getExamensByConsultationId).toHaveBeenCalledWith(
+        1,
+        mockStaffObj.user.id,
+        mockStaffObj.id,
+      );
+    });
+  });
+
+  describe('getOrdonnancesByConsultation', () => {
+    it('should call service.getOrdonnancesByConsultationId and return the result', async () => {
+      const mockStaffObj = {
+        id: 'test-membership-id',
+        identityId: 'test-identity-id',
+        structureId: 'test-structure-id',
+        status: 'active',
+        roles: [{ role: StaffRole.MEDECIN_SIMPLE, active: true }],
+        getActiveRoles: () => [
+          { role: StaffRole.MEDECIN_SIMPLE, active: true },
+        ],
+        isCurrentlyActive: () => true,
+        user: { id: 1 },
+      } as any;
+      const result = {
+        message: 'Ordonnances liées à la consultation',
+        data: [],
+      };
+      jest
+        .spyOn(service, 'getOrdonnancesByConsultationId')
+        .mockResolvedValue(result as any);
+      // @ts-ignore
+      expect(
+        await controller.getOrdonnancesByConsultation(1, mockStaffObj),
+      ).toEqual({ message: result.message, data: result.data });
+      expect(service.getOrdonnancesByConsultationId).toHaveBeenCalledWith(
+        1,
+        mockStaffObj.user.id,
+      );
+    });
+  });
+});

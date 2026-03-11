@@ -7,7 +7,15 @@ jest.setTimeout(10000);
 afterEach(() => {
   jest.clearAllMocks();
   jest.clearAllTimers();
+  jest.restoreAllMocks();
+});
+
+// Nettoyer tout après tous les tests
+afterAll(() => {
+  jest.clearAllMocks();
+  jest.clearAllTimers();
+  jest.restoreAllMocks();
 });
 
 // Support pour les timers
-global.setImmediate = setImmediate; 
+global.setImmediate = setImmediate;

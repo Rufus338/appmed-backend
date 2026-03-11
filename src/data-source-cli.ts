@@ -1,12 +1,14 @@
 import { DataSource } from 'typeorm';
 import { config } from 'dotenv';
-import path from 'path';
+import * as path from 'path';
 
+// Load environment variables
 config();
 
-const isTest = process.env.NODE_ENV === 'test';
+// ✅ PRIORITÉ: Variables locales PostgreSQL (pas de SSL local)
+console.log('🔧 CLI Migrations - Utilisation de la base PostgreSQL locale');
 
-export const AppDataSource = new DataSource({
+const AppDataSource = new DataSource({
   type: 'postgres',
   host: process.env.DATABASE_HOST || 'localhost',
   port: parseInt(process.env.DATABASE_PORT || '5432', 10),
@@ -14,8 +16,14 @@ export const AppDataSource = new DataSource({
   password: process.env.DATABASE_PASSWORD || 'RufusM',
   database: process.env.DATABASE_NAME || 'appmed_db',
   synchronize: false,
-  migrationsRun: false,       // false PARTOUT (on lance migration:run manuellement !)
+  migrationsRun: false,
   entities: [path.join(__dirname, '/**/*.entity.{js,ts}')],
   migrations: [path.join(__dirname, '/migrations/*.{js,ts}')],
   logging: process.env.NODE_ENV !== 'production',
+  // ✅ Pas de SSL pour PostgreSQL local (seulement en production avec DATABASE_SSL=true)
+  ssl: process.env.DATABASE_SSL === 'true'
+    ? { rejectUnauthorized: false }
+    : false,
 });
+
+export default AppDataSource;

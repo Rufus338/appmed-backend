@@ -1,0 +1,677 @@
+{
+  "info": {
+    "name": "AppMed - Patient & Consultation API",
+    "description": "Collection complète pour tester les modules Patient et Consultation de l'API AppMed",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "version": "1.0.0"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{staff_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:3000",
+      "type": "string"
+    },
+    {
+      "key": "staff_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "patient_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "consultation_id",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "🔐 Authentication",
+      "item": [
+        {
+          "name": "Staff Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const response = pm.response.json();",
+                  "    pm.collectionVariables.set('staff_token', response.access_token);",
+                  "    console.log('Token saved:', response.access_token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"medecin@hopital.com\",\n  \"password\": \"password123\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/staff/login",
+              "host": ["{{base_url}}"],
+              "path": ["staff", "login"]
+            },
+            "description": "Connexion d'un membre du staff (médecin, infirmier, etc.)"
+          }
+        }
+      ],
+      "description": "Endpoints d'authentification pour obtenir le token staff"
+    },
+    {
+      "name": "👤 Patient Management",
+      "item": [
+        {
+          "name": "Create Patient",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const response = pm.response.json();",
+                  "    if (response.data && response.data.id) {",
+                  "        pm.collectionVariables.set('patient_id', response.data.id);",
+                  "        console.log('Patient ID saved:', response.data.id);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Jean\",\n  \"lastName\": \"Mutombo\",\n  \"dateOfBirth\": \"1990-01-31\",\n  \"gender\": \"male\",\n  \"phone\": \"+243900000000\",\n  \"address\": \"Kinshasa, RDC\",\n  \"allergies\": \"Pollen, Pénicilline\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/patients",
+              "host": ["{{base_url}}"],
+              "path": ["patients"]
+            },
+            "description": "Créer un nouveau patient"
+          }
+        },
+        {
+          "name": "Get All Patients",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/patients?page=1&limit=10&search=Jean&sort=DESC",
+              "host": ["{{base_url}}"],
+              "path": ["patients"],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "search",
+                  "value": "Jean"
+                },
+                {
+                  "key": "sort",
+                  "value": "DESC"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Patient by ID",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/patients/{{patient_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["patients", "{{patient_id}}"]
+            },
+            "description": "Obtenir les détails d'un patient spécifique"
+          }
+        },
+        {
+          "name": "Update Patient",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"+243900000001\",\n  \"address\": \"Lubumbashi, RDC\",\n  \"allergies\": \"Pollen, Pénicilline, Fruits de mer\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/patients/{{patient_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["patients", "{{patient_id}}"]
+            },
+            "description": "Mettre à jour les informations d'un patient"
+          }
+        },
+        {
+          "name": "Transfer Patient",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"targetUserId\": 17,\n  \"message\": \"Transfert pour suivi spécialisé en cardiologie\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/patients/{{patient_id}}/transfer",
+              "host": ["{{base_url}}"],
+              "path": ["patients", "{{patient_id}}", "transfer"]
+            },
+            "description": "Transférer un patient avec tout son historique médical"
+          }
+        },
+        {
+          "name": "Archive Patient",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/patients/{{patient_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["patients", "{{patient_id}}"]
+            },
+            "description": "Archiver un patient (soft delete)"
+          }
+        }
+      ],
+      "description": "Gestion complète des patients"
+    },
+    {
+      "name": "🩺 Consultation Management",
+      "item": [
+        {
+          "name": "Create Consultation",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    const response = pm.response.json();",
+                  "    if (response.data && response.data.id) {",
+                  "        pm.collectionVariables.set('consultation_id', response.data.id);",
+                  "        console.log('Consultation ID saved:', response.data.id);",
+                  "    }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"patientId\": {{patient_id}},\n  \"departement\": \"Médecine Interne\",\n  \"nomMedecin\": \"Dr. Mutombo\",\n  \"plaintesPrincipales\": \"Fièvre persistante depuis 3 jours\",\n  \"histoireMaladie\": \"Patient présente une fièvre à 39°C avec frissons\",\n  \"antecedents\": \"Hypertension artérielle\",\n  \"etatGeneral\": \"Patient conscient, orienté\",\n  \"signesVitaux\": \"TA: 140/90, FC: 88 bpm, FR: 20/min, T°: 39°C\",\n  \"thorax\": \"Murmure vésiculaire présent bilatéralement\",\n  \"abdomen\": \"Souple, indolore, pas de défense\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/consultations/{{patient_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["consultations", "{{patient_id}}"]
+            },
+            "description": "Créer une nouvelle consultation pour un patient"
+          }
+        },
+        {
+          "name": "Get My Consultations",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/consultations?page=1&limit=10&search=fièvre&isValidated=false",
+              "host": ["{{base_url}}"],
+              "path": ["consultations"],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "Numéro de page"
+                },
+                {
+                  "key": "limit",
+                  "value": "10",
+                  "description": "Nombre de résultats par page"
+                },
+                {
+                  "key": "search",
+                  "value": "fièvre",
+                  "description": "Recherche dans les consultations"
+                },
+                {
+                  "key": "isValidated",
+                  "value": "false",
+                  "description": "Filtrer par statut de validation"
+                },
+                {
+                  "key": "patientId",
+                  "value": "{{patient_id}}",
+                  "description": "Filtrer par patient",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Lister mes consultations avec pagination et filtres"
+          }
+        },
+        {
+          "name": "Get Consultation Examens",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/consultations/{{consultation_id}}/examens",
+              "host": ["{{base_url}}"],
+              "path": ["consultations", "{{consultation_id}}", "examens"]
+            },
+            "description": "Lister les examens d'une consultation"
+          }
+        },
+        {
+          "name": "Get Consultation Ordonnances",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/consultations/{{consultation_id}}/ordonnances",
+              "host": ["{{base_url}}"],
+              "path": ["consultations", "{{consultation_id}}", "ordonnances"]
+            },
+            "description": "Lister les ordonnances d'une consultation"
+          }
+        },
+        {
+          "name": "Validate Consultation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_token}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"priseEnCharge\": \"Traitement antibiotique recommandé. Repos au lit. Contrôle dans 48h.\",\n  \"resume\": \"Syndrome fébrile d'origine probablement infectieuse\",\n  \"diagnosticsConfirmes\": [\n    \"Syndrome fébrile\",\n    \"Infection respiratoire haute probable\"\n  ],\n  \"signesPositifs\": [\n    \"Fièvre à 39°C\",\n    \"Frissons\",\n    \"Tachycardie\"\n  ],\n  \"ordonnance\": [\n    {\n      \"nom\": \"Amoxicilline\",\n      \"dosage\": \"500mg\",\n      \"frequence\": \"3 fois par jour\",\n      \"duree\": \"7 jours\"\n    },\n    {\n      \"nom\": \"Paracétamol\",\n      \"dosage\": \"1g\",\n      \"frequence\": \"3 fois par jour\",\n      \"duree\": \"5 jours\"\n    }\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/consultations/valider/{{consultation_id}}",
+              "host": ["{{base_url}}"],
+              "path": ["consultations", "valider", "{{consultation_id}}"]
+            },
+            "description": "Valider une consultation avec diagnostic et traitement"
+          }
+        },
+        {
+          "name": "Analyze Consultation with AI",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/consultations/{{consultation_id}}/ia",
+              "host": ["{{base_url}}"],
+              "path": ["consultations", "{{consultation_id}}", "ia"]
+            },
+            "description": "Analyser une consultation avec l'IA pour obtenir des recommandations"
+          }
+        },
+        {
+          "name": "Export Consultations CSV",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/consultations/export.csv?search=fièvre&startDate=2024-01-01&endDate=2024-12-31",
+              "host": ["{{base_url}}"],
+              "path": ["consultations", "export.csv"],
+              "query": [
+                {
+                  "key": "search",
+                  "value": "fièvre",
+                  "description": "Terme de recherche"
+                },
+                {
+                  "key": "startDate",
+                  "value": "2024-01-01",
+                  "description": "Date de début (YYYY-MM-DD)"
+                },
+                {
+                  "key": "endDate",
+                  "value": "2024-12-31",
+                  "description": "Date de fin (YYYY-MM-DD)"
+                }
+              ]
+            },
+            "description": "Exporter les consultations au format CSV"
+          }
+        },
+        {
+          "name": "Export Consultation PDF",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{staff_token}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/consultations/{{consultation_id}}/pdf",
+              "host": ["{{base_url}}"],
+              "path": ["consultations", "{{consultation_id}}", "pdf"]
+            },
+            "description": "Exporter une consultation spécifique en PDF"
+          }
+        }
+      ],
+      "description": "Gestion complète des consultations médicales"
+    },
+    {
+      "name": "📊 Test Scenarios",
+      "item": [
+        {
+          "name": "Complete Workflow Test",
+          "item": [
+            {
+              "name": "1. Login as Staff",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Staff login successful', function () {",
+                      "    pm.response.to.have.status(200);",
+                      "    const response = pm.response.json();",
+                      "    pm.expect(response.access_token).to.exist;",
+                      "    pm.collectionVariables.set('staff_token', response.access_token);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"medecin@hopital.com\",\n  \"password\": \"password123\"\n}"
+                },
+                "url": {
+                  "raw": "{{base_url}}/staff/login",
+                  "host": ["{{base_url}}"],
+                  "path": ["staff", "login"]
+                }
+              }
+            },
+            {
+              "name": "2. Create Test Patient",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Patient creation successful', function () {",
+                      "    pm.response.to.have.status(201);",
+                      "    const response = pm.response.json();",
+                      "    pm.expect(response.data.id).to.exist;",
+                      "    pm.collectionVariables.set('patient_id', response.data.id);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{staff_token}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"firstName\": \"Test\",\n  \"lastName\": \"Patient\",\n  \"dateOfBirth\": \"1985-05-15\",\n  \"gender\": \"female\",\n  \"phone\": \"+243900000123\",\n  \"address\": \"Kinshasa Test\"\n}"
+                },
+                "url": {
+                  "raw": "{{base_url}}/patients",
+                  "host": ["{{base_url}}"],
+                  "path": ["patients"]
+                }
+              }
+            },
+            {
+              "name": "3. Create Consultation",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Consultation creation successful', function () {",
+                      "    pm.response.to.have.status(201);",
+                      "    const response = pm.response.json();",
+                      "    pm.expect(response.data.id).to.exist;",
+                      "    pm.collectionVariables.set('consultation_id', response.data.id);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{staff_token}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"patientId\": {{patient_id}},\n  \"departement\": \"Urgences\",\n  \"nomMedecin\": \"Dr. Test\",\n  \"plaintesPrincipales\": \"Douleur abdominale\",\n  \"signesVitaux\": \"TA: 120/80, FC: 75 bpm\"\n}"
+                },
+                "url": {
+                  "raw": "{{base_url}}/consultations/{{patient_id}}",
+                  "host": ["{{base_url}}"],
+                  "path": ["consultations", "{{patient_id}}"]
+                }
+              }
+            },
+            {
+              "name": "4. Validate Consultation",
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "exec": [
+                      "pm.test('Consultation validation successful', function () {",
+                      "    pm.response.to.have.status(200);",
+                      "});"
+                    ]
+                  }
+                }
+              ],
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Authorization",
+                    "value": "Bearer {{staff_token}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"priseEnCharge\": \"Traitement symptomatique\",\n  \"diagnosticsConfirmes\": [\"Douleur abdominale fonctionnelle\"]\n}"
+                },
+                "url": {
+                  "raw": "{{base_url}}/consultations/valider/{{consultation_id}}",
+                  "host": ["{{base_url}}"],
+                  "path": ["consultations", "valider", "{{consultation_id}}"]
+                }
+              }
+            }
+          ],
+          "description": "Scénario de test complet : Login → Créer Patient → Créer Consultation → Valider"
+        }
+      ],
+      "description": "Scénarios de test pour valider le workflow complet"
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Auto-refresh token if needed",
+          "console.log('Base URL:', pm.collectionVariables.get('base_url'));",
+          "console.log('Staff Token:', pm.collectionVariables.get('staff_token') ? 'Present' : 'Missing');"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Global test for all requests",
+          "pm.test('Response time is less than 5000ms', function () {",
+          "    pm.expect(pm.response.responseTime).to.be.below(5000);",
+          "});",
+          "",
+          "// Log response for debugging",
+          "if (pm.response.code >= 400) {",
+          "    console.log('Error Response:', pm.response.text());",
+          "}"
+        ]
+      }
+    }
+  ]
+} 

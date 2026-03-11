@@ -1,0 +1,72 @@
+--- a/src/user/user.service.ts
++++ b/src/user/user.service.ts
+@@ -254,6 +254,25 @@ export class UserService {
+     return true;
+   }
+ 
++  /**
++   * Vérifie si un token JWT est révoqué
++   * ✅ CRITIQUE #8: Vérification de révocation des tokens
++   * @param userId ID de l'utilisateur
++   * @param jti JWT ID du token
++   * @returns true si le token est révoqué
++   */
++  async isTokenRevoked(userId: number, jti: string): Promise<boolean> {
++    try {
++      const user = await this.userRepo.findOne({
++        where: { id: userId },
++        select: ['id', 'revokedRefreshTokenJtis', 'currentRefreshTokenJti'],
++      });
++
++      if (!user) {
++        return true; // Utilisateur inexistant = token invalide
++      }
++
++      // Vérifier si le jti est dans la liste des tokens révoqués
++      return (user.revokedRefreshTokenJtis || []).includes(jti);
++    } catch (error) {
++      this.logger.error('Erreur lors de la vérification de révocation:', error);
++      return true; // En cas d'erreur, considérer comme révoqué (fail-secure)
++    }
++  }
++
+   /**
+    * 🏥 Mettre à jour les informations de structure
+    * Accessible uniquement par ADMIN_LOCAL via AdminLocalStructureGuard
+
+--- a/src/staff/staff.guard.ts
++++ b/src/staff/staff.guard.ts
+@@ -12,6 +12,7 @@ import { Staff, StaffRole } from './staff.entity';
+ import { UserRole } from '../user/user.entity';
+ import { StaffService } from './staff.service';
++import { UserService } from '../user/user.service';
+ 
+ @Injectable()
+ export class StaffGuard implements CanActivate {
+@@ -22,6 +23,7 @@ export class StaffGuard implements CanActivate {
+     private jwtService: JwtService,
+     private reflector: Reflector,
+     private staffService: StaffService,
++    private userService: UserService,
+     private configService: ConfigService,
+   ) {}
+ 
+@@ -44,6 +46,15 @@ export class StaffGuard implements CanActivate {
+       const jwtPayload = await this.jwtService.verifyAsync(token, {
+         secret: jwtSecret,
+       });
++      
++      // ✅ CRITIQUE #8: Vérification de révocation
++      if (jwtPayload.jti) {
++        const isRevoked = await this.userService.isTokenRevoked(
++          jwtPayload.sub,
++          jwtPayload.jti,
++        );
++        if (isRevoked) {
++          this.logger.warn(`Token révoqué utilisé: jti=${jwtPayload.jti}, userId=${jwtPayload.sub}`);
++          throw new UnauthorizedException('Token révoqué');
++        }
++      }
+ 
+       this.logger.debug('✅ StaffGuard - Token décodé:', jwtPayload);
+

@@ -1,14 +1,143 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { PatientService } from './patient.service';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { Patient } from './patient.entity';
+import { Patient, Gender } from './patient.entity';
 import { Repository } from 'typeorm';
-import { NotFoundException } from '@nestjs/common';
-import { Gender } from './patient.entity';
+import {
+  NotFoundException,
+  ForbiddenException,
+  BadRequestException,
+} from '@nestjs/common';
+import { User } from '../user/user.entity';
+import { Consultation } from '../consultation/consultation.entity';
+import { Examen } from '../examens/examens.entity';
+import { Ordonnance } from '../ordonnance/ordonnance.entity';
+import { ActeChirurgical } from '../acte-chirurgical/acte-chirurgical.entity';
+import { DossierMedical } from '../dossier-medical/dossier-medical.entity';
+import { Staff, StaffRole } from '../staff/staff.entity';
+import { CreatePatientDto } from './dto/create-patient.dto';
+import { UpdatePatientDto } from './dto/update-patient.dto';
+import { UserRole } from '../user/user.entity';
+import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
+import { AuditService } from '../audit/audit.service';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { DashboardCacheService } from '../dashboard/dashboard-cache.service';
 
 describe('PatientService', () => {
   let service: PatientService;
-  let repo: Repository<Patient>;
+  let patientRepo: Repository<Patient>;
+
+  const mockUser: User = {
+    id: 1,
+    publicId: 'pub-user-001',
+    username: 'testuser',
+    email: 'test@example.com',
+    hashedPassword: 'hashedPassword',
+    country: 'France',
+    city: 'Paris',
+    role: UserRole.USER,
+    emailVerified: true,
+    revokedRefreshTokenJtis: [],
+    isActive: true,
+    isDeleted: false,
+    isTwoFactorEnabled: false,
+    twoFactorSecret: undefined,
+    hashedTwoFactorBackupCodes: undefined,
+    passwordHistory: [],
+    defaultCurrency: 'USD',
+    patients: [],
+    actesChirurgicaux: [],
+    staff: [],
+    emailTokens: [],
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    hashedRefreshToken: 'hashedRefreshToken',
+    generatePublicId: jest.fn(),
+  } as unknown as User;
+
+  const mockStaff: Staff = {
+    id: 1,
+    nom: 'Doe',
+    prenom: 'John',
+    firstName: 'John',
+    lastName: 'Doe',
+    email: 'john.doe@example.com',
+    password: 'password',
+    role: StaffRole.SECRETAIRE,
+    user: mockUser,
+    isActive: true,
+    isDeleted: false,
+    lastLoginAt: new Date(),
+    patients: [],
+    consultations: [],
+    ordonnances: [],
+    examens: [],
+    actesChirurgicaux: [],
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    canManageStaff: false,
+    canAccessPatientData: true,
+    canPrescribe: false,
+    getDisplayName: () => 'John Doe',
+  } as unknown as Staff;
+
+  const mockPatient: Patient = {
+    id: 1,
+    firstName: 'Jane',
+    lastName: 'Smith',
+    dateOfBirth: new Date('1990-01-01'),
+    gender: Gender.MALE,
+    phone: '123456789',
+    address: '123 Main St',
+    profession: 'Engineer',
+    antecedentsMedicaux: 'None',
+    antecedentsChirurgicaux: 'None',
+    allergies: 'None',
+    groupeSanguin: 'A+',
+    rhesus: 'Positive',
+    user: mockUser,
+    staff: mockStaff,
+    consultations: [],
+    ordonnances: [],
+    examens: [],
+    actesChirurgicaux: [],
+    hospitalizations: [],
+    dossierMedical: null,
+    lastTransferDate: new Date(),
+    isArchived: false,
+    dossiers: [],
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  } as unknown as Patient;
+
+  const mockQueryBuilder = {
+    leftJoinAndSelect: jest.fn().mockReturnThis(),
+    where: jest.fn().mockReturnThis(),
+    andWhere: jest.fn().mockReturnThis(),
+    orderBy: jest.fn().mockReturnThis(),
+    skip: jest.fn().mockReturnThis(),
+    take: jest.fn().mockReturnThis(),
+    getOne: jest.fn(),
+    getMany: jest.fn().mockResolvedValue([mockPatient]),
+    getCount: jest.fn().mockResolvedValue(0),
+  };
+
+  const mockPatientRepo = {
+    create: jest.fn(),
+    save: jest.fn(),
+    find: jest.fn().mockResolvedValue([]),
+    findOne: jest.fn(),
+    createQueryBuilder: jest.fn().mockReturnValue(mockQueryBuilder),
+    manager: {
+      transaction: jest.fn((callback) => {
+        const transactionalManager = {
+          findOne: jest.fn(),
+          save: jest.fn(),
+        };
+        return callback(transactionalManager);
+      }),
+    },
+  };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -16,45 +145,247 @@ describe('PatientService', () => {
         PatientService,
         {
           provide: getRepositoryToken(Patient),
+          useValue: mockPatientRepo,
+        },
+        {
+          provide: getRepositoryToken(User),
+          useValue: {},
+        },
+        {
+          provide: getRepositoryToken(Staff),
+          useValue: {},
+        },
+        {
+          provide: getRepositoryToken(Consultation),
+          useValue: {},
+        },
+        {
+          provide: getRepositoryToken(Examen),
+          useValue: {},
+        },
+        {
+          provide: getRepositoryToken(Ordonnance),
+          useValue: {},
+        },
+        {
+          provide: getRepositoryToken(ActeChirurgical),
+          useValue: {},
+        },
+        {
+          provide: getRepositoryToken(DossierMedical),
+          useValue: {},
+        },
+        {
+          provide: CursorPaginationService,
           useValue: {
-            find: jest.fn(),
-            findOne: jest.fn(),
-            save: jest.fn(),
-            create: jest.fn(),
+            paginate: jest.fn(),
+          },
+        },
+        {
+          provide: AuditService,
+          useValue: {
+            logAsync: jest.fn(),
+          },
+        },
+        {
+          provide: CACHE_MANAGER,
+          useValue: {
+            get: jest.fn().mockResolvedValue(null),
+            set: jest.fn().mockResolvedValue(undefined),
+            del: jest.fn().mockResolvedValue(undefined),
+            reset: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        {
+          provide: DashboardCacheService,
+          useValue: {
+            invalidateStats: jest.fn(),
+            invalidateDashboardCache: jest.fn().mockResolvedValue(undefined),
           },
         },
       ],
     }).compile();
 
     service = module.get<PatientService>(PatientService);
-    repo = module.get<Repository<Patient>>(getRepositoryToken(Patient));
+    patientRepo = module.get<Repository<Patient>>(getRepositoryToken(Patient));
   });
 
-  it('doit créer un patient', async () => {
-    const createDto = {
-      firstName: 'Jean',
-      lastName: 'Mutombo',
-      dateOfBirth: '1990-01-31',
-      gender: Gender.MALE,
-      phone: '+243900000000',
-      address: 'Kinshasa',
-      allergies: 'Pollen',
-    };
-    const staff = { id: 1, role: 'SECRETAIRE', user: { id: 1 } } as any;
-    repo.create = jest.fn().mockReturnValue({ ...createDto, staff });
-    repo.save = jest.fn().mockResolvedValue({ id: 1, ...createDto, staff });
-
-    const result = await service.create(createDto, staff);
-
-    expect(repo.create).toHaveBeenCalledWith({ ...createDto, staff });
-    expect(repo.save).toHaveBeenCalled();
-    expect(result).toHaveProperty('id', 1);
-    expect(result).toHaveProperty('firstName', 'Jean');
-    expect(result).toHaveProperty('gender', Gender.MALE);
+  afterEach(() => {
+    jest.clearAllMocks();
   });
 
-  it('doit lever NotFoundException si patient non trouvé', async () => {
-    repo.findOne = jest.fn().mockResolvedValue(null);
-    await expect(service.getPatientById(1)).rejects.toThrow(NotFoundException);
+  describe('create', () => {
+    it('should create a patient successfully', async () => {
+      const createDto: CreatePatientDto = {
+        firstName: 'John',
+        lastName: 'Doe',
+        dateOfBirth: '1990-01-01',
+        address: '123 Main St',
+        phone: '555-1234',
+        gender: Gender.MALE,
+        allergies: 'None',
+      };
+
+      const patientData = {
+        ...createDto,
+        user: { id: mockStaff.user.id },
+        createdByStaffId: mockStaff.id,
+      };
+      const savedPatient = { id: 1, ...patientData };
+
+      mockPatientRepo.create.mockReturnValue(patientData as any);
+      mockPatientRepo.save.mockResolvedValue(savedPatient as any);
+
+      const result = await service.create(createDto, mockStaff);
+
+      expect(mockPatientRepo.create).toHaveBeenCalledWith(patientData);
+      expect(mockPatientRepo.save).toHaveBeenCalledWith(patientData);
+      expect((result.data as any)?.firstName).toEqual(createDto.firstName);
+    });
+  });
+
+  describe('findOne', () => {
+    it('should return a patient by id', async () => {
+      const mockStaff = { id: 1, user: { id: 1 }, role: 'MEDECIN' } as any;
+      mockQueryBuilder.getOne.mockResolvedValue(mockPatient);
+
+      const result = await service.findOne(1, mockStaff);
+
+      expect(result.data).toEqual(
+        expect.objectContaining({
+          id: mockPatient.id,
+          firstName: mockPatient.firstName,
+        }),
+      );
+      expect(mockPatientRepo.createQueryBuilder).toHaveBeenCalledWith('patient');
+    });
+
+    it('should throw NotFoundException when patient not found', async () => {
+      const mockStaff = { id: 1, user: { id: 1 }, role: 'MEDECIN' } as any;
+      mockQueryBuilder.getOne.mockResolvedValue(null);
+
+      await expect(service.findOne(1, mockStaff)).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('findAllPaginated', () => {
+    it('should return paginated patients', async () => {
+      const mockPatients = [mockPatient];
+      mockQueryBuilder.getCount.mockResolvedValue(1);
+
+      mockQueryBuilder.getMany.mockResolvedValue(mockPatients);
+      const result = await service.findAllPaginated(1, 1, 10, 'Doe');
+
+      expect(result.data).toBeDefined();
+      expect(result.total).toBe(1);
+      expect(mockQueryBuilder.orderBy).toHaveBeenCalledWith('patient.createdAt', 'DESC');
+      expect(mockQueryBuilder.skip).toHaveBeenCalled();
+      expect(mockQueryBuilder.take).toHaveBeenCalledWith(10);
+      expect(mockQueryBuilder.getMany).toHaveBeenCalled();
+    });
+  });
+
+  describe('update', () => {
+    it('should update patient successfully', async () => {
+      const updateDto: UpdatePatientDto = {
+        phone: '0987654321',
+        address: 'Updated Address',
+      };
+
+      const transactionalManager = {
+        findOne: jest.fn().mockResolvedValue(mockPatient),
+        save: jest.fn().mockResolvedValue({
+          ...mockPatient,
+          ...updateDto,
+        }),
+      };
+      mockPatientRepo.manager.transaction = jest.fn((callback) => callback(transactionalManager));
+
+      const result = await service.update(1, updateDto, mockStaff);
+
+      expect(result.data).toBeDefined();
+      expect(transactionalManager.save).toHaveBeenCalled();
+    });
+
+    it('should throw NotFoundException when patient not found for update', async () => {
+      const transactionalManager = {
+        findOne: jest.fn().mockResolvedValue(null),
+        save: jest.fn(),
+      };
+      mockPatientRepo.manager.transaction = jest.fn((callback) => callback(transactionalManager));
+
+      await expect(service.update(1, {}, mockStaff)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+  });
+
+  describe('remove', () => {
+    it('should archive patient successfully', async () => {
+      const adminStaff = { ...mockStaff, role: StaffRole.ADMIN_LOCAL } as Staff;
+      mockPatientRepo.findOne.mockResolvedValue(mockPatient);
+      mockPatientRepo.save.mockResolvedValue({
+        ...mockPatient,
+        isArchived: true,
+      });
+
+      const result = await service.remove(1, adminStaff);
+
+      expect(result.message).toBe('Patient successfully archived');
+      expect(mockPatientRepo.save).toHaveBeenCalledWith({
+        ...mockPatient,
+        isArchived: true,
+      });
+    });
+
+    it('should throw NotFoundException when patient not found for deletion', async () => {
+      const adminStaff = { ...mockStaff, role: StaffRole.ADMIN_LOCAL } as Staff;
+      mockPatientRepo.findOne.mockResolvedValue(null);
+
+      await expect(service.remove(1, adminStaff)).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('getPatientById', () => {
+    it('should return patient by id', async () => {
+      mockPatientRepo.findOne.mockResolvedValue(mockPatient);
+
+      const result = await service.getPatientById(1);
+
+      expect(result).toEqual(mockPatient);
+      expect(mockPatientRepo.findOne).toHaveBeenCalledWith({
+        where: { id: 1 },
+      });
+    });
+
+    it('should throw NotFoundException when patient not found', async () => {
+      mockPatientRepo.findOne.mockResolvedValue(null);
+
+      await expect(service.getPatientById(1)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+  });
+
+  describe('error handling', () => {
+    it('should handle database errors gracefully', async () => {
+      const mockStaff = { id: 1, user: { id: 1 }, role: 'MEDECIN' } as any;
+      mockQueryBuilder.getOne.mockRejectedValue(new Error('Database error'));
+
+      await expect(service.findOne(1, mockStaff)).rejects.toThrow('Database error');
+    });
+
+    it('should handle validation errors', async () => {
+      const invalidPatientDto = {
+        firstName: 'A', // Trop court
+        lastName: 'Doe',
+        dateOfBirth: 'invalid-date',
+        gender: 'Invalid' as any,
+      };
+
+      await expect(
+        service.create(invalidPatientDto as any, mockStaff),
+      ).rejects.toThrow('Le prénom doit contenir au moins 2 caractères');
+    });
   });
 });

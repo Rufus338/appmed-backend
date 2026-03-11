@@ -29,7 +29,6 @@ export class JwtMiddleware implements NestMiddleware {
     try {
       const decoded = jwt.verify(token, jwtSecret);
       req['user'] = decoded;
-      console.log('✅ Middleware JWT - User:', decoded);
       next();
     } catch (err) {
       throw new UnauthorizedException('Token invalide ou expiré');

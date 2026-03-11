@@ -1,0 +1,276 @@
+{
+  "info": {
+    "name": "AppMed Staff - Requêtes Mises à Jour",
+    "description": "Collection de requêtes pour tester l'enregistrement et la gestion du staff avec DTOs alignés sur l'entité",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000",
+      "description": "URL de base de l'API AppMed"
+    },
+    {
+      "key": "userToken",
+      "value": "",
+      "description": "Token JWT du User (structure médicale)"
+    },
+    {
+      "key": "staffToken", 
+      "value": "",
+      "description": "Token JWT du Staff"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Créer User (Structure Médicale)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"nom\": \"Hôpital Central de Paris\",\n  \"email\": \"admin@hopital-central.com\",\n  \"password\": \"HopitalAdmin2024!\",\n  \"adresse\": \"123 Avenue de la Santé\",\n  \"telephone\": \"+33123456789\",\n  \"ville\": \"Paris\",\n  \"pays\": \"France\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/user/register",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "user", "register"]
+        },
+        "description": "Créer une structure médicale (User) qui pourra ensuite gérer son staff"
+      }
+    },
+    {
+      "name": "2. Connexion User (Structure)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"admin@hopital-central.com\",\n  \"password\": \"HopitalAdmin2024!\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/login",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "auth", "login"]
+        },
+        "description": "Se connecter comme User pour obtenir un token d'authentification"
+      }
+    },
+    {
+      "name": "3. Connexion Unifiée (Alternative)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"admin@hopital-central.com\",\n  \"password\": \"HopitalAdmin2024!\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/unified/login",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "auth", "unified", "login"]
+        },
+        "description": "Connexion via le système d'authentification unifié"
+      }
+    },
+    {
+      "name": "4. Créer Staff Médecin (Complet)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{userToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"nom\": \"Martin\",\n  \"prenom\": \"Jean\",\n  \"email\": \"jean.martin@hopital-central.com\",\n  \"password\": \"MedecinPass2024!\",\n  \"role\": \"MEDECIN\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/staff/register",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "staff", "register"]
+        },
+        "description": "Créer un médecin avec nom et prénom séparés (conforme à l'entité)"
+      }
+    },
+    {
+      "name": "5. Créer Staff Secrétaire (Minimal)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{userToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"nom\": \"Leclerc\",\n  \"email\": \"sophie.leclerc@hopital-central.com\",\n  \"password\": \"SecretairePass2024!\",\n  \"role\": \"SECRETAIRE\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/staff/register",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "staff", "register"]
+        },
+        "description": "Créer une secrétaire sans prénom (champ optionnel)"
+      }
+    },
+    {
+      "name": "6. Créer Staff Infirmier",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{userToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"nom\": \"Dubois\",\n  \"prenom\": \"Marie\",\n  \"email\": \"marie.dubois@hopital-central.com\",\n  \"password\": \"InfirmierPass2024!\",\n  \"role\": \"INFIRMIER\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/staff/register",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "staff", "register"]
+        },
+        "description": "Créer un infirmier avec tous les champs"
+      }
+    },
+    {
+      "name": "7. Créer Staff Admin Local",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{userToken}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"nom\": \"Directeur\",\n  \"prenom\": \"Paul\",\n  \"email\": \"paul.directeur@hopital-central.com\",\n  \"password\": \"AdminLocalPass2024!\",\n  \"role\": \"ADMIN_LOCAL\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/staff/register",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "staff", "register"]
+        },
+        "description": "Créer un administrateur local"
+      }
+    },
+    {
+      "name": "8. Connexion Staff Médecin",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"jean.martin@hopital-central.com\",\n  \"password\": \"MedecinPass2024!\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/staff/login",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "staff", "login"]
+        },
+        "description": "Connexion du médecin créé"
+      }
+    },
+    {
+      "name": "9. Connexion Staff Unifiée",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"jean.martin@hopital-central.com\",\n  \"password\": \"MedecinPass2024!\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/unified/login",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "auth", "unified", "login"]
+        },
+        "description": "Connexion staff via le système unifié"
+      }
+    },
+    {
+      "name": "10. Vérifier Token Staff",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{staffToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/auth/unified/me",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "auth", "unified", "me"]
+        },
+        "description": "Vérifier les informations du staff connecté"
+      }
+    },
+    {
+      "name": "11. Lister Staff de la Structure",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{userToken}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/staff",
+          "host": ["{{baseUrl}}"],
+          "path": ["api", "staff"]
+        },
+        "description": "Lister tous les staff de la structure"
+      }
+    }
+  ]
+} 

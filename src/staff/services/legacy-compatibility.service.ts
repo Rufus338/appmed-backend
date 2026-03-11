@@ -1,0 +1,446 @@
+/**
+ * 📋 src/staff/services/legacy-compatibility.service.ts
+ *
+ * Service centralisé pour la conversion Membership → Legacy.
+ *
+ * ✅ OBJECTIF :
+ * - Éliminer la duplication du code de conversion dans les controllers
+ * - Fournir une source unique de vérité pour les mappings
+ * - Faciliter la migration future vers un système 100% Membership-based
+ *
+ * 📝 HISTORIQUE :
+ * - Le système a migré de Staff → Membership + Identity
+ * - Plusieurs controllers continuent à utiliser legacyStaffId et userId
+ * - Ce service encapsule les conversions de compatibilité
+ *
+ * 🏗️ STRUCTURE :
+ * - getUserIdFromStructureId : UUID structureId → number userId
+ * - getLegacyStaffIdFromMembership : UUID membershipId → number legacyStaffId
+ * - convertMembershipToLegacyStaff : StaffMembership → objet Staff compatible
+ * - resolveUserStructure : résoudre user/structure d'une membership
+ *
+ * ⚠️ DÉPRÉCATION :
+ * À mesure que les services sont refactorisés pour utiliser membershipId directement,
+ * ce service sera progressivement désactivé.
+ */
+
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  BadRequestException,
+  InternalServerErrorException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { User } from '../../user/user.entity';
+import { Staff } from '../staff.entity';
+import { StaffMembership, MembershipStatus } from '../entities/staff-membership.entity';
+import { StaffIdentityMapping } from '../entities/staff-identity-mapping.entity';
+import { StaffRole } from '../entities/membership-role.entity';
+
+@Injectable()
+export class LegacyCompatibilityService {
+  private readonly logger = new Logger(LegacyCompatibilityService.name);
+
+  constructor(
+    @InjectRepository(User)
+    private readonly userRepository: Repository<User>,
+
+    @InjectRepository(Staff)
+    private readonly staffRepository: Repository<Staff>,
+
+    @InjectRepository(StaffIdentityMapping)
+    private readonly mappingRepository: Repository<StaffIdentityMapping>,
+
+    @InjectRepository(StaffMembership)
+    private readonly membershipRepository: Repository<StaffMembership>,
+  ) {}
+
+  /**
+   * 🔄 Convertir UUID structureId (publicId de User) → number userId (id).
+   *
+   * @param structureId - UUID public de la structure (User.publicId)
+   * @returns number - ID numérique interne du User
+   *
+   * @throws NotFoundException si la structure n'existe pas
+   *
+   * 💡 USAGE :
+   * const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+   */
+  async getUserIdFromStructureId(structureId: string): Promise<number> {
+    if (!structureId) {
+      throw new BadRequestException('structureId is required');
+    }
+
+    try {
+      const user = await this.userRepository.findOne({
+        where: { publicId: structureId },
+        select: ['id'],
+      });
+
+      if (!user) {
+        this.logger.warn(
+          `[getLegacyCompatibility] User not found for structureId: ${structureId}`,
+        );
+        throw new NotFoundException(
+          `Structure not found: ${structureId}`,
+        );
+      }
+
+      return user.id;
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        throw error;
+      }
+
+      this.logger.error(
+        `[getUserIdFromStructureId] Error resolving structureId ${structureId}`,
+        error instanceof Error ? error.stack : String(error),
+      );
+
+      throw new InternalServerErrorException(
+        'Failed to resolve structure ID',
+      );
+    }
+  }
+
+  /**
+   * 🔄 Convertir UUID membershipId → number legacyStaffId.
+   *
+   * Utilise la table StaffIdentityMapping pour récupérer le mapping.
+   *
+   * @param membershipId - UUID du membership (StaffMembership.id)
+   * @returns number - ID numérique legacy du Staff
+   *
+   * @throws NotFoundException si le mapping n'existe pas ou migration incomplète
+   *
+   * 💡 USAGE :
+   * const legacyStaffId = await this.legacyService.getLegacyStaffIdFromMembership(membership.id);
+   */
+  async getLegacyStaffIdFromMembership(membershipId: string): Promise<number> {
+    if (!membershipId) {
+      throw new BadRequestException('membershipId is required');
+    }
+
+    try {
+      const mapping = await this.mappingRepository.findOne({
+        where: {
+          membershipId,
+          fullyMigrated: true, // Seulement les mappings complètement migrés
+        },
+      });
+
+      if (!mapping) {
+        this.logger.warn(
+          `[getLegacyStaffIdFromMembership] Mapping not found for membershipId: ${membershipId}`,
+        );
+
+        throw new NotFoundException(
+          `Legacy staff ID not found for membership ${membershipId}. ` +
+          `Migration may be incomplete.`,
+        );
+      }
+
+      return mapping.legacyStaffId;
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        throw error;
+      }
+
+      this.logger.error(
+        `[getLegacyStaffIdFromMembership] Error resolving membershipId ${membershipId}`,
+        error instanceof Error ? error.stack : String(error),
+      );
+
+      throw new InternalServerErrorException(
+        'Failed to resolve legacy staff ID',
+      );
+    }
+  }
+
+  /**
+   * 🔄 Convertir StaffMembership → objet Staff compatible (pour services legacy).
+   *
+   * Crée un objet "Staff-like" contenant les données essentielles d'un membership
+   * pour la compatibilité avec les services qui attendent encore un Staff.
+   *
+   * @param membership - StaffMembership à convertir
+   * @returns Objet Staff-compatible pour passage aux services legacy
+   *
+   * ⚠️ IMPORTANT : Cet objet n'est pas persévéré en base de données.
+   * C'est un adaptateurpour la compatibilité temporaire.
+   *
+   * 💡 USAGE :
+   * const staff = await this.legacyService.convertMembershipToLegacyStaff(membership);
+   * return await this.patientService.create(dto, staff);
+   */
+  async convertMembershipToLegacyStaff(membership: StaffMembership): Promise<any> {
+    if (!membership) {
+      throw new BadRequestException('membership is required');
+    }
+
+    try {
+      // Récupérer l'ID legacy
+      const legacyStaffId = await this.getLegacyStaffIdFromMembership(membership.id);
+
+      // Récupérer l'ID utilisateur
+      const userId = await this.getUserIdFromStructureId(membership.structureId);
+
+      // Récupérer la structure User
+      const user = await this.userRepository.findOne({
+        where: { id: userId },
+      });
+
+      if (!user) {
+        throw new NotFoundException(`User not found for userId: ${userId}`);
+      }
+
+      // Récupérer le Staff legacy (pour compatibilité)
+      const staff = await this.staffRepository.findOne({
+        where: { id: legacyStaffId },
+        relations: ['user', 'department'],
+      });
+
+      if (!staff) {
+        this.logger.warn(
+          `[convertMembershipToLegacyStaff] Legacy Staff not found for id: ${legacyStaffId}`,
+        );
+
+        // Retourner un objet Staff-like minimal si pas trouvé
+        return this.createMinimalStaffAdapter(
+          legacyStaffId,
+          userId,
+          membership,
+        );
+      }
+
+      // Retourner le Staff enrichi
+      return {
+        ...staff,
+        user,
+        publicId: staff.publicId,
+        getDisplayName: () => staff.getDisplayName(),
+        canManageStaff: () => staff.canManageStaff(),
+        canAccessPatientData: () => staff.canAccessPatientData(),
+        canPrescribe: () => staff.canPrescribe(),
+        canDispense: () => staff.canDispense(),
+        canManageStock: () => staff.canManageStock(),
+      };
+    } catch (error) {
+      if (
+        error instanceof NotFoundException ||
+        error instanceof BadRequestException
+      ) {
+        throw error;
+      }
+
+      this.logger.error(
+        `[convertMembershipToLegacyStaff] Error converting membership ${membership.id}`,
+        error instanceof Error ? error.stack : String(error),
+      );
+
+      throw new InternalServerErrorException(
+        'Failed to convert membership to legacy staff',
+      );
+    }
+  }
+
+  /**
+   * 🔄 Créer un objet Staff minimal pour adapter Membership aux services legacy.
+   *
+   * @private
+   * @param legacyStaffId - ID du staff legacy
+   * @param userId - ID du user
+   * @param membership - Membership source
+   * @returns Objet Staff-like minimal
+   */
+  private createMinimalStaffAdapter(
+    legacyStaffId: number,
+    userId: number,
+    membership: StaffMembership,
+  ): any {
+    return {
+      id: legacyStaffId,
+      publicId: `legacy-${legacyStaffId}`,
+      user: { id: userId },
+      role: membership.getActiveRoles()[0]?.role || StaffRole.MEDECIN_SIMPLE,
+      nom: 'Legacy Staff',
+      prenom: 'Staff',
+      email: `legacy-staff-${legacyStaffId}@system.local`,
+      password: '**LEGACY**',
+      telephone: 'N/A',
+      positionTitle: 'Legacy Position',
+      matricule: `LEGACY-${legacyStaffId}`,
+      isActive: membership.status === MembershipStatus.ACTIVE,
+      isDeleted: membership.status === MembershipStatus.TERMINATED,
+      createdAt: membership.createdAt,
+      updatedAt: membership.updatedAt,
+
+      // Méthodes de compatibilité
+      getDisplayName: () => `Staff ${legacyStaffId}`,
+      canManageStaff: () => membership.hasAdminRoles(),
+      canAccessPatientData: () =>
+        membership.hasMedicalRoles() || membership.hasNursingRoles(),
+      canPrescribe: () => membership.hasMedicalRoles(),
+      canDispense: () =>
+        membership.hasNursingRoles() || membership.hasRole('PHARMACIEN'),
+      canManageStock: () =>
+        membership.hasRole('PHARMACIEN') || membership.hasAdminRoles(),
+    };
+  }
+
+  /**
+   * 🔄 Résoudre User et Structure depuis une Membership.
+   *
+   * @param membership - StaffMembership
+   * @returns { user: User; userId: number }
+   *
+   * 💡 USAGE :
+   * const { user, userId } = await this.legacyService.resolveUserStructure(membership);
+   */
+  async resolveUserStructure(
+    membership: StaffMembership,
+  ): Promise<{ user: User; userId: number }> {
+    if (!membership) {
+      throw new BadRequestException('membership is required');
+    }
+
+    try {
+      const userId = await this.getUserIdFromStructureId(membership.structureId);
+
+      const user = await this.userRepository.findOne({
+        where: { id: userId },
+      });
+
+      if (!user) {
+        throw new NotFoundException(`User not found for userId: ${userId}`);
+      }
+
+      return { user, userId };
+    } catch (error) {
+      if (
+        error instanceof NotFoundException ||
+        error instanceof BadRequestException
+      ) {
+        throw error;
+      }
+
+      this.logger.error(
+        `[resolveUserStructure] Error resolving user for membership ${membership.id}`,
+        error instanceof Error ? error.stack : String(error),
+      );
+
+      throw new InternalServerErrorException(
+        'Failed to resolve user structure',
+      );
+    }
+  }
+
+  /**
+   * 🔄 Batch : Résoudre plusieurs membershipIds à leurs legacyStaffIds.
+   *
+   * @param membershipIds - Array d'UUID membershipId
+   * @returns Map<membershipId, legacyStaffId>
+   *
+   * 💡 USAGE :
+   * const mapping = await this.legacyService.resolveBatchMemberships(membershipIds);
+   * for (const [membershipId, legacyStaffId] of mapping) { ... }
+   */
+  async resolveBatchMemberships(membershipIds: string[]): Promise<Map<string, number>> {
+    if (!membershipIds || membershipIds.length === 0) {
+      throw new BadRequestException('membershipIds is required');
+    }
+
+    try {
+      const mappings = await this.mappingRepository.find({
+        where: membershipIds.map(id => ({
+          membershipId: id,
+          fullyMigrated: true,
+        })),
+      });
+
+      const result = new Map<string, number>();
+      for (const mapping of mappings) {
+        result.set(mapping.membershipId, mapping.legacyStaffId);
+      }
+
+      return result;
+    } catch (error) {
+      this.logger.error(
+        `[resolveBatchMemberships] Error resolving batch memberships`,
+        error instanceof Error ? error.stack : String(error),
+      );
+
+      throw new InternalServerErrorException(
+        'Failed to resolve batch memberships',
+      );
+    }
+  }
+
+  /**
+   * 🔄 Vérifier si une membership est complètement migrée.
+   *
+   * @param membershipId - UUID du membership
+   * @returns boolean - true si mapping existe et fullyMigrated=true
+   */
+  async isMigrated(membershipId: string): Promise<boolean> {
+    if (!membershipId) {
+      return false;
+    }
+
+    try {
+      const mapping = await this.mappingRepository.findOne({
+        where: {
+          membershipId,
+          fullyMigrated: true,
+        },
+      });
+
+      return !!mapping;
+    } catch (error) {
+      this.logger.warn(
+        `[isMigrated] Error checking migration status for membershipId ${membershipId}`,
+      );
+      return false;
+    }
+  }
+
+  /**
+   * 🔄 Obtenir les stats de migration.
+   *
+   * @returns { total: number; migrated: number; pending: number; percentage: number }
+   */
+  async getMigrationStats(): Promise<{
+    total: number;
+    migrated: number;
+    pending: number;
+    percentage: number;
+  }> {
+    try {
+      const memberships = await this.membershipRepository.count();
+      const migrated = await this.mappingRepository.count({
+        where: { fullyMigrated: true },
+      });
+
+      const pending = memberships - migrated;
+      const percentage = memberships > 0 ? (migrated / memberships) * 100 : 0;
+
+      return {
+        total: memberships,
+        migrated,
+        pending,
+        percentage: Math.round(percentage),
+      };
+    } catch (error) {
+      this.logger.error(
+        `[getMigrationStats] Error retrieving migration stats`,
+        error instanceof Error ? error.stack : String(error),
+      );
+
+      throw new InternalServerErrorException(
+        'Failed to retrieve migration stats',
+      );
+    }
+  }
+}

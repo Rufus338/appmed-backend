@@ -1,0 +1,186 @@
+--- a/src/patient/patient.service.ts
++++ b/src/patient/patient.service.ts
+@@ -22,6 +22,8 @@
+ import { AuditService } from '../audit/audit.service';
+ import { AuditAction, AuditResourceType } from '../audit/audit.entity';
++import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
++import { CursorPaginationResult } from '../common/pagination/cursor-pagination.dto';
+ 
+ @Injectable()
+ export class PatientService {
+@@ -33,6 +35,7 @@
+     @InjectRepository(Patient) private patientRepo: Repository<Patient>,
+     @InjectRepository(User) private userRepo: Repository<User>,
+     @InjectRepository(Staff) private staffRepo: Repository<Staff>,
++    private readonly cursorPaginationService: CursorPaginationService,
+     private readonly auditService: AuditService,
+   ) {}
+ 
+@@ -158,6 +161,40 @@
+     };
+   }
+ 
++  /**
++   * ✅ 4.4: Pagination cursor-based pour meilleures performances
++   * Utilise les IDs comme curseurs au lieu de skip/take
++   */
++  async findAllWithCursor(
++    userId: number,
++    cursor?: string,
++    limit: number = 50,
++    search?: string,
++    sort: 'ASC' | 'DESC' = 'DESC',
++    gender?: string,
++    archived?: boolean,
++  ): Promise<CursorPaginationResult<PatientResponseDto>> {
++    const queryBuilder = this.patientRepo
++      .createQueryBuilder('patient')
++      .leftJoinAndSelect('patient.user', 'user')
++      .where('patient.userId = :userId', { userId });
++
++    if (archived !== undefined) {
++      queryBuilder.andWhere('patient.isArchived = :archived', { archived });
++    } else {
++      queryBuilder.andWhere('patient.isArchived = false');
++    }
++
++    if (gender) {
++      queryBuilder.andWhere('patient.gender = :gender', { gender });
++    }
++
++    if (search) {
++      queryBuilder.andWhere(
++        '(patient.firstName ILIKE :search OR patient.lastName ILIKE :search)',
++        { search: `%${search}%` },
++      );
++    }
++
++    const result = await this.cursorPaginationService.paginate<Patient>(
++      queryBuilder,
++      cursor,
++      limit,
++      'id',
++      sort,
++    );
++
++    return {
++      ...result,
++      data: plainToInstance(PatientResponseDto, result.data, {
++        excludeExtraneousValues: true,
++      }),
++    };
++  }
++
+   async findOne(id: number, staff: Staff) {
+ 
+--- /dev/null
++++ b/src/common/pagination/cursor-pagination.dto.ts
+@@ -0,0 +1,33 @@
++import { ApiPropertyOptional } from '@nestjs/swagger';
++import { IsOptional, IsString, IsInt, Min, Max } from 'class-validator';
++import { Type } from 'class-transformer';
++
++/**
++ * ✅ 4.4: DTO pour pagination cursor-based
++ * Plus efficace que skip/take pour les grandes tables
++ */
++export class CursorPaginationDto {
++  @ApiPropertyOptional({
++    description: 'Cursor pour la pagination (ID du dernier élément de la page précédente)',
++    example: '123',
++  })
++  @IsOptional()
++  @IsString()
++  cursor?: string;
++
++  @ApiPropertyOptional({
++    description: 'Nombre d\'éléments par page',
++    minimum: 1,
++    maximum: 100,
++    default: 50,
++    example: 50,
++  })
++  @IsOptional()
++  @Type(() => Number)
++  @IsInt()
++  @Min(1)
++  @Max(100)
++  limit?: number = 50;
++}
++
++export interface CursorPaginationResult<T> {
++  data: T[];
++  nextCursor?: string;
++  hasMore: boolean;
++  limit: number;
++}
+
+--- /dev/null
++++ b/src/common/pagination/cursor-pagination.service.ts
+@@ -0,0 +1,59 @@
++import { Injectable } from '@nestjs/common';
++import { SelectQueryBuilder } from 'typeorm';
++import { CursorPaginationResult } from './cursor-pagination.dto';
++
++/**
++ * ✅ 4.4: Service pour pagination cursor-based
++ * Utilise les IDs comme curseurs pour éviter les problèmes de performance avec skip/take
++ */
++@Injectable()
++export class CursorPaginationService {
++  /**
++   * Applique la pagination cursor-based à une requête
++   */
++  async paginate<T>(
++    queryBuilder: SelectQueryBuilder<T>,
++    cursor?: string,
++    limit: number = 50,
++    orderBy: string = 'id',
++    order: 'ASC' | 'DESC' = 'DESC',
++  ): Promise<CursorPaginationResult<T>> {
++    const alias = queryBuilder.alias;
++    queryBuilder.orderBy(`${alias}.${orderBy}`, order);
++
++    if (cursor) {
++      const operator = order === 'DESC' ? '<' : '>';
++      queryBuilder.andWhere(`${alias}.${orderBy} ${operator} :cursor`, {
++        cursor: parseInt(cursor, 10),
++      });
++    }
++
++    queryBuilder.take(limit + 1);
++
++    const results = await queryBuilder.getMany();
++    const hasMore = results.length > limit;
++
++    const data = hasMore ? results.slice(0, limit) : results;
++
++    const nextCursor = hasMore && data.length > 0
++      ? String((data[data.length - 1] as any)[orderBy])
++      : undefined;
++
++    return {
++      data,
++      nextCursor,
++      hasMore,
++      limit,
++    };
++  }
++}
+
+--- /dev/null
++++ b/src/common/pagination/pagination.module.ts
+@@ -0,0 +1,12 @@
++import { Module, Global } from '@nestjs/common';
++import { CursorPaginationService } from './cursor-pagination.service';
++
++/**
++ * ✅ 4.4: Module global pour la pagination cursor-based
++ */
++@Global()
++@Module({
++  providers: [CursorPaginationService],
++  exports: [CursorPaginationService],
++})
++export class PaginationModule {}
+

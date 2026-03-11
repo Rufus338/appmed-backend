@@ -1,0 +1,307 @@
+import { Test, TestingModule } from '@nestjs/testing';
+import { MembershipRoleService } from '../membership-role.service';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { StaffMembership } from '../../entities/staff-membership.entity';
+import {
+  MembershipRole,
+  StaffRole,
+} from '../../entities/membership-role.entity';
+import { AuditService } from '../../../audit/audit.service';
+import {
+  ConflictException,
+  NotFoundException,
+  BadRequestException,
+} from '@nestjs/common';
+
+/**
+ * ✅ CORRECTION #4: Single Role Per Membership Tests
+ *
+ * Validates that the enforcement of "one active role per membership" works correctly
+ */
+describe('MembershipRoleService - CORRECTION #4: Single Active Role Enforcement', () => {
+  let service: MembershipRoleService;
+  let mockMembershipRepo: any;
+  let mockRoleRepo: any;
+  let mockAuditService: any;
+
+  const mockMembership = {
+    id: 'membership-1',
+    identityId: 'identity-1',
+    structureId: 'structure-1',
+    status: 'ACTIVE',
+    isDeleted: () => false,
+  };
+
+  const mockRole = (role: StaffRole, validTo?: Date) => ({
+    id: 'role-1',
+    membershipId: 'membership-1',
+    role,
+    validFrom: new Date('2026-01-01'),
+    validTo: validTo || new Date('2027-01-01'),
+    isRevoked: false,
+    assignedBy: 'admin-1',
+  });
+
+  beforeEach(async () => {
+    mockMembershipRepo = {
+      findOne: jest.fn().mockResolvedValue(mockMembership),
+    };
+
+    mockRoleRepo = {
+      findOne: jest.fn().mockResolvedValue(null),
+      find: jest.fn().mockResolvedValue([]),
+      save: jest.fn().mockResolvedValue(mockRole('MEDECIN')),
+    };
+
+    mockAuditService = {
+      logAsync: jest.fn().mockResolvedValue(undefined),
+    };
+
+    const module: TestingModule = await Test.createTestingModule({
+      providers: [
+        MembershipRoleService,
+        {
+          provide: getRepositoryToken(StaffMembership),
+          useValue: mockMembershipRepo,
+        },
+        {
+          provide: getRepositoryToken(MembershipRole),
+          useValue: mockRoleRepo,
+        },
+        {
+          provide: AuditService,
+          useValue: mockAuditService,
+        },
+      ],
+    }).compile();
+
+    service = module.get<MembershipRoleService>(MembershipRoleService);
+  });
+
+  describe('assignRole - Single Active Role Constraint', () => {
+    it('should allow assignment of first role to membership', async () => {
+      mockRoleRepo.find.mockResolvedValue([]);
+
+      const result = await service.assignRole({
+        membershipId: 'membership-1',
+        role: 'MEDECIN',
+        assignedBy: 'admin-1',
+      });
+
+      expect(result).toBeDefined();
+      expect(result.role).toBe('MEDECIN');
+      expect(mockRoleRepo.save).toHaveBeenCalled();
+    });
+
+    it('should reject assignment if overlapping active role exists', async () => {
+      const existingRole = mockRole('MEDECIN_SIMPLE');
+      mockRoleRepo.find.mockResolvedValue([existingRole]);
+
+      mockRoleRepo.findOne = jest.fn().mockImplementation((options) => {
+        if (options.where?.membershipId) {
+          return Promise.resolve(existingRole);
+        }
+        return Promise.resolve(null);
+      });
+
+      // Try to assign overlapping role
+      await expect(
+        service.assignRole({
+          membershipId: 'membership-1',
+          role: 'MEDECIN_CHEF',
+          validFrom: new Date('2026-01-01'),
+          validTo: new Date('2027-01-01'),
+          assignedBy: 'admin-1',
+        }),
+      ).rejects.toThrow(ConflictException);
+
+      expect(mockRoleRepo.save).not.toHaveBeenCalled();
+    });
+
+    it('should allow assignment with non-overlapping date ranges', async () => {
+      const existingRole = {
+        ...mockRole('MEDECIN'),
+        validFrom: new Date('2026-01-01'),
+        validTo: new Date('2026-06-30'),
+      };
+      mockRoleRepo.find.mockResolvedValue([existingRole]);
+
+      const result = await service.assignRole({
+        membershipId: 'membership-1',
+        role: 'MEDECIN_CHEF',
+        validFrom: new Date('2026-07-01'),
+        validTo: new Date('2027-01-01'),
+        assignedBy: 'admin-1',
+      });
+
+      expect(result).toBeDefined();
+      expect(mockRoleRepo.save).toHaveBeenCalled();
+    });
+
+    it('should reject if future roles overlap', async () => {
+      const futureRole = {
+        ...mockRole('MEDECIN'),
+        validFrom: new Date('2026-09-01'),
+        validTo: new Date('2027-09-01'),
+      };
+      mockRoleRepo.find.mockResolvedValue([futureRole]);
+
+      await expect(
+        service.assignRole({
+          membershipId: 'membership-1',
+          role: 'MEDECIN_CHEF',
+          validFrom: new Date('2026-08-01'),
+          validTo: new Date('2026-10-01'),
+          assignedBy: 'admin-1',
+        }),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('should reject if membership not found', async () => {
+      mockMembershipRepo.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.assignRole({
+          membershipId: 'non-existent',
+          role: 'MEDECIN',
+          assignedBy: 'admin-1',
+        }),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('should reject invalid date range (validTo <= validFrom)', async () => {
+      await expect(
+        service.assignRole({
+          membershipId: 'membership-1',
+          role: 'MEDECIN',
+          validFrom: new Date('2027-01-01'),
+          validTo: new Date('2026-01-01'),
+          assignedBy: 'admin-1',
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('should reject if membership is deleted', async () => {
+      mockMembershipRepo.findOne.mockResolvedValue({
+        ...mockMembership,
+        isDeleted: () => true,
+      });
+
+      await expect(
+        service.assignRole({
+          membershipId: 'membership-1',
+          role: 'MEDECIN',
+          assignedBy: 'admin-1',
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('revokeRole - Soft Delete', () => {
+    it('should mark role as revoked', async () => {
+      const roleToRevoke = { ...mockRole('MEDECIN'), id: 'role-1' };
+      mockRoleRepo.findOne.mockResolvedValue(roleToRevoke);
+      mockRoleRepo.save.mockResolvedValue({
+        ...roleToRevoke,
+        isRevoked: true,
+        revokedAt: expect.any(Date),
+      });
+
+      const result = await service.revokeRole({
+        roleId: 'role-1',
+        revokedBy: 'admin-1',
+        reason: 'Restructuring',
+      });
+
+      expect(result.isRevoked).toBe(true);
+      expect(mockRoleRepo.save).toHaveBeenCalled();
+    });
+
+    it('should reject if already revoked', async () => {
+      mockRoleRepo.findOne.mockResolvedValue({
+        ...mockRole('MEDECIN'),
+        isRevoked: true,
+      });
+
+      await expect(
+        service.revokeRole({
+          roleId: 'role-1',
+          revokedBy: 'admin-1',
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('should audit the revocation', async () => {
+      mockRoleRepo.findOne.mockResolvedValue(mockRole('MEDECIN'));
+      mockRoleRepo.save.mockResolvedValue({
+        ...mockRole('MEDECIN'),
+        isRevoked: true,
+      });
+
+      await service.revokeRole({
+        roleId: 'role-1',
+        revokedBy: 'admin-1',
+        reason: 'Resignation',
+      });
+
+      expect(mockAuditService.logAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'DELETE',
+          resourceType: 'STAFF',
+          resourceId: 'role-1',
+          metadata: expect.objectContaining({
+            reason: 'Resignation',
+          }),
+        }),
+      );
+    });
+  });
+
+  describe('getActiveRoles - Filter Active Only', () => {
+    it('should return only non-revoked, current roles', async () => {
+      const now = new Date();
+      const activeRole = {
+        ...mockRole('MEDECIN'),
+        validFrom: new Date(now.getTime() - 86400000),
+        validTo: new Date(now.getTime() + 86400000),
+        isRevoked: false,
+      };
+
+      const revokedRole = {
+        ...mockRole('MEDECIN_CHEF'),
+        isRevoked: true,
+      };
+
+      const futureRole = {
+        ...mockRole('MEDECIN_DIRECTEUR'),
+        validFrom: new Date(now.getTime() + 86400000 * 10),
+        isRevoked: false,
+      };
+
+      mockMembershipRepo.findOne.mockResolvedValue({
+        ...mockMembership,
+        roles: [activeRole, revokedRole, futureRole],
+      });
+
+      const result = await service.getActiveRoles('membership-1');
+
+      expect(result).toHaveLength(1);
+      expect(result[0].role).toBe('MEDECIN');
+    });
+  });
+
+  describe('Error Handling - Database Integrity', () => {
+    it('should throw error if multiple active roles detected (data corruption)', async () => {
+      const activeRoles = [mockRole('MEDECIN'), mockRole('MEDECIN_CHEF')];
+
+      mockMembershipRepo.findOne.mockResolvedValue({
+        ...mockMembership,
+        roles: activeRoles,
+      });
+
+      await expect(service.getActiveRoles('membership-1')).rejects.toThrow(
+        ConflictException,
+      );
+    });
+  });
+});

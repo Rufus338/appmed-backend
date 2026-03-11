@@ -9,10 +9,15 @@ import { map } from 'rxjs/operators';
 import { PaginatedResponse } from '../dto/pagination-query.dto';
 
 @Injectable()
-export class PaginationInterceptor<T> implements NestInterceptor<T, PaginatedResponse<T>> {
-  intercept(context: ExecutionContext, next: CallHandler): Observable<PaginatedResponse<T>> {
+export class PaginationInterceptor<T>
+  implements NestInterceptor<T, PaginatedResponse<T>>
+{
+  intercept(
+    context: ExecutionContext,
+    next: CallHandler,
+  ): Observable<PaginatedResponse<T>> {
     return next.handle().pipe(
-      map(data => {
+      map((data) => {
         if (!data || !data.items || !data.meta) {
           return data;
         }
@@ -29,4 +34,4 @@ export class PaginationInterceptor<T> implements NestInterceptor<T, PaginatedRes
       }),
     );
   }
-} 
+}

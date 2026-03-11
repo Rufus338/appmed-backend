@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsString,
   IsNumber,
+  IsUUID,
 } from 'class-validator';
 import { MessageType } from '../message-interstructure.entity';
 
@@ -29,7 +30,7 @@ export class CreateMessageDto {
   @IsNotEmpty()
   content!: string;
 
-  @IsNumber()
   @IsOptional()
-  receiverStaffId!: number; // Pour notifier un staff précis si besoin
+  @IsUUID()
+  receiverStaffMembershipId?: string; // Pour notifier un membership précis si besoin
 }

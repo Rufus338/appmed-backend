@@ -22,10 +22,22 @@ export class TokenRevocationGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest<{ user?: any }>();
     const user = req.user;
-    if (!user?.sub || !user?.jti) {
+
+    // Si pas d'utilisateur authentifié, on laisse passer (endpoints publics)
+    if (!user) {
+      return true;
+    }
+
+    // Si utilisateur authentifié mais token invalide
+    if (!user.sub || !user.jti) {
       throw new UnauthorizedException('Token invalide');
     }
-    const isRevoked = await this.userService.isRefreshTokenRevoked(user.sub, user.jti);
+
+    // Vérifier si le token est révoqué
+    const isRevoked = await this.userService.isTokenRevoked(
+      user.sub,
+      user.jti,
+    );
     if (isRevoked) {
       this.logger.warn(`Rejet du JWT jti=${user.jti} pour user=${user.sub}`);
       throw new UnauthorizedException('Token révoqué');

@@ -9,7 +9,7 @@ import {
 import { Patient } from '../patient/patient.entity';
 import { User } from '../user/user.entity'; // Structure (hôpital)
 import { Consultation } from '../consultation/consultation.entity';
-import { Staff } from '../staff/staff.entity';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
 
 @Entity()
 export class ActeChirurgical {
@@ -22,7 +22,7 @@ export class ActeChirurgical {
   })
   patient!: Patient;
 
-  // 🔒 Structure qui a créé l’acte
+  // 🔒 Structure qui a créé l'acte
   @ManyToOne(() => User, (user) => user.actesChirurgicaux, {
     onDelete: 'CASCADE',
   })
@@ -35,7 +35,7 @@ export class ActeChirurgical {
   })
   consultation?: Consultation;
 
-  // 📅 Date et heure de l’opération
+  // �� Date et heure de l'opération
   @Column({ type: 'timestamp' })
   dateOperation!: Date;
 
@@ -65,11 +65,41 @@ export class ActeChirurgical {
   @Column()
   chirurgienPrincipal!: string;
 
+  @ManyToOne(() => StaffMembership, { nullable: true })
+  chirurgienMembership?: StaffMembership;
+
+  @Column({ type: 'uuid', nullable: true })
+  chirurgienMembershipId?: string;
+
   @Column('text', { array: true })
   assistants!: string[];
 
-  @Column()
-  anesthesiste!: string;
+  @Column('uuid', { array: true, nullable: true })
+  assistantMembershipIds?: string[];
+
+  @Column('text', { array: true })
+  anesthesistes!: string[];
+
+  @Column('uuid', { array: true, nullable: true })
+  anesthesisteMembershipIds?: string[];
+
+  @Column({ type: 'text', nullable: true })
+  typeAnesthesie?: string;
+
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  scoreAsa?: string;
+
+  @Column({ type: 'timestamp', nullable: true })
+  heureDebut?: Date;
+
+  @Column({ type: 'timestamp', nullable: true })
+  heureFin?: Date;
+
+  @Column({ type: 'int', nullable: true })
+  dureeMinutes?: number;
+
+  @Column({ type: 'text', nullable: true })
+  diagnosticPostOp?: string;
 
   @Column({ default: false })
   valide!: boolean;
@@ -83,14 +113,33 @@ export class ActeChirurgical {
   @Column('text', { array: true, nullable: true })
   fichiersOperatoires?: string[];
 
-  @ManyToOne(() => Staff, { nullable: true, onDelete: 'SET NULL' })
-  validatedBy?: Staff;
+  @ManyToOne(() => StaffMembership, { nullable: true, onDelete: 'SET NULL' })
+  validatedByMembership?: StaffMembership;
+
+  @Column({ type: 'uuid', nullable: true })
+  validatedByMembershipId?: string;
 
   @Column({ type: 'timestamp', nullable: true })
   validatedAt?: Date;
 
   @Column({ type: 'text', nullable: true })
   commentaireValidation?: string;
+
+  // ✅ SÉCURITÉ: Ownership (créateur) - pour les modifications/archivages
+  @Column({ type: 'uuid', name: 'createdByMembershipId', nullable: true })
+  createdByMembershipId?: string;
+
+  @Column()
+  type!: string;
+
+  @Column()
+  description!: string;
+
+  @ManyToOne(() => StaffMembership, { nullable: false })
+  medecinMembership!: StaffMembership;
+
+  @Column({ type: 'uuid', name: 'medecinMembershipId', nullable: false })
+  medecinMembershipId!: string;
 
   @CreateDateColumn()
   createdAt!: Date;

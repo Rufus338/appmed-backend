@@ -11,7 +11,7 @@ const AppDataSource = new DataSource({
   host: process.env.DATABASE_HOST || 'localhost',
   port: parseInt(process.env.DATABASE_PORT || '5432', 10),
   username: process.env.DATABASE_USERNAME || 'postgres',
-  password: process.env.DATABASE_PASSWORD || 'RufusM',
+  password: process.env.DATABASE_PASSWORD || '3220RufusM',
   database: process.env.DATABASE_NAME || 'appmed_db',
   synchronize: false,
   migrationsRun: false, // false PARTOUT (on lance migration:run manuellement !)

@@ -31,4 +31,4 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       message,
     });
   }
-} 
+}

@@ -39,7 +39,7 @@ export class DossierMedical {
   priseEnCharge?: string;
 
   /** 💊 Ordonnance validée */
-  @Column({ type: 'jsonb', nullable: true })
+  @Column({ type: 'simple-json', nullable: true, default: null })
   ordonnance?: {
     nom: string;
     forme: string;

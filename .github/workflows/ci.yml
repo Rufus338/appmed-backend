@@ -1,136 +1,350 @@
-name: CI Pipeline
+name: AppMed CI/CD Pipeline
 
 on:
   push:
-    branches: [ main, master, develop ]
+    branches: [main, develop, 'feature/**']
   pull_request:
-    branches: [ main, master, develop ]
+    branches: [main, develop]
+
+env:
+  NODE_VERSION: '18.x'
+  POSTGRES_VERSION: '15'
 
 jobs:
-  lint-test-build-migrate:
+  # ============================================
+  # JOB 1: Linting & Code Quality
+  # ============================================
+  lint:
+    name: 🔍 Linting & Code Quality
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        node-version: [18.x, 20.x]       # testez plusieurs versions de Node.js
-    services:
-      postgres:
-        image: postgres:14
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
-          POSTGRES_DB: appmed_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -U postgres"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=5
-
-    env:
-      DATABASE_HOST: localhost
-      DATABASE_PORT: 5432
-      DATABASE_USERNAME: postgres
-      DATABASE_PASSWORD: RufusM
-      DATABASE_NAME: appmed_test
-
+    
     steps:
-      - name: Checkout repository
+      - name: Checkout code
         uses: actions/checkout@v3
 
-      - name: Cache node modules
-        uses: actions/cache@v3
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-node-${{ matrix.node-version }}-${{ hashFiles('**/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-node-${{ matrix.node-version }}-
-
-      - name: Use Node.js ${{ matrix.node-version }}
+      - name: Setup Node.js
         uses: actions/setup-node@v3
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: ${{ env.NODE_VERSION }}
           cache: 'npm'
 
-      - name: Install dependencies
+      - name: Install Backend Dependencies
+        working-directory: ./appmed-backend
         run: npm ci
 
-      - name: Lint code
+      - name: Lint Backend
+        working-directory: ./appmed-backend
         run: npm run lint
 
-      - name: Build project
-        run: npm run build
+      - name: Install Frontend Dependencies
+        working-directory: ./appmed-frontend
+        run: npm ci
 
-      - name: Run migrations
-        run: npm run migration:run
+      - name: Lint Frontend
+        working-directory: ./appmed-frontend
+        run: npm run lint
 
-      - name: Run unit tests (CI)
-        run: npm run test:ci
-
-      - name: Run e2e tests
-        run: npm run test:e2e
-
-      - name: Upload coverage to Codecov
-        if: success()
-        uses: codecov/codecov-action@v3
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./coverage/*.json
-          flags: unittests
-
-      - name: Upload coverage report (artifact)
-        if: success()
-        uses: actions/upload-artifact@v3
-        with:
-          name: coverage-report
-          path: coverage
-
-      - name: SonarCloud Scan
-        if: success() && github.event_name != 'pull_request'
-        uses: SonarSource/sonarcloud-github-action@v1
-        with:
-          projectKey: ${{ secrets.SONAR_PROJECT_KEY }}
-          organization: your-org
-          token: ${{ secrets.SONAR_TOKEN }}
-
-  docker-deploy:
-    needs: lint-test-build-migrate
+  # ============================================
+  # JOB 2: Tests Backend
+  # ============================================
+  test-backend:
+    name: 🧪 Backend Tests
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    needs: lint
+
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: appmed_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
     steps:
-      - name: Checkout repository
+      - name: Checkout code
         uses: actions/checkout@v3
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v2
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v2
-
-      - name: Log in to DockerHub
-        uses: docker/login-action@v2
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
         with:
-          username: ${{ secrets.DOCKERHUB_USER }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
 
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v4
+      - name: Install Backend Dependencies
+        working-directory: ./appmed-backend
+        run: npm ci
+
+      - name: Run Backend Unit Tests
+        working-directory: ./appmed-backend
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/appmed_test
+          JWT_SECRET: test_jwt_secret_key_for_ci
+          JWT_EXPIRES_IN: 1h
+        run: npm run test -- --coverage
+
+      - name: Upload Backend Coverage
+        uses: codecov/codecov-action@v3
         with:
-          context: .
-          push: true
-          tags: your-dockerhub-user/appmed:${{ github.sha }}
+          files: ./appmed-backend/coverage/lcov.info
+          flags: backend
+          name: backend-coverage
 
-      # Exemple de déploiement Cloud Run (optionnel)
-      - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v1
+  # ============================================
+  # JOB 3: Tests Frontend
+  # ============================================
+  test-frontend:
+    name: 🎨 Frontend Tests
+    runs-on: ubuntu-latest
+    needs: lint
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
         with:
-          project_id: ${{ secrets.GCP_PROJECT_ID }}
-          service_account_key: ${{ secrets.GCP_SA_KEY }}
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
 
-      - name: Deploy to Cloud Run
+      - name: Install Frontend Dependencies
+        working-directory: ./appmed-frontend
+        run: npm ci
+
+      - name: Run Frontend Unit Tests
+        working-directory: ./appmed-frontend
+        run: npm run test -- --coverage --watchAll=false
+
+      - name: Upload Frontend Coverage
+        uses: codecov/codecov-action@v3
+        with:
+          files: ./appmed-frontend/coverage/lcov.info
+          flags: frontend
+          name: frontend-coverage
+
+  # ============================================
+  # JOB 4: Build
+  # ============================================
+  build:
+    name: 🏗️ Build
+    runs-on: ubuntu-latest
+    needs: [test-backend, test-frontend]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Build Backend
+        working-directory: ./appmed-backend
         run: |
-          gcloud run deploy appmed \
-            --image=your-dockerhub-user/appmed:${{ github.sha }} \
-            --region=us-central1 \
-            --platform=managed \
-            --allow-unauthenticated
+          npm ci
+          npm run build
+
+      - name: Build Frontend
+        working-directory: ./appmed-frontend
+        env:
+          REACT_APP_API_URL: ${{ secrets.REACT_APP_API_URL || 'http://localhost:3000/api' }}
+        run: |
+          npm ci
+          npm run build
+
+      - name: Archive Backend Build
+        uses: actions/upload-artifact@v3
+        with:
+          name: backend-build
+          path: appmed-backend/dist
+
+      - name: Archive Frontend Build
+        uses: actions/upload-artifact@v3
+        with:
+          name: frontend-build
+          path: appmed-frontend/build
+
+  # ============================================
+  # JOB 5: Tests E2E (Optionnel)
+  # ============================================
+  e2e:
+    name: 🚀 E2E Tests
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: appmed_e2e
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: Install Backend Dependencies
+        working-directory: ./appmed-backend
+        run: npm ci
+
+      - name: Install Frontend Dependencies
+        working-directory: ./appmed-frontend
+        run: npm ci
+
+      - name: Run Database Migrations
+        working-directory: ./appmed-backend
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/appmed_e2e
+        run: npm run typeorm migration:run
+
+      - name: Seed Test Data
+        working-directory: ./appmed-backend
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/appmed_e2e
+        run: npm run seed:test || echo "No seed script found"
+
+      - name: Start Backend Server
+        working-directory: ./appmed-backend
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/appmed_e2e
+          JWT_SECRET: test_jwt_secret
+          PORT: 3000
+        run: |
+          npm run start:dev &
+          npx wait-on http://localhost:3000/api/health --timeout 60000
+
+      - name: Run Cypress E2E Tests
+        working-directory: ./appmed-frontend
+        env:
+          CYPRESS_BASE_URL: http://localhost:3000
+        run: npx cypress run
+
+      - name: Upload Cypress Screenshots
+        if: failure()
+        uses: actions/upload-artifact@v3
+        with:
+          name: cypress-screenshots
+          path: appmed-frontend/cypress/screenshots
+
+      - name: Upload Cypress Videos
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: cypress-videos
+          path: appmed-frontend/cypress/videos
+
+  # ============================================
+  # JOB 6: Security Scan (Optionnel)
+  # ============================================
+  security:
+    name: 🔒 Security Scan
+    runs-on: ubuntu-latest
+    needs: lint
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Run npm audit (Backend)
+        working-directory: ./appmed-backend
+        run: npm audit --audit-level=moderate || true
+
+      - name: Run npm audit (Frontend)
+        working-directory: ./appmed-frontend
+        run: npm audit --audit-level=moderate || true
+
+  # ============================================
+  # JOB 7: Deploy to Staging (Optionnel)
+  # ============================================
+  deploy-staging:
+    name: 🚢 Deploy to Staging
+    runs-on: ubuntu-latest
+    needs: [build, e2e]
+    if: github.ref == 'refs/heads/develop' && github.event_name == 'push'
+    environment:
+      name: staging
+      url: https://staging.appmed.com
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Download Backend Build
+        uses: actions/download-artifact@v3
+        with:
+          name: backend-build
+          path: appmed-backend/dist
+
+      - name: Download Frontend Build
+        uses: actions/download-artifact@v3
+        with:
+          name: frontend-build
+          path: appmed-frontend/build
+
+      - name: Deploy to Staging
+        run: |
+          echo "🚀 Deploying to staging environment..."
+          # Ajouter ici vos commandes de déploiement (ex: AWS, Heroku, etc.)
+
+  # ============================================
+  # JOB 8: Deploy to Production
+  # ============================================
+  deploy-production:
+    name: 🎉 Deploy to Production
+    runs-on: ubuntu-latest
+    needs: [build, e2e]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    environment:
+      name: production
+      url: https://appmed.com
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Download Backend Build
+        uses: actions/download-artifact@v3
+        with:
+          name: backend-build
+          path: appmed-backend/dist
+
+      - name: Download Frontend Build
+        uses: actions/download-artifact@v3
+        with:
+          name: frontend-build
+          path: appmed-frontend/build
+
+      - name: Deploy to Production
+        run: |
+          echo "🎉 Deploying to production environment..."
+          # Ajouter ici vos commandes de déploiement
+
+      - name: Notify Deployment
+        run: |
+          echo "✅ Deployment successful!"
+          # Ajouter ici notification Slack/Discord/Email

@@ -1,8 +1,9 @@
 import { IsOptional, IsEnum, IsString, IsInt } from 'class-validator';
 import { Type } from 'class-transformer';
-import { ExamenType } from '../examens.entity';
+import { ExamenType, ExamenNature, ExamenStatus } from '../examens.entity';
+import { GetListDto } from '../../common/dto/get-list.dto';
 
-export class GetExamensDto {
+export class GetExamensDto extends GetListDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
@@ -18,8 +19,8 @@ export class GetExamensDto {
   type?: ExamenType;
 
   @IsOptional()
-  @IsString()
-  nature?: string;
+  @IsEnum(ExamenNature)
+  nature?: ExamenNature;
 
   @IsOptional()
   @IsString()
@@ -30,20 +31,6 @@ export class GetExamensDto {
   dateFin?: string;
 
   @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  page?: number = 1;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  limit?: number = 10;
-
-  @IsOptional()
-  @IsString()
-  search?: string;
-
-  @IsOptional()
-  @IsString()
-  sort?: 'ASC' | 'DESC' = 'DESC';
+  @IsEnum(ExamenStatus)
+  status?: ExamenStatus;
 }

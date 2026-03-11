@@ -10,34 +10,74 @@ export class ExportHelper {
    * @param headers Tableau d'objets { key, label } définissant les colonnes
    * @returns Buffer du CSV
    */
-  static async toCsv<T>(
+  static toCsv<T>(
     items: T[],
     headers: { key: keyof T; label: string }[],
-  ): Promise<Buffer> {
-    const buffers: Buffer[] = [];
-    const ws = new Writable({
-      write(chunk, _enc, next) {
-        buffers.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-        next();
-      },
-    });
+  ): Buffer {
+    try {
+      // Vérifier que les paramètres sont valides
+      if (
+        !items ||
+        !Array.isArray(items) ||
+        !headers ||
+        !Array.isArray(headers)
+      ) {
+        throw new Error('Paramètres invalides pour toCsv');
+      }
 
-    const csvStream = fastCsv.format({ headers: headers.map((h) => h.label) });
-    csvStream.pipe(ws);
-    items.forEach((item) => {
-      const row: any = {};
-      headers.forEach((h) => {
-        const value = item[h.key];
-        const cell =
-          Array.isArray(value) ? value.join(' / ') : value ?? '';
-        row[h.label] = cell;
+      // Créer l'en-tête CSV
+      const headerLine = headers.map((h) => h.label).join(',');
+
+      // Créer les lignes de données
+      const dataLines = items.map((item) => {
+        return headers
+          .map((header) => {
+            const value = item[header.key];
+
+            // Gérer les valeurs nulles/undefined
+            if (value === null || value === undefined) {
+              return '';
+            }
+
+            // Convertir en string si nécessaire
+            const stringValue = String(value);
+
+            // Échapper les valeurs qui contiennent des virgules, guillemets ou retours à la ligne
+            if (
+              stringValue.includes(',') ||
+              stringValue.includes('"') ||
+              stringValue.includes('\n')
+            ) {
+              return `"${stringValue.replace(/"/g, '""')}"`;
+            }
+
+            return stringValue;
+          })
+          .join(',');
       });
-      csvStream.write(row);
-    });
-    csvStream.end();
-    return new Promise<Buffer>((resolve) =>
-      ws.on('finish', () => resolve(Buffer.concat(buffers))),
-    );
+
+      // Combiner l'en-tête et les données
+      const csvContent = [headerLine, ...dataLines].join('\n');
+
+      return Buffer.from(csvContent, 'utf-8');
+    } catch (error) {
+      console.error('Erreur dans ExportHelper.toCsv:', error);
+
+      // Retourner un CSV minimal en cas d'erreur
+      try {
+        const headerLine =
+          headers && headers.length > 0
+            ? headers.map((h) => h.label || 'Colonne').join(',')
+            : 'Données';
+        return Buffer.from(headerLine + '\n', 'utf-8');
+      } catch (fallbackError) {
+        console.error('Erreur de fallback dans toCsv:', fallbackError);
+        return Buffer.from(
+          'Erreur,Export\nErreur,Données non disponibles\n',
+          'utf-8',
+        );
+      }
+    }
   }
   /**
    * Génère un PDF simple avec titre et sections de texte.
@@ -51,7 +91,13 @@ export class ExportHelper {
   ): Promise<Buffer> {
     const doc = new PDFDocument({ margin: 40 });
     const buffers: Buffer[] = [];
-    doc.on('data', buffers.push.bind(buffers));
+    doc.on('data', (chunk) => {
+      try {
+        buffers.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      } catch {
+        // ignore non-buffer chunk
+      }
+    });
 
     doc.fontSize(18).text(title, { align: 'center' }).moveDown();
 
