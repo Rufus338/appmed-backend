@@ -9,17 +9,20 @@ import {
   IsDateString,
   IsIn,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 
 export class GetListDto {
   // ✅ Pagination offset (compatibilité)
   @ApiProperty({ required: false, default: 1 })
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(1)
   page?: number;
 
   @ApiProperty({ required: false, default: 10, maximum: 10000 })
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(1)
   @Max(10000)

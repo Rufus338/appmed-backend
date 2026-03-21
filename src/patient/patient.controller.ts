@@ -487,7 +487,15 @@ export class PatientController {
   ) {
     const { userId } =
       await this.legacyService.resolveUserStructure(membership);
-    return await this.patientService.advancedSearch(searchCriteria, userId);
+    // ✅ SÉCURITÉ: Whitelist des champs acceptés pour éviter l'injection
+    const allowedFields = ['ageMin', 'ageMax', 'gender', 'hasAllergies', 'lastConsultationDays', 'diagnosis', 'search', 'page', 'limit'];
+    const sanitizedCriteria: Record<string, any> = {};
+    for (const key of allowedFields) {
+      if (searchCriteria[key] !== undefined) {
+        sanitizedCriteria[key] = searchCriteria[key];
+      }
+    }
+    return await this.patientService.advancedSearch(sanitizedCriteria, userId);
   }
 
   /**

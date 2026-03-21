@@ -19,16 +19,16 @@ export class RegisterDto {
   email!: string;
 
   @ApiProperty({
-    example: 'securePassword123',
-    description: 'Password (minimum 8 characters)',
-    minLength: 8
+    example: 'secureP@ssword123',
+    description: 'Password (minimum 12 characters)',
+    minLength: 12
   })
   @IsString()
   @IsNotEmpty()
-  @MinLength(8)
+  @MinLength(12)
   @MaxLength(128)
-  @Matches(/(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*\W)/, {
-    message: 'Password too weak',
+  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&#.,\-_+])[A-Za-z\d@$!%*?&#.,\-_+]+$/, {
+    message: 'Le mot de passe doit contenir au moins 12 caractères, incluant une majuscule, une minuscule, un chiffre et un caractère spécial',
   })
   password!: string;
 

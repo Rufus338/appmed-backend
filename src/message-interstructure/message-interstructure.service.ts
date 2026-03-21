@@ -1,8 +1,12 @@
 // src/message-interstructure/message-interstructure.service.ts
 
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, In, Not, LessThanOrEqual, MoreThanOrEqual } from 'typeorm';
+import { Repository, Not } from 'typeorm';
 import {
   MessageInterStructure,
   MessageStatus,
@@ -46,15 +50,17 @@ export class MessageInterStructureService {
   ) {}
 
   async create(senderUserId: number, dto: CreateMessageDto) {
-    const senderUser = await this.userRepo.findOne({
-      where: { id: senderUserId },
-    });
-    const receiverUser = await this.userRepo.findOne({
-      where: { id: dto.receiverUserId },
-    });
-    const patient = await this.patientRepo.findOne({
-      where: { id: dto.patientId },
-    });
+    const [senderUser, receiverUser, patient] = await Promise.all([
+      this.userRepo.findOne({
+        where: { id: senderUserId },
+      }),
+      this.userRepo.findOne({
+        where: { id: dto.receiverUserId },
+      }),
+      this.patientRepo.findOne({
+        where: { id: dto.patientId },
+      }),
+    ]);
 
     if (!senderUser || !receiverUser || !patient) {
       throw new NotFoundException('Données invalides');
@@ -276,60 +282,72 @@ export class MessageInterStructureService {
       const birthDate = new Date(patient.dateOfBirth);
       const age = today.getFullYear() - birthDate.getFullYear();
 
-      // Récupérer les consultations récentes (avec gestion des erreurs)
-      let consultations: Consultation[] = [];
-      try {
-        consultations = await this.consultationRepo.find({
+      const [
+        consultationsResult,
+        examensResult,
+        ordonnancesResult,
+        hospitalisationsResult,
+      ] = await Promise.allSettled([
+        this.consultationRepo.find({
           where: {
             patient: { id: patientId },
           },
           order: { createdAt: 'DESC' },
           take: 10,
-        });
-      } catch (err) {
-        // Logger sera injecté si nécessaire, pour l'instant on ignore silencieusement
-      }
-
-      // Récupérer les examens récents
-      let examens: Examen[] = [];
-      try {
-        examens = await this.examenRepo.find({
+        }),
+        this.examenRepo.find({
           where: {
             patient: { id: patientId },
           },
           order: { createdAt: 'DESC' },
           take: 10,
-        });
-      } catch (err) {
-        console.error('Erreur lors du chargement des examens:', err);
-      }
-
-      // Récupérer les ordonnances récentes
-      let ordonnances: Ordonnance[] = [];
-      try {
-        ordonnances = await this.ordonnanceRepo.find({
+        }),
+        this.ordonnanceRepo.find({
           where: {
             consultation: { patient: { id: patientId } },
           },
           order: { createdAt: 'DESC' },
           take: 5,
-        });
-      } catch (err) {
-        console.error('Erreur lors du chargement des ordonnances:', err);
-      }
-
-      // Récupérer les hospitalisations
-      let hospitalisations: Hospitalization[] = [];
-      try {
-        hospitalisations = await this.hospitalizationRepo.find({
+        }),
+        this.hospitalizationRepo.find({
           where: {
             patient: { id: patientId },
           },
           order: { admissionDate: 'DESC' },
           take: 5,
-        });
-      } catch (err) {
-        console.error('Erreur lors du chargement des hospitalisations:', err);
+        }),
+      ]);
+
+      const consultations =
+        consultationsResult.status === 'fulfilled'
+          ? consultationsResult.value
+          : [];
+      const examens =
+        examensResult.status === 'fulfilled' ? examensResult.value : [];
+      const ordonnances =
+        ordonnancesResult.status === 'fulfilled' ? ordonnancesResult.value : [];
+      const hospitalisations =
+        hospitalisationsResult.status === 'fulfilled'
+          ? hospitalisationsResult.value
+          : [];
+
+      if (examensResult.status === 'rejected') {
+        console.error(
+          'Erreur lors du chargement des examens:',
+          examensResult.reason,
+        );
+      }
+      if (ordonnancesResult.status === 'rejected') {
+        console.error(
+          'Erreur lors du chargement des ordonnances:',
+          ordonnancesResult.reason,
+        );
+      }
+      if (hospitalisationsResult.status === 'rejected') {
+        console.error(
+          'Erreur lors du chargement des hospitalisations:',
+          hospitalisationsResult.reason,
+        );
       }
 
       // ✅ SÉCURITÉ : Construire le résumé SANS informations sur les staff
@@ -347,27 +365,40 @@ export class MessageInterStructureService {
             c.teteEtCou ? `Tête et cou: ${c.teteEtCou}` : null,
             c.thorax ? `Thorax: ${c.thorax}` : null,
             c.abdomen ? `Abdomen: ${c.abdomen}` : null,
-            c.membreSuperieur ? `Membres supérieurs: ${c.membreSuperieur}` : null,
-            c.membreInferieur ? `Membres inférieurs: ${c.membreInferieur}` : null,
+            c.membreSuperieur
+              ? `Membres supérieurs: ${c.membreSuperieur}`
+              : null,
+            c.membreInferieur
+              ? `Membres inférieurs: ${c.membreInferieur}`
+              : null,
             c.autresParticularites ? `Autres: ${c.autresParticularites}` : null,
-          ].filter(Boolean).join(' | ');
+          ]
+            .filter(Boolean)
+            .join(' | ');
 
           return {
-            date: c.createdAt ? c.createdAt.toISOString() : new Date().toISOString(),
+            date: c.createdAt
+              ? c.createdAt.toISOString()
+              : new Date().toISOString(),
             motif: c.motifEtPlaintes || 'Non spécifié',
             histoireMaladie: c.histoireMaladie || undefined,
             etatGeneral: c.etatGeneral || undefined,
-            signesVitaux: c.signesVitaux ? {
-              temperature: c.signesVitaux.temperature?.valeur,
-              pouls: c.signesVitaux.frequenceCardiaque?.valeur,
-              tensionArterielle: c.signesVitaux.tensionArterielle?.systolique && c.signesVitaux.tensionArterielle?.diastolique
-                ? `${c.signesVitaux.tensionArterielle.systolique}/${c.signesVitaux.tensionArterielle.diastolique}`
-                : undefined,
-              frequenceRespiratoire: c.signesVitaux.frequenceRespiratoire?.valeur,
-              saturationOxygene: c.signesVitaux.saturationOxygene?.valeur,
-              poids: c.signesVitaux.poids,
-              taille: c.signesVitaux.taille,
-            } : undefined,
+            signesVitaux: c.signesVitaux
+              ? {
+                  temperature: c.signesVitaux.temperature?.valeur,
+                  pouls: c.signesVitaux.frequenceCardiaque?.valeur,
+                  tensionArterielle:
+                    c.signesVitaux.tensionArterielle?.systolique &&
+                    c.signesVitaux.tensionArterielle?.diastolique
+                      ? `${c.signesVitaux.tensionArterielle.systolique}/${c.signesVitaux.tensionArterielle.diastolique}`
+                      : undefined,
+                  frequenceRespiratoire:
+                    c.signesVitaux.frequenceRespiratoire?.valeur,
+                  saturationOxygene: c.signesVitaux.saturationOxygene?.valeur,
+                  poids: c.signesVitaux.poids,
+                  taille: c.signesVitaux.taille,
+                }
+              : undefined,
             examenClinique: examensParticuliers || undefined,
             hypotheseDiagnostique: c.hypotheseDiagnostique || undefined,
             priseEnCharge: c.priseEnCharge || undefined,
@@ -376,18 +407,28 @@ export class MessageInterStructureService {
           };
         }),
         examens: examens.map((e) => ({
-          date: e.createdAt ? e.createdAt.toISOString() : new Date().toISOString(),
+          date: e.createdAt
+            ? e.createdAt.toISOString()
+            : new Date().toISOString(),
           type: e.type || 'Non spécifié',
           categorie: e.nature || 'Non spécifié',
           resultat: e.resultats || undefined,
-          interpretation: e.interpretationIA ? (typeof e.interpretationIA === 'string' ? e.interpretationIA : JSON.stringify(e.interpretationIA)) : undefined,
+          interpretation: e.interpretationIA
+            ? typeof e.interpretationIA === 'string'
+              ? e.interpretationIA
+              : JSON.stringify(e.interpretationIA)
+            : undefined,
         })),
-        ordonnances: ordonnances.map((o) => ({
-          date: o.createdAt ? o.createdAt.toISOString() : new Date().toISOString(),
+        ordonnances: ordonnances.map((o: any) => ({
+          date: o.createdAt
+            ? o.createdAt.toISOString()
+            : new Date().toISOString(),
           medicaments: o.medicaments?.map((m: any) => m.nom || m) || [],
         })),
         hospitalisations: hospitalisations.map((h) => ({
-          dateDebut: h.admissionDate ? h.admissionDate.toISOString() : new Date().toISOString(),
+          dateDebut: h.admissionDate
+            ? h.admissionDate.toISOString()
+            : new Date().toISOString(),
           dateFin: h.dischargeDate ? h.dischargeDate.toISOString() : undefined,
           motif: h.admissionReason || 'Non spécifié',
           departement: h.department?.name || undefined,
@@ -395,7 +436,8 @@ export class MessageInterStructureService {
       };
     } catch (error) {
       console.error('Erreur génération résumé médical:', error);
-      const errorMessage = error instanceof Error ? error.message : 'Erreur inconnue';
+      const errorMessage =
+        error instanceof Error ? error.message : 'Erreur inconnue';
       throw new BadRequestException(
         `Impossible de générer le résumé médical: ${errorMessage}`,
       );
@@ -480,7 +522,8 @@ export class MessageInterStructureService {
       allergies: originalPatient.allergies,
       emergencyContactName: originalPatient.emergencyContactName,
       emergencyContactPhone: originalPatient.emergencyContactPhone,
-      emergencyContactRelationship: originalPatient.emergencyContactRelationship,
+      emergencyContactRelationship:
+        originalPatient.emergencyContactRelationship,
       notes: originalPatient.notes,
       user: message.receiverUser,
       transferredFromStructure: message.senderUser.id,
@@ -501,20 +544,20 @@ export class MessageInterStructureService {
       take: 20,
     });
 
-    const copiedConsultations = await Promise.all(
-      consultations.map(async (c) => {
-        const newConsultation = this.consultationRepo.create({
-          patient: newPatient,
-          motifEtPlaintes: c.motifEtPlaintes,
-          hypotheseDiagnostique: c.hypotheseDiagnostique,
-          priseEnCharge: c.priseEnCharge,
-          suiviConsultation: c.suiviConsultation,
-          // ✅ SÉCURITÉ : Le staff et le département ne sont JAMAIS copiés
-          // La structure receveuse ne doit JAMAIS voir les employés de l'autre structure
-        });
-        return this.consultationRepo.save(newConsultation);
+    const consultationsToSave = consultations.map((c) =>
+      this.consultationRepo.create({
+        patient: newPatient,
+        motifEtPlaintes: c.motifEtPlaintes,
+        hypotheseDiagnostique: c.hypotheseDiagnostique,
+        priseEnCharge: c.priseEnCharge,
+        suiviConsultation: c.suiviConsultation,
+        // ✅ SÉCURITÉ : Le staff et le département ne sont JAMAIS copiés
+        // La structure receveuse ne doit JAMAIS voir les employés de l'autre structure
       }),
     );
+    const copiedConsultations = consultationsToSave.length
+      ? await this.consultationRepo.save(consultationsToSave)
+      : [];
 
     // 3. Copier les examens
     const examens = await this.examenRepo.find({
@@ -523,19 +566,19 @@ export class MessageInterStructureService {
       take: 20,
     });
 
-    const copiedExamens = await Promise.all(
-      examens.map(async (e) => {
-        const newExamen = this.examenRepo.create({
-          patient: newPatient,
-          type: e.type,
-          nature: e.nature,
-          resultats: e.resultats,
-          interpretationIA: e.interpretationIA,
-          fichiersResultats: e.fichiersResultats,
-        });
-        return this.examenRepo.save(newExamen);
+    const examensToSave = examens.map((e) =>
+      this.examenRepo.create({
+        patient: newPatient,
+        type: e.type,
+        nature: e.nature,
+        resultats: e.resultats,
+        interpretationIA: e.interpretationIA,
+        fichiersResultats: e.fichiersResultats,
       }),
     );
+    const copiedExamens = examensToSave.length
+      ? await this.examenRepo.save(examensToSave)
+      : [];
 
     // 4. Copier les ordonnances
     const ordonnances = await this.ordonnanceRepo.find({
@@ -545,15 +588,15 @@ export class MessageInterStructureService {
       take: 10,
     });
 
-    const copiedOrdonnances = await Promise.all(
-      ordonnances.map(async (o) => {
-        const newOrdonnance = this.ordonnanceRepo.create({
-          medicaments: o.medicaments,
-          remarques: o.remarques,
-        });
-        return this.ordonnanceRepo.save(newOrdonnance);
+    const ordonnancesToSave = ordonnances.map((o) =>
+      this.ordonnanceRepo.create({
+        medicaments: o.medicaments,
+        remarques: o.remarques,
       }),
     );
+    const copiedOrdonnances = ordonnancesToSave.length
+      ? await this.ordonnanceRepo.save(ordonnancesToSave)
+      : [];
 
     // 5. Copier les hospitalisations
     const hospitalisations = await this.hospitalizationRepo.find({
@@ -562,18 +605,18 @@ export class MessageInterStructureService {
       take: 5,
     });
 
-    const copiedHospitalizations = await Promise.all(
-      hospitalisations.map(async (h) => {
-        const newHospitalization = this.hospitalizationRepo.create({
-          patient: newPatient,
-          admissionDate: h.admissionDate,
-          dischargeDate: h.dischargeDate,
-          admissionReason: h.admissionReason,
-          status: h.status,
-        });
-        return this.hospitalizationRepo.save(newHospitalization);
+    const hospitalizationsToSave = hospitalisations.map((h) =>
+      this.hospitalizationRepo.create({
+        patient: newPatient,
+        admissionDate: h.admissionDate,
+        dischargeDate: h.dischargeDate,
+        admissionReason: h.admissionReason,
+        status: h.status,
       }),
     );
+    const copiedHospitalizations = hospitalizationsToSave.length
+      ? await this.hospitalizationRepo.save(hospitalizationsToSave)
+      : [];
 
     // 6. Marquer le patient d'origine comme transféré
     originalPatient.isTransferred = true;

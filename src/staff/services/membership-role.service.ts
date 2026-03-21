@@ -8,7 +8,11 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { StaffMembership } from '../entities/staff-membership.entity';
-import { MembershipRole, StaffRole } from '../entities/membership-role.entity';
+import {
+  MembershipRole,
+  RoleScope,
+  StaffRole,
+} from '../entities/membership-role.entity';
 import { AuditService } from '../../audit/audit.service';
 import { AuditAction, AuditResourceType } from '../../audit/audit.entity';
 
@@ -68,6 +72,7 @@ export class MembershipRoleService {
     validFrom?: Date;
     validTo?: Date;
     scope?: 'GLOBAL' | 'DEPARTMENT' | 'TEMPORARY' | 'PROJECT';
+    departmentId?: number;
     projectName?: string;
     assignedBy: string;
     reason?: string;
@@ -78,6 +83,7 @@ export class MembershipRoleService {
       validFrom = new Date(),
       validTo,
       scope = 'GLOBAL',
+      departmentId,
       projectName,
       assignedBy,
       reason,
@@ -169,6 +175,19 @@ export class MembershipRoleService {
     membershipRole.validFrom = validFrom;
     membershipRole.validTo = validTo;
     membershipRole.scope = scope as any;
+    if (
+      scope === RoleScope.DEPARTMENT ||
+      scope === RoleScope.TEMPORARY ||
+      scope === RoleScope.PROJECT
+    ) {
+      const resolvedDepartmentId = departmentId ?? membership.departmentId;
+      if (!resolvedDepartmentId) {
+        throw new BadRequestException(
+          `departmentId is required for ${scope} scope`,
+        );
+      }
+      membershipRole.departmentId = resolvedDepartmentId;
+    }
     membershipRole.projectName = scope === 'PROJECT' ? projectName : undefined;
     membershipRole.assignedBy = assignedBy;
     membershipRole.assignmentReason = reason;

@@ -11,7 +11,7 @@ import {
   BeforeUpdate,
 } from 'typeorm';
 import { StaffMembership } from './staff-membership.entity';
-import { IsEnum, IsOptional, IsUUID } from 'class-validator';
+import { IsEnum, IsInt, IsOptional, IsUUID, Min } from 'class-validator';
 
 /**
  * Rôles staff hospitaliers (hiérarchie réaliste)
@@ -118,13 +118,14 @@ export class MembershipRole {
   scope!: RoleScope;
 
   @Column({
-    type: 'uuid',
+    type: 'integer',
     nullable: true,
     name: 'department_id',
   })
   @IsOptional()
-  @IsUUID(4, { message: 'Department ID invalide' })
-  departmentId?: string; // Si scope = DEPARTMENT
+  @IsInt({ message: 'Department ID invalide' })
+  @Min(1, { message: 'Department ID doit être supérieur à 0' })
+  departmentId?: number; // Si scope = DEPARTMENT
 
   @Column({
     type: 'varchar',

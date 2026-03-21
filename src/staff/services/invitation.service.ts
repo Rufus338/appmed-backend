@@ -169,7 +169,7 @@ export class InvitationService {
       if (existingUserAccount) {
         throw new ConflictException(
           'Cet email est déjà associé à un compte propriétaire de structure. ' +
-          'Veuillez utiliser un email différent pour ce membre du personnel.',
+            'Veuillez utiliser un email différent pour ce membre du personnel.',
         );
       }
 
@@ -177,9 +177,11 @@ export class InvitationService {
       const existingIdentity = await this.findIdentityByEmail(email);
 
       // 2. Vérifier si invitation PENDING existe déjà en Redis
-      const existingInvitations = await this.redisStore.listByStructure(structureId);
+      const existingInvitations =
+        await this.redisStore.listByStructure(structureId);
       const existingInvitation = existingInvitations.find(
-        inv => inv.email === email.toLowerCase().trim() && inv.status === 'PENDING'
+        (inv) =>
+          inv.email === email.toLowerCase().trim() && inv.status === 'PENDING',
       );
 
       // 3. Vérifier si membership ACTIVE existe (sinon pas d'affichage dans la structure)
@@ -202,9 +204,9 @@ export class InvitationService {
       // ✅ NOUVEAU: Une nouvelle invitation ANNULE les anciennes PENDING pour le même email/structure
       if (existingInvitation) {
         this.logger.log(
-          `🗑️ ANNULATION INVITATIONS ANCIENNES - Email: ${email} | Invitations existantes trouvées: ${existingInvitations.filter(inv => inv.email === email.toLowerCase().trim() && inv.status === 'PENDING').length}`
+          `🗑️ ANNULATION INVITATIONS ANCIENNES - Email: ${email} | Invitations existantes trouvées: ${existingInvitations.filter((inv) => inv.email === email.toLowerCase().trim() && inv.status === 'PENDING').length}`,
         );
-        
+
         // Annuler toutes les invitations PENDING pour ce email/structure
         for (const oldInvite of existingInvitations) {
           if (
@@ -213,11 +215,11 @@ export class InvitationService {
           ) {
             await this.redisStore.update(oldInvite.id, { status: 'CANCELLED' });
             this.logger.log(
-              `✅ Invitation annulée: ${oldInvite.id} (remplacée par nouvelle)`
+              `✅ Invitation annulée: ${oldInvite.id} (remplacée par nouvelle)`,
             );
           }
         }
-        
+
         // ✅ Supprimer aussi les memberships PENDING orphelins (invitations anciennes)
         // pour éviter que la personne apparaisse dans la structure
         if (existingIdentity) {
@@ -228,11 +230,11 @@ export class InvitationService {
               status: MembershipStatus.PENDING,
             },
           });
-          
+
           if (pendingMembership) {
             await this.membershipRepository.delete(pendingMembership.id);
             this.logger.log(
-              `🗑️ Membership PENDING supprimé: ${pendingMembership.id} (pas d'affichage dans la structure)`
+              `🗑️ Membership PENDING supprimé: ${pendingMembership.id} (pas d'affichage dans la structure)`,
             );
           }
         }
@@ -432,13 +434,21 @@ export class InvitationService {
 
       // 4. Créer rôles
       for (const roleType of invitation.roles) {
+        const roleScope = invitation.departmentId
+          ? RoleScope.DEPARTMENT
+          : RoleScope.GLOBAL;
+
         const role = this.roleRepository.create({
           membership: membership,
           role: roleType as StaffRole,
           assignedBy: invitation.invitedBy,
           assignedAt: new Date(),
           validFrom: new Date(),
-          scope: RoleScope.GLOBAL,
+          scope: roleScope,
+          departmentId:
+            roleScope === RoleScope.DEPARTMENT
+              ? invitation.departmentId
+              : undefined,
         });
 
         await this.roleRepository.save(role);

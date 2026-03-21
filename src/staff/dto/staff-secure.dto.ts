@@ -313,7 +313,7 @@ export class CreateProfessionalCredentialDto {
 
   @ApiPropertyOptional({
     description: 'URL du scan du diplôme/licence (chiffré)',
-    example: 'https://secure-docs.appmed.fr/credentials/abc123def456.pdf',
+    example: 'https://secure-docs.mediqora.fr/credentials/abc123def456.pdf',
   })
   @IsOptional()
   @IsUrl({}, { message: 'URL attachment invalide' })

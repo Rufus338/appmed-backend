@@ -84,6 +84,10 @@ export class Ordonnance {
   // ========================================
   @Column({ type: 'uuid', name: 'createdByMembershipId', nullable: false })
   createdByMembershipId!: string;
+
+  @ManyToOne(() => StaffMembership, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'createdByMembershipId' })
+  createdByMembership?: StaffMembership;
   
   // ✅ Isolation multi-tenant
   @ManyToOne(() => User, { nullable: true, onDelete: 'CASCADE' })

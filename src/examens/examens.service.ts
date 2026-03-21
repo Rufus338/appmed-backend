@@ -10,14 +10,14 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { 
-  Examen, 
-  ExamenStatus, 
-  ExamenPriorite, 
+import {
+  Examen,
+  ExamenStatus,
+  ExamenPriorite,
   ExamenType,
   ResultatStructure,
   InterpretationIA,
-  FichierResultat
+  FichierResultat,
 } from './examens.entity';
 import { Consultation } from '../consultation/consultation.entity';
 import { HospitalizationFollowUp } from '../hospitalization/hospitalization-followup.entity';
@@ -46,7 +46,15 @@ import { CursorPaginationService } from '../common/pagination/cursor-pagination.
 import { DashboardCacheService } from '../dashboard/dashboard-cache.service';
 import { CursorPaginationResult } from '../common/pagination/cursor-pagination.dto';
 import { NotificationService } from '../notification/notification.service';
-import { NotificationType, NotificationPriority } from '../notification/notification.entity';
+import {
+  NotificationType,
+  NotificationPriority,
+} from '../notification/notification.entity';
+import {
+  applyDepartmentScopeToQuery,
+  assertDepartmentAccess,
+  getDepartmentScopeCacheKey,
+} from '../staff/utils/department-access.util';
 
 @Injectable()
 export class ExamenService {
@@ -69,7 +77,8 @@ export class ExamenService {
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
     private readonly cursorPaginationService: CursorPaginationService,
     private readonly dashboardCacheService: DashboardCacheService,
-    @Optional() @Inject(forwardRef(() => NotificationService))
+    @Optional()
+    @Inject(forwardRef(() => NotificationService))
     private readonly notificationService?: NotificationService,
   ) {
     // Créer le dossier d'upload s'il n'existe pas
@@ -81,51 +90,72 @@ export class ExamenService {
   /**
    * Créer un examen lié à un suivi d'hospitalisation
    */
-  async createForFollowUp(dto: CreateExamenDto, followUpId: number, membership: StaffMembership, userId: number) {
+  async createForFollowUp(
+    dto: CreateExamenDto,
+    followUpId: number,
+    membership: StaffMembership,
+    userId: number,
+  ) {
     if (!followUpId) {
       throw new BadRequestException('followUpId est requis');
     }
-    
+
     // ✅ SÉCURITÉ: Vérifier que le suivi appartient au tenant
     const followUp = await this.followUpRepo.findOne({
-      where: { 
+      where: {
         id: followUpId,
         hospitalization: {
           patient: {
-            user: { id: userId } // ✅ Isolation tenant stricte
-          }
-        }
+            user: { id: userId }, // ✅ Isolation tenant stricte
+          },
+        },
       },
       relations: [
-        'hospitalization', 
-        'hospitalization.patient', 
+        'hospitalization',
+        'hospitalization.patient',
         'hospitalization.patient.user', // ✅ Pour vérification tenant
+        'hospitalization.department',
         'staffMembership',
         'staffMembership.structure',
       ],
     });
-    
+
     if (!followUp) {
-      throw new NotFoundException('Suivi d\'hospitalisation non trouvé ou accès refusé');
+      throw new NotFoundException(
+        "Suivi d'hospitalisation non trouvé ou accès refusé",
+      );
     }
 
+    assertDepartmentAccess(
+      membership,
+      followUp.hospitalization?.department?.id,
+      `le suivi d'hospitalisation ${followUpId}`,
+    );
+
     // ✅ SÉCURITÉ: Vérification supplémentaire (le membership doit appartenir au même tenant)
-    if (followUp.staffMembershipId && followUp.staffMembership?.structureId !== membership.structureId) {
-      throw new ForbiddenException('Accès refusé : le membership du suivi n\'appartient pas à votre structure');
+    if (
+      followUp.staffMembershipId &&
+      followUp.staffMembership?.structureId !== membership.structureId
+    ) {
+      throw new ForbiddenException(
+        "Accès refusé : le membership du suivi n'appartient pas à votre structure",
+      );
     }
 
     // ✅ Vérifier le prescripteur si fourni
     let prescripteurMembership: StaffMembership | null = null;
     if (dto.prescripteurMembershipId) {
       prescripteurMembership = await this.membershipRepo.findOne({
-        where: { 
+        where: {
           id: dto.prescripteurMembershipId,
           structureId: membership.structureId,
         },
-        relations: ['roles']
+        relations: ['roles'],
       });
       if (!prescripteurMembership) {
-        throw new NotFoundException(`Prescripteur membership avec l'ID ${dto.prescripteurMembershipId} non trouvé`);
+        throw new NotFoundException(
+          `Prescripteur membership avec l'ID ${dto.prescripteurMembershipId} non trouvé`,
+        );
       }
     } else {
       // Utiliser le membership connecté par défaut
@@ -174,7 +204,7 @@ export class ExamenService {
     const savedExamen = Array.isArray(saved) ? saved[0] : saved;
 
     if (!savedExamen) {
-      throw new Error('Erreur lors de la sauvegarde de l\'examen');
+      throw new Error("Erreur lors de la sauvegarde de l'examen");
     }
 
     // Recharger avec les relations pour enrichir avec les infos patient
@@ -208,7 +238,7 @@ export class ExamenService {
         patientId: followUp.hospitalization?.patient?.id,
       },
       metadata: {
-        message: 'Examen créé pour suivi d\'hospitalisation',
+        message: "Examen créé pour suivi d'hospitalisation",
       },
     });
 
@@ -218,27 +248,43 @@ export class ExamenService {
   /**
    * Créer un examen
    */
-  async create(dto: CreateExamenDto, membership: StaffMembership, userId: number) {
+  async create(
+    dto: CreateExamenDto,
+    membership: StaffMembership,
+    userId: number,
+  ) {
     if (!dto.consultationId) {
       throw new BadRequestException('consultationId est requis');
     }
-    
+
     // ✅ SÉCURITÉ: Vérifier que la consultation appartient au tenant
     const consultation = await this.consultationRepo.findOne({
-      where: { 
+      where: {
         id: dto.consultationId,
-        user: { id: userId } // ✅ Isolation tenant stricte
+        user: { id: userId }, // ✅ Isolation tenant stricte
       },
-      relations: ['patient', 'patient.user', 'medecin', 'user'],
+      relations: ['patient', 'patient.user', 'medecin', 'user', 'department'],
     });
-    if (!consultation) throw new NotFoundException('Consultation non trouvée ou accès refusé');
-    
+    if (!consultation)
+      throw new NotFoundException('Consultation non trouvée ou accès refusé');
+
+    assertDepartmentAccess(
+      membership,
+      consultation.departmentId,
+      `la consultation ${dto.consultationId}`,
+    );
+
     // ✅ SÉCURITÉ CRÉATEUR-ONLY: Vérifier que seul le créateur de la consultation peut ajouter des examens
-    if (consultation.createdByMembershipId && consultation.createdByMembershipId !== membership.id) {
+    if (
+      consultation.createdByMembershipId &&
+      consultation.createdByMembershipId !== membership.id
+    ) {
       // Permettre aussi au médecin prescripteur de la consultation
       const isMedecinPrescripteur = consultation.medecin?.id === membership.id;
       if (!isMedecinPrescripteur) {
-        throw new ForbiddenException('Seul le membership ayant créé cette consultation peut y ajouter des examens.');
+        throw new ForbiddenException(
+          'Seul le membership ayant créé cette consultation peut y ajouter des examens.',
+        );
       }
     }
 
@@ -246,14 +292,16 @@ export class ExamenService {
     let prescripteurMembership: StaffMembership | null = null;
     if (dto.prescripteurMembershipId) {
       prescripteurMembership = await this.membershipRepo.findOne({
-        where: { 
+        where: {
           id: dto.prescripteurMembershipId,
           structureId: membership.structureId,
         },
-        relations: ['roles']
+        relations: ['roles'],
       });
       if (!prescripteurMembership) {
-        throw new NotFoundException(`Prescripteur membership avec l'ID ${dto.prescripteurMembershipId} non trouvé`);
+        throw new NotFoundException(
+          `Prescripteur membership avec l'ID ${dto.prescripteurMembershipId} non trouvé`,
+        );
       }
     } else {
       // Utiliser le membership connecté par défaut
@@ -299,12 +347,15 @@ export class ExamenService {
     const savedExamen = Array.isArray(saved) ? saved[0] : saved;
 
     if (!savedExamen) {
-      throw new Error('Erreur lors de la sauvegarde de l\'examen');
+      throw new Error("Erreur lors de la sauvegarde de l'examen");
     }
 
     // Si l'examen a une interprétation IA, créer automatiquement un dossier médical
     if (dto.interpretationIA) {
-      await this.examensIntegrationService.createDossierFromExamen(savedExamen, userId);
+      await this.examensIntegrationService.createDossierFromExamen(
+        savedExamen,
+        userId,
+      );
     }
 
     // Recharger avec les relations pour enrichir avec les infos patient
@@ -347,29 +398,31 @@ export class ExamenService {
     // ✅ Notification: Examen demandé
     if (this.notificationService) {
       try {
-        const patientName = consultation.patient 
+        const patientName = consultation.patient
           ? `${consultation.patient.firstName} ${consultation.patient.lastName}`
           : 'Patient';
-        
-        const priority = dto.priorite === ExamenPriorite.URGENTE 
-          ? NotificationPriority.URGENT 
-          : NotificationPriority.MEDIUM;
-        
-        const notificationType = dto.priorite === ExamenPriorite.URGENTE
-          ? NotificationType.EXAMEN_URGENT
-          : NotificationType.EXAMEN_REQUESTED;
+
+        const priority =
+          dto.priorite === ExamenPriorite.URGENTE
+            ? NotificationPriority.URGENT
+            : NotificationPriority.MEDIUM;
+
+        const notificationType =
+          dto.priorite === ExamenPriorite.URGENTE
+            ? NotificationType.EXAMEN_URGENT
+            : NotificationType.EXAMEN_REQUESTED;
 
         // Notifier le labo (tous les memberships LABO du tenant)
         const laboMemberships = await this.membershipRepo.find({
-          where: { 
+          where: {
             structureId: membership.structureId,
             status: 'ACTIVE' as any,
           },
-          relations: ['roles']
+          relations: ['roles'],
         });
 
-        const labos = laboMemberships.filter(m => {
-          return m.roles.some(r => r.role === StaffRole.LABORANTIN);
+        const labos = laboMemberships.filter((m) => {
+          return m.roles.some((r) => r.role === StaffRole.LABORANTIN);
         });
 
         for (const laboMembership of labos) {
@@ -377,7 +430,10 @@ export class ExamenService {
             membershipId: laboMembership.id, // ✅ Utiliser membership ID
             type: notificationType,
             priority,
-            title: dto.priorite === ExamenPriorite.URGENTE ? '🚨 Examen URGENT demandé' : 'Nouvel examen demandé',
+            title:
+              dto.priorite === ExamenPriorite.URGENTE
+                ? '🚨 Examen URGENT demandé'
+                : 'Nouvel examen demandé',
             message: `${dto.type} - ${dto.nature} pour ${patientName}`,
             data: {
               examenId: savedExamen.id,
@@ -390,7 +446,9 @@ export class ExamenService {
           });
         }
       } catch (notifError) {
-        this.logger.error(`Erreur notification examen créé: ${notifError instanceof Error ? notifError.message : String(notifError)}`);
+        this.logger.error(
+          `Erreur notification examen créé: ${notifError instanceof Error ? notifError.message : String(notifError)}`,
+        );
       }
     }
 
@@ -406,17 +464,25 @@ export class ExamenService {
    * Uploader un fichier de résultat
    */
   async uploadFichierResultat(
-    examenId: number, 
-    userId: number, 
+    examenId: number,
+    userId: number,
     file: Express.Multer.File,
-    description?: string
+    description?: string,
+    membership?: StaffMembership,
   ) {
-    const examen = await this.getExamenById(examenId, userId);
-    
+    const examen = await this.getExamenById(examenId, userId, membership);
+
     // Vérifier le type de fichier
-    const allowedTypes = ['application/pdf', 'image/jpeg', 'image/png', 'image/gif'];
+    const allowedTypes = [
+      'application/pdf',
+      'image/jpeg',
+      'image/png',
+      'image/gif',
+    ];
     if (!allowedTypes.includes(file.mimetype)) {
-      throw new BadRequestException('Type de fichier non autorisé. Utilisez PDF ou images.');
+      throw new BadRequestException(
+        'Type de fichier non autorisé. Utilisez PDF ou images.',
+      );
     }
 
     // Vérifier la taille (max 10MB)
@@ -450,7 +516,7 @@ export class ExamenService {
     }
     examen.fichiersResultats.push(fichierResultat);
 
-  await this.examenRepo.save(examen);
+    await this.examenRepo.save(examen);
 
     return {
       message: 'Fichier uploadé avec succès',
@@ -459,21 +525,28 @@ export class ExamenService {
         type: fichierResultat.type,
         taille: fichierResultat.taille,
         dateUpload: fichierResultat.dateUpload,
-      }
+      },
     };
   }
 
   /**
    * Télécharger un fichier de résultat
    */
-  async downloadFichierResultat(examenId: number, userId: number, fileName: string) {
-    const examen = await this.getExamenById(examenId, userId);
-    
+  async downloadFichierResultat(
+    examenId: number,
+    userId: number,
+    fileName: string,
+    membership?: StaffMembership,
+  ) {
+    const examen = await this.getExamenById(examenId, userId, membership);
+
     if (!examen.fichiersResultats) {
       throw new NotFoundException('Aucun fichier associé à cet examen.');
     }
 
-  const fichier = examen.fichiersResultats.find((f: FichierResultat) => f.nom === fileName);
+    const fichier = examen.fichiersResultats.find(
+      (f: FichierResultat) => f.nom === fileName,
+    );
     if (!fichier) {
       throw new NotFoundException('Fichier non trouvé.');
     }
@@ -496,19 +569,26 @@ export class ExamenService {
   /**
    * Supprimer un fichier de résultat
    */
-  async supprimerFichierResultat(examenId: number, userId: number, fileName: string) {
-    const examen = await this.getExamenById(examenId, userId);
-    
+  async supprimerFichierResultat(
+    examenId: number,
+    userId: number,
+    fileName: string,
+    membership?: StaffMembership,
+  ) {
+    const examen = await this.getExamenById(examenId, userId, membership);
+
     if (!examen.fichiersResultats) {
       throw new NotFoundException('Aucun fichier associé à cet examen.');
     }
 
-  const fichierIndex = examen.fichiersResultats.findIndex((f: FichierResultat) => f.nom === fileName);
+    const fichierIndex = examen.fichiersResultats.findIndex(
+      (f: FichierResultat) => f.nom === fileName,
+    );
     if (fichierIndex === -1) {
       throw new NotFoundException('Fichier non trouvé.');
     }
 
-  const fichier = examen.fichiersResultats[fichierIndex];
+    const fichier = examen.fichiersResultats[fichierIndex];
     if (!fichier) {
       throw new NotFoundException('Fichier non trouvé.');
     }
@@ -524,16 +604,20 @@ export class ExamenService {
 
     return {
       message: 'Fichier supprimé avec succès',
-      fichierSupprime: fichier.nom
+      fichierSupprime: fichier.nom,
     };
   }
 
   /**
    * Lister les fichiers d'un examen
    */
-  async listerFichiersResultat(examenId: number, userId: number) {
-    const examen = await this.getExamenById(examenId, userId);
-    
+  async listerFichiersResultat(
+    examenId: number,
+    userId: number,
+    membership?: StaffMembership,
+  ) {
+    const examen = await this.getExamenById(examenId, userId, membership);
+
     if (!examen.fichiersResultats) {
       return { fichiers: [] };
     }
@@ -545,7 +629,7 @@ export class ExamenService {
         taille: f.taille,
         dateUpload: f.dateUpload,
         description: f.description,
-      }))
+      })),
     };
   }
 
@@ -555,9 +639,13 @@ export class ExamenService {
    * - Cache Redis (TTL: 300s)
    * - Isolation tenant stricte
    */
-  async getExamenById(id: number, userId: number) {
+  async getExamenById(
+    id: number,
+    userId: number,
+    membership?: StaffMembership,
+  ) {
     // ✅ Cache key
-    const cacheKey = `examen:${id}:${userId}`;
+    const cacheKey = `examen:${id}:${userId}:${getDepartmentScopeCacheKey(membership)}`;
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
       this.logger.debug(`Cache HIT for examen: ${cacheKey}`);
@@ -565,51 +653,83 @@ export class ExamenService {
     }
 
     // ✅ OPTIMISATION SQL: QueryBuilder optimisé pour éviter N+1
-    const examen = await this.examenRepo
+    const queryBuilder = this.examenRepo
       .createQueryBuilder('examen')
       .leftJoinAndSelect('examen.consultation', 'consultation')
       .leftJoinAndSelect('consultation.patient', 'consultationPatient')
+      .leftJoinAndSelect('consultation.department', 'consultationDepartment')
       .leftJoinAndSelect('consultationPatient.user', 'consultationPatientUser')
       .leftJoinAndSelect('consultation.medecin', 'medecinMembership')
       .leftJoinAndSelect('consultation.user', 'consultationUser')
       .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
       .leftJoinAndSelect('hospitalization.patient', 'hospPatient')
+      .leftJoinAndSelect(
+        'hospitalization.department',
+        'hospitalizationDepartment',
+      )
       .leftJoinAndSelect('hospPatient.user', 'hospPatientUser')
-      .leftJoinAndSelect('hospitalization.responsibleDoctorMembership', 'responsibleDoctorMembership')
-      .leftJoinAndSelect('examen.hospitalizationFollowUp', 'hospitalizationFollowUp')
-      .leftJoinAndSelect('hospitalizationFollowUp.hospitalization', 'hfuHospitalization')
+      .leftJoinAndSelect(
+        'hospitalization.responsibleDoctorMembership',
+        'responsibleDoctorMembership',
+      )
+      .leftJoinAndSelect(
+        'examen.hospitalizationFollowUp',
+        'hospitalizationFollowUp',
+      )
+      .leftJoinAndSelect(
+        'hospitalizationFollowUp.hospitalization',
+        'hfuHospitalization',
+      )
+      .leftJoinAndSelect('hfuHospitalization.department', 'hfuDepartment')
       .leftJoinAndSelect('hfuHospitalization.patient', 'hfuPatient')
-      .leftJoinAndSelect('examen.prescripteurMembership', 'prescripteurMembership')
+      .leftJoinAndSelect(
+        'examen.prescripteurMembership',
+        'prescripteurMembership',
+      )
       .leftJoinAndSelect('examen.patient', 'patient')
       .leftJoinAndSelect('patient.user', 'patientUser')
       .leftJoinAndSelect('examen.user', 'examenUser')
       .where('examen.id = :id', { id })
-      .andWhere(`(
+      .andWhere(
+        `(
         examen.userId = :userId
         OR consultationPatientUser.id = :userId
         OR consultationUser.id = :userId
         OR hospPatientUser.id = :userId
         OR patientUser.id = :userId
-      )`, { userId })
-      .getOne();
+      )`,
+        { userId },
+      );
+    applyDepartmentScopeToQuery(queryBuilder, membership, [
+      'consultation.departmentId',
+      'hospitalization.departmentId',
+      'hfuHospitalization.departmentId',
+    ]);
+
+    const examen = await queryBuilder.getOne();
 
     if (!examen) {
       throw new NotFoundException('Examen introuvable ou accès refusé');
     }
-    
+
     const result = this.attachPatientInfo(examen);
-    
+
     // ✅ Mettre en cache (TTL: 300s = 5 minutes)
     await this.cacheManager.set(cacheKey, result, 300 * 1000);
-    
+
     return result;
   }
 
   /**
    * Valider un examen
    */
-  async validerExamen(id: number, membership: StaffMembership, userId: number, dto: ValiderExamenDto) {
-    const examen = await this.getExamenById(id, userId);
+  async validerExamen(
+    id: number,
+    membership: StaffMembership,
+    userId: number,
+    dto: ValiderExamenDto,
+  ) {
+    const examen = await this.getExamenById(id, userId, membership);
     if (examen.isValidated) {
       return { message: 'Examen déjà validé.' };
     }
@@ -630,11 +750,14 @@ export class ExamenService {
     examen.validatedAt = new Date();
     examen.validatedByMembership = { id: membership.id } as StaffMembership;
     examen.validatedByMembershipId = membership.id;
-    
+
     await this.examenRepo.save(examen);
 
     // Création automatique du dossier médical
-    await this.examensIntegrationService.createDossierFromExamen(examen, userId);
+    await this.examensIntegrationService.createDossierFromExamen(
+      examen,
+      userId,
+    );
 
     // Audit log pour la validation
     await this.auditService.logAsync({
@@ -664,15 +787,20 @@ export class ExamenService {
         examenId: examen.id,
         dossierCreated: true,
         diagnosticsConfirmes: examen.diagnosticsConfirmes,
-      }
+      },
     };
   }
 
   /**
    * Mettre à jour l'interprétation IA
    */
-  async updateInterpretation(id: number, userId: number, interpretation: any) {
-    const examen = await this.getExamenById(id, userId);
+  async updateInterpretation(
+    id: number,
+    userId: number,
+    interpretation: any,
+    membership?: StaffMembership,
+  ) {
+    const examen = await this.getExamenById(id, userId, membership);
     examen.interpretationIA = interpretation;
     await this.examenRepo.save(examen);
     return { message: 'Interprétation IA mise à jour.' };
@@ -683,21 +811,34 @@ export class ExamenService {
    */
   async remove(id: number, membership: StaffMembership, userId: number) {
     // ✅ Utiliser QueryBuilder pour charger l'examen avec createdByStaffId
-    const examenEntity = await this.examenRepo
+    const queryBuilder = this.examenRepo
       .createQueryBuilder('examen')
       .leftJoinAndSelect('examen.consultation', 'consultation')
+      .leftJoinAndSelect('consultation.department', 'consultationDepartment')
       .leftJoinAndSelect('consultation.user', 'consultationUser')
       .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
+      .leftJoinAndSelect(
+        'hospitalization.department',
+        'hospitalizationDepartment',
+      )
       .leftJoinAndSelect('hospitalization.patient', 'hospPatient')
       .leftJoinAndSelect('hospPatient.user', 'hospPatientUser')
       .leftJoinAndSelect('examen.user', 'examenUser')
       .where('examen.id = :id', { id })
-      .andWhere(`(
+      .andWhere(
+        `(
         examen.userId = :userId
         OR consultationUser.id = :userId
         OR hospPatientUser.id = :userId
-      )`, { userId })
-      .getOne();
+      )`,
+        { userId },
+      );
+    applyDepartmentScopeToQuery(queryBuilder, membership, [
+      'consultation.departmentId',
+      'hospitalization.departmentId',
+    ]);
+
+    const examenEntity = await queryBuilder.getOne();
 
     if (!examenEntity) {
       throw new NotFoundException('Examen introuvable ou accès refusé');
@@ -705,11 +846,13 @@ export class ExamenService {
 
     // ✅ SÉCURITÉ: Seul ADMIN peut supprimer un examen
     if (!membership.hasAdminRoles()) {
-      throw new ForbiddenException('Seul un administrateur peut supprimer un examen.');
+      throw new ForbiddenException(
+        'Seul un administrateur peut supprimer un examen.',
+      );
     }
 
-    const examen = await this.getExamenById(id, userId);
-    
+    const examen = await this.getExamenById(id, userId, membership);
+
     // Audit log avant suppression
     await this.auditService.logAsync({
       action: AuditAction.DELETE,
@@ -731,46 +874,72 @@ export class ExamenService {
     });
 
     await this.examenRepo.delete(id);
-    
+
     // ✅ Invalider cache après suppression
-    await this.cacheManager.del(`examen:${id}:${userId}`);
+    await this.cacheManager.del(
+      `examen:${id}:${userId}:${getDepartmentScopeCacheKey(membership)}`,
+    );
     await this.cacheManager.del(`examens:${userId}:*`);
-    
+
     return { message: 'Examen supprimé avec succès.' };
   }
 
   /**
    * Mettre à jour un examen
    */
-  async update(id: number, membership: StaffMembership, userId: number, dto: UpdateExamenDto) {
+  async update(
+    id: number,
+    membership: StaffMembership,
+    userId: number,
+    dto: UpdateExamenDto,
+  ) {
     // ✅ Utiliser QueryBuilder pour charger l'examen avec createdByStaffId
-    const examenEntity = await this.examenRepo
+    const queryBuilder = this.examenRepo
       .createQueryBuilder('examen')
       .leftJoinAndSelect('examen.consultation', 'consultation')
+      .leftJoinAndSelect('consultation.department', 'consultationDepartment')
       .leftJoinAndSelect('consultation.user', 'consultationUser')
       .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
+      .leftJoinAndSelect(
+        'hospitalization.department',
+        'hospitalizationDepartment',
+      )
       .leftJoinAndSelect('hospitalization.patient', 'hospPatient')
       .leftJoinAndSelect('hospPatient.user', 'hospPatientUser')
       .leftJoinAndSelect('examen.user', 'examenUser')
       .where('examen.id = :id', { id })
-      .andWhere(`(
+      .andWhere(
+        `(
         examen.userId = :userId
         OR consultationUser.id = :userId
         OR hospPatientUser.id = :userId
-      )`, { userId })
-      .getOne();
+      )`,
+        { userId },
+      );
+
+    applyDepartmentScopeToQuery(queryBuilder, membership, [
+      'consultation.departmentId',
+      'hospitalization.departmentId',
+    ]);
+
+    const examenEntity = await queryBuilder.getOne();
 
     if (!examenEntity) {
       throw new NotFoundException('Examen introuvable ou accès refusé');
     }
 
     // ✅ SÉCURITÉ CRÉATEUR-ONLY: Vérifier ownership
-    if (examenEntity.createdByMembershipId && examenEntity.createdByMembershipId !== membership.id) {
-      throw new ForbiddenException('Seul le membership ayant créé cet examen peut le modifier.');
+    if (
+      examenEntity.createdByMembershipId &&
+      examenEntity.createdByMembershipId !== membership.id
+    ) {
+      throw new ForbiddenException(
+        'Seul le membership ayant créé cet examen peut le modifier.',
+      );
     }
 
-    const examen = await this.getExamenById(id, userId);
-    
+    const examen = await this.getExamenById(id, userId, membership);
+
     // Sauvegarder les anciennes valeurs pour l'audit
     const oldValues = {
       type: examen.type,
@@ -781,7 +950,7 @@ export class ExamenService {
       diagnosticsConfirmes: examen.diagnosticsConfirmes,
       priseEnCharge: examen.priseEnCharge,
     };
-    
+
     // Mise à jour des champs autorisés
     if (dto.type) examen.type = dto.type;
     if (dto.nature) examen.nature = dto.nature;
@@ -789,14 +958,14 @@ export class ExamenService {
     if (dto.resultats) examen.resultats = dto.resultats;
     if (dto.status !== undefined) examen.status = dto.status;
     if (dto.diagnosticsConfirmes) {
-      examen.diagnosticsConfirmes = Array.isArray(dto.diagnosticsConfirmes) 
-        ? dto.diagnosticsConfirmes 
+      examen.diagnosticsConfirmes = Array.isArray(dto.diagnosticsConfirmes)
+        ? dto.diagnosticsConfirmes
         : [dto.diagnosticsConfirmes];
     }
     if (dto.priseEnCharge) examen.priseEnCharge = dto.priseEnCharge;
-    
+
     await this.examenRepo.save(examen);
-    
+
     // Recharger avec les relations pour enrichir avec les infos patient
     const reloaded = await this.examenRepo.findOne({
       where: { id },
@@ -810,9 +979,11 @@ export class ExamenService {
         'hospitalizationFollowUp.hospitalization.patient',
       ],
     });
-    
+
     // ✅ Invalider cache après modification
-    await this.cacheManager.del(`examen:${id}:${userId}`);
+    await this.cacheManager.del(
+      `examen:${id}:${userId}:${getDepartmentScopeCacheKey(membership)}`,
+    );
     await this.cacheManager.del(`examens:${userId}:*`);
 
     // Audit log pour la mise à jour
@@ -838,7 +1009,7 @@ export class ExamenService {
         message: 'Examen mis à jour',
       },
     });
-    
+
     // Retourner l'examen mis à jour pour que le contrôleur puisse le mapper en DTO
     return reloaded ? this.attachPatientInfo(reloaded) : examen;
   }
@@ -847,26 +1018,56 @@ export class ExamenService {
    * ✅ OPTIMISÉ: Rechercher les examens d'un utilisateur
    * Délègue à findAllPaginated pour réutiliser la logique optimisée (cursor-based + cache)
    */
-  async findByUser(userId: number, dto: GetExamensDto) {
+  async findByUser(
+    userId: number,
+    dto: GetExamensDto,
+    membership?: StaffMembership,
+  ) {
     // ✅ Réutiliser findAllPaginated qui est déjà optimisé avec cursor-based pagination et cache
-    return this.findAllPaginated(userId, dto);
+    return this.findAllPaginated(userId, dto, membership);
   }
 
   /**
    * Rechercher les examens d'un patient
    */
-  async findByPatient(patientId: number, userId: number, dto: GetExamensDto) {
-    const { page = 1, limit = 10, search, type, nature, status, sort = 'DESC' } = dto;
+  async findByPatient(
+    patientId: number,
+    userId: number,
+    dto: GetExamensDto,
+    membership?: StaffMembership,
+  ) {
+    const {
+      page = 1,
+      limit = 10,
+      search,
+      type,
+      nature,
+      status,
+      sort = 'DESC',
+    } = dto;
     const qb = this.examenRepo
       .createQueryBuilder('examen')
       .leftJoinAndSelect('examen.consultation', 'consultation')
       .leftJoinAndSelect('consultation.patient', 'patient')
+      .leftJoinAndSelect('consultation.department', 'consultationDepartment')
       .leftJoinAndSelect('patient.user', 'user')
       .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
       .leftJoinAndSelect('hospitalization.patient', 'hpatient')
+      .leftJoinAndSelect(
+        'hospitalization.department',
+        'hospitalizationDepartment',
+      )
       .leftJoinAndSelect('hpatient.user', 'huser')
       // Filtrer STRICTEMENT par patientId (consultation OU hospitalisation)
-      .where('(patient.id = :patientId) OR (hpatient.id = :patientId)', { patientId });
+      .where(
+        '((patient.id = :patientId AND user.id = :userId) OR (hpatient.id = :patientId AND huser.id = :userId))',
+        { patientId, userId },
+      );
+
+    applyDepartmentScopeToQuery(qb, membership, [
+      'consultation.departmentId',
+      'hospitalization.departmentId',
+    ]);
 
     if (search) {
       qb.andWhere(
@@ -905,22 +1106,26 @@ export class ExamenService {
   /**
    * Récupérer le fichier d'un examen (pour compatibilité)
    */
-  async getExamenFile(id: number, userId: number) {
-    const examen = await this.getExamenById(id, userId);
+  async getExamenFile(
+    id: number,
+    userId: number,
+    membership?: StaffMembership,
+  ) {
+    const examen = await this.getExamenById(id, userId, membership);
     if (!examen.fichiersResultats || examen.fichiersResultats.length === 0) {
       throw new NotFoundException('Aucun fichier associé à cet examen.');
     }
-    
+
     // Retourner le premier fichier pour compatibilité
     const fichier = examen.fichiersResultats[0];
     if (!fichier) {
       throw new NotFoundException('Fichier introuvable.');
     }
-    
+
     if (!fs.existsSync(fichier.chemin)) {
       throw new NotFoundException('Fichier introuvable sur le serveur.');
     }
-    
+
     return fs.readFileSync(fichier.chemin);
   }
 
@@ -931,23 +1136,43 @@ export class ExamenService {
     userId: number,
     dto: GetExamensDto,
     format: 'csv' | 'pdf' | 'xlsx',
+    membership?: StaffMembership,
   ) {
     const { page = 1, limit = 1000, search, type, nature, sort = 'DESC' } = dto;
     const qb = this.examenRepo
       .createQueryBuilder('examen')
       .leftJoinAndSelect('examen.consultation', 'consultation')
       .leftJoinAndSelect('consultation.patient', 'patient')
+      .leftJoinAndSelect('consultation.department', 'consultationDepartment')
       .leftJoinAndSelect('patient.user', 'user')
       .leftJoinAndSelect('consultation.medecin', 'medecinMembership')
       .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
       .leftJoinAndSelect('hospitalization.patient', 'hpatient')
+      .leftJoinAndSelect(
+        'hospitalization.department',
+        'hospitalizationDepartment',
+      )
       .leftJoinAndSelect('hpatient.user', 'huser')
-      .leftJoinAndSelect('hospitalization.responsibleDoctorMembership', 'hdocMembership')
-      .leftJoinAndSelect('examen.prescripteurMembership', 'prescripteurMembership')
-      .where(`(
+      .leftJoinAndSelect(
+        'hospitalization.responsibleDoctorMembership',
+        'hdocMembership',
+      )
+      .leftJoinAndSelect(
+        'examen.prescripteurMembership',
+        'prescripteurMembership',
+      )
+      .where(
+        `(
         user.id = :userId
         OR huser.id = :userId
-      )`, { userId });
+      )`,
+        { userId },
+      );
+
+    applyDepartmentScopeToQuery(qb, membership, [
+      'consultation.departmentId',
+      'hospitalization.departmentId',
+    ]);
 
     if (search) {
       qb.andWhere(
@@ -973,15 +1198,26 @@ export class ExamenService {
     if (format === 'csv') {
       try {
         // Implémentation manuelle du CSV pour plus de stabilité
-        const headers = ['ID', 'Patient', 'Type', 'Nature', 'Description', 'Resultats', 'Statut', 'Prescripteur', 'Origine', 'Date'];
-        
+        const headers = [
+          'ID',
+          'Patient',
+          'Type',
+          'Nature',
+          'Description',
+          'Resultats',
+          'Statut',
+          'Prescripteur',
+          'Origine',
+          'Date',
+        ];
+
         const rows = examens.map((e) => {
           const patient = e.consultation?.patient
             ? `${e.consultation.patient.firstName || ''} ${e.consultation.patient.lastName || ''}`.trim()
             : e.hospitalization?.patient
-            ? `${e.hospitalization.patient.firstName || ''} ${e.hospitalization.patient.lastName || ''}`.trim()
-            : 'N/A';
-          
+              ? `${e.hospitalization.patient.firstName || ''} ${e.hospitalization.patient.lastName || ''}`.trim()
+              : 'N/A';
+
           return [
             e.id || '',
             this.escapeCsvField(patient),
@@ -995,24 +1231,28 @@ export class ExamenService {
             e.createdAt ? e.createdAt.toISOString().slice(0, 10) : '',
           ];
         });
-        
+
         const csvLines = [
           headers.join(','),
-          ...rows.map(row => row.join(',')),
+          ...rows.map((row) => row.join(',')),
         ];
-        
+
         const csv = csvLines.join('\n');
         return Buffer.from('\uFEFF' + csv, 'utf-8'); // BOM UTF-8 pour Excel
       } catch (csvError) {
-        this.logger.error('CSV generation error:', csvError instanceof Error ? csvError.stack : csvError);
-        const errorMessage = csvError instanceof Error ? csvError.message : 'Erreur inconnue';
+        this.logger.error(
+          'CSV generation error:',
+          csvError instanceof Error ? csvError.stack : csvError,
+        );
+        const errorMessage =
+          csvError instanceof Error ? csvError.message : 'Erreur inconnue';
         throw new Error(`Erreur lors de la génération du CSV: ${errorMessage}`);
       }
     }
 
     if (format === 'xlsx') {
       const wb = new ExcelJS.Workbook();
-      wb.creator = 'AppMed';
+      wb.creator = 'MediQora';
       wb.created = new Date();
       const ws = wb.addWorksheet('Examens');
 
@@ -1038,15 +1278,20 @@ export class ExamenService {
           fgColor: { argb: 'FF0D47A1' },
         };
         cell.font = { color: { argb: 'FFFFFFFF' }, bold: true };
-        cell.border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
+        cell.border = {
+          top: { style: 'thin' },
+          left: { style: 'thin' },
+          bottom: { style: 'thin' },
+          right: { style: 'thin' },
+        };
       });
 
       examens.forEach((e) => {
         const patient = e.consultation?.patient
           ? `${e.consultation.patient.firstName} ${e.consultation.patient.lastName}`
           : e.hospitalization?.patient
-          ? `${e.hospitalization.patient.firstName} ${e.hospitalization.patient.lastName}`
-          : '';
+            ? `${e.hospitalization.patient.firstName} ${e.hospitalization.patient.lastName}`
+            : '';
         const prescripteur = e.prescripteurMembership?.id ?? '';
         ws.addRow({
           id: e.id,
@@ -1057,7 +1302,7 @@ export class ExamenService {
           resultats: e.resultats || '',
           statut: e.status,
           prescripteur,
-          origine: e.consultationId ? 'Consultation' : 'Suivi d\'hosp.',
+          origine: e.consultationId ? 'Consultation' : "Suivi d'hosp.",
           createdAt: e.createdAt.toISOString().slice(0, 10),
         });
       });
@@ -1065,7 +1310,11 @@ export class ExamenService {
       ws.eachRow((row: ExcelJS.Row, rowNumber: number) => {
         if (rowNumber > 1 && rowNumber % 2 === 0) {
           row.eachCell((cell: ExcelJS.Cell) => {
-            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5F5F5' } };
+            cell.fill = {
+              type: 'pattern',
+              pattern: 'solid',
+              fgColor: { argb: 'FFF5F5F5' },
+            };
           });
         }
       });
@@ -1077,20 +1326,21 @@ export class ExamenService {
     const doc = new PDFDocument();
     const chunks: Uint8Array[] = [];
     doc.on('data', (chunk) => chunks.push(chunk));
-    doc
-      .fontSize(18)
-      .text('Export Examens', { align: 'center' })
-      .moveDown();
+    doc.fontSize(18).text('Export Examens', { align: 'center' }).moveDown();
 
     examens.forEach((e, i) => {
       doc.fontSize(11);
       doc.text(`Examen #${e.id}`);
-      doc.text(`Patient : ${e.consultation?.patient ? `${e.consultation.patient.firstName} ${e.consultation.patient.lastName}` : e.hospitalization?.patient ? `${e.hospitalization.patient.firstName} ${e.hospitalization.patient.lastName}` : 'N/A'}`);
+      doc.text(
+        `Patient : ${e.consultation?.patient ? `${e.consultation.patient.firstName} ${e.consultation.patient.lastName}` : e.hospitalization?.patient ? `${e.hospitalization.patient.firstName} ${e.hospitalization.patient.lastName}` : 'N/A'}`,
+      );
       doc.text(`Type: ${e.type}`);
       doc.text(`Nature: ${e.nature}`);
       doc.text(`Description: ${e.description || 'N/A'}`);
       doc.text(`Statut: ${e.status}`);
-      doc.text(`Origine: ${e.consultationId ? 'Consultation' : 'Suivi d\'hosp.'}`);
+      doc.text(
+        `Origine: ${e.consultationId ? 'Consultation' : "Suivi d'hosp."}`,
+      );
       doc.text(`Prescripteur: ${e.prescripteurMembership?.id ?? 'N/A'}`);
       doc.text(`Résultats: ${e.resultats || 'N/A'}`);
       doc.text(
@@ -1112,8 +1362,9 @@ export class ExamenService {
     userId: number,
     id: number,
     format: 'csv' | 'pdf' | 'xlsx',
+    membership?: StaffMembership,
   ) {
-    const examen = await this.getExamenById(id, userId);
+    const examen = await this.getExamenById(id, userId, membership);
     return this.generateExportFile([examen], format);
   }
 
@@ -1121,23 +1372,45 @@ export class ExamenService {
     userId: number,
     patientId: number,
     format: 'csv' | 'pdf' | 'xlsx',
+    membership?: StaffMembership,
   ) {
     const qb = this.examenRepo
       .createQueryBuilder('examen')
       .leftJoinAndSelect('examen.consultation', 'consultation')
       .leftJoinAndSelect('consultation.patient', 'patient')
+      .leftJoinAndSelect('consultation.department', 'consultationDepartment')
       .leftJoinAndSelect('patient.user', 'user')
       .leftJoinAndSelect('consultation.medecin', 'medecinMembership')
       .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
       .leftJoinAndSelect('hospitalization.patient', 'hpatient')
+      .leftJoinAndSelect(
+        'hospitalization.department',
+        'hospitalizationDepartment',
+      )
       .leftJoinAndSelect('hpatient.user', 'huser')
-      .leftJoinAndSelect('hospitalization.responsibleDoctorMembership', 'hdocMembership')
-      .leftJoinAndSelect('examen.prescripteurMembership', 'prescripteurMembership')
-      .where('(patient.id = :patientId) OR (hpatient.id = :patientId)', { patientId })
-      .andWhere(`(
+      .leftJoinAndSelect(
+        'hospitalization.responsibleDoctorMembership',
+        'hdocMembership',
+      )
+      .leftJoinAndSelect(
+        'examen.prescripteurMembership',
+        'prescripteurMembership',
+      )
+      .where('(patient.id = :patientId) OR (hpatient.id = :patientId)', {
+        patientId,
+      })
+      .andWhere(
+        `(
         user.id = :userId OR huser.id = :userId
-      )`, { userId })
+      )`,
+        { userId },
+      )
       .orderBy('examen.createdAt', 'DESC');
+
+    applyDepartmentScopeToQuery(qb, membership, [
+      'consultation.departmentId',
+      'hospitalization.departmentId',
+    ]);
 
     const examens = await qb.getMany();
     return this.generateExportFile(examens, format);
@@ -1147,19 +1420,35 @@ export class ExamenService {
     userId: number,
     consultationId: number,
     format: 'csv' | 'pdf' | 'xlsx',
+    membership?: StaffMembership,
   ) {
-    const qb = this.examenRepo
-      .createQueryBuilder('examen')
-      .leftJoinAndSelect('examen.consultation', 'consultation')
-      .leftJoinAndSelect('consultation.patient', 'patient')
-      .leftJoinAndSelect('patient.user', 'user')
-      .leftJoinAndSelect('consultation.medecin', 'medecinMembership')
-      .leftJoinAndSelect('examen.prescripteurMembership', 'prescripteurMembership')
-      .where('consultation.id = :consultationId', { consultationId })
-      .andWhere(`(user.id = :userId OR meduser.id = :userId OR prescripteurUser.id = :userId)`, { userId })
-      .orderBy('examen.createdAt', 'DESC');
+    const consultation = await this.consultationRepo.findOne({
+      where: { id: consultationId, user: { id: userId } },
+      relations: ['department'],
+    });
 
-    const examens = await qb.getMany();
+    if (!consultation) {
+      throw new NotFoundException('Consultation non trouvée ou accès refusé');
+    }
+
+    if (membership) {
+      assertDepartmentAccess(
+        membership,
+        consultation.departmentId,
+        `la consultation ${consultationId}`,
+      );
+    }
+
+    const examens = await this.examenRepo.find({
+      where: { consultation: { id: consultationId } },
+      relations: [
+        'consultation',
+        'consultation.patient',
+        'prescripteurMembership',
+      ],
+      order: { createdAt: 'DESC' },
+    });
+
     return this.generateExportFile(examens, format);
   }
 
@@ -1167,20 +1456,40 @@ export class ExamenService {
     userId: number,
     followUpId: number,
     format: 'csv' | 'pdf' | 'xlsx',
+    membership?: StaffMembership,
   ) {
-    const qb = this.examenRepo
-      .createQueryBuilder('examen')
-      .leftJoinAndSelect('examen.hospitalizationFollowUp', 'followup')
-      .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
-      .leftJoinAndSelect('hospitalization.patient', 'hpatient')
-      .leftJoinAndSelect('hpatient.user', 'huser')
-      .leftJoinAndSelect('hospitalization.responsibleDoctorMembership', 'hdocMembership')
-      .leftJoinAndSelect('examen.prescripteurMembership', 'prescripteurMembership')
-      .where('examen.hospitalizationFollowUpId = :followUpId', { followUpId })
-      .andWhere(`(huser.id = :userId OR hdocuser.id = :userId OR prescripteurUser.id = :userId)`, { userId })
-      .orderBy('examen.createdAt', 'DESC');
+    const followUp = await this.followUpRepo.findOne({
+      where: {
+        id: followUpId,
+        hospitalization: { patient: { user: { id: userId } } },
+      },
+      relations: ['hospitalization', 'hospitalization.department'],
+    });
 
-    const examens = await qb.getMany();
+    if (!followUp) {
+      throw new NotFoundException(
+        "Suivi d'hospitalisation non trouvé ou accès refusé",
+      );
+    }
+
+    if (membership) {
+      assertDepartmentAccess(
+        membership,
+        followUp.hospitalization?.department?.id,
+        `le suivi d'hospitalisation ${followUpId}`,
+      );
+    }
+
+    const examens = await this.examenRepo.find({
+      where: { hospitalizationFollowUpId: followUpId },
+      relations: [
+        'hospitalization',
+        'hospitalization.patient',
+        'prescripteurMembership',
+      ],
+      order: { createdAt: 'DESC' },
+    });
+
     return this.generateExportFile(examens, format);
   }
 
@@ -1194,10 +1503,11 @@ export class ExamenService {
   async findAllPaginated(
     userId: number,
     dto: GetExamensDto & { cursor?: string; limit?: number },
+    membership?: StaffMembership,
   ) {
     const limit = Math.min(dto.limit || 50, 100);
-    const cacheKey = `examens:${userId}:${dto.cursor || 'first'}:${limit}:${dto.patientId || ''}:${dto.consultationId || ''}:${dto.type || ''}:${dto.status || ''}`;
-    
+    const cacheKey = `examens:${userId}:${getDepartmentScopeCacheKey(membership)}:${dto.cursor || 'first'}:${limit}:${dto.patientId || ''}:${dto.consultationId || ''}:${dto.type || ''}:${dto.status || ''}`;
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
@@ -1210,27 +1520,43 @@ export class ExamenService {
       .createQueryBuilder('examen')
       .leftJoinAndSelect('examen.consultation', 'consultation')
       .leftJoinAndSelect('consultation.patient', 'consultationPatient')
+      .leftJoinAndSelect('consultation.department', 'consultationDepartment')
       .leftJoinAndSelect('consultationPatient.user', 'consultationPatientUser')
       .leftJoinAndSelect('consultation.user', 'consultationUser')
       .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
       .leftJoinAndSelect('hospitalization.patient', 'hospPatient')
+      .leftJoinAndSelect(
+        'hospitalization.department',
+        'hospitalizationDepartment',
+      )
       .leftJoinAndSelect('hospPatient.user', 'hospPatientUser')
       .leftJoinAndSelect('examen.patient', 'patient')
       .leftJoinAndSelect('patient.user', 'patientUser')
       .leftJoinAndSelect('examen.user', 'examenUser')
-      .where(`(
+      .where(
+        `(
         examen.userId = :userId
         OR consultationPatientUser.id = :userId
         OR consultationUser.id = :userId
         OR hospPatientUser.id = :userId
         OR patientUser.id = :userId
-      )`, { userId });
+      )`,
+        { userId },
+      );
+
+    applyDepartmentScopeToQuery(queryBuilder, membership, [
+      'consultation.departmentId',
+      'hospitalization.departmentId',
+    ]);
 
     // Filtres
     if (dto.patientId) {
-      queryBuilder.andWhere('(consultationPatient.id = :patientId OR hospPatient.id = :patientId OR patient.id = :patientId)', {
-        patientId: dto.patientId,
-      });
+      queryBuilder.andWhere(
+        '(consultationPatient.id = :patientId OR hospPatient.id = :patientId OR patient.id = :patientId)',
+        {
+          patientId: dto.patientId,
+        },
+      );
     }
 
     if (dto.consultationId) {
@@ -1262,7 +1588,7 @@ export class ExamenService {
     if (dto.search) {
       queryBuilder.andWhere(
         '(examen.description ILIKE :search OR examen.nature ILIKE :search)',
-        { search: `%${dto.search}%` }
+        { search: `%${dto.search}%` },
       );
     }
 
@@ -1276,7 +1602,9 @@ export class ExamenService {
       sort,
     );
 
-    const mappedData = result.data.map((examen: any) => this.attachPatientInfo(examen));
+    const mappedData = result.data.map((examen: any) =>
+      this.attachPatientInfo(examen),
+    );
 
     const response = {
       ...result,
@@ -1303,7 +1631,9 @@ export class ExamenService {
   /**
    * Générer un template de résultat selon le type d'examen
    */
-  async getResultatTemplate(type: ExamenType): Promise<Partial<ResultatStructure>> {
+  async getResultatTemplate(
+    type: ExamenType,
+  ): Promise<Partial<ResultatStructure>> {
     switch (type) {
       case ExamenType.BIOLOGIE:
         return {
@@ -1324,7 +1654,7 @@ export class ExamenService {
 
       case ExamenType.IMAGERIE:
         return {
-          resume: 'Examen d\'imagerie normal',
+          resume: "Examen d'imagerie normal",
           laboratoire: '',
           datePrelevement: new Date(),
         } as ResultatStructure;
@@ -1344,18 +1674,22 @@ export class ExamenService {
   /**
    * Interprétation IA contextuelle des résultats d'examen
    */
-  async interpreterResultatsIA(examenId: number, userId: number) {
-    const examen = await this.getExamenById(examenId, userId);
-    
+  async interpreterResultatsIA(
+    examenId: number,
+    userId: number,
+    membership?: StaffMembership,
+  ) {
+    const examen = await this.getExamenById(examenId, userId, membership);
+
     // Pour l'instant, retourner une interprétation simulée
     // TODO: Intégrer avec ExamensIAService
     const interpretationIA = {
-      resume: "Interprétation IA des résultats en cours de développement",
+      resume: 'Interprétation IA des résultats en cours de développement',
       evaluation: {
-        normalite: "NORMAL" as const,
-        urgence: "BASSE" as const,
+        normalite: 'NORMAL' as const,
+        urgence: 'BASSE' as const,
       },
-      diagnosticsSuggeres: []
+      diagnosticsSuggeres: [],
     };
 
     // Sauvegarder l'interprétation
@@ -1364,7 +1698,7 @@ export class ExamenService {
 
     return {
       message: 'Interprétation IA contextuelle générée avec succès',
-      interpretation: interpretationIA
+      interpretation: interpretationIA,
     };
   }
 
@@ -1375,17 +1709,24 @@ export class ExamenService {
     id: number,
     userId: number,
     updateDto: UpdateExamenResultatsDto,
-    files: { fichiers?: Express.Multer.File[] }
+    files: { fichiers?: Express.Multer.File[] },
+    membership?: StaffMembership,
   ) {
-    const examen = await this.getExamenById(id, userId);
-    
+    const examen = await this.getExamenById(id, userId, membership);
+
     // Traiter les fichiers uploadés
     const fichiersResultats: FichierResultat[] = [];
-    
+
     if (files?.fichiers && files.fichiers.length > 0) {
       for (const file of files.fichiers) {
         // Uploader le fichier et récupérer les métadonnées
-        await this.uploadFichierResultat(id, userId, file, file.originalname);
+        await this.uploadFichierResultat(
+          id,
+          userId,
+          file,
+          file.originalname,
+          membership,
+        );
       }
     }
 
@@ -1393,24 +1734,27 @@ export class ExamenService {
     const updateData: any = {
       ...updateDto,
       dateReceptionResultats: new Date(),
-      status: updateDto.status || ExamenStatus.TERMINE
+      status: updateDto.status || ExamenStatus.TERMINE,
     };
 
     // Ajouter les nouveaux fichiers aux fichiers existants
     if (fichiersResultats.length > 0) {
       const fichiersExistants = examen.fichiersResultats || [];
-      updateData.fichiersResultats = [...fichiersExistants, ...fichiersResultats];
+      updateData.fichiersResultats = [
+        ...fichiersExistants,
+        ...fichiersResultats,
+      ];
     }
 
     await this.examenRepo.update(id, updateData);
 
     // Récupérer l'examen mis à jour
-    const examenMisAJour = await this.getExamenById(id, userId);
+    const examenMisAJour = await this.getExamenById(id, userId, membership);
 
     return {
       message: 'Résultats et fichiers mis à jour avec succès',
       examen: examenMisAJour,
-      fichiersAjoutes: fichiersResultats.length
+      fichiersAjoutes: fichiersResultats.length,
     };
   }
 
@@ -1420,20 +1764,21 @@ export class ExamenService {
   async updateResultats(
     id: number,
     userId: number,
-    updateDto: UpdateExamenResultatsDto
+    updateDto: UpdateExamenResultatsDto,
+    membership?: StaffMembership,
   ) {
-    const examen = await this.getExamenById(id, userId);
-    
+    const examen = await this.getExamenById(id, userId, membership);
+
     const updateData: any = {
       ...updateDto,
       dateReceptionResultats: new Date(),
-      status: updateDto.status || ExamenStatus.TERMINE
+      status: updateDto.status || ExamenStatus.TERMINE,
     };
 
     await this.examenRepo.update(id, updateData);
 
     // Récupérer l'examen mis à jour
-    const examenMisAJour = await this.getExamenById(id, userId);
+    const examenMisAJour = await this.getExamenById(id, userId, membership);
 
     // ✅ Notification: Résultats d'examen prêts
     if (this.notificationService && updateDto.status === ExamenStatus.TERMINE) {
@@ -1441,7 +1786,12 @@ export class ExamenService {
         // Récupérer l'examen avec ses relations pour les notifications
         const examenComplet = await this.examenRepo.findOne({
           where: { id },
-          relations: ['consultation', 'consultation.medecin', 'consultation.patient', 'prescripteurMembership'],
+          relations: [
+            'consultation',
+            'consultation.medecin',
+            'consultation.patient',
+            'prescripteurMembership',
+          ],
         });
 
         if (examenComplet) {
@@ -1458,7 +1808,7 @@ export class ExamenService {
               membershipId: medecinMembershipId, // ✅ Utiliser membership ID
               type: NotificationType.EXAMEN_RESULTS_READY,
               priority: NotificationPriority.HIGH,
-              title: '📋 Résultats d\'examen disponibles',
+              title: "📋 Résultats d'examen disponibles",
               message: `${examenComplet.type} - ${examenComplet.nature} pour ${patientName}`,
               data: {
                 examenId: id,
@@ -1471,13 +1821,15 @@ export class ExamenService {
           }
         }
       } catch (notifError) {
-        this.logger.error(`Erreur notification résultats prêts: ${notifError instanceof Error ? notifError.message : String(notifError)}`);
+        this.logger.error(
+          `Erreur notification résultats prêts: ${notifError instanceof Error ? notifError.message : String(notifError)}`,
+        );
       }
     }
 
     return {
       message: 'Résultats mis à jour avec succès',
-      examen: examenMisAJour
+      examen: examenMisAJour,
     };
   }
 
@@ -1486,16 +1838,20 @@ export class ExamenService {
    */
   private escapeCsvField(field: string): string {
     if (!field) return '';
-    
+
     // Nettoyer les retours à la ligne
     const cleaned = field.replace(/[\r\n]+/g, ' ').trim();
-    
+
     // Si le champ contient des virgules, guillemets ou espaces, l'entourer de guillemets
-    if (cleaned.includes(',') || cleaned.includes('"') || cleaned.includes('\n')) {
+    if (
+      cleaned.includes(',') ||
+      cleaned.includes('"') ||
+      cleaned.includes('\n')
+    ) {
       // Échapper les guillemets doubles en les doublant
       return `"${cleaned.replace(/"/g, '""')}"`;
     }
-    
+
     return cleaned;
   }
 
@@ -1515,7 +1871,8 @@ export class ExamenService {
     const patientLastName = patient?.lastName ?? patient?.nom ?? null;
 
     let patientFullName: string | null = null;
-    const composed = `${patientFirstName || ''} ${patientLastName || ''}`.trim();
+    const composed =
+      `${patientFirstName || ''} ${patientLastName || ''}`.trim();
     if (composed) {
       patientFullName = composed;
     } else if (patient?.fullName) {

@@ -134,7 +134,7 @@ describe('🔐 ConsultationController — Tests de permissions', () => {
       });
 
       it('UPDATE_ROLES devrait être restreint vs READ_ROLES', () => {
-        expect(CONSULTATION_UPDATE_ROLES.length).toBeLessThanOrEqual(CONSULTATION_CREATE_ROLES.length);
+        expect(CONSULTATION_UPDATE_ROLES.length).toBeLessThanOrEqual(CONSULTATION_READ_ROLES.length);
       });
     });
 

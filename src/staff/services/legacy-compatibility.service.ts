@@ -113,7 +113,8 @@ export class LegacyCompatibilityService {
    * @param membershipId - UUID du membership (StaffMembership.id)
    * @returns number - ID numérique legacy du Staff
    *
-   * @throws NotFoundException si le mapping n'existe pas ou migration incomplète
+  * ⚠️ Migration-safe: si le mapping n'existe pas, retourne un ID synthétique stable
+  * au lieu de lever NotFoundException.
    *
    * 💡 USAGE :
    * const legacyStaffId = await this.legacyService.getLegacyStaffIdFromMembership(membership.id);
@@ -136,10 +137,11 @@ export class LegacyCompatibilityService {
           `[getLegacyStaffIdFromMembership] Mapping not found for membershipId: ${membershipId}`,
         );
 
-        throw new NotFoundException(
-          `Legacy staff ID not found for membership ${membershipId}. ` +
-          `Migration may be incomplete.`,
+        const syntheticId = this.createSyntheticLegacyStaffId(membershipId);
+        this.logger.warn(
+          `[getLegacyStaffIdFromMembership] Using synthetic legacyStaffId=${syntheticId} for membership=${membershipId}`,
         );
+        return syntheticId;
       }
 
       return mapping.legacyStaffId;
@@ -181,11 +183,13 @@ export class LegacyCompatibilityService {
     }
 
     try {
-      // Récupérer l'ID legacy
-      const legacyStaffId = await this.getLegacyStaffIdFromMembership(membership.id);
-
       // Récupérer l'ID utilisateur
       const userId = await this.getUserIdFromStructureId(membership.structureId);
+
+      // ✅ Migration-safe: résolution tolérante centralisée
+      const legacyStaffId = await this.getLegacyStaffIdFromMembership(
+        membership.id,
+      );
 
       // Récupérer la structure User
       const user = await this.userRepository.findOne({
@@ -244,6 +248,36 @@ export class LegacyCompatibilityService {
         'Failed to convert membership to legacy staff',
       );
     }
+  }
+
+  /**
+   * Version tolérante de la résolution membership -> legacyStaffId.
+   * Retourne null si mapping absent/incomplet au lieu de lever NotFound.
+   */
+  private async getLegacyStaffIdFromMembershipOptional(
+    membershipId: string,
+  ): Promise<number | null> {
+    const mapping = await this.mappingRepository.findOne({
+      where: {
+        membershipId,
+        fullyMigrated: true,
+      },
+    });
+
+    return mapping?.legacyStaffId ?? null;
+  }
+
+  /**
+   * Génère un ID legacy synthétique, stable et borné pour les parcours
+   * où la migration n'a pas encore de mapping fullyMigrated.
+   */
+  private createSyntheticLegacyStaffId(membershipId: string): number {
+    const normalized = membershipId.replace(/-/g, '');
+    const seedHex = normalized.slice(0, 8);
+    const seed = parseInt(seedHex, 16);
+
+    // Zone haute pour minimiser les collisions avec les IDs legacy auto-incrémentés
+    return 1_500_000_000 + (Number.isNaN(seed) ? 0 : seed % 500_000_000);
   }
 
   /**

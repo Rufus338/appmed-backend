@@ -81,7 +81,7 @@ export class CodeQualityService {
     this.sonarToken = this.configService.get('SONAR_TOKEN', '');
     this.projectKey = this.configService.get(
       'SONAR_PROJECT_KEY',
-      'appmed-backend',
+      'mediqora-backend',
     );
   }
 

@@ -78,9 +78,10 @@ export type CreateAuditLogInput = {
 export type AuditLogFilters = {
     userId?: number;
     membershipId?: string;
+  module?: string;
     action?: AuditAction;
     resourceType?: AuditResourceType;
-    resourceId?: number;
+  resourceId?: string | number;
     success?: boolean;
     startDate?: Date;
     endDate?: Date;
@@ -400,6 +401,7 @@ export class AuditService {
       .createQueryBuilder('audit')
       .leftJoinAndSelect('audit.user', 'user')
       .leftJoinAndSelect('audit.membership', 'membership')
+      .leftJoinAndSelect('membership.identity', 'membershipIdentity')
       .orderBy('audit.createdAt', 'DESC')
       .skip((currentPage - 1) * currentLimit)
       .take(currentLimit);
@@ -408,6 +410,17 @@ export class AuditService {
       queryBuilder.andWhere('audit.membershipId = :membershipId', {
         membershipId: filters.membershipId,
       });
+    }
+
+    if (filters.module) {
+      const normalizedModule = filters.module.trim().replace(/^\/+|\/+$/g, '');
+      queryBuilder.andWhere(
+        '(audit.endpoint ILIKE :moduleExact OR audit.endpoint ILIKE :moduleNested)',
+        {
+          moduleExact: `/api/${normalizedModule}`,
+          moduleNested: `/api/${normalizedModule}/%`,
+        },
+      );
     }
 
     if (filters.userId) {
@@ -430,7 +443,7 @@ export class AuditService {
 
     if (filters.resourceId) {
       queryBuilder.andWhere('audit.resourceId = :resourceId', {
-        resourceId: filters.resourceId,
+        resourceId: String(filters.resourceId),
       });
     }
 
@@ -465,6 +478,7 @@ export class AuditService {
       .createQueryBuilder('audit')
       .leftJoinAndSelect('audit.user', 'user')
       .leftJoinAndSelect('audit.membership', 'membership')
+      .leftJoinAndSelect('membership.identity', 'membershipIdentity')
       .orderBy('audit.createdAt', 'DESC')
       .take(5);
     const testLogs = await testQuery.getMany();

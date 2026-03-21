@@ -17,6 +17,8 @@ describe('TenantIsolationGuard', () => {
           method: 'GET',
         }),
       }),
+      getHandler: jest.fn().mockReturnValue(() => {}),
+      getClass: jest.fn().mockReturnValue(class {}),
     }) as unknown as ExecutionContext;
 
   beforeEach(async () => {
@@ -25,7 +27,9 @@ describe('TenantIsolationGuard', () => {
         TenantIsolationGuard,
         {
           provide: Reflector,
-          useValue: {},
+          useValue: {
+            getAllAndOverride: jest.fn().mockReturnValue(false),
+          },
         },
       ],
     }).compile();

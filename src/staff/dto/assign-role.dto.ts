@@ -1,10 +1,12 @@
 import {
   IsEnum,
+  IsInt,
   IsOptional,
   IsString,
   IsNotEmpty,
   IsUUID,
   Length,
+  Min,
 } from 'class-validator';
 import { StaffRole, RoleScope } from '../entities/membership-role.entity';
 import { ApiProperty } from '@nestjs/swagger';
@@ -44,6 +46,17 @@ export class AssignRoleDto {
   @IsOptional()
   @IsEnum(RoleScope)
   scope?: RoleScope = RoleScope.GLOBAL;
+
+  @ApiProperty({
+    description:
+      'Department ID for department-scoped roles (required for DEPARTMENT/TEMPORARY/PROJECT scopes)',
+    example: 12,
+    required: false,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  departmentId?: number;
 
   @ApiProperty({
     description: 'Start validity date (ISO 8601, defaults to today)',

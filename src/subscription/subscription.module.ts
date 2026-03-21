@@ -13,6 +13,7 @@ import { SubscriptionLimitsService } from './subscription-limits.service';
 import { SubscriptionThresholdService } from './subscription-threshold.service';
 import { SubscriptionIaQuotaService } from './subscription-ia-quota.service';
 import { TrackingService } from './tracking.service';
+import { SubscriptionExpirationScheduler } from './subscription-expiration.scheduler';
 import { ScheduleGuard } from './guards/schedule.guard';
 import { User } from '../user/user.entity';
 import { PaymentModule } from '../payment/payment.module';
@@ -20,6 +21,7 @@ import { AuthModule } from '../auth/auth.module';
 import { SecurityModule } from '../security/security.module';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { AuditLog } from '../audit/audit.entity';
 
 @Module({
   imports: [
@@ -30,6 +32,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
       User,
       Identity,
       StaffMembership,
+      AuditLog,
     ]),
     ConfigModule,
     PaymentModule,
@@ -53,6 +56,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     SubscriptionThresholdService,
     SubscriptionIaQuotaService,
     TrackingService,
+    SubscriptionExpirationScheduler,
     ScheduleGuard,
   ],
   exports: [

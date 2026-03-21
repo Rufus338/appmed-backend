@@ -6,10 +6,10 @@ import {
   Delete,
   Param,
   Body,
-  Res,
+  StreamableFile,
+  Header,
   ParseIntPipe,
 } from '@nestjs/common';
-import { Response } from 'express';
 import {
   ApiBearerAuth,
   ApiTags,
@@ -49,8 +49,10 @@ export class OrdonnanceController {
   @RequiredRoles(...PRESCRIPTION_READ_ROLES)
   @ApiOperation({ summary: 'Lister toutes les ordonnances' })
   async getAll(@GetMembership() membership: StaffMembership) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    const res = await this.ordonnanceService.findByUser(userId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const res = await this.ordonnanceService.findByUser(userId, {}, membership);
     return res; // {items,total,page,limit,totalPages}
   }
 
@@ -61,11 +63,15 @@ export class OrdonnanceController {
     @Param('id') consultationId: number,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    const ordonnances = await this.ordonnanceService.getOrdonnancesByConsultationId(
-      consultationId,
-      userId,
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
     );
+    const ordonnances =
+      await this.ordonnanceService.getOrdonnancesByConsultationId(
+        consultationId,
+        userId,
+        membership,
+      );
     // ordonnances est déjà { message, data: OrdonnanceResponseDto[] }
     return ordonnances;
   }
@@ -77,8 +83,14 @@ export class OrdonnanceController {
     @Param('id') patientId: number,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    return this.ordonnanceService.getOrdonnancesByPatientId(patientId, userId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return this.ordonnanceService.getOrdonnancesByPatientId(
+      patientId,
+      userId,
+      membership,
+    );
   }
 
   @Get('consultation/:id/export.csv')
@@ -86,25 +98,22 @@ export class OrdonnanceController {
   @ApiOperation({
     summary: "Exporter les ordonnances d'une consultation (CSV)",
   })
+  @Header('Content-Type', 'text/csv')
   async exportCsv(
     @Param('id', ParseIntPipe) consultationId: number,
     @GetMembership() membership: StaffMembership,
-    @Res() res: Response,
-  ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+  ): Promise<StreamableFile> {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     const buffer = await this.ordonnanceService.exportCsvByConsultation(
       consultationId,
       userId,
+      membership,
     );
-    res
-      .type('text/csv')
-      .set(
-        'Content-Disposition',
-        'attachment; filename="ordonnances_consultation_' +
-          consultationId +
-          '.csv"',
-      )
-      .send(buffer);
+    return new StreamableFile(buffer, {
+      disposition: `attachment; filename="ordonnances_consultation_${consultationId}.csv"`,
+    });
   }
 
   @Get('consultation/:id/export.pdf')
@@ -112,25 +121,43 @@ export class OrdonnanceController {
   @ApiOperation({
     summary: "Exporter les ordonnances d'une consultation (PDF)",
   })
+  @Header('Content-Type', 'application/pdf')
   async exportPdf(
     @Param('id', ParseIntPipe) consultationId: number,
     @GetMembership() membership: StaffMembership,
-    @Res() res: Response,
-  ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+  ): Promise<StreamableFile> {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     const buffer = await this.ordonnanceService.exportPdfByConsultation(
       consultationId,
       userId,
+      membership,
     );
-    res
-      .type('application/pdf')
-      .set(
-        'Content-Disposition',
-        'attachment; filename="ordonnances_consultation_' +
-          consultationId +
-          '.pdf"',
-      )
-      .send(buffer);
+    return new StreamableFile(buffer, {
+      disposition: `attachment; filename="ordonnances_consultation_${consultationId}.pdf"`,
+    });
+  }
+
+  @Get(':id/export.pdf')
+  @RequiredRoles(...PRESCRIPTION_READ_ROLES)
+  @ApiOperation({ summary: 'Exporter une ordonnance (PDF)' })
+  @Header('Content-Type', 'application/pdf')
+  async exportOnePdf(
+    @Param('id', ParseIntPipe) id: number,
+    @GetMembership() membership: StaffMembership,
+  ): Promise<StreamableFile> {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const buffer = await this.ordonnanceService.exportPdfByOrdonnance(
+      id,
+      userId,
+      membership,
+    );
+    return new StreamableFile(buffer, {
+      disposition: `attachment; filename="ordonnance_${id}.pdf"`,
+    });
   }
 
   @Post()
@@ -143,8 +170,14 @@ export class OrdonnanceController {
     @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    const created = await this.ordonnanceService.create(createDto, membership, userId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const created = await this.ordonnanceService.create(
+      createDto,
+      membership,
+      userId,
+    );
     return {
       message: 'Ordonnance créée avec succès',
       data: created,
@@ -154,7 +187,9 @@ export class OrdonnanceController {
   @Post('follow-up/:followUpId')
   @RequireDepartmentScope()
   @RequiredRoles(...PRESCRIPTION_CREATE_ROLES)
-  @ApiOperation({ summary: 'Créer une ordonnance pour un suivi d\'hospitalisation' })
+  @ApiOperation({
+    summary: "Créer une ordonnance pour un suivi d'hospitalisation",
+  })
   @ApiBody({ type: CreateOrdonnanceDto })
   async createForFollowUp(
     @Param('followUpId', ParseIntPipe) followUpId: number,
@@ -162,8 +197,15 @@ export class OrdonnanceController {
     @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    const created = await this.ordonnanceService.createForFollowUp(createDto, followUpId, membership, userId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const created = await this.ordonnanceService.createForFollowUp(
+      createDto,
+      followUpId,
+      membership,
+      userId,
+    );
     return {
       message: 'Ordonnance créée avec succès pour le suivi',
       data: created,
@@ -181,8 +223,15 @@ export class OrdonnanceController {
     @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    const updated = await this.ordonnanceService.update(id, updateDto, membership, userId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const updated = await this.ordonnanceService.update(
+      id,
+      updateDto,
+      membership,
+      userId,
+    );
     return {
       message: 'Ordonnance mise à jour avec succès',
       data: updated,
@@ -196,8 +245,10 @@ export class OrdonnanceController {
     @Param('id', ParseIntPipe) id: number,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    const res = await this.ordonnanceService.getOne(id, userId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const res = await this.ordonnanceService.getOne(id, userId, membership);
     return { message: 'Ordonnance récupérée', data: res };
   }
 
@@ -209,21 +260,30 @@ export class OrdonnanceController {
     @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     await this.ordonnanceService.remove(id, membership, userId);
     return { message: 'Ordonnance supprimée avec succès' };
   }
 
   @Get(':id/medicaments')
   @RequiredRoles(...PRESCRIPTION_READ_ROLES)
-  @ApiOperation({ summary: 'Lister les médicaments d\'une ordonnance (paginé)' })
+  @ApiOperation({ summary: "Lister les médicaments d'une ordonnance (paginé)" })
   async listMedicaments(
     @Param('id', ParseIntPipe) id: number,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     // Lecture non paramétrée; les query params sont gérés dans le service via request (optionnel)
-    return this.ordonnanceService.listMedicaments(id, userId);
+    return this.ordonnanceService.listMedicaments(
+      id,
+      userId,
+      1,
+      10,
+      membership,
+    );
   }
-
 }

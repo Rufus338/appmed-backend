@@ -53,16 +53,22 @@ export class EmailController {
     return { message: 'Email confirmé avec succès' };
   }
 
-  // ✅ Endpoint de test SMTP (pour diagnostic)
+  // ✅ Endpoint de test SMTP (pour diagnostic - DÉSACTIVÉ en production)
+  @Throttle({ default: { limit: 2, ttl: 3600000 } }) // ✅ SÉCURITÉ: 2 tests / heure max
   @Post('test-smtp')
   @ApiOperation({ 
-    summary: 'Tester la connexion SMTP',
-    description: 'Teste si la connexion SMTP est fonctionnelle et envoie un email de test à l\'adresse spécifiée'
+    summary: 'Tester la connexion SMTP (dev uniquement)',
+    description: 'Teste si la connexion SMTP est fonctionnelle. Désactivé en production.'
   })
   @ApiBody({ schema: { properties: { email: { type: 'string' } } } })
   @ApiResponse({ status: 200, description: 'Email de test envoyé avec succès' })
+  @ApiResponse({ status: 403, description: 'Désactivé en production' })
   @ApiResponse({ status: 500, description: 'Erreur de connexion SMTP' })
   async testSmtp(@Body() dto: { email: string }): Promise<{ message: string; success: boolean }> {
+    // ✅ SÉCURITÉ: Désactiver en production (vecteur d'abus SMTP/spam)
+    if (process.env.NODE_ENV === 'production') {
+      throw new BadRequestException('Endpoint test-smtp désactivé en production');
+    }
     if (!dto.email) throw new BadRequestException('Email requis');
     
     const result = await this.emailService.testSmtpConnection(dto.email);

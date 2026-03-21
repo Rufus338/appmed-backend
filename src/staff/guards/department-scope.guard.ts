@@ -60,6 +60,12 @@ export const RequireDepartmentScope =
 @Injectable()
 export class DepartmentScopeGuard implements CanActivate {
   private readonly logger = new Logger(DepartmentScopeGuard.name);
+  private readonly membershipScopeCache = new Map<
+    string,
+    { allow: boolean; expiresAt: number }
+  >();
+  private static readonly CACHE_TTL_MS = 30_000;
+  private static readonly MAX_CACHE_SIZE = 2_000;
 
   constructor(
     private reflector: Reflector,
@@ -211,6 +217,18 @@ export class DepartmentScopeGuard implements CanActivate {
       return null; // Pas disponible, essayer autre méthode
     }
 
+    const targetDepartmentNumber = Number(targetDepartmentId);
+    if (!Number.isFinite(targetDepartmentNumber)) {
+      return null;
+    }
+
+    const cacheKey = `${membershipId}:${targetDepartmentNumber}`;
+    this.pruneMembershipScopeCache();
+    const cachedResult = this.membershipScopeCache.get(cacheKey);
+    if (cachedResult && cachedResult.expiresAt > Date.now()) {
+      return cachedResult.allow;
+    }
+
     try {
       const membership = await this.membershipRepository.findOne({
         where: { id: membershipId },
@@ -244,16 +262,19 @@ export class DepartmentScopeGuard implements CanActivate {
       }
 
       // Vérifier portée des rôles
+      let allow = false;
       for (const role of activeRoles) {
         // Rôle avec portée GLOBAL = accès à tout
         if (role.scope === RoleScope.GLOBAL) {
-          return true;
+          allow = true;
+          break;
         }
 
         // Rôle avec portée DEPARTMENT = vérifier département
         if (role.scope === RoleScope.DEPARTMENT) {
-          if (role.departmentId === targetDepartmentId) {
-            return true; // Accès autorisé
+          if (role.departmentId === targetDepartmentNumber) {
+            allow = true;
+            break;
           }
         }
 
@@ -263,24 +284,46 @@ export class DepartmentScopeGuard implements CanActivate {
             role.scope === RoleScope.PROJECT) &&
           role.departmentId
         ) {
-          if (role.departmentId === targetDepartmentId) {
-            return true; // Accès autorisé
+          if (role.departmentId === targetDepartmentNumber) {
+            allow = true;
+            break;
           }
         }
       }
 
       // Vérifier departmentId du membership
-      if (membership.departmentId === Number(targetDepartmentId)) {
-        return true;
+      if (!allow && membership.departmentId === targetDepartmentNumber) {
+        allow = true;
       }
 
-      // Aucun accès trouvé
-      return false;
+      this.membershipScopeCache.set(cacheKey, {
+        allow,
+        expiresAt: Date.now() + DepartmentScopeGuard.CACHE_TTL_MS,
+      });
+      return allow;
     } catch (error) {
       this.logger.error(
         `Erreur lors de la vérification du membership scope: ${error}`,
       );
       return null; // Erreur, essayer autre méthode
+    }
+  }
+
+  private pruneMembershipScopeCache(): void {
+    const now = Date.now();
+
+    for (const [key, value] of this.membershipScopeCache.entries()) {
+      if (value.expiresAt <= now) {
+        this.membershipScopeCache.delete(key);
+      }
+    }
+
+    while (
+      this.membershipScopeCache.size > DepartmentScopeGuard.MAX_CACHE_SIZE
+    ) {
+      const oldestKey = this.membershipScopeCache.keys().next().value;
+      if (!oldestKey) break;
+      this.membershipScopeCache.delete(oldestKey);
     }
   }
 

@@ -1,13 +1,19 @@
-import { Controller, Post, Body, UseGuards, Req, Get, HttpCode, HttpStatus, Request, Logger, NotFoundException, UnauthorizedException, Patch } from '@nestjs/common';
+import { Controller, Post, Body, UseGuards, Req, Get, HttpCode, HttpStatus, Request, Logger, NotFoundException, UnauthorizedException, Patch, UseInterceptors, UploadedFile, BadRequestException } from '@nestjs/common';
 import { Request as ExpressRequest } from 'express';
 import * as crypto from 'crypto';
+import * as path from 'path';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
 import {
   ApiTags,
   ApiOperation,
   ApiResponse,
   ApiBearerAuth,
+  ApiConsumes,
   ApiBody,
 } from '@nestjs/swagger';
+import { AppLogger } from '../common/logger/logger.service';
+import { validateFileMagicBytes } from '../common/utils/file-validation.util';
 import { AuthService } from './auth.service';
 import { AuthSecureService } from './services/auth-secure.service';
 import { UserService } from '../user/user.service';
@@ -20,7 +26,6 @@ import { Login2faDto } from './2fa/dto/login-2fa.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
-import { BadRequestException } from '@nestjs/common';
 import { StaffGuard } from '../staff/staff.guard';
 import { JwtService } from '@nestjs/jwt';
 
@@ -48,8 +53,8 @@ export class AuthController {
     return { status: 'ok', module: 'auth', timestamp: new Date() };
   }
 
-  // ✅ INSCRIPTION - Endpoint public
-  @SkipThrottle()
+  // ✅ INSCRIPTION - Endpoint public avec limitation anti-abus
+  @Throttle({ default: { limit: 10, ttl: 3600000 } }) // ✅ SÉCURITÉ: 10 inscriptions / heure (anti mass-registration)
   @Post('signup')
   @ApiOperation({ 
     summary: 'Inscription',
@@ -415,7 +420,7 @@ export class AuthController {
   }
 
   // ✅ MOT DE PASSE OUBLIÉ - Demande de réinitialisation
-  @Throttle({ default: { limit: 3, ttl: 3600000 } }) // ✅ ÉLEVÉ #4: 3 tentatives par heure
+  @Throttle({ default: { limit: 5, ttl: 900000 } }) // ✅ ÉLEVÉ #5: 5 tentatives par 15 minutes (assouplissement pour dev)
   @Post('forgot-password')
   @ApiOperation({ 
     summary: 'Demander la réinitialisation du mot de passe',
@@ -440,7 +445,7 @@ export class AuthController {
   }
 
   // ✅ RÉINITIALISATION MOT DE PASSE - Avec token
-  @Throttle({ default: { limit: 3, ttl: 3600000 } }) // ✅ ÉLEVÉ #4: 3 tentatives par heure
+  @Throttle({ default: { limit: 5, ttl: 900000 } }) // ✅ ÉLEVÉ #5: 5 tentatives par 15 minutes
   @Post('reset-password')
   @ApiOperation({ 
     summary: 'Réinitialiser le mot de passe',
@@ -458,7 +463,16 @@ export class AuthController {
   })
   @ApiResponse({ status: 400, description: 'Token invalide ou expiré' })
   async resetPassword(@Body() dto: ResetPasswordDto) {
-    return this.auth.resetPassword(dto.token, dto.newPassword);
+    try {
+      return await this.auth.resetPassword(dto.token, dto.newPassword);
+    } catch (userResetError) {
+      // Fallback pour les comptes Identity/AuthAccount (staff membership)
+      try {
+        return await this.authSecure.resetPassword(dto.token, dto.newPassword);
+      } catch (identityResetError) {
+        throw identityResetError;
+      }
+    }
   }
 
   // ✅ CHANGEMENT DE MOT DE PASSE - Pour utilisateur connecté
@@ -661,11 +675,11 @@ export class AuthController {
   /**
    * Mot de passe oublié unifié - Détecte automatiquement USER ou STAFF
    */
-  @Throttle({ default: { limit: 3, ttl: 3600000 } }) // 3 tentatives par heure
+  @Throttle({ default: { limit: 5, ttl: 900000 } }) // ✅ ÉLEVÉ #5: 5 tentatives par 15 minutes (assouplissement pour dev)
   @Post('forgot-password-unified')
   @ApiOperation({ 
     summary: 'Mot de passe oublié (Unifié USER/STAFF)',
-    description: 'Détecte automatiquement si l\'email appartient à un USER ou un STAFF et envoie l\'email de réinitialisation approprié. Maximum 3 tentatives par heure.'
+    description: 'Détecte automatiquement si l\'email appartient à un USER ou un STAFF et envoie l\'email de réinitialisation approprié. Maximum 5 tentatives par 15 minutes.'
   })
   @ApiBody({ 
     schema: { 
@@ -689,14 +703,17 @@ export class AuthController {
       }
     }
   })
-  @ApiResponse({ status: 429, description: 'Trop de tentatives (3 max par heure)' })
+  @ApiResponse({ status: 429, description: 'Trop de tentatives (5 max par 15 minutes)' })
   async forgotPasswordUnified(@Body('email') email: string) {
     if (!email) {
       throw new BadRequestException('Email requis');
     }
 
-    // Utiliser la méthode forgotPassword du service AuthService standard
+    // USER legacy/classique
     await this.auth.forgotPassword(email);
+
+    // Identity/AuthAccount (staff membership unifié)
+    await this.authSecure.initiatePasswordReset(email);
     
     // Message générique pour ne pas révéler le type de compte
     return { 
@@ -711,6 +728,7 @@ export class AuthController {
   /**
    * 🏥 SÉLECTION STRUCTURE - Étape 2 du workflow SIH
    */
+  @Throttle({ default: { limit: 10, ttl: 900000 } }) // ✅ SÉCURITÉ: 10 sélections / 15 min (anti brute-force membershipId)
   @Post('select-structure')
   @ApiOperation({
     summary: 'Sélectionner une structure (Étape 2 workflow SIH)',
@@ -757,40 +775,8 @@ export class AuthController {
     });
   }
 
-  // ========================================
-  // HEALTH CHECK - AUDIT READY
-  // ========================================
-
-  /**
-   * 🏥 HEALTH CHECK - Pour audit SIH
-   * Retourne 200 OK pour valider que le service est opérationnel
-   */
-  @Get('health')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Health Check - Audit SIH',
-    description: 'Vérification de santé du service - Retourne toujours 200 OK si le service fonctionne'
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Service opérationnel',
-    schema: {
-      example: {
-        status: 'ok',
-        timestamp: '2026-01-19T12:00:00.000Z',
-        service: 'AppMed SIH Backend',
-        version: '1.0.0'
-      }
-    }
-  })
-  getHealth() {
-    return {
-      status: 'ok',
-      timestamp: new Date().toISOString(),
-      service: 'AppMed SIH Backend',
-      version: '1.0.0'
-    };
-  }
+  // ✅ Note: le health check principal est dans main.ts (/api/health)
+  // Ce healthz est spécifiquement pour Kubernetes readiness/liveness probes
 
   /**
    * 🏥 HEALTH CHECK ALTERNATIF - /healthz
@@ -859,5 +845,82 @@ export class AuthController {
       throw new UnauthorizedException('Utilisateur non identifié');
     }
     return this.userService.updateStructureInfo(userId, dto, undefined, req);
+  }
+
+  /**
+   * 🏥 POST /auth/me/structure/photo - Upload photo de profil de la structure (user type)
+   */
+  @Post('me/structure/photo')
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(
+    FileInterceptor('photo', {
+      storage: diskStorage({
+        destination: './uploads/profile-photos',
+        filename: (req, file, cb) => {
+          const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
+          const ext = path.extname(file.originalname);
+          cb(null, `profile-${uniqueSuffix}${ext}`);
+        },
+      }),
+      limits: {
+        fileSize: 5 * 1024 * 1024,
+      },
+      fileFilter: (req, file, cb) => {
+        const allowedMimeTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+        const allowedExtensions = ['.jpg', '.jpeg', '.png', '.webp'];
+
+        if (!allowedMimeTypes.includes(file.mimetype)) {
+          return cb(
+            new BadRequestException('Seuls les fichiers JPEG, PNG et WebP sont autorisés'),
+            false,
+          );
+        }
+
+        const ext = path.extname(file.originalname).toLowerCase();
+        if (!allowedExtensions.includes(ext)) {
+          return cb(new BadRequestException('Extension de fichier non autorisée'), false);
+        }
+
+        cb(null, true);
+      },
+    }),
+  )
+  @ApiBearerAuth('JWT')
+  @ApiOperation({
+    summary: 'Uploader la photo de profil de sa structure',
+    description: 'Permet au propriétaire user de glisser-déposer/uploader le logo de sa structure.',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        photo: {
+          type: 'string',
+          format: 'binary',
+          description: 'Fichier image (JPEG, PNG, WebP - max 5 MB)',
+        },
+      },
+    },
+  })
+  @ApiResponse({ status: 200, description: 'Photo uploadée avec succès' })
+  @ApiResponse({ status: 400, description: 'Fichier invalide' })
+  @ApiResponse({ status: 401, description: 'Non authentifié' })
+  async uploadMyStructurePhoto(@Req() req: any, @UploadedFile() file: Express.Multer.File) {
+    const userId = req.user?.sub || req.user?.userId || req.user?.id;
+    if (!userId) {
+      throw new UnauthorizedException('Utilisateur non identifié');
+    }
+
+    if (!file) {
+      throw new BadRequestException('Aucun fichier fourni');
+    }
+
+    // ✅ SÉCURITÉ: Validation des magic bytes du fichier
+    if (file.buffer) {
+      validateFileMagicBytes(file.buffer, file.mimetype);
+    }
+    const photoUrl = `/uploads/profile-photos/${file.filename}`;
+    return this.userService.updateProfilePhoto(userId, photoUrl);
   }
 }

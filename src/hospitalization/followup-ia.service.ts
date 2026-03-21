@@ -6,6 +6,7 @@ import { Hospitalization } from './hospitalization.entity';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 import { SubscriptionLimitsService } from '../subscription/subscription-limits.service';
+import { SubscriptionIaQuotaService } from '../subscription/subscription-ia-quota.service';
 
 export interface AnalyseIAContext {
   hospitalizationData: {
@@ -56,6 +57,7 @@ export class FollowUpIAService {
     private readonly hospitalizationRepo: Repository<Hospitalization>,
     private readonly configService: ConfigService,
     private readonly subscriptionLimitsService: SubscriptionLimitsService,
+    private readonly iaQuotaService: SubscriptionIaQuotaService,
   ) {
     this.initializeIA();
   }
@@ -66,7 +68,7 @@ export class FollowUpIAService {
   private initializeIA(): void {
     const openaiKey = this.configService.get('OPENAI_API_KEY');
     const model = this.configService.get('OPENAI_MODEL') || 'gpt-4o-mini';
-    
+
     if (!openaiKey) {
       this.logger.warn('⚠️ Clé API OpenAI manquante - mode de secours activé');
     } else {
@@ -81,18 +83,19 @@ export class FollowUpIAService {
   private async appellerOpenAI(prompt: string): Promise<string> {
     const apiKey = this.configService.get('OPENAI_API_KEY');
     const model = this.configService.get('OPENAI_MODEL') || 'gpt-5-mini';
-    const baseURL = this.configService.get('OPENAI_BASE_URL') || 'https://api.openai.com/v1';
-    
+    const baseURL =
+      this.configService.get('OPENAI_BASE_URL') || 'https://api.openai.com/v1';
+
     if (!apiKey) {
       throw new Error('Clé API OpenAI manquante');
     }
-    
+
     this.logger.log(`Appel API OpenAI (${model})...`);
     const startTime = Date.now();
-    
+
     try {
       const client = new OpenAI({ apiKey, baseURL });
-      
+
       const isGpt5Model = /^gpt-5/i.test(model);
       const messages = [
         {
@@ -121,16 +124,16 @@ Réponds UNIQUEMENT au format JSON suivant:
   "examensRecommandes": ["array of string - Examens médicaux suggérés (utilise '- ' pour les listes)"],
   "surveillanceParticuliere": ["array of string - Points spécifiques à surveiller (utilise '- ' pour les listes)"],
   "contexteHistorique": "string - Résumé du contexte historique de l'hospitalisation"
-}`
+}`,
         },
         {
           role: 'user',
-          content: prompt
-        }
+          content: prompt,
+        },
       ];
-      
+
       let reponse: string | undefined;
-      
+
       if (isGpt5Model) {
         // Utiliser Responses API pour gpt-5*
         const input = `SYSTEM:\n${messages[0]?.content || ''}\n\nUSER:\n${prompt}`;
@@ -138,13 +141,18 @@ Réponds UNIQUEMENT au format JSON suivant:
           model,
           input,
         } as any);
-        
+
         const resp: any = await Promise.race([
           responsesPromise,
-          new Promise((_, reject) => setTimeout(() => reject(new Error(`Timeout après 60s`)), 60000))
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error(`Timeout après 60s`)), 60000),
+          ),
         ]);
-        
-        reponse = (resp && (resp.output_text || resp.output?.[0]?.content?.[0]?.text)) as string | undefined;
+
+        reponse = (resp &&
+          (resp.output_text || resp.output?.[0]?.content?.[0]?.text)) as
+          | string
+          | undefined;
       } else {
         // Utiliser Chat Completions pour les autres modèles
         const completion = await client.chat.completions.create({
@@ -153,21 +161,26 @@ Réponds UNIQUEMENT au format JSON suivant:
           temperature: 0.3,
           max_tokens: 3000,
         });
-        
-        reponse = completion?.choices?.[0]?.message?.content as string | undefined;
+
+        reponse = completion?.choices?.[0]?.message?.content as
+          | string
+          | undefined;
       }
-      
+
       if (!reponse) {
-        throw new Error('Réponse vide de l\'API OpenAI');
+        throw new Error("Réponse vide de l'API OpenAI");
       }
-      
+
       const responseTime = Date.now() - startTime;
-      this.logger.log(`✅ Réponse OpenAI reçue en ${responseTime}ms (${reponse.length} caractères)`);
-      
+      this.logger.log(
+        `✅ Réponse OpenAI reçue en ${responseTime}ms (${reponse.length} caractères)`,
+      );
+
       return reponse;
-      
     } catch (error) {
-      this.logger.error(`❌ Erreur appel OpenAI: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.error(
+        `❌ Erreur appel OpenAI: ${error instanceof Error ? error.message : String(error)}`,
+      );
       throw error;
     }
   }
@@ -175,24 +188,17 @@ Réponds UNIQUEMENT au format JSON suivant:
   /**
    * Analyser un suivi existant en se basant sur son ID
    * @param followupId - ID du suivi à analyser
-   * @param userId - ID de la structure (optionnel, pour vérification abonnement)
+   * @param userId - ID de la structure (requis pour vérification quota)
    */
-  async analyzeExistingFollowup(followupId: number, userId?: number): Promise<AnalyseIA> {
+  async analyzeExistingFollowup(
+    followupId: number,
+    userId: number,
+  ): Promise<AnalyseIA> {
     this.logger.log(`🧠 Début de l'analyse IA pour le suivi ${followupId}`);
 
-    // ✅ VÉRIFICATION ABONNEMENT: Fonctionnalité IA
-    if (userId) {
-      const hasIAAccess = await this.subscriptionLimitsService.isIAAnalysisAvailable(userId);
-      if (!hasIAAccess) {
-        this.logger.warn(`⚠️ Structure ${userId} n'a pas accès à l'analyse IA (plan insuffisant)`);
-        throw new ForbiddenException(
-          'L\'analyse IA des suivis d\'hospitalisation nécessite un plan Professionnel ou Entreprise. ' +
-          'Passez à un plan supérieur pour accéder à cette fonctionnalité.',
-        );
-      }
-      this.logger.log(`✅ Accès IA vérifié pour la structure ${userId}`);
-    }
-    
+    // ✅ QUOTA IA SUIVI: incrémente + bloque si dépassé
+    await this.iaQuotaService.incrementAndCheck(userId, 'followup');
+
     // 1. Récupérer le suivi à analyser
     const followup = await this.followUpRepo.findOne({
       where: { id: followupId },
@@ -206,9 +212,11 @@ Réponds UNIQUEMENT au format JSON suivant:
 
     this.logger.log(`✅ Suivi ${followupId} récupéré`);
     const hospitalization = followup.hospitalization;
-    
+
     if (!hospitalization) {
-      this.logger.error(`❌ Hospitalisation non trouvée pour le suivi ${followupId}`);
+      this.logger.error(
+        `❌ Hospitalisation non trouvée pour le suivi ${followupId}`,
+      );
       throw new Error('Hospitalisation non trouvée');
     }
 
@@ -221,7 +229,11 @@ Réponds UNIQUEMENT au format JSON suivant:
 
     // Filtrer pour ne garder que les suivis avant celui-ci
     const followupsBeforeCurrent = previousFollowups.filter(
-      f => f.id !== followupId && f.dateTime && followup.dateTime && f.dateTime < followup.dateTime
+      (f) =>
+        f.id !== followupId &&
+        f.dateTime &&
+        followup.dateTime &&
+        f.dateTime < followup.dateTime,
     );
 
     // 3. Construire le contexte complet
@@ -234,7 +246,7 @@ Réponds UNIQUEMENT au format JSON suivant:
         traitementInitial: hospitalization.treatmentPlan,
         status: hospitalization.status,
       },
-      previousFollowups: followupsBeforeCurrent.map(f => ({
+      previousFollowups: followupsBeforeCurrent.map((f) => ({
         date: f.dateTime,
         observations: f.notes,
         traitementActuel: f.medicationAdministered || undefined,
@@ -245,7 +257,7 @@ Réponds UNIQUEMENT au format JSON suivant:
           frequenceRespiratoire: f.respiratoryRate?.toString(),
           saturationO2: f.oxygenSaturation?.toString(),
           glycemie: f.glucoseLevel?.toString(),
-          douleur: f.painLevel
+          douleur: f.painLevel,
         },
         analyseIA: f.analyseIA,
       })),
@@ -259,7 +271,7 @@ Réponds UNIQUEMENT au format JSON suivant:
           frequenceRespiratoire: followup.respiratoryRate?.toString(),
           saturationO2: followup.oxygenSaturation?.toString(),
           glycemie: followup.glucoseLevel?.toString(),
-          douleur: followup.painLevel
+          douleur: followup.painLevel,
         },
       },
     };
@@ -267,12 +279,15 @@ Réponds UNIQUEMENT au format JSON suivant:
     // 4. Générer l'analyse IA contextuelle
     this.logger.log(`📊 Génération de l'analyse IA contextuelle...`);
     let analysis: AnalyseIA;
-    
+
     try {
       analysis = await this.analyzeWithContext(context, hospitalization);
       this.logger.log(`✅ Analyse IA générée avec succès`);
     } catch (error) {
-      this.logger.error(`❌ Erreur lors de la génération de l'analyse IA:`, error);
+      this.logger.error(
+        `❌ Erreur lors de la génération de l'analyse IA:`,
+        error,
+      );
       throw error;
     }
 
@@ -295,7 +310,11 @@ Réponds UNIQUEMENT au format JSON suivant:
   async generateContextualAnalysis(
     hospitalizationId: number,
     currentFollowupData: any,
+    userId: number,
   ): Promise<AnalyseIA> {
+    // ✅ QUOTA IA SUIVI: incrémente + bloque si dépassé
+    await this.iaQuotaService.incrementAndCheck(userId, 'followup');
+
     // 1. Récupérer les données de l'hospitalisation d'origine
     const hospitalization = await this.hospitalizationRepo.findOne({
       where: { id: hospitalizationId },
@@ -323,7 +342,7 @@ Réponds UNIQUEMENT au format JSON suivant:
         traitementInitial: hospitalization.treatmentPlan,
         status: hospitalization.status,
       },
-      previousFollowups: previousFollowups.map(f => ({
+      previousFollowups: previousFollowups.map((f) => ({
         date: f.dateTime,
         observations: f.notes,
         traitementActuel: f.medicationAdministered || undefined,
@@ -334,7 +353,7 @@ Réponds UNIQUEMENT au format JSON suivant:
           frequenceRespiratoire: f.respiratoryRate?.toString(),
           saturationO2: f.oxygenSaturation?.toString(),
           glycemie: f.glucoseLevel?.toString(),
-          douleur: f.painLevel
+          douleur: f.painLevel,
         },
         analyseIA: f.analyseIA,
       })),
@@ -356,7 +375,9 @@ Réponds UNIQUEMENT au format JSON suivant:
     // Vérifier si OpenAI est disponible
     const apiKey = this.configService.get('OPENAI_API_KEY');
     if (!apiKey) {
-      this.logger.warn('⚠️ Clé API OpenAI manquante - utilisation du mode de secours');
+      this.logger.warn(
+        '⚠️ Clé API OpenAI manquante - utilisation du mode de secours',
+      );
       return this.analyzeWithRules(context, hospitalization);
     }
 
@@ -364,7 +385,10 @@ Réponds UNIQUEMENT au format JSON suivant:
       // Générer l'analyse avec GPT-5-mini ou GPT-4o-mini
       return await this.analyzeWithAI(context, hospitalization);
     } catch (error) {
-      this.logger.error(`❌ Erreur génération IA, bascule sur mode règles:`, error);
+      this.logger.error(
+        `❌ Erreur génération IA, bascule sur mode règles:`,
+        error,
+      );
       return this.analyzeWithRules(context, hospitalization);
     }
   }
@@ -378,9 +402,9 @@ Réponds UNIQUEMENT au format JSON suivant:
     try {
       // Appeler OpenAI directement (comme la consultation)
       const reponseIA = await this.appellerOpenAI(userPrompt);
-      
+
       this.logger.log(`📊 Parsing de la réponse JSON...`);
-      
+
       // Parser la réponse JSON
       try {
         const result = JSON.parse(reponseIA) as AnalyseIA;
@@ -391,7 +415,6 @@ Réponds UNIQUEMENT au format JSON suivant:
         this.logger.debug(`Réponse brute: ${reponseIA.substring(0, 500)}`);
         throw parseError;
       }
-      
     } catch (error) {
       this.logger.error(`❌ Erreur analyse IA:`, error);
       throw error;
@@ -402,7 +425,8 @@ Réponds UNIQUEMENT au format JSON suivant:
     const { hospitalizationData, previousFollowups, currentFollowup } = context;
 
     const daysSinceAdmission = Math.floor(
-      (Date.now() - new Date(hospitalizationData.dateAdmission).getTime()) / (1000 * 60 * 60 * 24),
+      (Date.now() - new Date(hospitalizationData.dateAdmission).getTime()) /
+        (1000 * 60 * 60 * 24),
     );
 
     let prompt = `INFORMATIONS SUR L'HOSPITALISATION:
@@ -426,20 +450,26 @@ Réponds UNIQUEMENT au format JSON suivant:
       // Montrer les 3 derniers suivis en détail
       const recentFollowups = previousFollowups.slice(-3);
       recentFollowups.forEach((followup, index) => {
-        const dateStr = followup.date ? new Date(followup.date).toLocaleDateString('fr-FR') : 'Date non spécifiée';
+        const dateStr = followup.date
+          ? new Date(followup.date).toLocaleDateString('fr-FR')
+          : 'Date non spécifiée';
         prompt += `\n\nSuivi ${index + 1} (${dateStr}):`;
         prompt += `\n- Observations: ${followup.observations || 'Non renseigné'}`;
-        
+
         if (followup.traitementActuel) {
           prompt += `\n- Traitement: ${followup.traitementActuel}`;
         }
 
         if (followup.signesVitaux) {
           prompt += `\n- Signes vitaux:`;
-          if (followup.signesVitaux.temperature) prompt += ` Température: ${followup.signesVitaux.temperature}°C,`;
-          if (followup.signesVitaux.tensionArterielle) prompt += ` TA: ${followup.signesVitaux.tensionArterielle},`;
-          if (followup.signesVitaux.frequenceCardiaque) prompt += ` FC: ${followup.signesVitaux.frequenceCardiaque} bpm,`;
-          if (followup.signesVitaux.saturationO2) prompt += ` SpO2: ${followup.signesVitaux.saturationO2}%`;
+          if (followup.signesVitaux.temperature)
+            prompt += ` Température: ${followup.signesVitaux.temperature}°C,`;
+          if (followup.signesVitaux.tensionArterielle)
+            prompt += ` TA: ${followup.signesVitaux.tensionArterielle},`;
+          if (followup.signesVitaux.frequenceCardiaque)
+            prompt += ` FC: ${followup.signesVitaux.frequenceCardiaque} bpm,`;
+          if (followup.signesVitaux.saturationO2)
+            prompt += ` SpO2: ${followup.signesVitaux.saturationO2}%`;
         }
 
         if (followup.analyseIA?.evaluation) {
@@ -465,9 +495,12 @@ Réponds UNIQUEMENT au format JSON suivant:
       prompt += `\n- Signes vitaux actuels:`;
       const sv = currentFollowup.signesVitaux;
       if (sv.temperature) prompt += `\n  - Température: ${sv.temperature}°C`;
-      if (sv.tensionArterielle) prompt += `\n  - Tension artérielle: ${sv.tensionArterielle}`;
-      if (sv.frequenceCardiaque) prompt += `\n  - Fréquence cardiaque: ${sv.frequenceCardiaque} bpm`;
-      if (sv.frequenceRespiratoire) prompt += `\n  - Fréquence respiratoire: ${sv.frequenceRespiratoire} /min`;
+      if (sv.tensionArterielle)
+        prompt += `\n  - Tension artérielle: ${sv.tensionArterielle}`;
+      if (sv.frequenceCardiaque)
+        prompt += `\n  - Fréquence cardiaque: ${sv.frequenceCardiaque} bpm`;
+      if (sv.frequenceRespiratoire)
+        prompt += `\n  - Fréquence respiratoire: ${sv.frequenceRespiratoire} /min`;
       if (sv.saturationO2) prompt += `\n  - Saturation O2: ${sv.saturationO2}%`;
       if (sv.glycemie) prompt += `\n  - Glycémie: ${sv.glycemie} g/L`;
       if (sv.douleur) prompt += `\n  - Niveau de douleur: ${sv.douleur}`;
@@ -488,8 +521,11 @@ Fournis des recommandations contextuelles et identifie les alertes pertinentes.`
     const { hospitalizationData, previousFollowups, currentFollowup } = context;
 
     // Analyse de l'évolution temporelle
-    const evolutionAnalysis = this.analyzeEvolution(previousFollowups, currentFollowup);
-    
+    const evolutionAnalysis = this.analyzeEvolution(
+      previousFollowups,
+      currentFollowup,
+    );
+
     // Analyse des signes vitaux
     const signesVitauxAnalysis = this.analyzeSignesVitaux(
       currentFollowup.signesVitaux,
@@ -571,24 +607,33 @@ Fournis des recommandations contextuelles et identifie les alertes pertinentes.`
 
     // Analyser la progression des observations
     const recentFollowup = previousFollowups[previousFollowups.length - 1];
-    
+
     // Mots-clés négatifs dans les observations
     const negativeKeywords = [
-      'détérioration', 'aggravation', 'empire', 'pire',
-      'douleur intense', 'fièvre élevée', 'complications',
+      'détérioration',
+      'aggravation',
+      'empire',
+      'pire',
+      'douleur intense',
+      'fièvre élevée',
+      'complications',
     ];
-    
+
     const positiveKeywords = [
-      'amélioration', 'mieux', 'stable', 'réduite',
-      'diminution', 'progression positive',
+      'amélioration',
+      'mieux',
+      'stable',
+      'réduite',
+      'diminution',
+      'progression positive',
     ];
 
     const currentObs = currentFollowup.observations?.toLowerCase() || '';
-    
-    if (negativeKeywords.some(kw => currentObs.includes(kw))) {
+
+    if (negativeKeywords.some((kw) => currentObs.includes(kw))) {
       trend = 'deterioration';
       concerns.push('Signes de détérioration détectés dans les observations');
-    } else if (positiveKeywords.some(kw => currentObs.includes(kw))) {
+    } else if (positiveKeywords.some((kw) => currentObs.includes(kw))) {
       trend = 'amelioration';
     }
 
@@ -596,7 +641,9 @@ Fournis des recommandations contextuelles et identifie les alertes pertinentes.`
     if (previousFollowups.length > 5) {
       const daysSinceAdmission = previousFollowups.length; // Approximation
       if (daysSinceAdmission > 7) {
-        concerns.push('Hospitalisation prolongée nécessitant une surveillance continue');
+        concerns.push(
+          'Hospitalisation prolongée nécessitant une surveillance continue',
+        );
       }
     }
 
@@ -643,7 +690,7 @@ Fournis des recommandations contextuelles et identifie les alertes pertinentes.`
       const [systolique, diastolique] = currentSignes.tensionArterielle
         .split('/')
         .map(parseFloat);
-      
+
       if (systolique > 160 || diastolique > 100) {
         alerts.push('Hypertension sévère détectée');
         status = 'anormal';
@@ -680,10 +727,18 @@ Fournis des recommandations contextuelles et identifie les alertes pertinentes.`
     // Comparer avec les suivis précédents
     if (previousFollowups.length > 0) {
       const recentFollowup = previousFollowups[previousFollowups.length - 1];
-      if (recentFollowup.signesVitaux && currentSignes.temperature && recentFollowup.signesVitaux.temperature) {
-        const tempDiff = parseFloat(currentSignes.temperature) - parseFloat(recentFollowup.signesVitaux.temperature);
+      if (
+        recentFollowup.signesVitaux &&
+        currentSignes.temperature &&
+        recentFollowup.signesVitaux.temperature
+      ) {
+        const tempDiff =
+          parseFloat(currentSignes.temperature) -
+          parseFloat(recentFollowup.signesVitaux.temperature);
         if (Math.abs(tempDiff) > 1) {
-          alerts.push(`Variation importante de température (${tempDiff > 0 ? '+' : ''}${tempDiff.toFixed(1)}°C)`);
+          alerts.push(
+            `Variation importante de température (${tempDiff > 0 ? '+' : ''}${tempDiff.toFixed(1)}°C)`,
+          );
         }
       }
     }
@@ -711,11 +766,15 @@ Fournis des recommandations contextuelles et identifie les alertes pertinentes.`
     // Analyser l'évolution générale
     if (previousFollowups.length > 0) {
       const evolutionTypes = previousFollowups
-        .map(f => f.analyseIA?.evaluation?.evolution)
+        .map((f) => f.analyseIA?.evaluation?.evolution)
         .filter(Boolean);
 
-      const ameliorationCount = evolutionTypes.filter(e => e === 'AMELIORATION').length;
-      const deteriorationCount = evolutionTypes.filter(e => e === 'DETERIORATION').length;
+      const ameliorationCount = evolutionTypes.filter(
+        (e) => e === 'AMELIORATION',
+      ).length;
+      const deteriorationCount = evolutionTypes.filter(
+        (e) => e === 'DETERIORATION',
+      ).length;
 
       if (ameliorationCount > deteriorationCount) {
         context += ' Tendance générale: amélioration progressive.';
@@ -787,7 +846,7 @@ Fournis des recommandations contextuelles et identifie les alertes pertinentes.`
     if (evaluation.gravite === 'CRITIQUE') {
       recommandations.push('Surveillance médicale immédiate requise');
       recommandations.push('Vérifier tous les signes vitaux toutes les heures');
-      recommandations.push('Préparer une intervention d\'urgence si nécessaire');
+      recommandations.push("Préparer une intervention d'urgence si nécessaire");
     } else if (evaluation.gravite === 'ELEVEE') {
       recommandations.push('Surveillance renforcée recommandée');
       recommandations.push('Vérifier les signes vitaux toutes les 2-4 heures');
@@ -800,16 +859,20 @@ Fournis des recommandations contextuelles et identifie les alertes pertinentes.`
     if (evaluation.evolution === 'AMELIORATION') {
       recommandations.push('Continuer le traitement actuel');
       if (previousFollowups.length > 3) {
-        recommandations.push('Envisager une planification de sortie si l\'amélioration se maintient');
+        recommandations.push(
+          "Envisager une planification de sortie si l'amélioration se maintient",
+        );
       }
     } else if (evaluation.evolution === 'DETERIORATION') {
       recommandations.push('Réévaluer le plan de traitement');
-      recommandations.push('Consulter un spécialiste si la détérioration persiste');
+      recommandations.push(
+        'Consulter un spécialiste si la détérioration persiste',
+      );
     }
 
     // Recommandations basées sur le traitement
     if (currentFollowup.traitementActuel) {
-      recommandations.push('Évaluer l\'efficacité du traitement actuel');
+      recommandations.push("Évaluer l'efficacité du traitement actuel");
       recommandations.push('Surveiller les effets secondaires possibles');
     }
 
@@ -843,8 +906,11 @@ Fournis des recommandations contextuelles et identifie les alertes pertinentes.`
       alertes.push('État critique - Surveillance continue obligatoire');
     }
 
-    if (evaluation.evolution === 'DETERIORATION' && evaluation.gravite !== 'FAIBLE') {
-      alertes.push('Détérioration de l\'état - Réévaluation urgente nécessaire');
+    if (
+      evaluation.evolution === 'DETERIORATION' &&
+      evaluation.gravite !== 'FAIBLE'
+    ) {
+      alertes.push("Détérioration de l'état - Réévaluation urgente nécessaire");
     }
 
     return alertes.length > 0 ? alertes : ['Aucune alerte majeure'];
@@ -868,18 +934,27 @@ Fournis des recommandations contextuelles et identifie les alertes pertinentes.`
     }
 
     // Examens selon les signes vitaux
-    if (currentFollowup.signesVitaux?.saturationO2 && parseFloat(currentFollowup.signesVitaux.saturationO2) < 95) {
+    if (
+      currentFollowup.signesVitaux?.saturationO2 &&
+      parseFloat(currentFollowup.signesVitaux.saturationO2) < 95
+    ) {
       examens.push('Gazométrie artérielle');
       examens.push('Radiographie thoracique si non récente');
     }
 
-    if (currentFollowup.signesVitaux?.temperature && parseFloat(currentFollowup.signesVitaux.temperature) > 38.5) {
+    if (
+      currentFollowup.signesVitaux?.temperature &&
+      parseFloat(currentFollowup.signesVitaux.temperature) > 38.5
+    ) {
       examens.push('Hémocultures');
       examens.push('ECBU (Examen Cytobactériologique des Urines)');
     }
 
     // Examens de routine si évolution favorable
-    if (evaluation.evolution === 'AMELIORATION' && evaluation.gravite === 'FAIBLE') {
+    if (
+      evaluation.evolution === 'AMELIORATION' &&
+      evaluation.gravite === 'FAIBLE'
+    ) {
       examens.push('Bilan de contrôle standard');
     }
 
@@ -935,14 +1010,15 @@ Fournis des recommandations contextuelles et identifie les alertes pertinentes.`
     synthese += `urgence ${evaluation.urgence.toLowerCase()}.`;
 
     if (evaluation.evolution === 'AMELIORATION') {
-      synthese += ' Le patient montre des signes d\'amélioration encourageants.';
+      synthese += " Le patient montre des signes d'amélioration encourageants.";
     } else if (evaluation.evolution === 'DETERIORATION') {
-      synthese += ' Une attention particulière est requise en raison de la détérioration observée.';
+      synthese +=
+        ' Une attention particulière est requise en raison de la détérioration observée.';
     } else {
-      synthese += ' L\'état du patient reste stable et nécessite une surveillance continue.';
+      synthese +=
+        " L'état du patient reste stable et nécessite une surveillance continue.";
     }
 
     return synthese;
   }
 }
-

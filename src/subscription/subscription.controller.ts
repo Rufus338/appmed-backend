@@ -26,6 +26,7 @@ import {
 import { CreateSubscriptionDto, ChangePlanDto } from './dto/subscription.dto';
 import { CreateCheckoutDto } from '../payment/dto/payment.dto';
 import { PaymentProvider } from '../payment/interfaces/payment-gateway.interface';
+import { PaymentService } from '../payment/payment.service';
 import { SecureAuthGuard } from '../security/guards/secure-auth.guard';
 import {
   RequiredAction,
@@ -43,6 +44,7 @@ export class SubscriptionController {
   constructor(
     private readonly subscriptionService: SubscriptionService,
     private readonly configService: ConfigService,
+    private readonly paymentService: PaymentService,
   ) {
     this.stripe = new Stripe(
       this.configService.get<string>('STRIPE_SECRET_KEY') || 'sk_test_demo',
@@ -202,6 +204,59 @@ export class SubscriptionController {
     };
   }
 
+  @Post('activate-plan')
+  @RequiredRoles(...SUBSCRIPTION_MANAGE_ROLES)
+  @ApiBearerAuth('JWT')
+  @ApiOperation({
+    summary: "Activer un plan payant (après période d'essai)",
+    description:
+      "Transition une structure de TRIALING → ACTIVE et applique les limites du plan sélectionné. Utilisé après la période d'essai pour lancer une souscription payante.",
+  })
+  async activatePlan(
+    @Req() req: any,
+    @Body()
+    body: {
+      planType: 'starter' | 'professional' | 'enterprise';
+      reason?: string;
+    },
+  ) {
+    const userId = req.user.userId;
+    return this.subscriptionService.activatePlanForUser(userId, body.planType);
+  }
+
+  @Post('expiration/run')
+  @RequiredRoles(...SUBSCRIPTION_MANAGE_ROLES)
+  @ApiBearerAuth('JWT')
+  @ApiOperation({
+    summary:
+      'Déclencher manuellement le traitement des abonnements expirés (dry-run/apply)',
+    description:
+      'Permet de simuler (dry-run) ou appliquer la rétrogradation automatique vers FREE pour les abonnements manuels expirés.',
+  })
+  async runExpirationBatch(@Body() body: { dryRun?: boolean; limit?: number }) {
+    const dryRun = body?.dryRun === true;
+    const limit = Number.isFinite(Number(body?.limit))
+      ? Number(body?.limit)
+      : 1000;
+
+    const result =
+      await this.subscriptionService.processExpiredManualSubscriptions(
+        limit,
+        dryRun,
+      );
+
+    return {
+      ok: true,
+      mode: dryRun ? 'dry-run' : 'apply',
+      applied: !dryRun,
+      checked: result.checked,
+      downgraded: result.downgraded,
+      message: dryRun
+        ? `${result.downgraded} abonnement(s) expiré(s) seraient rétrogradé(s) (simulation).`
+        : `${result.downgraded} abonnement(s) expiré(s) rétrogradé(s).`,
+    };
+  }
+
   // ========== WEBHOOKS MULTI-PROVIDERS ==========
 
   @Post('webhook/stripe')
@@ -239,8 +294,10 @@ export class SubscriptionController {
       throw new BadRequestException(`Webhook Error: ${err.message}`);
     }
 
-    // TODO: Refactoriser handleWebhook pour utiliser PaymentService
-    // await this.subscriptionService.handleWebhook(event);
+    await this.subscriptionService.handleProviderWebhook(
+      PaymentProvider.STRIPE,
+      event,
+    );
 
     return { received: true, provider: 'stripe' };
   }
@@ -253,14 +310,24 @@ export class SubscriptionController {
     @Req() req: RawBodyRequest<Request>,
     @Headers('verif-hash') signature: string,
   ) {
-    // Flutterwave utilise verif-hash header
     const rawBody = req.rawBody;
     if (!rawBody) {
       throw new BadRequestException('Body raw manquant');
     }
 
-    // TODO: Implémenter la vérification et le traitement des webhooks Flutterwave
-    this.logger.log('📥 Webhook Flutterwave reçu');
+    let payload: any;
+    try {
+      payload = JSON.parse(rawBody.toString('utf8'));
+    } catch {
+      throw new BadRequestException('Payload JSON Flutterwave invalide');
+    }
+
+    const gateway = this.paymentService.getGateway(PaymentProvider.FLUTTERWAVE);
+    const event = await gateway.verifyWebhook(payload, signature || '');
+    await this.subscriptionService.handleProviderWebhook(
+      PaymentProvider.FLUTTERWAVE,
+      event,
+    );
 
     return { received: true, provider: 'flutterwave' };
   }
@@ -273,14 +340,24 @@ export class SubscriptionController {
     @Req() req: RawBodyRequest<Request>,
     @Headers('paypal-transmission-id') transmissionId: string,
   ) {
-    // PayPal utilise transmission-id header
     const rawBody = req.rawBody;
     if (!rawBody) {
       throw new BadRequestException('Body raw manquant');
     }
 
-    // TODO: Implémenter la vérification et le traitement des webhooks PayPal
-    this.logger.log('📥 Webhook PayPal reçu');
+    let payload: any;
+    try {
+      payload = JSON.parse(rawBody.toString('utf8'));
+    } catch {
+      throw new BadRequestException('Payload JSON PayPal invalide');
+    }
+
+    const gateway = this.paymentService.getGateway(PaymentProvider.PAYPAL);
+    const event = await gateway.verifyWebhook(payload, transmissionId || '');
+    await this.subscriptionService.handleProviderWebhook(
+      PaymentProvider.PAYPAL,
+      event,
+    );
 
     return { received: true, provider: 'paypal' };
   }

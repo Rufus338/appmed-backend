@@ -109,7 +109,7 @@ export class FlutterwaveGateway implements PaymentGatewayInterface {
             name: params.metadata?.name || 'Client',
           },
           customizations: {
-            title: 'AppMed - Abonnement',
+            title: 'MediQora - Abonnement',
             description: 'Paiement de votre abonnement mensuel',
             logo: `${appUrl}/logo.png`,
           },

@@ -24,6 +24,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
 
+    if (response.headersSent) {
+      this.logger.warn(
+        `Response already sent, skipping exception response for ${request.method} ${request.url}`,
+      );
+      return;
+    }
+
     let status =
       exception instanceof HttpException
         ? exception.getStatus()

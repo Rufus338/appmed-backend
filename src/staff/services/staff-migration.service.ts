@@ -5,9 +5,20 @@ import { Staff, StaffRole as LegacyStaffRole } from '../staff.entity';
 import { User } from '../../user/user.entity';
 import { Identity } from '../../auth/entities/identity.entity';
 import { AuthAccount } from '../../auth/entities/auth-account.entity';
-import { ProfessionalCredential, CredentialType, CredentialStatus } from '../../auth/entities/professional-credential.entity';
-import { StaffMembership, MembershipStatus } from '../entities/staff-membership.entity';
-import { MembershipRole, StaffRole, RoleScope } from '../entities/membership-role.entity';
+import {
+  ProfessionalCredential,
+  CredentialType,
+  CredentialStatus,
+} from '../../auth/entities/professional-credential.entity';
+import {
+  StaffMembership,
+  MembershipStatus,
+} from '../entities/staff-membership.entity';
+import {
+  MembershipRole,
+  StaffRole,
+  RoleScope,
+} from '../entities/membership-role.entity';
 import { StaffIdentityMapping } from '../entities/staff-identity-mapping.entity';
 
 /**
@@ -49,7 +60,9 @@ export class StaffMigrationService {
    * Migration par batch, idempotente.
    */
   async migrateBatch(limit = 100): Promise<{ migrated: number }> {
-    this.logger.log(`🚀 Démarrage migration batch Staff -> Identity (limit=${limit})`);
+    this.logger.log(
+      `🚀 Démarrage migration batch Staff -> Identity (limit=${limit})`,
+    );
 
     // Récupérer les staffs non encore mappés
     const qb = this.staffRepo
@@ -75,7 +88,9 @@ export class StaffMigrationService {
       }
     }
 
-    this.logger.log(`✅ Migration batch terminée - ${migratedCount} staff migrés`);
+    this.logger.log(
+      `✅ Migration batch terminée - ${migratedCount} staff migrés`,
+    );
     return { migrated: migratedCount };
   }
 
@@ -86,68 +101,106 @@ export class StaffMigrationService {
    */
   async migrateByEmail(email: string): Promise<void> {
     const normalized = email.toLowerCase().trim();
-    this.logger.error(`[MIGRATION] 🔍🔍🔍 DÉBUT migration pour email=${normalized} (original: ${email})`);
-    
+    this.logger.error(
+      `[MIGRATION] 🔍🔍🔍 DÉBUT migration pour email=${normalized} (original: ${email})`,
+    );
+
     try {
-      this.logger.error(`[MIGRATION] 🔍 Recherche Staff avec email normalisé: ${normalized}`);
+      this.logger.error(
+        `[MIGRATION] 🔍 Recherche Staff avec email normalisé: ${normalized}`,
+      );
       const staffs = await this.staffRepo.find({
         where: { email: normalized },
         relations: ['user'],
       });
-      
-      this.logger.error(`[MIGRATION] 📊 Résultat recherche exacte: ${staffs.length} staff(s) trouvé(s)`);
+
+      this.logger.error(
+        `[MIGRATION] 📊 Résultat recherche exacte: ${staffs.length} staff(s) trouvé(s)`,
+      );
 
       if (!staffs.length) {
-        this.logger.error(`[MIGRATION] ⚠️ Aucun staff trouvé avec email normalisé=${normalized}`);
-        
+        this.logger.error(
+          `[MIGRATION] ⚠️ Aucun staff trouvé avec email normalisé=${normalized}`,
+        );
+
         // Essayer aussi avec l'email tel quel (sans normalisation)
-        this.logger.error(`[MIGRATION] 🔍 Recherche Staff avec email original: ${email}`);
+        this.logger.error(
+          `[MIGRATION] 🔍 Recherche Staff avec email original: ${email}`,
+        );
         const staffsAlt = await this.staffRepo.find({
           where: { email: email },
           relations: ['user'],
         });
-        
+
         if (!staffsAlt.length) {
-          this.logger.error(`[MIGRATION] ⚠️ Aucun staff trouvé avec email original=${email}`);
-          
+          this.logger.error(
+            `[MIGRATION] ⚠️ Aucun staff trouvé avec email original=${email}`,
+          );
+
           // Essayer une recherche case-insensitive avec ILike (PostgreSQL)
-          this.logger.error(`[MIGRATION] 🔍 Recherche case-insensitive pour: ${email}`);
+          this.logger.error(
+            `[MIGRATION] 🔍 Recherche case-insensitive pour: ${email}`,
+          );
           const staffsCaseInsensitive = await this.staffRepo
             .createQueryBuilder('staff')
             .where('LOWER(staff.email) = LOWER(:email)', { email })
             .leftJoinAndSelect('staff.user', 'user')
             .getMany();
-          
+
           if (!staffsCaseInsensitive.length) {
-            this.logger.error(`[MIGRATION] ❌❌❌ Aucun staff legacy trouvé pour email=${normalized} (recherches: exact normalisé, exact original, case-insensitive)`);
+            this.logger.error(
+              `[MIGRATION] ❌❌❌ Aucun staff legacy trouvé pour email=${normalized} (recherches: exact normalisé, exact original, case-insensitive)`,
+            );
             // Afficher quelques exemples d'emails dans la base pour debug
             const sampleStaffs = await this.staffRepo
               .createQueryBuilder('staff')
               .select('staff.email')
               .limit(10)
               .getRawMany();
-            const emails = sampleStaffs.map(s => s.staff_email).filter(Boolean);
-            this.logger.error(`[MIGRATION] 📋 Exemples d'emails dans la table staff (${emails.length} trouvés): ${JSON.stringify(emails)}`);
-            this.logger.error(`[MIGRATION] 🏁 FIN migration (aucun staff trouvé) pour email=${normalized}`);
+            const emails = sampleStaffs
+              .map((s) => s.staff_email)
+              .filter(Boolean);
+            this.logger.error(
+              `[MIGRATION] 📋 Exemples d'emails dans la table staff (${emails.length} trouvés): ${JSON.stringify(emails)}`,
+            );
+            this.logger.error(
+              `[MIGRATION] 🏁 FIN migration (aucun staff trouvé) pour email=${normalized}`,
+            );
             return;
           } else {
-            this.logger.error(`[MIGRATION] ✅✅✅ Staff trouvé avec recherche case-insensitive: ${staffsCaseInsensitive.length}`);
+            this.logger.error(
+              `[MIGRATION] ✅✅✅ Staff trouvé avec recherche case-insensitive: ${staffsCaseInsensitive.length}`,
+            );
             for (const s of staffsCaseInsensitive) {
-              this.logger.error(`[MIGRATION] 🔄 Migration du staff id=${s.id}, email=${s.email}`);
+              this.logger.error(
+                `[MIGRATION] 🔄 Migration du staff id=${s.id}, email=${s.email}`,
+              );
               await this.migrateOneStaff(s);
-              this.logger.error(`[MIGRATION] ✅ Migration terminée pour staff id=${s.id}`);
+              this.logger.error(
+                `[MIGRATION] ✅ Migration terminée pour staff id=${s.id}`,
+              );
             }
-            this.logger.error(`[MIGRATION] 🏁 FIN migration (succès) pour email=${normalized}`);
+            this.logger.error(
+              `[MIGRATION] 🏁 FIN migration (succès) pour email=${normalized}`,
+            );
             return;
           }
         } else {
-          this.logger.error(`[MIGRATION] ✅✅✅ Staff trouvé avec email original: ${staffsAlt.length}`);
+          this.logger.error(
+            `[MIGRATION] ✅✅✅ Staff trouvé avec email original: ${staffsAlt.length}`,
+          );
           for (const s of staffsAlt) {
-            this.logger.error(`[MIGRATION] 🔄 Migration du staff id=${s.id}, email=${s.email}`);
+            this.logger.error(
+              `[MIGRATION] 🔄 Migration du staff id=${s.id}, email=${s.email}`,
+            );
             await this.migrateOneStaff(s);
-            this.logger.error(`[MIGRATION] ✅ Migration terminée pour staff id=${s.id}`);
+            this.logger.error(
+              `[MIGRATION] ✅ Migration terminée pour staff id=${s.id}`,
+            );
           }
-          this.logger.error(`[MIGRATION] 🏁 FIN migration (succès) pour email=${normalized}`);
+          this.logger.error(
+            `[MIGRATION] 🏁 FIN migration (succès) pour email=${normalized}`,
+          );
           return;
         }
       }
@@ -157,15 +210,25 @@ export class StaffMigrationService {
       );
 
       for (const s of staffs) {
-        this.logger.error(`[MIGRATION] 🔄 Migration du staff id=${s.id}, email=${s.email}`);
+        this.logger.error(
+          `[MIGRATION] 🔄 Migration du staff id=${s.id}, email=${s.email}`,
+        );
         await this.migrateOneStaff(s);
-        this.logger.error(`[MIGRATION] ✅ Migration terminée pour staff id=${s.id}`);
+        this.logger.error(
+          `[MIGRATION] ✅ Migration terminée pour staff id=${s.id}`,
+        );
       }
-      
-      this.logger.error(`[MIGRATION] 🏁 FIN migration (succès) pour email=${normalized}`);
+
+      this.logger.error(
+        `[MIGRATION] 🏁 FIN migration (succès) pour email=${normalized}`,
+      );
     } catch (error) {
-      this.logger.error(`[MIGRATION] ❌❌❌ ERREUR dans migrateByEmail pour ${email}: ${error instanceof Error ? error.message : 'Unknown'}`);
-      this.logger.error(`[MIGRATION] Stack: ${error instanceof Error ? error.stack : 'N/A'}`);
+      this.logger.error(
+        `[MIGRATION] ❌❌❌ ERREUR dans migrateByEmail pour ${email}: ${error instanceof Error ? error.message : 'Unknown'}`,
+      );
+      this.logger.error(
+        `[MIGRATION] Stack: ${error instanceof Error ? error.stack : 'N/A'}`,
+      );
       throw error;
     }
   }
@@ -176,7 +239,10 @@ export class StaffMigrationService {
   async migrateOneStaff(staff: Staff | number): Promise<void> {
     const legacyStaff =
       typeof staff === 'number'
-        ? await this.staffRepo.findOne({ where: { id: staff }, relations: ['user'] })
+        ? await this.staffRepo.findOne({
+            where: { id: staff },
+            relations: ['user'],
+          })
         : staff;
 
     if (!legacyStaff) {
@@ -202,19 +268,23 @@ export class StaffMigrationService {
       this.logger.error(
         `[MIGRATION] ⚠️ Staff id=${legacyStaff.id} déjà mappé vers identity=${existingMapping.identityId}, membership=${existingMapping.membershipId}`,
       );
-      
+
       // ⚠️ IMPORTANT: Même si le mapping existe, vérifier que l'AuthAccount existe
       // Car l'AuthAccount peut avoir été supprimé ou non créé lors d'une migration précédente
       const authEmail = legacyStaff.email.toLowerCase().trim();
       const existingAuthAccount = await this.authAccountRepo.findOne({
         where: { email: authEmail },
       });
-      
+
       if (!existingAuthAccount) {
-        this.logger.error(`[MIGRATION] ⚠️⚠️⚠️ Mapping existe mais AuthAccount manquant pour email=${authEmail}, création...`);
+        this.logger.error(
+          `[MIGRATION] ⚠️⚠️⚠️ Mapping existe mais AuthAccount manquant pour email=${authEmail}, création...`,
+        );
         // Continuer la migration pour créer l'AuthAccount
       } else {
-        this.logger.error(`[MIGRATION] ✅ Mapping et AuthAccount existent déjà pour email=${authEmail}, skip migration complète`);
+        this.logger.error(
+          `[MIGRATION] ✅ Mapping et AuthAccount existent déjà pour email=${authEmail}, skip migration complète`,
+        );
         return;
       }
     }
@@ -231,12 +301,12 @@ export class StaffMigrationService {
       // ✅ Migrer speciality vers specialities[] (array)
       const legacySpeciality = (legacyStaff as any).speciality;
       const specialities = legacySpeciality ? [legacySpeciality] : undefined;
-      
+
       identity = this.identityRepo.create({
         email: authEmail,
         fullName:
-          `${(legacyStaff as any).prenom || ''} ${(legacyStaff as any).nom || ''}`
-            .trim() || (legacyStaff as any).nom,
+          `${(legacyStaff as any).prenom || ''} ${(legacyStaff as any).nom || ''}`.trim() ||
+          (legacyStaff as any).nom,
         phone: legacyStaff.telephone,
         photoUrl: (legacyStaff as any).photoUrl,
         specialities, // ✅ Array au lieu de speciality
@@ -253,7 +323,9 @@ export class StaffMigrationService {
         // Gérer les conflits d'email (unicité globale)
         const err = error as any;
         const isUniqueEmailViolation =
-          err && err.code === '23505' && typeof err.detail === 'string' &&
+          err &&
+          err.code === '23505' &&
+          typeof err.detail === 'string' &&
           err.detail.includes('IDX_IDENTITY_EMAIL_UNIQUE');
 
         if (isUniqueEmailViolation) {
@@ -275,10 +347,14 @@ export class StaffMigrationService {
           throw error;
         }
       }
-      
+
       // ✅ Créer ProfessionalCredential avec numeroOrdre si présent
       const numeroOrdre = (legacyStaff as any).numeroOrdre;
-      if (numeroOrdre && typeof numeroOrdre === 'string' && numeroOrdre.trim() !== '') {
+      if (
+        numeroOrdre &&
+        typeof numeroOrdre === 'string' &&
+        numeroOrdre.trim() !== ''
+      ) {
         try {
           // Déterminer le type de credential selon le rôle du staff
           let credentialType: CredentialType = CredentialType.MEDICAL;
@@ -334,10 +410,14 @@ export class StaffMigrationService {
           updated = true;
         }
       }
-      
+
       // ✅ Gérer numeroOrdre via ProfessionalCredential
       const numeroOrdre = (legacyStaff as any).numeroOrdre;
-      if (numeroOrdre && typeof numeroOrdre === 'string' && numeroOrdre.trim() !== '') {
+      if (
+        numeroOrdre &&
+        typeof numeroOrdre === 'string' &&
+        numeroOrdre.trim() !== ''
+      ) {
         // Vérifier si un credential avec ce numeroOrdre existe déjà pour cette identity
         const existingCredential = await this.credentialRepo.findOne({
           where: {
@@ -378,7 +458,7 @@ export class StaffMigrationService {
           }
         }
       }
-      
+
       if (!identity.photoUrl && (legacyStaff as any).photoUrl) {
         identity.photoUrl = (legacyStaff as any).photoUrl;
         updated = true;
@@ -390,23 +470,31 @@ export class StaffMigrationService {
     }
 
     // 1.5️⃣ Créer / réutiliser AuthAccount avec le password migré depuis Staff
-    this.logger.error(`[MIGRATION] 🔍 Recherche AuthAccount pour email=${authEmail}...`);
+    this.logger.error(
+      `[MIGRATION] 🔍 Recherche AuthAccount pour email=${authEmail}...`,
+    );
     let authAccount = await this.authAccountRepo.findOne({
       where: { email: authEmail },
       relations: ['identity'],
     });
 
     if (!authAccount) {
-      this.logger.error(`[MIGRATION] ⚠️ AuthAccount non trouvé, création pour email=${authEmail}, identity=${identity.id}`);
-      
+      this.logger.error(
+        `[MIGRATION] ⚠️ AuthAccount non trouvé, création pour email=${authEmail}, identity=${identity.id}`,
+      );
+
       // Le password dans Staff est déjà hashé (probablement bcrypt ou argon2)
       // On le migre tel quel vers AuthAccount.passwordHash
       if (!legacyStaff.password || legacyStaff.password.trim() === '') {
-        this.logger.error(`[MIGRATION] ❌ Password vide pour staff id=${legacyStaff.id}, email=${authEmail}`);
+        this.logger.error(
+          `[MIGRATION] ❌ Password vide pour staff id=${legacyStaff.id}, email=${authEmail}`,
+        );
         throw new Error(`Password vide pour staff id=${legacyStaff.id}`);
       }
-      
-      this.logger.error(`[MIGRATION] 📝 Création AuthAccount avec passwordHash length=${legacyStaff.password.length}`);
+
+      this.logger.error(
+        `[MIGRATION] 📝 Création AuthAccount avec passwordHash length=${legacyStaff.password.length}`,
+      );
       authAccount = this.authAccountRepo.create({
         email: authEmail,
         passwordHash: legacyStaff.password, // ✅ Migrer le password hash tel quel
@@ -417,29 +505,43 @@ export class StaffMigrationService {
       });
 
       try {
-        this.logger.error(`[MIGRATION] 💾 Sauvegarde AuthAccount pour email=${authEmail}...`);
+        this.logger.error(
+          `[MIGRATION] 💾 Sauvegarde AuthAccount pour email=${authEmail}...`,
+        );
         authAccount = await this.authAccountRepo.save(authAccount);
         this.logger.error(
           `[MIGRATION] ✅✅✅ AuthAccount créé avec succès: id=${authAccount.id}, email=${authEmail}, identity=${identity.id}`,
         );
-        
+
         // Vérifier que l'AuthAccount est bien sauvegardé
         const verifyAuthAccount = await this.authAccountRepo.findOne({
           where: { email: authEmail },
         });
         if (verifyAuthAccount) {
-          this.logger.error(`[MIGRATION] ✅✅✅ Vérification: AuthAccount trouvé après création pour email=${authEmail}, id=${verifyAuthAccount.id}`);
+          this.logger.error(
+            `[MIGRATION] ✅✅✅ Vérification: AuthAccount trouvé après création pour email=${authEmail}, id=${verifyAuthAccount.id}`,
+          );
         } else {
-          this.logger.error(`[MIGRATION] ❌❌❌ Vérification échouée: AuthAccount introuvable après création pour email=${authEmail}`);
+          this.logger.error(
+            `[MIGRATION] ❌❌❌ Vérification échouée: AuthAccount introuvable après création pour email=${authEmail}`,
+          );
         }
       } catch (error) {
         const err = error as any;
-        this.logger.error(`[MIGRATION] ❌❌❌ Erreur lors de la sauvegarde AuthAccount: ${err?.message || 'Unknown'}, code=${err?.code || 'N/A'}`);
+        this.logger.error(
+          `[MIGRATION] ❌❌❌ Erreur lors de la sauvegarde AuthAccount: ${err?.message || 'Unknown'}, code=${err?.code || 'N/A'}`,
+        );
         this.logger.error(`[MIGRATION] Stack: ${err?.stack || 'N/A'}`);
-        
+
         // Si l'AuthAccount existe déjà (par email unique), le récupérer
-        if (err && err.code === '23505' && err.detail?.includes('IDX_AUTH_EMAIL_UNIQUE')) {
-          this.logger.error(`[MIGRATION] ⚠️ AuthAccount existe déjà (conflit unique), récupération...`);
+        if (
+          err &&
+          err.code === '23505' &&
+          err.detail?.includes('IDX_AUTH_EMAIL_UNIQUE')
+        ) {
+          this.logger.error(
+            `[MIGRATION] ⚠️ AuthAccount existe déjà (conflit unique), récupération...`,
+          );
           authAccount = await this.authAccountRepo.findOne({
             where: { email: authEmail },
             relations: ['identity'],
@@ -453,14 +555,18 @@ export class StaffMigrationService {
                 `[MIGRATION] 🔄 AuthAccount password mis à jour pour email=${authEmail}`,
               );
             }
-            this.logger.error(`[MIGRATION] ♻️ AuthAccount réutilisé pour email=${authEmail}`);
+            this.logger.error(
+              `[MIGRATION] ♻️ AuthAccount réutilisé pour email=${authEmail}`,
+            );
           }
         } else {
           throw error;
         }
       }
     } else {
-      this.logger.error(`[MIGRATION] ♻️ AuthAccount existe déjà pour email=${authEmail}`);
+      this.logger.error(
+        `[MIGRATION] ♻️ AuthAccount existe déjà pour email=${authEmail}`,
+      );
       // AuthAccount existe déjà, vérifier si le password doit être mis à jour
       if (authAccount.passwordHash !== legacyStaff.password) {
         authAccount.passwordHash = legacyStaff.password;
@@ -477,7 +583,9 @@ export class StaffMigrationService {
           `[MIGRATION] 🔄 AuthAccount lié à identity=${identity.id} pour email=${authEmail}`,
         );
       }
-      this.logger.error(`[MIGRATION] ✅ AuthAccount réutilisé pour email=${authEmail}`);
+      this.logger.error(
+        `[MIGRATION] ✅ AuthAccount réutilisé pour email=${authEmail}`,
+      );
     }
 
     // 2️⃣ Créer StaffMembership pour cette structure si non existant
@@ -511,7 +619,7 @@ export class StaffMigrationService {
       let membershipStartDate = (legacyStaff as any).createdAt || new Date();
       const today = new Date();
       today.setHours(0, 0, 0, 0);
-      
+
       // Si la date de création est dans le futur, utiliser aujourd'hui
       if (membershipStartDate > today) {
         this.logger.warn(
@@ -519,7 +627,7 @@ export class StaffMigrationService {
         );
         membershipStartDate = today;
       }
-      
+
       // Normaliser startDate à minuit pour éviter les problèmes de comparaison
       membershipStartDate = new Date(membershipStartDate);
       membershipStartDate.setHours(0, 0, 0, 0);
@@ -548,16 +656,18 @@ export class StaffMigrationService {
       today.setHours(0, 0, 0, 0);
       const membershipStartDate = new Date(membership.startDate);
       membershipStartDate.setHours(0, 0, 0, 0);
-      
+
       if (membershipStartDate > today) {
         this.logger.warn(
           `⚠️ Membership ${membership.id} a une startDate dans le futur (${membership.startDate}), correction...`,
         );
         membership.startDate = today;
         await this.membershipRepo.save(membership);
-        this.logger.log(`✅ startDate corrigée pour membership ${membership.id}`);
+        this.logger.log(
+          `✅ startDate corrigée pour membership ${membership.id}`,
+        );
       }
-      
+
       this.logger.log(
         `♻️ StaffMembership réutilisé pour identity=${identity.id}, structure=${structureId}`,
       );
@@ -581,7 +691,7 @@ export class StaffMigrationService {
         scope,
         departmentId:
           scope === RoleScope.DEPARTMENT && legacyStaff.departmentId
-            ? legacyStaff.departmentId.toString()
+            ? legacyStaff.departmentId
             : undefined,
         validFrom: (legacyStaff as any).createdAt || new Date(),
         // Utiliser un UUID technique pour représenter le système comme assignateur
@@ -603,7 +713,7 @@ export class StaffMigrationService {
     const existingMappingFinal = await this.mappingRepo.findOne({
       where: { legacyStaffId: legacyStaff.id },
     });
-    
+
     if (!existingMappingFinal) {
       const mapping = this.mappingRepo.create({
         legacyStaffId: legacyStaff.id,
@@ -621,7 +731,11 @@ export class StaffMigrationService {
       } catch (error) {
         const err = error as any;
         // Si le mapping existe déjà (conflit unique), ignorer l'erreur
-        if (err && err.code === '23505' && err.detail?.includes('IDX_MAPPING_LEGACY_STAFF')) {
+        if (
+          err &&
+          err.code === '23505' &&
+          err.detail?.includes('IDX_MAPPING_LEGACY_STAFF')
+        ) {
           this.logger.warn(
             `⚠️ Mapping existe déjà pour staff=${legacyStaff.id}, ignoré`,
           );
@@ -666,4 +780,3 @@ export class StaffMigrationService {
     }
   }
 }
-

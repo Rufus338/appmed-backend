@@ -14,6 +14,8 @@ import { Reflector } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { InvitationService } from './services/invitation.service';
+import { PendingInvitationService } from './services/pending-invitation.service';
+import { MembershipRoleService } from './services/membership-role.service';
 import { AccessDecisionService } from '../security/access-decision.service';
 import { BreakGlassService } from '../security/break-glass.service';
 import { LegacyCompatibilityService } from './services/legacy-compatibility.service';
@@ -44,6 +46,22 @@ describe('StaffController', () => {
             acceptInvitation: jest.fn(),
             getStructureInvitations: jest.fn(),
             cancelInvitation: jest.fn(),
+            resumeInvitation: jest.fn(),
+          },
+        },
+        {
+          provide: PendingInvitationService,
+          useValue: {
+            initiateVerification: jest.fn(),
+            verifyAndConsent: jest.fn(),
+            acceptAndCreateIdentity: jest.fn(),
+          },
+        },
+        {
+          provide: MembershipRoleService,
+          useValue: {
+            assignRole: jest.fn(),
+            revokeRole: jest.fn(),
           },
         },
         {
@@ -162,6 +180,7 @@ describe('StaffController', () => {
     ];
     jest.spyOn(service, 'findAll').mockResolvedValue({
       message: 'Staff members retrieved successfully',
+      total: staffList.length,
       data: staffList,
     });
 

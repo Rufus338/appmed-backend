@@ -16,10 +16,16 @@ import {
 } from 'typeorm';
 import { User } from '../user/user.entity';
 
+export type IaQuotaType = 'consultation' | 'followup';
+
 @Entity('subscription_ia_quota')
 @Index('IDX_SUBSCRIPTION_IA_QUOTA_USER', ['userId'])
 @Index('IDX_SUBSCRIPTION_IA_QUOTA_PERIOD', ['periodMonth'])
-@Unique('UQ_SUBSCRIPTION_IA_QUOTA_USER_PERIOD', ['userId', 'periodMonth'])
+@Unique('UQ_SUBSCRIPTION_IA_QUOTA_USER_PERIOD_TYPE', [
+  'userId',
+  'periodMonth',
+  'quotaType',
+])
 export class SubscriptionIaQuota {
   @PrimaryGeneratedColumn()
   id!: number;
@@ -33,6 +39,14 @@ export class SubscriptionIaQuota {
 
   @Column({ name: 'period_month', type: 'varchar', length: 7 })
   periodMonth!: string; // Format YYYY-MM
+
+  @Column({
+    name: 'quota_type',
+    type: 'varchar',
+    length: 20,
+    default: 'consultation',
+  })
+  quotaType!: IaQuotaType; // 'consultation' | 'followup'
 
   @Column({ name: 'used_calls', type: 'int', default: 0 })
   usedCalls!: number;

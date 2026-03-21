@@ -1,6 +1,11 @@
 // src/app.module.ts - Module principal refactorisé et optimisé
 
-import { Module, MiddlewareConsumer, NestModule, forwardRef } from '@nestjs/common';
+import {
+  Module,
+  MiddlewareConsumer,
+  NestModule,
+  forwardRef,
+} from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
@@ -48,6 +53,8 @@ import { ProtectedModule } from './protected/protected.module';
 import { MaintenanceModule } from './maintenance/maintenance.module';
 import { HealthModule } from './health/health.module';
 import { AuditModule } from './audit/audit.module';
+import { DeveloperModule } from './modules/developer/developer.module';
+import { OwnerControlModule } from './modules/owner-control/owner-control.module';
 import { AuditInterceptor } from './audit/audit.interceptor';
 import { QualityModule } from './quality/quality.module';
 import { PaginationModule } from './common/pagination/pagination.module';
@@ -88,8 +95,8 @@ import {
 } from './config';
 
 /**
- * Module principal de l'application AppMed
- * 
+ * Module principal de l'application MediQora
+ *
  * Ce module centralise tous les modules de l'application avec :
  * - Configuration adaptative selon l'environnement
  * - Gestion des erreurs robuste
@@ -111,7 +118,7 @@ import {
         NODE_ENV: Joi.string()
           .valid('development', 'production', 'test')
           .default('development'),
-        
+
         // Base de données - CRITIQUE: Variables d'environnement obligatoires
         DATABASE_HOST: Joi.string().default('localhost'),
         DATABASE_PORT: Joi.number().default(5432),
@@ -159,12 +166,12 @@ import {
       useFactory: (configService: ConfigService) => {
         const nodeEnv = configService.get('NODE_ENV');
         const redisHost = configService.get('REDIS_HOST');
-        
+
         const baseConfig = {
           ttl: configService.get('CACHE_TTL', 600),
           max: configService.get('CACHE_MAX', 1000),
         };
-        
+
         // Redis en production, mémoire en développement
         if (nodeEnv === 'production' && redisHost) {
           try {
@@ -177,11 +184,13 @@ import {
               password: configService.get('REDIS_PASSWORD'),
             };
           } catch (error) {
-            console.warn('⚠️ Redis non disponible, utilisation du cache mémoire');
+            console.warn(
+              '⚠️ Redis non disponible, utilisation du cache mémoire',
+            );
             return baseConfig;
           }
         }
-        
+
         return baseConfig;
       },
       inject: [ConfigService],
@@ -201,13 +210,15 @@ import {
       useFactory: (configService: ConfigService) => {
         const nodeEnv = configService.get('NODE_ENV');
         const isDev = nodeEnv === 'development';
-        
+
         return {
           throttlers: [
             {
               name: 'default',
               ttl: configService.get<number>('THROTTLE_TTL', 60) * 1000,
-              limit: isDev ? 1000 : configService.get<number>('THROTTLE_LIMIT', 100), // ✅ ÉLEVÉE #8: Limite globale
+              limit: isDev
+                ? 1000
+                : configService.get<number>('THROTTLE_LIMIT', 100), // ✅ ÉLEVÉE #8: Limite globale
             },
             {
               name: 'strict',
@@ -228,14 +239,14 @@ import {
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => {
         const nodeEnv = configService.get('NODE_ENV');
-        
+
         // Récupération directe des variables d'environnement
         const dbHost = configService.get('DATABASE_HOST', 'localhost');
         const dbPort = configService.get('DATABASE_PORT', 5432);
         const dbUsername = configService.get('DATABASE_USERNAME', 'postgres');
         const dbPassword = configService.get('DATABASE_PASSWORD', '');
         const dbName = configService.get('DATABASE_NAME', 'appmed_db');
-        
+
         const config = {
           type: 'postgres' as const,
           host: dbHost,
@@ -261,7 +272,7 @@ import {
           // ✅ FIX: Ne pas attendre la connexion au démarrage - connexion lazy
           // La connexion sera établie à la première requête
         };
-        
+
         return config;
       },
     }),
@@ -290,13 +301,13 @@ import {
     MaintenanceModule,
     AuditModule,
     ObservabilityModule,
-    
+
     // Modules d'infrastructure conditionnels (production seulement)
     QueueModule,
     SecurityModule,
     MetricsModule,
     RedisCacheModule,
-    
+
     // ========================================
     // 12. MODULES D'ARCHITECTURE HEXAGONALE
     // ========================================
@@ -339,6 +350,8 @@ import {
     MessageInterStructureModule,
     ProtectedModule,
     QualityModule,
+    DeveloperModule,
+    OwnerControlModule,
 
     // ========================================
     // 12. MODULES COMMUNS (Performance & Architecture)

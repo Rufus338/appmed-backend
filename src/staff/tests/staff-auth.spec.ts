@@ -4,6 +4,9 @@ import { StaffService } from '../staff.service';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Staff } from '../staff.entity';
 import { User } from '../../user/user.entity';
+import { StaffMembership } from '../entities/staff-membership.entity';
+import { Identity } from '../../auth/entities/identity.entity';
+import { MembershipRole } from '../entities/membership-role.entity';
 import { JwtService } from '@nestjs/jwt';
 import { HashService } from '../../security/hash.service';
 import { BadRequestException, NotFoundException, UnauthorizedException } from '@nestjs/common';
@@ -49,6 +52,18 @@ describe('StaffService - Gestion Mot de Passe', () => {
         {
           provide: getRepositoryToken(User),
           useValue: mockUserRepo,
+        },
+        {
+          provide: getRepositoryToken(StaffMembership),
+          useValue: {},
+        },
+        {
+          provide: getRepositoryToken(Identity),
+          useValue: {},
+        },
+        {
+          provide: getRepositoryToken(MembershipRole),
+          useValue: {},
         },
         {
           provide: JwtService,

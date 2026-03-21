@@ -1,6 +1,7 @@
 import {
   Injectable,
   NotFoundException,
+  ForbiddenException,
   ConflictException,
   BadRequestException,
   UnauthorizedException,
@@ -12,7 +13,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Like, ILike } from 'typeorm';
 import { plainToInstance } from 'class-transformer';
-import { User } from './user.entity';
+import { User, UserRole } from './user.entity';
 import { PasswordHistory } from './password-history.entity';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateStructureDto } from './dto/update-structure.dto';
@@ -24,8 +25,9 @@ import { AppLogger } from '../common/logger/logger.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationService } from '../notification/notification.service';
 import { NotificationType, NotificationPriority } from '../notification/notification.entity';
-import { randomBytes } from 'crypto';
+import { randomBytes, createHash } from 'crypto';
 import { Identity } from '../auth/entities/identity.entity';
+import * as bcrypt from 'bcrypt';
 
 @Injectable()
 export class UserService {
@@ -74,12 +76,25 @@ export class UserService {
     }
 
     const hashedPassword = await this.hashService.hash(dto.password);
+    
+    // ✅ SÉCURITÉ: Le rôle par défaut est toujours 'user' (Hospital Structure).
+    // Le rôle 'admin' (Platform Owner) est unique et réservé.
     const user = this.userRepo.create({
       ...dto,
       hashedPassword,
+      role: UserRole.USER, // ✅ Force le rôle user pour toute nouvelle inscription
       emailVerified: false,
       revokedRefreshTokenJtis: [],
     });
+
+    // ✅ SÉCURITÉ SUPPLÉMENTAIRE: Vérifier si un admin global tente d'être créé 
+    // (même si non possible via DTO, une précaution de plus)
+    if ((dto as any).role === UserRole.ADMIN) {
+      const adminExists = await this.userRepo.findOne({ where: { role: UserRole.ADMIN } });
+      if (adminExists) {
+        throw new ForbiddenException('Le compte administrateur global existe déjà et est unique.');
+      }
+    }
 
     const savedUser = await this.userRepo.save(user);
 
@@ -150,16 +165,21 @@ export class UserService {
   /**
    * Lister tous les utilisateurs avec pagination
    */
-  async getAllUsers(query: GetUsersDto): Promise<PaginatedResponse<UserResponseDto>> {
-    const page = query.page || 1;
-    const limit = query.limit || 10;
+  async getAllUsers(
+    query: GetUsersDto,
+    structureId?: string,
+  ): Promise<PaginatedResponse<UserResponseDto>> {
+    const { limit = 10, page = 1, search, sort = 'DESC' } = query;
     const skip = (page - 1) * limit;
-    const search = query.search || '';
 
     const queryBuilder = this.userRepo
       .createQueryBuilder('user')
       .where('user.isDeleted = :isDeleted', { isDeleted: false })
       .andWhere('user.isActive = :isActive', { isActive: true });
+
+    if (structureId) {
+      queryBuilder.andWhere('user.publicId = :structureId', { structureId });
+    }
 
     if (search) {
       queryBuilder.andWhere(
@@ -212,8 +232,12 @@ export class UserService {
       legalForm: user.legalForm,
     };
 
-    // Appliquer les modifications (seulement les champs fournis)
-    Object.assign(user, dto);
+    // Appliquer les modifications autorisées (Protection Mass Assignment)
+    Object.keys(oldData).forEach((key) => {
+      if (key in dto && dto[key as keyof UpdateStructureDto] !== undefined) {
+        (user as any)[key] = dto[key as keyof UpdateStructureDto];
+      }
+    });
 
     const updatedUser = await this.userRepo.save(user);
 
@@ -307,24 +331,28 @@ export class UserService {
 
     // Générer un token sécurisé
     const resetToken = randomBytes(32).toString('hex');
+    // ✅ SÉCURITÉ: Hasher le token avant stockage (si la DB est compromise, les tokens sont inutilisables)
+    const hashedToken = createHash('sha256').update(resetToken).digest('hex');
     const expiresAt = new Date();
     expiresAt.setHours(expiresAt.getHours() + 1); // Token valide 1 heure
 
-    user.resetPasswordToken = resetToken;
+    user.resetPasswordToken = hashedToken;
     user.resetPasswordExpires = expiresAt;
     await this.userRepo.save(user);
 
     this.logger.log(`Token de réinitialisation généré pour ${email}`);
-    return resetToken;
+    return resetToken; // Retourner le token brut (envoyé par email)
   }
 
   /**
    * Réinitialiser le mot de passe avec un token
    */
   async resetPassword(token: string, newPassword: string): Promise<boolean> {
+    // ✅ SÉCURITÉ: Hasher le token reçu pour le comparer au hash stocké
+    const hashedToken = createHash('sha256').update(token).digest('hex');
     const user = await this.userRepo.findOne({
       where: {
-        resetPasswordToken: token,
+        resetPasswordToken: hashedToken,
         isActive: true,
         isDeleted: false,
       },
@@ -340,15 +368,20 @@ export class UserService {
 
     // Vérifier que le nouveau mot de passe n'a pas été utilisé récemment
     const hashedNewPassword = await this.hashService.hash(newPassword);
-    const recentPassword = await this.historyRepo.findOne({
-      where: { user: { id: user.id }, hashedPassword: hashedNewPassword },
+    // ✅ SÉCURITÉ: Utiliser bcrypt.compare (constant-time) pour l'historique
+    const recentPasswords = await this.historyRepo.find({
+      where: { user: { id: user.id } },
       order: { changedAt: 'DESC' },
-    });
+      take: 5,
+    } as any) || [];
 
-    if (recentPassword) {
-      throw new ConflictException(
-        'Ce mot de passe a été utilisé récemment. Veuillez en choisir un autre.',
-      );
+    for (const entry of recentPasswords) {
+      const matches = await bcrypt.compare(newPassword, (entry as any).hashedPassword);
+      if (matches) {
+        throw new ConflictException(
+          'Ce mot de passe a été utilisé récemment. Veuillez en choisir un autre.',
+        );
+      }
     }
 
     // Mettre à jour le mot de passe
@@ -419,13 +452,16 @@ export class UserService {
     const hashedNewPassword = await this.hashService.hash(newPassword);
 
     // Vérifier si le mot de passe a été utilisé récemment
+    // ✅ SÉCURITÉ: Utiliser bcrypt.compare (constant-time) au lieu de l'égalité stricte
     const recentPasswords = (await this.historyRepo.find({
       where: { user: { id: userId } },
     } as any)) || [];
 
-    const recentPassword = recentPasswords?.find((p: any) => p.hashedPassword === hashedNewPassword);
-    if (recentPassword) {
-      throw new ConflictException('Ce mot de passe a été utilisé récemment. Veuillez en choisir un autre.');
+    for (const entry of recentPasswords) {
+      const matches = await bcrypt.compare(newPassword, (entry as any).hashedPassword);
+      if (matches) {
+        throw new ConflictException('Ce mot de passe a été utilisé récemment. Veuillez en choisir un autre.');
+      }
     }
 
     // Mettre à jour le mot de passe

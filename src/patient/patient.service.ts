@@ -370,8 +370,19 @@ export class PatientService {
   }
 
   async remove(id: number, staff: Staff) {
-    // ✅ SÉCURITÉ: Seul ADMIN_HOPITAL peut supprimer un patient
-    if (![StaffRole.ADMIN_LOCAL, StaffRole.ADMIN_GLOBAL].includes(staff.role)) {
+    // ✅ Migration-safe: privilégier la capacité métier (adapter membership)
+    // et garder la compat legacy (anciens rôles admin).
+    const canManageStaff =
+      typeof (staff as any).canManageStaff === 'function'
+        ? (staff as any).canManageStaff()
+        : false;
+
+    const hasLegacyAdminRole = [
+      StaffRole.ADMIN_LOCAL,
+      StaffRole.ADMIN_GLOBAL,
+    ].includes(staff.role);
+
+    if (!canManageStaff && !hasLegacyAdminRole) {
       throw new ForbiddenException(
         "Seul un administrateur peut supprimer un patient.",
       );

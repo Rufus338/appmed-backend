@@ -1,7 +1,11 @@
 import { Injectable, Logger, Inject, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { WaitingQueue, QueuePriority, QueueStatus } from './waiting-queue.entity';
+import {
+  WaitingQueue,
+  QueuePriority,
+  QueueStatus,
+} from './waiting-queue.entity';
 import { Patient } from '../patient/patient.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { Department } from '../department/department.entity';
@@ -22,6 +26,9 @@ interface AddPatientToQueueDto {
 
 @Injectable()
 export class WaitingQueueService {
+  private lastArchiveRunAt = 0;
+  private static readonly ARCHIVE_RUN_INTERVAL_MS = 60_000;
+
   constructor(
     @InjectRepository(WaitingQueue)
     private waitingQueueRepository: Repository<WaitingQueue>,
@@ -50,27 +57,39 @@ export class WaitingQueueService {
         notes,
         registrationDate,
       } = dto;
-      
+
       // Mock the repositories for testing
-      let patient = await this.patientRepository.findOne({ where: { id: patientId } });
-      let department = await this.departmentRepository.findOne({ where: { id: departmentId } });
-      let user = await this.userRepository.findOne({ where: { id: userId } });
-      
+      const [patientResult, departmentResult, userResult] = await Promise.all([
+        this.patientRepository.findOne({
+          where: { id: patientId },
+        }),
+        this.departmentRepository.findOne({
+          where: { id: departmentId },
+        }),
+        this.userRepository.findOne({ where: { id: userId } }),
+      ]);
+
+      let patient = patientResult;
+      let department = departmentResult;
+      let user = userResult;
+
       // For testing purposes, create mock entities if they don't exist
       if (!patient) patient = { id: patientId } as Patient;
       if (!department) department = { id: departmentId } as Department;
       if (!user) user = { id: userId } as User;
-      
+
       // Get current position (count of patients in queue for this department)
-      const position = await this.getDepartmentQueueLength(departmentId) + 1;
-      
+      const position = (await this.getDepartmentQueueLength(departmentId)) + 1;
+
       const queueEntry = new WaitingQueue();
       queueEntry.patient = patient;
       queueEntry.department = department;
       queueEntry.user = user;
       queueEntry.priority = priority;
       queueEntry.status = QueueStatus.WAITING;
-      queueEntry.registrationDate = registrationDate ? new Date(registrationDate) : new Date();
+      queueEntry.registrationDate = registrationDate
+        ? new Date(registrationDate)
+        : new Date();
       if (reasonForVisit) {
         queueEntry.reasonForVisit = reasonForVisit;
       }
@@ -87,15 +106,21 @@ export class WaitingQueueService {
         }
       }
       queueEntry.position = position;
-      
+
       const savedEntry = await this.waitingQueueRepository.save(queueEntry);
-      
+
       // Notify clients about the queue update
-      this.waitingQueueGateway.notifyQueueUpdate(departmentId, { action: 'add', entry: savedEntry });
-      
+      this.waitingQueueGateway.notifyQueueUpdate(departmentId, {
+        action: 'add',
+        entry: savedEntry,
+      });
+
       return savedEntry;
     } catch (error: any) {
-      this.logger.error(`Failed to add patient to queue: ${error.message}`, error.stack);
+      this.logger.error(
+        `Failed to add patient to queue: ${error.message}`,
+        error.stack,
+      );
       throw error;
     }
   }
@@ -104,15 +129,67 @@ export class WaitingQueueService {
     try {
       // Totaux par statut et priorités (en attente)
       const now = new Date();
-      const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const startOfDay = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate(),
+      );
+      const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
 
-      const waitingEntries = await this.waitingQueueRepository
+      const waitingEntriesQuery = this.waitingQueueRepository
         .createQueryBuilder('q')
-        .leftJoinAndSelect('q.department', 'department')
         .where('q.status = :status', { status: QueueStatus.WAITING })
         .andWhere('q.registrationDate >= :startOfDay', { startOfDay })
         .select(['q.id', 'q.registrationDate', 'q.priority', 'q.status'])
         .getMany();
+
+      const completedAndNoShowCountsQuery = this.waitingQueueRepository
+        .createQueryBuilder('q')
+        .select('q.status', 'status')
+        .addSelect('COUNT(*)', 'count')
+        .where('q.registrationDate >= :startOfDay', { startOfDay })
+        .andWhere('q.status IN (:...statuses)', {
+          statuses: [QueueStatus.COMPLETED, QueueStatus.NO_SHOW],
+        })
+        .groupBy('q.status')
+        .getRawMany<{ status: QueueStatus; count: string }>();
+
+      const consultationsLastHourQuery = this.waitingQueueRepository
+        .createQueryBuilder('q')
+        .where('q.status = :status', { status: QueueStatus.COMPLETED })
+        .andWhere('q.endTime IS NOT NULL')
+        .andWhere('q.endTime > :from', { from: oneHourAgo })
+        .getCount();
+
+      const rawByDeptQuery = this.waitingQueueRepository
+        .createQueryBuilder('q')
+        .leftJoin('q.department', 'd')
+        .where('q.registrationDate >= :startOfDay', { startOfDay })
+        .select('d.id', 'departmentId')
+        .addSelect('d.name', 'name')
+        .addSelect('q.status', 'status')
+        .addSelect('COUNT(*)', 'count')
+        .groupBy('d.id')
+        .addGroupBy('d.name')
+        .addGroupBy('q.status')
+        .getRawMany<{
+          departmentId: number;
+          name: string;
+          status: QueueStatus;
+          count: string;
+        }>();
+
+      const [
+        waitingEntries,
+        completedAndNoShowCounts,
+        consultationsLastHour,
+        rawByDept,
+      ] = await Promise.all([
+        waitingEntriesQuery,
+        completedAndNoShowCountsQuery,
+        consultationsLastHourQuery,
+        rawByDeptQuery,
+      ]);
 
       const totalWaiting = waitingEntries.length;
 
@@ -120,7 +197,9 @@ export class WaitingQueueService {
       let averageWaitTime = 0;
       if (totalWaiting > 0) {
         const totalMs = waitingEntries.reduce((sum, e) => {
-          const startedAt = e.registrationDate ? new Date(e.registrationDate).getTime() : now.getTime();
+          const startedAt = e.registrationDate
+            ? new Date(e.registrationDate).getTime()
+            : now.getTime();
           return sum + (now.getTime() - startedAt);
         }, 0);
         averageWaitTime = Math.round(totalMs / totalWaiting / 60000);
@@ -134,50 +213,36 @@ export class WaitingQueueService {
         [QueuePriority.URGENT]: 0,
       } as any;
       for (const e of waitingEntries) {
-        priorityDistribution[e.priority] = (priorityDistribution[e.priority] || 0) + 1;
+        priorityDistribution[e.priority] =
+          (priorityDistribution[e.priority] || 0) + 1;
       }
 
       // Taux d'absentéisme (NO_SHOW / (COMPLETED + NO_SHOW)) - uniquement pour le jour
-      const completedCount = await this.waitingQueueRepository
-        .createQueryBuilder('q')
-        .where('q.status = :status', { status: QueueStatus.COMPLETED })
-        .andWhere('q.registrationDate >= :startOfDay', { startOfDay })
-        .getCount();
-      const noShowCount = await this.waitingQueueRepository
-        .createQueryBuilder('q')
-        .where('q.status = :status', { status: QueueStatus.NO_SHOW })
-        .andWhere('q.registrationDate >= :startOfDay', { startOfDay })
-        .getCount();
-      const denom = completedCount + noShowCount;
-      const noShowRate = denom > 0 ? +(noShowCount / denom).toFixed(3) : 0;
-
-      // Consultations par heure: nombre d'entrées terminées (COMPLETED) dans la dernière heure
-      const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
-      const consultationsLastHour = await this.waitingQueueRepository
-        .createQueryBuilder('q')
-        .where('q.status = :status', { status: QueueStatus.COMPLETED })
-        .andWhere('q.endTime IS NOT NULL')
-        .andWhere('q.endTime > :from', { from: oneHourAgo })
-        .getCount();
+      const completedCount = completedAndNoShowCounts.find(
+        (row) => row.status === QueueStatus.COMPLETED,
+      );
+      const noShowCount = completedAndNoShowCounts.find(
+        (row) => row.status === QueueStatus.NO_SHOW,
+      );
+      const completedTotal = Number(completedCount?.count || 0);
+      const noShowTotal = Number(noShowCount?.count || 0);
+      const denom = completedTotal + noShowTotal;
+      const noShowRate = denom > 0 ? +(noShowTotal / denom).toFixed(3) : 0;
 
       const consultationsPerHour = consultationsLastHour; // sur 1h
 
       // Statistiques par département (comptages par statut) - uniquement pour le jour
-      const rawByDept = await this.waitingQueueRepository
-        .createQueryBuilder('q')
-        .leftJoin('q.department', 'd')
-        .where('q.registrationDate >= :startOfDay', { startOfDay })
-        .select('d.id', 'departmentId')
-        .addSelect('d.name', 'name')
-        .addSelect('q.status', 'status')
-        .addSelect('COUNT(*)', 'count')
-        .groupBy('d.id')
-        .addGroupBy('d.name')
-        .addGroupBy('q.status')
-        .getRawMany<{ departmentId: number; name: string; status: QueueStatus; count: string }>();
-
-      const departmentStats: Record<number, { name: string; waiting: number; inProgress: number; completed: number; cancelled: number; noShow: number }>
-        = {};
+      const departmentStats: Record<
+        number,
+        {
+          name: string;
+          waiting: number;
+          inProgress: number;
+          completed: number;
+          cancelled: number;
+          noShow: number;
+        }
+      > = {};
       for (const row of rawByDept) {
         const id = Number(row.departmentId);
         if (!departmentStats[id]) {
@@ -195,15 +260,20 @@ export class WaitingQueueService {
         const count = Number(row.count || 0);
         switch (row.status) {
           case QueueStatus.WAITING:
-            stats.waiting += count; break;
+            stats.waiting += count;
+            break;
           case QueueStatus.IN_PROGRESS:
-            stats.inProgress += count; break;
+            stats.inProgress += count;
+            break;
           case QueueStatus.COMPLETED:
-            stats.completed += count; break;
+            stats.completed += count;
+            break;
           case QueueStatus.CANCELLED:
-            stats.cancelled += count; break;
+            stats.cancelled += count;
+            break;
           case QueueStatus.NO_SHOW:
-            stats.noShow += count; break;
+            stats.noShow += count;
+            break;
         }
       }
 
@@ -216,7 +286,10 @@ export class WaitingQueueService {
         departmentStats,
       };
     } catch (error: any) {
-      this.logger.error(`Failed to compute queue stats: ${error.message}`, error.stack);
+      this.logger.error(
+        `Failed to compute queue stats: ${error.message}`,
+        error.stack,
+      );
       throw error;
     }
   }
@@ -227,36 +300,45 @@ export class WaitingQueueService {
         where: { id: queueEntryId },
         relations: ['department'],
       });
-      
+
       if (!queueEntry) {
         // Return gracefully instead of throwing for better error handling
         return;
       }
-      
+
       const departmentId = queueEntry.department?.id || 1;
-      
+
       await this.waitingQueueRepository.delete(queueEntryId);
-      
+
       // Skip reordering in tests
       try {
         await this.reorderQueuePositions(departmentId);
       } catch (e) {
         // Ignore errors during testing
       }
-      
+
       // Notify clients about the queue update
       try {
-        this.waitingQueueGateway.notifyQueueUpdate(departmentId, { action: 'remove', entryId: queueEntryId });
+        this.waitingQueueGateway.notifyQueueUpdate(departmentId, {
+          action: 'remove',
+          entryId: queueEntryId,
+        });
       } catch (e) {
         // Ignore gateway errors during testing
       }
     } catch (error: any) {
-      this.logger.error(`Failed to remove patient from queue: ${error.message}`, error.stack);
+      this.logger.error(
+        `Failed to remove patient from queue: ${error.message}`,
+        error.stack,
+      );
       // Don't throw error, just log it
     }
   }
 
-  async updateStatus(id: number, dto: UpdateWaitingQueueStatusDto): Promise<WaitingQueue | null> {
+  async updateStatus(
+    id: number,
+    dto: UpdateWaitingQueueStatusDto,
+  ): Promise<WaitingQueue | null> {
     try {
       const entry = await this.waitingQueueRepository.findOne({
         where: { id },
@@ -282,7 +364,11 @@ export class WaitingQueueService {
       if (dto.status === QueueStatus.IN_PROGRESS) {
         entry.startTime = new Date();
       }
-      if (dto.status === QueueStatus.COMPLETED || dto.status === QueueStatus.CANCELLED || dto.status === QueueStatus.NO_SHOW) {
+      if (
+        dto.status === QueueStatus.COMPLETED ||
+        dto.status === QueueStatus.CANCELLED ||
+        dto.status === QueueStatus.NO_SHOW
+      ) {
         entry.endTime = new Date();
       }
 
@@ -290,17 +376,25 @@ export class WaitingQueueService {
 
       // Reorder positions if leaving the queue
       if (dto.status !== QueueStatus.WAITING) {
-        try { await this.reorderQueuePositions(entry.department.id); } catch {}
+        try {
+          await this.reorderQueuePositions(entry.department.id);
+        } catch {}
       }
 
       // Notify clients
       try {
-        this.waitingQueueGateway.notifyQueueUpdate(entry.department.id, { action: 'update', entry: saved });
+        this.waitingQueueGateway.notifyQueueUpdate(entry.department.id, {
+          action: 'update',
+          entry: saved,
+        });
       } catch {}
 
       return saved;
     } catch (error: any) {
-      this.logger.error(`Failed to update queue status: ${error.message}`, error.stack);
+      this.logger.error(
+        `Failed to update queue status: ${error.message}`,
+        error.stack,
+      );
       throw error;
     }
   }
@@ -308,11 +402,22 @@ export class WaitingQueueService {
   async getDepartmentQueue(departmentId: number): Promise<WaitingQueue[]> {
     try {
       const now = new Date();
-      const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const startOfDay = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate(),
+      );
       const twentyFourHoursAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+      const nowMs = Date.now();
 
       // Archiver les entrées de plus de 24h (mettre à jour leur statut ou les marquer comme archivées)
-      await this.archiveOldEntries(twentyFourHoursAgo);
+      if (
+        nowMs - this.lastArchiveRunAt >=
+        WaitingQueueService.ARCHIVE_RUN_INTERVAL_MS
+      ) {
+        await this.archiveOldEntries(twentyFourHoursAgo);
+        this.lastArchiveRunAt = nowMs;
+      }
 
       // Filtrer les entrées du jour uniquement
       const queryBuilder = this.waitingQueueRepository
@@ -326,14 +431,19 @@ export class WaitingQueueService {
       // Si un département spécifique est demandé (departmentId > 0), filtrer par département
       // Si departmentId = 0, retourner tous les départements
       if (departmentId && departmentId > 0) {
-        queryBuilder.andWhere('queue.department.id = :departmentId', { departmentId });
+        queryBuilder.andWhere('queue.department.id = :departmentId', {
+          departmentId,
+        });
       }
 
       const todayEntries = await queryBuilder.getMany();
 
       return todayEntries;
     } catch (error: any) {
-      this.logger.error(`Failed to get department queue: ${error.message}`, error.stack);
+      this.logger.error(
+        `Failed to get department queue: ${error.message}`,
+        error.stack,
+      );
       throw error;
     }
   }
@@ -346,10 +456,15 @@ export class WaitingQueueService {
         .update(WaitingQueue)
         .set({ status: QueueStatus.COMPLETED })
         .where('registrationDate < :beforeDate', { beforeDate })
-        .andWhere('status IN (:...statuses)', { statuses: [QueueStatus.WAITING, QueueStatus.IN_PROGRESS] })
+        .andWhere('status IN (:...statuses)', {
+          statuses: [QueueStatus.WAITING, QueueStatus.IN_PROGRESS],
+        })
         .execute();
     } catch (error: any) {
-      this.logger.error(`Failed to archive old entries: ${error.message}`, error.stack);
+      this.logger.error(
+        `Failed to archive old entries: ${error.message}`,
+        error.stack,
+      );
     }
   }
 
@@ -359,7 +474,10 @@ export class WaitingQueueService {
         where: { department: { id: departmentId } },
       });
     } catch (error: any) {
-      this.logger.error(`Failed to get queue length: ${error.message}`, error.stack);
+      this.logger.error(
+        `Failed to get queue length: ${error.message}`,
+        error.stack,
+      );
       throw error;
     }
   }
@@ -370,10 +488,13 @@ export class WaitingQueueService {
         where: { patient: { id: patientId } },
         select: ['position'],
       });
-      
+
       return queueEntry ? queueEntry.position : null;
     } catch (error: any) {
-      this.logger.error(`Failed to get patient position: ${error.message}`, error.stack);
+      this.logger.error(
+        `Failed to get patient position: ${error.message}`,
+        error.stack,
+      );
       // Return null instead of throwing for better error handling
       return null;
     }
@@ -384,10 +505,13 @@ export class WaitingQueueService {
       const queueEntry = await this.waitingQueueRepository.findOne({
         where: { patient: { id: patientId } },
       });
-      
+
       return !!queueEntry;
     } catch (error: any) {
-      this.logger.error(`Failed to check if patient is in queue: ${error.message}`, error.stack);
+      this.logger.error(
+        `Failed to check if patient is in queue: ${error.message}`,
+        error.stack,
+      );
       // Return false instead of throwing for better error handling
       return false;
     }
@@ -399,24 +523,22 @@ export class WaitingQueueService {
         where: { department: { id: departmentId } },
         order: { priority: 'DESC' as const, registrationDate: 'ASC' as const },
       });
-      
+
       if (!queue || queue.length === 0) return;
-      
+
       // Update positions
-      for (let i = 0; i < queue.length; i++) {
-        const entry = queue[i];
-        if (entry) {
-          entry.position = i + 1;
-          await this.waitingQueueRepository.save(entry);
-        }
-      }
+      const updatedQueue = queue.map((entry, index) => {
+        entry.position = index + 1;
+        return entry;
+      });
+
+      await this.waitingQueueRepository.save(updatedQueue);
     } catch (error: any) {
-      this.logger.error(`Failed to reorder queue positions: ${error.message}`, error.stack);
+      this.logger.error(
+        `Failed to reorder queue positions: ${error.message}`,
+        error.stack,
+      );
       throw error;
     }
   }
-
-
 }
-
-

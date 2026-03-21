@@ -23,6 +23,7 @@ import { NurseActionController } from './nurse-action.controller';
 import { NurseMedicationAdministrationController } from './nurse-medication-administration.controller';
 import { NurseObservationController } from './nurse-observation.controller';
 import { NurseCareSheetController } from './nurse-care-sheet.controller';
+import { NurseNotificationController } from './nurse-notification.controller';
 
 // Modules
 import { StaffModule } from '../staff/staff.module';
@@ -61,6 +62,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     NurseMedicationAdministrationController,
     NurseObservationController,
     NurseCareSheetController,
+    NurseNotificationController,
   ],
   providers: [
     NurseActionService,

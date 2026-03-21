@@ -13,6 +13,7 @@ import {
   BadRequestException,
   Logger,
   Req,
+  UseGuards,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
@@ -39,6 +40,7 @@ import { GetMembership } from '../staff/decorators/get-membership.decorator';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { UseStaffGuards } from '../staff/decorators/use-staff-guards.decorator';
 import { USER_MANAGEMENT_ROLES } from '../staff/permissions/role-groups';
+import { validateFileMagicBytes } from '../common/utils/file-validation.util';
 
 @ApiTags('Users')
 @Controller('users')
@@ -49,6 +51,7 @@ export class UserController {
   constructor(private readonly userService: UserService) {}
 
   @Post()
+  @RequiredRoles(...USER_MANAGEMENT_ROLES)
   @ApiOperation({ summary: 'Créer un nouvel utilisateur' })
   @ApiResponse({ status: 201, type: UserResponseDto })
   async register(@Body() dto: CreateUserDto): Promise<UserResponseDto> {
@@ -85,7 +88,8 @@ export class UserController {
   @CacheKey('all_users')
   @CacheTTL(600)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Lister tous les utilisateurs (Admin uniquement)' })
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Lister les utilisateurs' })
   @ApiResponse({
     status: 200,
     description: 'Liste paginée des utilisateurs',
@@ -94,10 +98,17 @@ export class UserController {
       meta: { total: Number, page: Number, limit: Number, totalPages: Number },
     }),
   })
-  async getAllUsers(
+  async findAll(
     @Query() query: GetUsersDto,
+    @GetMembership() membership: StaffMembership,
+    @GetUser() user: any,
   ): Promise<PaginatedResponse<UserResponseDto>> {
-    return this.userService.getAllUsers(query);
+    // ✅ PROPRIÉTAIRE PLATEFORME (GLOBAL ADMIN) : Accès à toutes les structures
+    // ✅ PROPRIÉTAIRE STRUCTURE (USER) : Accès uniquement à sa propre structure
+    const structureFilter =
+      user?.role === 'admin' ? undefined : membership.structureId;
+
+    return this.userService.getAllUsers(query, structureFilter);
   }
 
   @Get(':id')
@@ -178,6 +189,7 @@ export class UserController {
 
   @Post(':id/profile-photo')
   @RequiredRoles(...USER_MANAGEMENT_ROLES)
+  @UseGuards(AdminLocalStructureGuard)
   @UseInterceptors(
     FileInterceptor('photo', {
       storage: diskStorage({
@@ -271,6 +283,11 @@ export class UserController {
   ): Promise<UserResponseDto> {
     if (!file) {
       throw new BadRequestException('Aucun fichier fourni');
+    }
+
+    // ✅ SÉCURITÉ: Validation des magic bytes du fichier
+    if (file.buffer) {
+      validateFileMagicBytes(file.buffer, file.mimetype);
     }
 
     // Construire l'URL de la photo

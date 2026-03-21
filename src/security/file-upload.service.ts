@@ -255,12 +255,24 @@ export class FileUploadService {
 
     const filePath = path.join(subDir, filename);
 
+    // ✅ SÉCURITÉ: Prévenir le path traversal
+    const resolvedPath = path.resolve(filePath);
+    const resolvedUploadDir = path.resolve(this.uploadDir);
+    if (!resolvedPath.startsWith(resolvedUploadDir)) {
+      throw new BadRequestException('Nom de fichier invalide (tentative de path traversal détectée)');
+    }
+
     // Vérifier que le fichier n'existe pas déjà
+    let fileExists = false;
     try {
       await fs.access(filePath);
-      throw new BadRequestException('Un fichier avec ce nom existe déjà');
-    } catch (error) {
+      fileExists = true;
+    } catch {
       // Le fichier n'existe pas, on peut continuer
+    }
+
+    if (fileExists) {
+      throw new BadRequestException('Un fichier avec ce nom existe déjà');
     }
 
     await fs.writeFile(filePath, buffer);
@@ -305,6 +317,13 @@ export class FileUploadService {
    */
   async deleteFile(filePath: string): Promise<void> {
     try {
+      // ✅ SÉCURITÉ: Prévenir le path traversal
+      const resolvedPath = path.resolve(filePath);
+      const resolvedUploadDir = path.resolve(this.uploadDir);
+      if (!resolvedPath.startsWith(resolvedUploadDir)) {
+        throw new BadRequestException('Chemin de fichier invalide (tentative de path traversal détectée)');
+      }
+
       // Supprimer le fichier principal
       await fs.unlink(filePath);
 

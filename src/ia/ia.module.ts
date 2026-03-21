@@ -9,6 +9,7 @@ import { StaffModule } from '../staff/staff.module';
 import { SecurityModule } from '../security/security.module';
 import { ConsultationModule } from '../consultation/consultation.module';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
+import { SubscriptionModule } from '../subscription/subscription.module';
 
 // Entités nécessaires
 import { Consultation } from '../consultation/consultation.entity';
@@ -42,6 +43,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     forwardRef(() => StaffModule),
     forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
     forwardRef(() => ConsultationModule),
+    forwardRef(() => SubscriptionModule),
   ],
   controllers: [IAController],
   providers: [IAService, LegacyCompatibilityService],

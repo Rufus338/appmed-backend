@@ -76,7 +76,9 @@ export class ScheduleController {
     @GetMembership() membership: StaffMembership,
     @Body() dto: CreatePeriodicScheduleDto,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     return this.scheduleService.create(dto, userId, membership);
   }
 
@@ -106,11 +108,14 @@ export class ScheduleController {
     @Query('page') page?: number,
     @Query('limit') limit?: number,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     const result = await this.scheduleService.findAll(
       userId,
       page,
       limit,
+      membership,
     );
     // Log pour debug
     console.log('[ScheduleController] findAll result:', {
@@ -154,12 +159,10 @@ export class ScheduleController {
     @Query('page') page?: number,
     @Query('limit') limit?: number,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    return this.scheduleService.findArchived(
-      userId,
-      page,
-      limit,
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
     );
+    return this.scheduleService.findArchived(userId, page, limit, membership);
   }
 
   // ========================================
@@ -191,11 +194,14 @@ export class ScheduleController {
     @Query('departmentId') departmentId?: number,
     @Query('type') type?: ScheduleType,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     return this.scheduleService.getTodaySchedule(
       userId,
       departmentId ? parseInt(departmentId.toString()) : undefined,
       type,
+      membership,
     );
   }
 
@@ -238,12 +244,15 @@ export class ScheduleController {
     const diff = startDate.getDate() - day + (day === 0 ? -6 : 1); // Ajuster au lundi
     startDate.setDate(diff);
 
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     return this.scheduleService.getWeekSchedule(
       userId,
       startDate,
       departmentId ? parseInt(departmentId.toString()) : undefined,
       type,
+      membership,
     );
   }
 
@@ -283,12 +292,15 @@ export class ScheduleController {
     startDate.setDate(1); // Premier jour du mois
     startDate.setHours(0, 0, 0, 0);
 
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     return this.scheduleService.getMonthSchedule(
       userId,
       startDate,
       departmentId ? parseInt(departmentId.toString()) : undefined,
       type,
+      membership,
     );
   }
 
@@ -305,8 +317,10 @@ export class ScheduleController {
     @GetMembership() membership: StaffMembership,
     @Param('id', ParseIntPipe) id: number,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    return this.scheduleService.findOne(id, userId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return this.scheduleService.findOne(id, userId, membership);
   }
 
   // ========================================
@@ -340,7 +354,9 @@ export class ScheduleController {
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: AddDailyAssignmentDto,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     return this.scheduleService.addDailyAssignment(id, dto, userId, membership);
   }
 
@@ -373,7 +389,9 @@ export class ScheduleController {
     @Param('id', ParseIntPipe) id: number,
     @Query('status') status: ScheduleStatus,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     switch (status) {
       case ScheduleStatus.CONFIRMED:
         return this.scheduleService.confirm(id, userId, membership);
@@ -408,7 +426,9 @@ export class ScheduleController {
     @GetMembership() membership: StaffMembership,
     @Param('id', ParseIntPipe) id: number,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     await this.scheduleService.delete(id, userId, membership);
     return { message: 'Programme supprimé avec succès' };
   }
@@ -441,7 +461,9 @@ export class ScheduleController {
   ) {
     // Associer le pattern au programme
     dto.periodicScheduleId = scheduleId;
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     return this.scheduleService.createRotationPattern(dto, userId, membership);
   }
 
@@ -458,8 +480,14 @@ export class ScheduleController {
     @GetMembership() membership: StaffMembership,
     @Param('id', ParseIntPipe) scheduleId: number,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    return this.scheduleService.getRotationPatterns(scheduleId, userId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return this.scheduleService.getRotationPatterns(
+      scheduleId,
+      userId,
+      membership,
+    );
   }
 
   @Post(':id/rotation-patterns/:patternId/apply')
@@ -489,7 +517,9 @@ export class ScheduleController {
     @Param('id', ParseIntPipe) scheduleId: number,
     @Param('patternId', ParseIntPipe) patternId: number,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     return this.scheduleService.applyRotationPattern(
       scheduleId,
       patternId,
@@ -498,4 +528,3 @@ export class ScheduleController {
     );
   }
 }
-

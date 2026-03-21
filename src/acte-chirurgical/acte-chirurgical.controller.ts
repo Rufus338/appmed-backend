@@ -50,17 +50,10 @@ export class ActeChirurgicalController {
     @Body() dto: CreateActeChirurgicalDto,
     @GetMembership() membership: StaffMembership,
   ) {
-    try {
-      const userId = await this.getUserIdFromStructureId(
-        membership.structureId,
-      );
-      return this.service.create(dto, membership, userId);
-    } catch (error: any) {
-      return {
-        message: "Erreur lors de la création de l'acte chirurgical",
-        error: error.message,
-      };
-    }
+    const userId = await this.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return this.service.create(dto, membership, userId);
   }
 
   @Get()

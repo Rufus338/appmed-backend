@@ -85,4 +85,20 @@ export class OrdonnanceResponseDto {
   @Expose()
   @ApiProperty({ required: false })
   patientFullName?: string | null;
+
+  @Expose()
+  @ApiProperty({ required: false, description: 'Nom complet du prescripteur' })
+  prescriberFullName?: string | null;
+
+  @Expose()
+  @ApiProperty({ required: false, description: 'Rôle principal du prescripteur' })
+  prescriberRole?: string | null;
+
+  @Expose()
+  @ApiProperty({ required: false, description: 'ID du membership prescripteur' })
+  prescriberMembershipId?: string | null;
+
+  @Expose()
+  @ApiProperty({ required: false, description: 'Nom de la structure/hôpital' })
+  structureName?: string | null;
 }

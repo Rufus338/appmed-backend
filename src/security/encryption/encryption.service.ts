@@ -19,7 +19,11 @@ export class EncryptionService {
     }
 
     // Derive key from the environment variable
-    this.key = crypto.scryptSync(encryptionKey, 'appmed-salt', this.keyLength);
+    this.key = crypto.scryptSync(
+      encryptionKey,
+      'mediqora-salt',
+      this.keyLength,
+    );
   }
 
   /**

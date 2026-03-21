@@ -44,7 +44,7 @@ export class AcceptVerifiedInvitationDto {
 
   @IsNotEmpty({ message: 'Mot de passe requis pour nouvelle identity' })
   @IsString({ message: 'Mot de passe doit être texte' })
-  @Length(12, 128, { message: 'Mot de passe : 12-128 caractères' })
+  @Length(8, 128, { message: 'Mot de passe : 8-128 caractères' })
   password!: string;
 
   @IsBoolean()

@@ -8,6 +8,7 @@ import { Examen, ExamenType } from '../examens/examens.entity';
 import { DossierMedical } from '../dossier-medical/dossier-medical.entity';
 import { Patient } from '../patient/patient.entity';
 import { AppLogger } from '../common/logger/logger.service';
+import { SubscriptionIaQuotaService } from '../subscription/subscription-ia-quota.service';
 import {
   NotFoundException,
   ForbiddenException,
@@ -116,6 +117,13 @@ describe('IAService', () => {
             log: jest.fn(),
           },
         },
+        {
+          provide: SubscriptionIaQuotaService,
+          useValue: {
+            incrementAndCheck: jest.fn(),
+            getQuotaInfo: jest.fn(),
+          },
+        },
       ],
     }).compile();
 
@@ -141,9 +149,19 @@ describe('IAService', () => {
       const mockConfigService = {
         get: jest.fn().mockReturnValue(undefined),
       };
+      const mockIaQuotaService = {
+        incrementAndCheck: jest.fn(),
+      };
 
       expect(() => {
-        new IAService(consultationRepo, examenRepo, dossierRepo, patientRepo, mockConfigService as any);
+        new IAService(
+          consultationRepo,
+          examenRepo,
+          dossierRepo,
+          patientRepo,
+          mockConfigService as any,
+          mockIaQuotaService as any,
+        );
       }).toThrowError(/Clé API OpenAI manquante/);
     });
   });

@@ -245,7 +245,7 @@ async function recoverIncompleteUser() {
 <html>
 <head>
   <meta charset="UTF-8">
-  <title>Récupération d'Inscription - AppMed</title>
+  <title>Récupération d'Inscription - MediQora</title>
 </head>
 <body style="font-family: Arial, sans-serif; background: #f5f5f5; padding: 20px;">
   <div style="max-width: 600px; margin: 0 auto; background: white; padding: 30px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);">
@@ -296,11 +296,11 @@ async function recoverIncompleteUser() {
     <h3 style="color: #333; margin-top: 30px;">❓ Questions ?</h3>
 
     <p style="color: #555; font-size: 14px;">
-      Si vous rencontrez des problèmes, contactez-nous à contact@appmed.com
+      Si vous rencontrez des problèmes, contactez-nous à contact@MediQora.com
     </p>
 
     <div style="margin-top: 40px; padding-top: 20px; border-top: 1px solid #eee; color: #999; font-size: 12px;">
-      <p>© AppMed - Système de Gestion Hospitalière</p>
+      <p>© MediQora - Système de Gestion Hospitalière</p>
     </div>
 
   </div>
@@ -312,7 +312,7 @@ async function recoverIncompleteUser() {
         await transporter.sendMail({
           from: smtpUser,
           to: email,
-          subject: '🆘 Récupération de votre inscription AppMed',
+          subject: '🆘 Récupération de votre inscription MediQora',
           html: emailContent,
         });
         console.log(`\n✅ Email envoyé à ${email}`);

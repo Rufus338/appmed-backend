@@ -1,0 +1,316 @@
+{
+  "id": null,
+  "uid": "appmed-dev-platform",
+  "title": "AppMed Developer Platform",
+  "description": "Dashboard opérationnel Developer Platform (API, OAuth, webhooks, auth staff/user)",
+  "tags": ["appmed", "developer", "api", "oauth", "webhooks"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 2,
+  "editable": true,
+  "refresh": "15s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "environment",
+        "type": "query",
+        "label": "Environment",
+        "datasource": "Prometheus",
+        "query": "label_values(appmed_developer_api_requests_total, environment)",
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": ".*"
+        }
+      },
+      {
+        "name": "auth_system",
+        "type": "query",
+        "label": "Auth System",
+        "datasource": "Prometheus",
+        "query": "label_values(appmed_developer_api_requests_total, auth_system)",
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": ".*"
+        }
+      },
+      {
+        "name": "endpoint",
+        "type": "query",
+        "label": "Endpoint",
+        "datasource": "Prometheus",
+        "query": "label_values(appmed_developer_api_requests_total, endpoint)",
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": ".*"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Developer Requests / min",
+      "datasource": "Prometheus",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(appmed_developer_api_requests_total{environment=~\"$environment\",auth_system=~\"$auth_system\",endpoint=~\"$endpoint\"}[1m])) * 60",
+          "legendFormat": "req/min"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Error Rate (%)",
+      "datasource": "Prometheus",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * sum(rate(appmed_developer_api_requests_total{status_code=~\"4..|5..\",environment=~\"$environment\",auth_system=~\"$auth_system\",endpoint=~\"$endpoint\"}[5m])) / clamp_min(sum(rate(appmed_developer_api_requests_total{environment=~\"$environment\",auth_system=~\"$auth_system\",endpoint=~\"$endpoint\"}[5m])), 0.0001)",
+          "legendFormat": "error-rate"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 2 },
+              { "color": "red", "value": 5 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "P95 API Latency",
+      "datasource": "Prometheus",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(appmed_developer_api_request_duration_seconds_bucket{environment=~\"$environment\",auth_system=~\"$auth_system\",endpoint=~\"$endpoint\"}[5m])))",
+          "legendFormat": "p95"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 0.5 },
+              { "color": "red", "value": 1.5 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "OAuth Tokens / min",
+      "datasource": "Prometheus",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(appmed_developer_oauth_tokens_issued_total{environment=~\"$environment\",auth_system=~\"$auth_system\"}[1m])) * 60",
+          "legendFormat": "oauth/min"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Requests by Auth System (staff/user/oauth/api_key)",
+      "datasource": "Prometheus",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (auth_system) (rate(appmed_developer_api_requests_total{environment=~\"$environment\",auth_system=~\"$auth_system\",endpoint=~\"$endpoint\"}[5m]))",
+          "legendFormat": "{{auth_system}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Requests by Status Code",
+      "datasource": "Prometheus",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (status_code) (rate(appmed_developer_api_requests_total{environment=~\"$environment\",auth_system=~\"$auth_system\",endpoint=~\"$endpoint\"}[5m]))",
+          "legendFormat": "HTTP {{status_code}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Top Endpoints (req/s)",
+      "datasource": "Prometheus",
+      "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(10, sum by (endpoint) (rate(appmed_developer_api_requests_total{environment=~\"$environment\",auth_system=~\"$auth_system\",endpoint=~\"$endpoint\"}[5m])))",
+          "legendFormat": "{{endpoint}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "API Latency P50 / P95 / P99",
+      "datasource": "Prometheus",
+      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(appmed_developer_api_request_duration_seconds_bucket{environment=~\"$environment\",auth_system=~\"$auth_system\",endpoint=~\"$endpoint\"}[5m])))",
+          "legendFormat": "p50"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(appmed_developer_api_request_duration_seconds_bucket{environment=~\"$environment\",auth_system=~\"$auth_system\",endpoint=~\"$endpoint\"}[5m])))",
+          "legendFormat": "p95"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(appmed_developer_api_request_duration_seconds_bucket{environment=~\"$environment\",auth_system=~\"$auth_system\",endpoint=~\"$endpoint\"}[5m])))",
+          "legendFormat": "p99"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Webhook Deliveries by Status",
+      "datasource": "Prometheus",
+      "gridPos": { "x": 0, "y": 20, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (status) (rate(appmed_developer_webhook_deliveries_total{auth_system=~\"$auth_system\"}[5m]))",
+          "legendFormat": "{{status}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Webhook Delivery Latency (P95)",
+      "datasource": "Prometheus",
+      "gridPos": { "x": 12, "y": 20, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(appmed_developer_webhook_delivery_duration_seconds_bucket[5m])))",
+          "legendFormat": "webhook p95"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "OAuth Tokens Issued by Grant Type",
+      "datasource": "Prometheus",
+      "gridPos": { "x": 0, "y": 28, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (grant_type) (rate(appmed_developer_oauth_tokens_issued_total{environment=~\"$environment\",auth_system=~\"$auth_system\"}[5m]))",
+          "legendFormat": "{{grant_type}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        }
+      }
+    },
+    {
+      "type": "table",
+      "title": "Top Error Endpoints (5xx)",
+      "datasource": "Prometheus",
+      "gridPos": { "x": 12, "y": 28, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(10, sum by (endpoint) (rate(appmed_developer_api_requests_total{status_code=~\"5..\",environment=~\"$environment\",auth_system=~\"$auth_system\"}[5m])))",
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "Time": 0,
+              "Value": 2,
+              "endpoint": 1
+            },
+            "renameByName": {
+              "Value": "req/s",
+              "endpoint": "endpoint"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
