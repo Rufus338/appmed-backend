@@ -126,7 +126,7 @@ export class PayPalGateway implements PaymentGatewayInterface {
             email_address: params.customerId, // customerId est l'email
           },
           application_context: {
-            brand_name: 'AppMed',
+            brand_name: 'MediQora',
             locale: 'fr-FR',
             shipping_preference: 'NO_SHIPPING',
             user_action: 'SUBSCRIBE_NOW',
@@ -173,7 +173,7 @@ export class PayPalGateway implements PaymentGatewayInterface {
             email_address: params.customerId, // customerId est l'email
           },
           application_context: {
-            brand_name: 'AppMed',
+            brand_name: 'MediQora',
             locale: 'fr-FR',
             shipping_preference: 'NO_SHIPPING',
             user_action: 'SUBSCRIBE_NOW',

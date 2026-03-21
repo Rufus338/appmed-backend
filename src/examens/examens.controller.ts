@@ -76,43 +76,43 @@ export class ExamensController {
     @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
-    try {
-      const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-      const examen = await this.examenService.create(dto, membership, userId);
-      return plainToInstance(ExamensResponseDto, examen, {
-        excludeExtraneousValues: true,
-      });
-    } catch (error: any) {
-      return {
-        message: 'Erreur lors de la création de l\'examen',
-        error: error.message
-      };
-    }
+    // ✅ SÉCURITÉ: Ne plus avaler les erreurs en 200 OK (fuite d'info + masquage d'erreurs)
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const examen = await this.examenService.create(dto, membership, userId);
+    return plainToInstance(ExamensResponseDto, examen, {
+      excludeExtraneousValues: true,
+    });
   }
 
   @Post('follow-up/:followUpId')
   @RequireDepartmentScope()
   @RequiredRoles(...EXAM_CREATE_ROLES)
-  @ApiOperation({ summary: 'Créer un examen pour un suivi d\'hospitalisation' })
-  @ApiParam({ name: 'followUpId', description: 'ID du suivi d\'hospitalisation' })
+  @ApiOperation({ summary: "Créer un examen pour un suivi d'hospitalisation" })
+  @ApiParam({
+    name: 'followUpId',
+    description: "ID du suivi d'hospitalisation",
+  })
   async createExamenForFollowUp(
     @Param('followUpId', ParseIntPipe) followUpId: number,
     @Body() dto: CreateExamenDto,
     @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
-    try {
-      const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-      const examen = await this.examenService.createForFollowUp(dto, followUpId, membership, userId);
-      return plainToInstance(ExamensResponseDto, examen, {
-        excludeExtraneousValues: true,
-      });
-    } catch (error: any) {
-      return {
-        message: 'Erreur lors de la création de l\'examen pour le suivi',
-        error: error.message
-      };
-    }
+    // ✅ SÉCURITÉ: Ne plus avaler les erreurs en 200 OK
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const examen = await this.examenService.createForFollowUp(
+      dto,
+      followUpId,
+      membership,
+      userId,
+    );
+    return plainToInstance(ExamensResponseDto, examen, {
+      excludeExtraneousValues: true,
+    });
   }
 
   @Patch(':id')
@@ -125,8 +125,15 @@ export class ExamensController {
     @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    const updated = await this.examenService.update(id, membership, userId, dto);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const updated = await this.examenService.update(
+      id,
+      membership,
+      userId,
+      dto,
+    );
     return plainToInstance(ExamensResponseDto, updated, {
       excludeExtraneousValues: true,
     });
@@ -135,10 +142,16 @@ export class ExamensController {
   @Get()
   @RequireDepartmentScope()
   @RequiredRoles(...EXAM_READ_ROLES)
-  @ApiOperation({ summary: 'Lister mes examens (pagination cursor-based + filtres)' })
+  @ApiOperation({
+    summary: 'Lister mes examens (pagination cursor-based + filtres)',
+  })
   @ApiQuery({ name: 'page', required: false })
   @ApiQuery({ name: 'limit', required: false })
-  @ApiQuery({ name: 'cursor', required: false, description: 'Cursor pour pagination cursor-based' })
+  @ApiQuery({
+    name: 'cursor',
+    required: false,
+    description: 'Cursor pour pagination cursor-based',
+  })
   @ApiQuery({ name: 'search', required: false })
   @ApiQuery({ name: 'type', required: false })
   @ApiQuery({ name: 'nature', required: false })
@@ -149,8 +162,14 @@ export class ExamensController {
     @GetMembership() membership: StaffMembership,
   ) {
     // ✅ Utiliser findAllPaginated optimisé avec cursor-based pagination
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    const result = await this.examenService.findAllPaginated(userId, query);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const result = await this.examenService.findAllPaginated(
+      userId,
+      query,
+      membership,
+    );
     return result;
   }
 
@@ -163,24 +182,45 @@ export class ExamensController {
     @GetMembership() membership: StaffMembership,
   ) {
     try {
-      const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+      const userId = await this.legacyService.getUserIdFromStructureId(
+        membership.structureId,
+      );
       const format = String(query.format || 'csv').toLowerCase();
       if (!['csv', 'pdf', 'xlsx'].includes(format)) {
-        throw new BadRequestException('Format non supporté. Choisissez csv, pdf ou xlsx.');
+        throw new BadRequestException(
+          'Format non supporté. Choisissez csv, pdf ou xlsx.',
+        );
       }
 
-      const file = await this.examenService.exportExamens(userId, query as GetExamensDto, format as any);
+      const file = await this.examenService.exportExamens(
+        userId,
+        query as GetExamensDto,
+        format as any,
+        membership,
+      );
 
       // Set headers based on format
       if (format === 'csv') {
         res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-        res.setHeader('Content-Disposition', 'attachment; filename="examens.csv"');
+        res.setHeader(
+          'Content-Disposition',
+          'attachment; filename="examens.csv"',
+        );
       } else if (format === 'pdf') {
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', 'attachment; filename="examens.pdf"');
+        res.setHeader(
+          'Content-Disposition',
+          'attachment; filename="examens.pdf"',
+        );
       } else if (format === 'xlsx') {
-        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        res.setHeader('Content-Disposition', 'attachment; filename="examens.xlsx"');
+        res.setHeader(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+        res.setHeader(
+          'Content-Disposition',
+          'attachment; filename="examens.xlsx"',
+        );
       }
 
       res.setHeader('Content-Length', file.length.toString());
@@ -192,7 +232,10 @@ export class ExamensController {
         res.status(status).json({ statusCode: status, message });
       } else {
         // Si les headers sont déjà envoyés, on ne peut rien faire
-        this.logger.error('Export error after headers sent:', err instanceof Error ? err.stack : err);
+        this.logger.error(
+          'Export error after headers sent:',
+          err instanceof Error ? err.stack : err,
+        );
       }
     }
   }
@@ -212,11 +255,14 @@ export class ExamensController {
     @Query() query: GetExamensDto,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     const result = await this.examenService.findByPatient(
       patientId,
       userId,
       query,
+      membership,
     );
     return {
       ...result,
@@ -229,13 +275,19 @@ export class ExamensController {
   @Get(':id')
   @RequiredRoles(...EXAM_READ_ROLES)
   @ApiOperation({ summary: 'Récupérer un examen spécifique' })
-  @ApiParam({ name: 'id', description: 'ID de l\'examen' })
+  @ApiParam({ name: 'id', description: "ID de l'examen" })
   async getExamen(
     @Param('id', ParseIntPipe) id: number,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    const examen = await this.examenService.getExamenById(id, userId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const examen = await this.examenService.getExamenById(
+      id,
+      userId,
+      membership,
+    );
     return plainToInstance(ExamensResponseDto, examen, {
       excludeExtraneousValues: true,
     });
@@ -253,26 +305,48 @@ export class ExamensController {
     @GetMembership() membership: StaffMembership,
   ) {
     try {
-      const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-      const format = String(rawFormat || '').toLowerCase() as 'csv'|'pdf'|'xlsx';
-      const file = await this.examenService.exportExamenUnitaire(userId, id, format);
+      const userId = await this.legacyService.getUserIdFromStructureId(
+        membership.structureId,
+      );
+      const format = String(rawFormat || '').toLowerCase() as
+        | 'csv'
+        | 'pdf'
+        | 'xlsx';
+      const file = await this.examenService.exportExamenUnitaire(
+        userId,
+        id,
+        format,
+        membership,
+      );
       if (format === 'csv') {
         res.setHeader('Content-Type', 'text/csv');
-        res.setHeader('Content-Disposition', `attachment; filename="examen-${id}.csv"`);
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="examen-${id}.csv"`,
+        );
         res.setHeader('Content-Length', file.length.toString());
         res.end(file);
         return;
       }
       if (format === 'pdf') {
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `attachment; filename="examen-${id}.pdf"`);
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="examen-${id}.pdf"`,
+        );
         res.setHeader('Content-Length', file.length.toString());
         res.end(file);
         return;
       }
       if (format === 'xlsx') {
-        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        res.setHeader('Content-Disposition', `attachment; filename="examen-${id}.xlsx"`);
+        res.setHeader(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="examen-${id}.xlsx"`,
+        );
         res.setHeader('Content-Length', file.length.toString());
         res.end(file);
         return;
@@ -291,7 +365,9 @@ export class ExamensController {
   // Export par patient
   @Get('patient/:id/export')
   @RequiredRoles(...EXAM_READ_ROLES)
-  @ApiOperation({ summary: "Exporter les examens d'un patient (CSV, PDF, XLSX)" })
+  @ApiOperation({
+    summary: "Exporter les examens d'un patient (CSV, PDF, XLSX)",
+  })
   @ApiParam({ name: 'id', description: 'ID du patient' })
   @ApiQuery({ name: 'format', required: true, enum: ['csv', 'pdf', 'xlsx'] })
   async exportExamensParPatient(
@@ -301,26 +377,48 @@ export class ExamensController {
     @GetMembership() membership: StaffMembership,
   ) {
     try {
-      const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-      const format = String(rawFormat || '').toLowerCase() as 'csv'|'pdf'|'xlsx';
-      const file = await this.examenService.exportExamensParPatient(userId, patientId, format);
+      const userId = await this.legacyService.getUserIdFromStructureId(
+        membership.structureId,
+      );
+      const format = String(rawFormat || '').toLowerCase() as
+        | 'csv'
+        | 'pdf'
+        | 'xlsx';
+      const file = await this.examenService.exportExamensParPatient(
+        userId,
+        patientId,
+        format,
+        membership,
+      );
       if (format === 'csv') {
         res.setHeader('Content-Type', 'text/csv');
-        res.setHeader('Content-Disposition', `attachment; filename="examens-patient-${patientId}.csv"`);
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="examens-patient-${patientId}.csv"`,
+        );
         res.setHeader('Content-Length', file.length.toString());
         res.end(file);
         return;
       }
       if (format === 'pdf') {
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `attachment; filename="examens-patient-${patientId}.pdf"`);
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="examens-patient-${patientId}.pdf"`,
+        );
         res.setHeader('Content-Length', file.length.toString());
         res.end(file);
         return;
       }
       if (format === 'xlsx') {
-        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        res.setHeader('Content-Disposition', `attachment; filename="examens-patient-${patientId}.xlsx"`);
+        res.setHeader(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="examens-patient-${patientId}.xlsx"`,
+        );
         res.setHeader('Content-Length', file.length.toString());
         res.end(file);
         return;
@@ -329,7 +427,8 @@ export class ExamensController {
     } catch (err) {
       if (!res.headersSent) {
         const status = (err as any)?.status || 500;
-        const message = (err as any)?.message || 'Erreur export examens patient';
+        const message =
+          (err as any)?.message || 'Erreur export examens patient';
         res.status(status).json({ statusCode: status, message });
       }
       return;
@@ -339,7 +438,9 @@ export class ExamensController {
   // Export par consultation
   @Get('consultation/:id/export')
   @RequiredRoles(...EXAM_READ_ROLES)
-  @ApiOperation({ summary: "Exporter les examens d'une consultation (CSV, PDF, XLSX)" })
+  @ApiOperation({
+    summary: "Exporter les examens d'une consultation (CSV, PDF, XLSX)",
+  })
   @ApiParam({ name: 'id', description: 'ID de la consultation' })
   @ApiQuery({ name: 'format', required: true, enum: ['csv', 'pdf', 'xlsx'] })
   async exportExamensParConsultation(
@@ -349,26 +450,48 @@ export class ExamensController {
     @GetMembership() membership: StaffMembership,
   ) {
     try {
-      const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-      const format = String(rawFormat || '').toLowerCase() as 'csv'|'pdf'|'xlsx';
-      const file = await this.examenService.exportExamensParConsultation(userId, consultationId, format);
+      const userId = await this.legacyService.getUserIdFromStructureId(
+        membership.structureId,
+      );
+      const format = String(rawFormat || '').toLowerCase() as
+        | 'csv'
+        | 'pdf'
+        | 'xlsx';
+      const file = await this.examenService.exportExamensParConsultation(
+        userId,
+        consultationId,
+        format,
+        membership,
+      );
       if (format === 'csv') {
         res.setHeader('Content-Type', 'text/csv');
-        res.setHeader('Content-Disposition', `attachment; filename="examens-consultation-${consultationId}.csv"`);
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="examens-consultation-${consultationId}.csv"`,
+        );
         res.setHeader('Content-Length', file.length.toString());
         res.end(file);
         return;
       }
       if (format === 'pdf') {
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `attachment; filename="examens-consultation-${consultationId}.pdf"`);
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="examens-consultation-${consultationId}.pdf"`,
+        );
         res.setHeader('Content-Length', file.length.toString());
         res.end(file);
         return;
       }
       if (format === 'xlsx') {
-        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        res.setHeader('Content-Disposition', `attachment; filename="examens-consultation-${consultationId}.xlsx"`);
+        res.setHeader(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="examens-consultation-${consultationId}.xlsx"`,
+        );
         res.setHeader('Content-Length', file.length.toString());
         res.end(file);
         return;
@@ -377,7 +500,8 @@ export class ExamensController {
     } catch (err) {
       if (!res.headersSent) {
         const status = (err as any)?.status || 500;
-        const message = (err as any)?.message || 'Erreur export examens consultation';
+        const message =
+          (err as any)?.message || 'Erreur export examens consultation';
         res.status(status).json({ statusCode: status, message });
       }
       return;
@@ -387,7 +511,10 @@ export class ExamensController {
   // Export par suivi d'hospitalisation
   @Get('follow-up/:id/export')
   @RequiredRoles(...EXAM_READ_ROLES)
-  @ApiOperation({ summary: "Exporter les examens d'un suivi d'hospitalisation (CSV, PDF, XLSX)" })
+  @ApiOperation({
+    summary:
+      "Exporter les examens d'un suivi d'hospitalisation (CSV, PDF, XLSX)",
+  })
   @ApiParam({ name: 'id', description: "ID du suivi d'hospitalisation" })
   @ApiQuery({ name: 'format', required: true, enum: ['csv', 'pdf', 'xlsx'] })
   async exportExamensParSuivi(
@@ -397,26 +524,48 @@ export class ExamensController {
     @GetMembership() membership: StaffMembership,
   ) {
     try {
-      const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-      const format = String(rawFormat || '').toLowerCase() as 'csv'|'pdf'|'xlsx';
-      const file = await this.examenService.exportExamensParSuivi(userId, followUpId, format);
+      const userId = await this.legacyService.getUserIdFromStructureId(
+        membership.structureId,
+      );
+      const format = String(rawFormat || '').toLowerCase() as
+        | 'csv'
+        | 'pdf'
+        | 'xlsx';
+      const file = await this.examenService.exportExamensParSuivi(
+        userId,
+        followUpId,
+        format,
+        membership,
+      );
       if (format === 'csv') {
         res.setHeader('Content-Type', 'text/csv');
-        res.setHeader('Content-Disposition', `attachment; filename="examens-suivi-${followUpId}.csv"`);
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="examens-suivi-${followUpId}.csv"`,
+        );
         res.setHeader('Content-Length', file.length.toString());
         res.end(file);
         return;
       }
       if (format === 'pdf') {
         res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', `attachment; filename="examens-suivi-${followUpId}.pdf"`);
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="examens-suivi-${followUpId}.pdf"`,
+        );
         res.setHeader('Content-Length', file.length.toString());
         res.end(file);
         return;
       }
       if (format === 'xlsx') {
-        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        res.setHeader('Content-Disposition', `attachment; filename="examens-suivi-${followUpId}.xlsx"`);
+        res.setHeader(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="examens-suivi-${followUpId}.xlsx"`,
+        );
         res.setHeader('Content-Length', file.length.toString());
         res.end(file);
         return;
@@ -434,23 +583,29 @@ export class ExamensController {
 
   @Post(':id/interpretation-ia-contextuelle')
   @RequiredRoles(...EXAM_UPDATE_ROLES)
-  @ApiOperation({ summary: 'Interprétation IA contextuelle des résultats d\'examen' })
+  @ApiOperation({
+    summary: "Interprétation IA contextuelle des résultats d'examen",
+  })
   async interpreterResultatsIA(
     @Param('id', ParseIntPipe) id: number,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    return this.examenService.interpreterResultatsIA(id, userId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return this.examenService.interpreterResultatsIA(id, userId, membership);
   }
 
   @Put(':id/resultats-avec-fichiers')
   @RequiredRoles(...EXAM_UPDATE_ROLES)
-  @ApiOperation({ summary: 'Mettre à jour les résultats avec upload de fichiers' })
+  @ApiOperation({
+    summary: 'Mettre à jour les résultats avec upload de fichiers',
+  })
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(
     FileFieldsInterceptor([
       { name: 'fichiers', maxCount: 10 }, // Jusqu'à 10 fichiers
-    ])
+    ]),
   )
   async updateResultatsAvecFichiers(
     @Param('id', ParseIntPipe) id: number,
@@ -458,24 +613,29 @@ export class ExamensController {
     @UploadedFiles() files: { fichiers?: Express.Multer.File[] },
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     return this.examenService.updateResultatsAvecFichiers(
       id,
       userId,
       updateDto,
       files,
+      membership,
     );
   }
 
   @Get(':id/fichiers')
   @RequiredRoles(...EXAM_READ_ROLES)
-  @ApiOperation({ summary: 'Lister les fichiers de résultats d\'un examen' })
+  @ApiOperation({ summary: "Lister les fichiers de résultats d'un examen" })
   async listerFichiers(
     @Param('id', ParseIntPipe) id: number,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    return this.examenService.listerFichiersResultat(id, userId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return this.examenService.listerFichiersResultat(id, userId, membership);
   }
 
   @Get(':id/fichiers/:fileName')
@@ -488,26 +648,56 @@ export class ExamensController {
     @GetMembership() membership: StaffMembership,
   ) {
     try {
-      const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-      const { buffer, filename, size, type } = await this.examenService.downloadFichierResultat(id, userId, fileName);
+      // ✅ SÉCURITÉ: Sanitiser le nom de fichier pour éviter le Path Traversal
+      const sanitizedFileName = fileName.replace(/[\/\\\.\.]+/g, '').replace(/\.\./g, '');
+      if (!sanitizedFileName || sanitizedFileName !== fileName.replace(/^[^a-zA-Z0-9]/g, '').replace(/[\/\\]/g, '')) {
+        // Vérification supplémentaire: rejeter si le nom contient des séquences de traversal
+        if (fileName.includes('..') || fileName.includes('/') || fileName.includes('\\')) {
+          res.status(400).json({ statusCode: 400, message: 'Nom de fichier invalide' });
+          return;
+        }
+      }
+
+      const userId = await this.legacyService.getUserIdFromStructureId(
+        membership.structureId,
+      );
+      const { buffer, filename, size, type } =
+        await this.examenService.downloadFichierResultat(
+          id,
+          userId,
+          sanitizedFileName,
+          membership,
+        );
       // Déterminer le mime-type et l'affichage inline si image/pdf
       const lower = filename.toLowerCase();
       const isPdf = lower.endsWith('.pdf') || type === 'PDF';
-      const isImage = /(jpg|jpeg|png|gif|webp)$/i.test(lower) || type === 'IMAGE';
+      const isImage =
+        /(jpg|jpeg|png|gif|webp)$/i.test(lower) || type === 'IMAGE';
       const contentType = isPdf
         ? 'application/pdf'
         : isImage
-        ? 'image/' + (lower.endsWith('.jpg') || lower.endsWith('.jpeg') ? 'jpeg' : lower.endsWith('.png') ? 'png' : lower.endsWith('.gif') ? 'gif' : 'webp')
-        : 'application/octet-stream';
+          ? 'image/' +
+            (lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+              ? 'jpeg'
+              : lower.endsWith('.png')
+                ? 'png'
+                : lower.endsWith('.gif')
+                  ? 'gif'
+                  : 'webp')
+          : 'application/octet-stream';
       res.setHeader('Content-Type', contentType);
-      res.setHeader('Content-Disposition', `${isPdf || isImage ? 'inline' : 'attachment'}; filename="${filename}"`);
+      res.setHeader(
+        'Content-Disposition',
+        `${isPdf || isImage ? 'inline' : 'attachment'}; filename="${filename}"`,
+      );
       res.setHeader('Content-Length', size.toString());
       res.end(buffer);
       return;
     } catch (err) {
       if (!res.headersSent) {
         const status = (err as any)?.status || 500;
-        const message = (err as any)?.message || 'Erreur lors du téléchargement du fichier';
+        const message =
+          (err as any)?.message || 'Erreur lors du téléchargement du fichier';
         res.status(status).json({ statusCode: status, message });
       }
       return; // ne rien renvoyer si headers déjà envoyés
@@ -522,20 +712,34 @@ export class ExamensController {
     @Param('fileName') fileName: string,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    return this.examenService.supprimerFichierResultat(id, userId, fileName);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return this.examenService.supprimerFichierResultat(
+      id,
+      userId,
+      fileName,
+      membership,
+    );
   }
 
   @Put(':id/resultats')
   @RequiredRoles(...EXAM_UPDATE_ROLES)
-  @ApiOperation({ summary: 'Mettre à jour les résultats d\'un examen' })
+  @ApiOperation({ summary: "Mettre à jour les résultats d'un examen" })
   async updateResultats(
     @Param('id', ParseIntPipe) id: number,
     @Body() updateDto: UpdateExamenResultatsDto,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    return this.examenService.updateResultats(id, userId, updateDto);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return this.examenService.updateResultats(
+      id,
+      userId,
+      updateDto,
+      membership,
+    );
   }
 
   @Get(':id/download')
@@ -546,8 +750,14 @@ export class ExamensController {
     @Res() res: Response,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    const fileBuffer = await this.examenService.getExamenFile(id, userId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const fileBuffer = await this.examenService.getExamenFile(
+      id,
+      userId,
+      membership,
+    );
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Disposition', 'attachment; filename="examen.pdf"');
     return res.send(fileBuffer);
@@ -561,22 +771,24 @@ export class ExamensController {
     @Body() dto: ValiderExamenDto,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     return this.examenService.validerExamen(id, membership, userId, dto);
   }
 
   @Get('template/:type')
   @RequiredRoles(...EXAM_READ_ROLES)
-  @ApiOperation({ summary: 'Obtenir un template de résultat selon le type d\'examen' })
-  @ApiParam({ name: 'type', enum: ExamenType, description: 'Type d\'examen' })
-  async getResultatTemplate(
-    @Param('type') type: ExamenType,
-  ) {
+  @ApiOperation({
+    summary: "Obtenir un template de résultat selon le type d'examen",
+  })
+  @ApiParam({ name: 'type', enum: ExamenType, description: "Type d'examen" })
+  async getResultatTemplate(@Param('type') type: ExamenType) {
     const template = await this.examenService.getResultatTemplate(type);
     return {
       message: 'Template de résultat généré',
       template,
-      type
+      type,
     };
   }
 
@@ -587,8 +799,14 @@ export class ExamensController {
     @Param('id', ParseIntPipe) id: number,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    const examen = await this.examenService.getExamenById(id, userId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const examen = await this.examenService.getExamenById(
+      id,
+      userId,
+      membership,
+    );
     return { interpretation: examen.interpretationIA };
   }
 
@@ -600,8 +818,15 @@ export class ExamensController {
     @Body('interpretation') interpretation: any,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    return this.examenService.updateInterpretation(id, userId, interpretation);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return this.examenService.updateInterpretation(
+      id,
+      userId,
+      interpretation,
+      membership,
+    );
   }
 
   @Delete(':id')
@@ -612,8 +837,9 @@ export class ExamensController {
     @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     return this.examenService.remove(id, membership, userId);
   }
 }
-

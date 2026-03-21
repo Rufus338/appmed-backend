@@ -1,0 +1,2876 @@
+import { ForbiddenException, Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Between, MoreThan, Repository } from 'typeorm';
+import { User, UserRole } from '../../user/user.entity';
+import { Identity } from '../../auth/entities/identity.entity';
+import {
+  StaffMembership,
+  MembershipStatus,
+} from '../../staff/entities/staff-membership.entity';
+import { MembershipRole } from '../../staff/entities/membership-role.entity';
+import { AuthAccount } from '../../auth/entities/auth-account.entity';
+import {
+  AuditLog,
+  AuditAction,
+  AuditResourceType,
+} from '../../audit/audit.entity';
+import { Consultation } from '../../consultation/consultation.entity';
+import { Patient } from '../../patient/patient.entity';
+import { Examen } from '../../examens/examens.entity';
+import { Ordonnance } from '../../ordonnance/ordonnance.entity';
+import { Hospitalization } from '../../hospitalization/hospitalization.entity';
+import { ActeChirurgical } from '../../acte-chirurgical/acte-chirurgical.entity';
+import { Facture } from '../../facturation/facture.entity';
+import { Paiement } from '../../facturation/paiement.entity';
+import {
+  Subscription,
+  PlanType,
+  SubscriptionStatus,
+} from '../../subscription/subscription.entity';
+import { SubscriptionIaQuota } from '../../subscription/subscription-ia-quota.entity';
+
+type OwnerQuery = {
+  type?: 'all' | 'user' | 'staff';
+  status?: 'all' | 'active' | 'blocked' | 'suspended';
+  search?: string;
+  page?: number;
+  limit?: number;
+};
+
+type SubscriptionStatusInput =
+  | 'active'
+  | 'canceled'
+  | 'past_due'
+  | 'unpaid'
+  | 'trialing'
+  | 'incomplete'
+  | 'incomplete_expired';
+
+@Injectable()
+export class OwnerControlService {
+  constructor(
+    @InjectRepository(User)
+    private readonly userRepository: Repository<User>,
+    @InjectRepository(Identity)
+    private readonly identityRepository: Repository<Identity>,
+    @InjectRepository(StaffMembership)
+    private readonly membershipRepository: Repository<StaffMembership>,
+    @InjectRepository(MembershipRole)
+    private readonly roleRepository: Repository<MembershipRole>,
+    @InjectRepository(AuthAccount)
+    private readonly authAccountRepository: Repository<AuthAccount>,
+    @InjectRepository(AuditLog)
+    private readonly auditLogRepository: Repository<AuditLog>,
+    @InjectRepository(Consultation)
+    private readonly consultationRepository: Repository<Consultation>,
+    @InjectRepository(Patient)
+    private readonly patientRepository: Repository<Patient>,
+    @InjectRepository(Examen)
+    private readonly examenRepository: Repository<Examen>,
+    @InjectRepository(Ordonnance)
+    private readonly ordonnanceRepository: Repository<Ordonnance>,
+    @InjectRepository(Hospitalization)
+    private readonly hospitalizationRepository: Repository<Hospitalization>,
+    @InjectRepository(ActeChirurgical)
+    private readonly acteChirurgicalRepository: Repository<ActeChirurgical>,
+    @InjectRepository(Facture)
+    private readonly factureRepository: Repository<Facture>,
+    @InjectRepository(Paiement)
+    private readonly paiementRepository: Repository<Paiement>,
+    @InjectRepository(Subscription)
+    private readonly subscriptionRepository: Repository<Subscription>,
+    @InjectRepository(SubscriptionIaQuota)
+    private readonly subscriptionIaQuotaRepository: Repository<SubscriptionIaQuota>,
+  ) {}
+
+  assertOwnerAccess(user: any): void {
+    const isUserToken = user?.type === 'user';
+    const isAdminUserRole = String(user?.role || '').toLowerCase() === 'admin';
+
+    if (!isUserToken || !isAdminUserRole) {
+      throw new ForbiddenException(
+        'Accès refusé: réservé au propriétaire global (compte user admin).',
+      );
+    }
+  }
+
+  async getOverview() {
+    const now = new Date();
+    const last24h = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+
+    const [
+      totalUsers,
+      activeUsers,
+      blockedUsers,
+      totalIdentities,
+      totalMemberships,
+      activeMemberships,
+      suspendedMemberships,
+      totalRoles,
+      lockedAuthAccounts,
+      auditEvents24h,
+      auditFailures24h,
+      accessDenied24h,
+    ] = await Promise.all([
+      this.userRepository.count(),
+      this.userRepository.count({
+        where: { isActive: true, isDeleted: false },
+      }),
+      this.userRepository.count({
+        where: [{ isActive: false }, { isDeleted: true }],
+      }),
+      this.identityRepository.count(),
+      this.membershipRepository.count(),
+      this.membershipRepository.count({
+        where: { status: MembershipStatus.ACTIVE },
+      }),
+      this.membershipRepository.count({
+        where: { status: MembershipStatus.SUSPENDED },
+      }),
+      this.roleRepository.count(),
+      this.authAccountRepository.count({
+        where: { lockedUntil: MoreThan(now) },
+      }),
+      this.auditLogRepository.count({
+        where: { createdAt: MoreThan(last24h) },
+      }),
+      this.auditLogRepository.count({
+        where: { createdAt: MoreThan(last24h), success: false },
+      }),
+      this.auditLogRepository.count({
+        where: {
+          createdAt: MoreThan(last24h),
+          action: AuditAction.ACCESS_DENIED,
+        },
+      }),
+    ]);
+
+    return {
+      cards: {
+        totalUsers,
+        activeUsers,
+        blockedUsers,
+        totalStaffIdentities: totalIdentities,
+        totalMemberships,
+        activeMemberships,
+        suspendedMemberships,
+        totalRoles,
+        lockedAuthAccounts,
+        auditEvents24h,
+        auditFailures24h,
+        accessDenied24h,
+      },
+      generatedAt: now.toISOString(),
+    };
+  }
+
+  async listAccounts(query: OwnerQuery) {
+    const page = Math.max(Number(query.page || 1), 1);
+    const limit = Math.min(Math.max(Number(query.limit || 25), 1), 100);
+    const type = query.type || 'all';
+
+    const userAccounts =
+      type === 'all' || type === 'user'
+        ? await this.listUserAccounts(query)
+        : [];
+    const staffAccounts =
+      type === 'all' || type === 'staff'
+        ? await this.listStaffAccounts(query)
+        : [];
+
+    const merged = [...userAccounts, ...staffAccounts].sort((a, b) => {
+      const aTime = new Date(a.createdAt).getTime();
+      const bTime = new Date(b.createdAt).getTime();
+      return bTime - aTime;
+    });
+
+    const total = merged.length;
+    const start = (page - 1) * limit;
+
+    return {
+      items: merged.slice(start, start + limit),
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    };
+  }
+
+  async getActivity(params: {
+    from?: string;
+    to?: string;
+    limit?: number;
+    success?: string;
+  }) {
+    const now = new Date();
+    const fromDate = params.from
+      ? new Date(params.from)
+      : new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const toDate = params.to ? new Date(params.to) : now;
+    const limit = Math.min(Math.max(Number(params.limit || 100), 1), 300);
+
+    const where: any = {
+      createdAt: Between(fromDate, toDate),
+    };
+
+    if (params.success === 'true') where.success = true;
+    if (params.success === 'false') where.success = false;
+
+    const logs = await this.auditLogRepository.find({
+      where,
+      order: { createdAt: 'DESC' },
+      take: limit,
+    });
+
+    return {
+      items: logs.map((log) => ({
+        id: log.id,
+        createdAt: log.createdAt,
+        actorType: log.membershipId ? 'staff' : log.userId ? 'user' : 'system',
+        actorId: log.membershipId || log.userId || null,
+        action: log.action,
+        resourceType: log.resourceType,
+        endpoint: log.endpoint,
+        httpMethod: log.httpMethod,
+        success: log.success,
+        errorMessage: log.errorMessage,
+        ipAddress: log.ipAddress,
+        responseTime: log.responseTime,
+      })),
+      total: logs.length,
+      from: fromDate.toISOString(),
+      to: toDate.toISOString(),
+    };
+  }
+
+  async getBlockers() {
+    const now = new Date();
+
+    const [
+      blockedUsers,
+      lockedAuthAccounts,
+      suspendedMemberships,
+      failedAudits,
+    ] = await Promise.all([
+      this.userRepository.find({
+        where: [{ isActive: false }, { isDeleted: true }],
+        order: { updatedAt: 'DESC' },
+        take: 100,
+      }),
+      this.authAccountRepository.find({
+        where: { lockedUntil: MoreThan(now) },
+        relations: ['identity'],
+        order: { lockedUntil: 'DESC' },
+        take: 100,
+      }),
+      this.membershipRepository.find({
+        where: { status: MembershipStatus.SUSPENDED },
+        relations: ['identity', 'roles'],
+        order: { updatedAt: 'DESC' },
+        take: 100,
+      }),
+      this.auditLogRepository.find({
+        where: {
+          success: false,
+          createdAt: MoreThan(new Date(now.getTime() - 24 * 60 * 60 * 1000)),
+        },
+        order: { createdAt: 'DESC' },
+        take: 100,
+      }),
+    ]);
+
+    return {
+      summary: {
+        blockedUsers: blockedUsers.length,
+        lockedAuthAccounts: lockedAuthAccounts.length,
+        suspendedMemberships: suspendedMemberships.length,
+        failedAudits24h: failedAudits.length,
+      },
+      blockedUsers: blockedUsers.map((u) => ({
+        id: u.id,
+        publicId: u.publicId,
+        email: u.email,
+        username: u.username,
+        legalName: u.legalName,
+        isActive: u.isActive,
+        isDeleted: u.isDeleted,
+        updatedAt: u.updatedAt,
+      })),
+      lockedAuthAccounts: lockedAuthAccounts.map((a) => ({
+        id: a.id,
+        email: a.email,
+        lockedUntil: a.lockedUntil,
+        failedAttempts: a.failedAttempts,
+        identityId: a.identityId,
+        fullName: a.identity?.fullName,
+      })),
+      suspendedMemberships: suspendedMemberships.map((m) => ({
+        id: m.id,
+        identityId: m.identityId,
+        fullName: m.identity?.fullName,
+        structureId: m.structureId,
+        status: m.status,
+        departmentId: m.departmentId,
+        roles: (m.roles || []).map((r) => r.role),
+        terminationReason: m.terminationReason,
+        updatedAt: m.updatedAt,
+      })),
+      failedAudits: failedAudits.map((a) => ({
+        id: a.id,
+        createdAt: a.createdAt,
+        action: a.action,
+        endpoint: a.endpoint,
+        errorMessage: a.errorMessage,
+        membershipId: a.membershipId,
+        userId: a.userId,
+      })),
+    };
+  }
+
+  /**
+   * ✅ NOUVELLE MÉTHODE: Afficher toutes les structures avec leurs données
+   */
+  async getStructures(params: {
+    status?: 'all' | 'active' | 'deleted';
+    search?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const page = Math.max(Number(params.page || 1), 1);
+    const limit = Math.min(Math.max(Number(params.limit || 50), 1), 200);
+    const status = params.status || 'all';
+    const search = params.search || '';
+
+    // Construire la requête de base
+    let query = this.userRepository.createQueryBuilder('u');
+
+    // Filtrer par statut
+    if (status === 'active') {
+      query = query.where('u.isDeleted = :isDeleted AND u.isActive = :isActive', {
+        isDeleted: false,
+        isActive: true,
+      });
+    } else if (status === 'deleted') {
+      query = query.where('u.isDeleted = :isDeleted', { isDeleted: true });
+    }
+
+    // Filtrer par recherche
+    if (search) {
+      query = query.andWhere(
+        '(u.legalName ILIKE :search OR u.name ILIKE :search OR u.email ILIKE :search)',
+        { search: `%${search}%` },
+      );
+    }
+
+    // Compter le total
+    const total = await query.getCount();
+
+    // Paginer
+    const structures = await query
+      .orderBy('u.createdAt', 'DESC')
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getMany();
+
+    // Charger les données agrégées pour chaque structure
+    const items = await Promise.all(
+      structures.map(async (structure) => {
+        const [totalPatients, totalConsultations] = await Promise.all([
+          this.patientRepository.count({
+            where: { user: { id: structure.id } },
+          }),
+          this.consultationRepository.count({
+            where: { userId: structure.id },
+          }),
+        ]);
+
+        return {
+          id: structure.id,
+          publicId: structure.publicId,
+          name: structure.legalName || structure.name,
+          email: structure.email,
+          city: structure.city,
+          country: structure.country,
+          structureType: structure.structureType,
+          isActive: structure.isActive,
+          isDeleted: structure.isDeleted,
+          totalPatients,
+          totalConsultations,
+          createdAt: structure.createdAt,
+          updatedAt: structure.updatedAt,
+        };
+      }),
+    );
+
+    return {
+      items,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    };
+  }
+
+  async getDailyOverview(days: number = 30) {
+    const safeDays = Math.min(Math.max(Number(days || 30), 1), 90);
+    const { fromDate, toDate } = this.resolveDateRange(
+      undefined,
+      undefined,
+      safeDays,
+    );
+    const buckets = this.createDailyBuckets(fromDate, toDate);
+
+    const [
+      consultationsByDay,
+      patientsByDay,
+      examensByDay,
+      ordonnancesByDay,
+      hospitalizationsByDay,
+      surgeriesByDay,
+      facturesByDay,
+      paiementsByDay,
+      paiementsAmountByDay,
+    ] = await Promise.all([
+      this.getDailyCountMap(
+        this.consultationRepository,
+        'c',
+        'createdAt',
+        fromDate,
+        toDate,
+      ),
+      this.getDailyCountMap(
+        this.patientRepository,
+        'p',
+        'createdAt',
+        fromDate,
+        toDate,
+      ),
+      this.getDailyCountMap(
+        this.examenRepository,
+        'e',
+        'createdAt',
+        fromDate,
+        toDate,
+      ),
+      this.getDailyCountMap(
+        this.ordonnanceRepository,
+        'o',
+        'createdAt',
+        fromDate,
+        toDate,
+      ),
+      this.getDailyCountMap(
+        this.hospitalizationRepository,
+        'h',
+        'createdAt',
+        fromDate,
+        toDate,
+      ),
+      this.getDailyCountMap(
+        this.acteChirurgicalRepository,
+        'a',
+        'createdAt',
+        fromDate,
+        toDate,
+      ),
+      this.getDailyCountMap(
+        this.factureRepository,
+        'f',
+        'createdAt',
+        fromDate,
+        toDate,
+      ),
+      this.getDailyCountMap(
+        this.paiementRepository,
+        'pa',
+        'createdAt',
+        fromDate,
+        toDate,
+      ),
+      this.getDailyAmountMap(
+        this.paiementRepository,
+        'pa',
+        'createdAt',
+        ['montantEnFC', 'montant'],
+        fromDate,
+        toDate,
+      ),
+    ]);
+
+    const items = buckets.map((day) => ({
+      day,
+      consultations: consultationsByDay.get(day) || 0,
+      patients: patientsByDay.get(day) || 0,
+      examens: examensByDay.get(day) || 0,
+      ordonnances: ordonnancesByDay.get(day) || 0,
+      hospitalizations: hospitalizationsByDay.get(day) || 0,
+      surgeries: surgeriesByDay.get(day) || 0,
+      factures: facturesByDay.get(day) || 0,
+      paiementsCount: paiementsByDay.get(day) || 0,
+      paiementsAmount: paiementsAmountByDay.get(day) || 0,
+    }));
+
+    const totals = items.reduce(
+      (acc, row) => {
+        acc.consultations += row.consultations;
+        acc.patients += row.patients;
+        acc.examens += row.examens;
+        acc.ordonnances += row.ordonnances;
+        acc.hospitalizations += row.hospitalizations;
+        acc.surgeries += row.surgeries;
+        acc.factures += row.factures;
+        acc.paiementsCount += row.paiementsCount;
+        acc.paiementsAmount += row.paiementsAmount;
+        return acc;
+      },
+      {
+        consultations: 0,
+        patients: 0,
+        examens: 0,
+        ordonnances: 0,
+        hospitalizations: 0,
+        surgeries: 0,
+        factures: 0,
+        paiementsCount: 0,
+        paiementsAmount: 0,
+      },
+    );
+
+    return {
+      items,
+      totals,
+      from: fromDate.toISOString(),
+      to: toDate.toISOString(),
+      days: safeDays,
+    };
+  }
+
+  async getAnalyticsByHospital(params: {
+    from?: string;
+    to?: string;
+    limit?: number;
+  }) {
+    const { fromDate, toDate } = this.resolveDateRange(
+      params.from,
+      params.to,
+      30,
+    );
+    const limit = Math.min(Math.max(Number(params.limit || 100), 1), 300);
+
+    // ✅ Les structures = comptes user (role USER)
+    const structures = await this.userRepository.find({
+      order: { createdAt: 'DESC' },
+      select: [
+        'id',
+        'publicId',
+        'legalName',
+        'name',
+        'email',
+        'city',
+        'country',
+        'role',
+        'structureType',
+        'isDeleted',
+        'isActive',
+      ],
+    });
+
+    const hospitalUsers = structures.filter(
+      (u: any) => String(u.role || '').toLowerCase() === UserRole.USER,
+    );
+
+    if (hospitalUsers.length === 0) {
+      return {
+        items: [],
+        from: fromDate.toISOString(),
+        to: toDate.toISOString(),
+        totalStructures: 0,
+      };
+    }
+
+    const [
+      consultations,
+      patients,
+      examens,
+      ordonnances,
+      hospitalizations,
+      surgeries,
+      factures,
+      paiements,
+      paiementsAmount,
+    ] = await Promise.all([
+      this.getGroupedCountByProp(
+        this.consultationRepository,
+        'c',
+        'userId',
+        'createdAt',
+        fromDate,
+        toDate,
+      ),
+      this.getGroupedCountByProp(
+        this.patientRepository,
+        'p',
+        'user',
+        'createdAt',
+        fromDate,
+        toDate,
+      ),
+      this.getGroupedCountByProp(
+        this.examenRepository,
+        'e',
+        'userId',
+        'createdAt',
+        fromDate,
+        toDate,
+      ),
+      this.getGroupedCountByProp(
+        this.ordonnanceRepository,
+        'o',
+        'userId',
+        'createdAt',
+        fromDate,
+        toDate,
+      ),
+      this.getGroupedCountByProp(
+        this.hospitalizationRepository,
+        'h',
+        'user',
+        'createdAt',
+        fromDate,
+        toDate,
+      ),
+      this.getGroupedCountByProp(
+        this.acteChirurgicalRepository,
+        'a',
+        'user',
+        'createdAt',
+        fromDate,
+        toDate,
+      ),
+      this.getGroupedCountByProp(
+        this.factureRepository,
+        'f',
+        'userId',
+        'createdAt',
+        fromDate,
+        toDate,
+      ),
+      this.getGroupedCountByProp(
+        this.paiementRepository,
+        'pa',
+        'userId',
+        'createdAt',
+        fromDate,
+        toDate,
+      ),
+      this.getGroupedAmountByProp(
+        this.paiementRepository,
+        'pa',
+        'userId',
+        ['montantEnFC', 'montant'],
+        'createdAt',
+        fromDate,
+        toDate,
+      ),
+    ]);
+
+    // ✅ Ne pas masquer les structures inactives/supprimées: on les renvoie avec leur statut
+    const rows = hospitalUsers
+      .map((structure: any) => {
+        const key = String(structure.id);
+        const consultationsCount = consultations.get(key) || 0;
+        const patientsCount = patients.get(key) || 0;
+        const examensCount = examens.get(key) || 0;
+        const ordonnancesCount = ordonnances.get(key) || 0;
+        const hospitalizationsCount = hospitalizations.get(key) || 0;
+        const surgeriesCount = surgeries.get(key) || 0;
+        const facturesCount = factures.get(key) || 0;
+        const paiementsCount = paiements.get(key) || 0;
+        const revenue = paiementsAmount.get(key) || 0;
+        const activityScore =
+          consultationsCount +
+          patientsCount +
+          examensCount +
+          ordonnancesCount +
+          hospitalizationsCount +
+          surgeriesCount;
+
+        return {
+          structureId: structure.id,
+          structurePublicId: structure.publicId,
+          structureName:
+            structure.legalName ||
+            structure.name ||
+            `Structure ${structure.id}`,
+          city: structure.city,
+          country: structure.country,
+          structureType: structure.structureType,
+          isActive: structure.isActive,
+          isDeleted: structure.isDeleted,
+          consultations: consultationsCount,
+          patients: patientsCount,
+          examens: examensCount,
+          ordonnances: ordonnancesCount,
+          hospitalizations: hospitalizationsCount,
+          surgeries: surgeriesCount,
+          factures: facturesCount,
+          paiements: paiementsCount,
+          revenue,
+          activityScore,
+        };
+      })
+      .sort(
+        (a: any, b: any) =>
+          b.activityScore - a.activityScore,
+      )
+      .slice(0, limit);
+
+    return {
+      items: rows,
+      from: fromDate.toISOString(),
+      to: toDate.toISOString(),
+      totalStructures: hospitalUsers.length,
+    };
+  }
+
+  async getAnalyticsByUser(params: {
+    from?: string;
+    to?: string;
+    limit?: number;
+  }) {
+    const { fromDate, toDate } = this.resolveDateRange(
+      params.from,
+      params.to,
+      30,
+    );
+    const limit = Math.min(Math.max(Number(params.limit || 100), 1), 300);
+
+    const consultationAlias = 'c';
+    const cCreatedAt = this.getDbColumn(
+      this.consultationRepository,
+      'createdAt',
+    );
+    const cCreator = this.getDbColumn(
+      this.consultationRepository,
+      'createdByMembershipId',
+    );
+    const cUser = this.getDbColumn(this.consultationRepository, 'userId');
+
+    const consultationsByCreator = await this.consultationRepository
+      .createQueryBuilder(consultationAlias)
+      .select(`"${consultationAlias}"."${cCreator}"`, 'membershipId')
+      .addSelect(`"${consultationAlias}"."${cUser}"`, 'structureId')
+      .addSelect('COUNT(*)::int', 'consultations')
+      .where(`"${consultationAlias}"."${cCreatedAt}" BETWEEN :from AND :to`, {
+        from: fromDate,
+        to: toDate,
+      })
+      .andWhere(`"${consultationAlias}"."${cCreator}" IS NOT NULL`)
+      .groupBy(`"${consultationAlias}"."${cCreator}"`)
+      .addGroupBy(`"${consultationAlias}"."${cUser}"`)
+      .getRawMany<{
+        membershipId: string;
+        structureId: string;
+        consultations: string;
+      }>();
+
+    const activityLogs = await this.auditLogRepository.find({
+      where: {
+        action: AuditAction.CREATE,
+        createdAt: Between(fromDate, toDate),
+      },
+      order: { createdAt: 'DESC' },
+      take: 3000,
+    });
+
+    const actorMap = new Map<
+      string,
+      {
+        actorType: 'staff' | 'user';
+        actorId: string;
+        membershipId?: string;
+        userId?: number;
+        createsTotal: number;
+        patients: number;
+        consultations: number;
+        examens: number;
+        ordonnances: number;
+      }
+    >();
+
+    for (const log of activityLogs) {
+      const actorType = log.membershipId ? 'staff' : log.userId ? 'user' : null;
+      if (!actorType) continue;
+      const actorId =
+        actorType === 'staff' ? String(log.membershipId) : String(log.userId);
+      const key = `${actorType}:${actorId}`;
+      const existing = actorMap.get(key) || {
+        actorType,
+        actorId,
+        membershipId: log.membershipId,
+        userId: log.userId,
+        createsTotal: 0,
+        patients: 0,
+        consultations: 0,
+        examens: 0,
+        ordonnances: 0,
+      };
+      existing.createsTotal += 1;
+
+      if (log.resourceType === AuditResourceType.PATIENT)
+        existing.patients += 1;
+      if (log.resourceType === AuditResourceType.CONSULTATION)
+        existing.consultations += 1;
+      if (log.resourceType === AuditResourceType.EXAMEN) existing.examens += 1;
+      if (log.resourceType === AuditResourceType.ORDONNANCE)
+        existing.ordonnances += 1;
+
+      actorMap.set(key, existing);
+    }
+
+    for (const row of consultationsByCreator) {
+      const key = `staff:${row.membershipId}`;
+      const existing = actorMap.get(key) || {
+        actorType: 'staff' as const,
+        actorId: row.membershipId,
+        membershipId: row.membershipId,
+        userId: Number(row.structureId) || undefined,
+        createsTotal: 0,
+        patients: 0,
+        consultations: 0,
+        examens: 0,
+        ordonnances: 0,
+      };
+      existing.consultations += Number(row.consultations || 0);
+      existing.createsTotal += Number(row.consultations || 0);
+      actorMap.set(key, existing);
+    }
+
+    const membershipIds = [
+      ...new Set(
+        [...actorMap.values()]
+          .map((x) => x.membershipId)
+          .filter(Boolean) as string[],
+      ),
+    ];
+    const userIds = [
+      ...new Set(
+        [...actorMap.values()].map((x) => x.userId).filter(Boolean) as number[],
+      ),
+    ];
+
+    const [memberships, users] = await Promise.all([
+      membershipIds.length
+        ? this.membershipRepository.find({
+            where: membershipIds.map((id) => ({ id })),
+            relations: ['identity'],
+          })
+        : Promise.resolve([]),
+      userIds.length
+        ? this.userRepository.find({
+            where: userIds.map((id) => ({ id })),
+            select: ['id', 'legalName', 'name', 'email'],
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const membershipById = new Map(memberships.map((m) => [m.id, m]));
+    const userById = new Map(users.map((u) => [u.id, u]));
+
+    const items = [...actorMap.values()]
+      .map((row) => {
+        const membership = row.membershipId
+          ? membershipById.get(row.membershipId)
+          : undefined;
+        const ownerUser = row.userId ? userById.get(row.userId) : undefined;
+        return {
+          actorType: row.actorType,
+          actorId: row.actorId,
+          displayName:
+            membership?.identity?.fullName ||
+            ownerUser?.legalName ||
+            ownerUser?.name ||
+            ownerUser?.email ||
+            row.actorId,
+          email: membership?.identity?.email || ownerUser?.email || null,
+          structureId: row.userId || null,
+          structureName: ownerUser?.legalName || ownerUser?.name || null,
+          createsTotal: row.createsTotal,
+          patients: row.patients,
+          consultations: row.consultations,
+          examens: row.examens,
+          ordonnances: row.ordonnances,
+          score:
+            row.consultations * 3 +
+            row.patients * 3 +
+            row.examens * 2 +
+            row.ordonnances * 2 +
+            row.createsTotal,
+        };
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit);
+
+    return {
+      items,
+      from: fromDate.toISOString(),
+      to: toDate.toISOString(),
+      totalActors: actorMap.size,
+    };
+  }
+
+  async getBillingTenants(params: {
+    status?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+  }) {
+    const page = Math.max(Number(params.page || 1), 1);
+    const limit = Math.min(Math.max(Number(params.limit || 50), 1), 200);
+
+    const userQb = this.userRepository
+      .createQueryBuilder('u')
+      .orderBy('u.updatedAt', 'DESC');
+
+    if (params.search) {
+      userQb.andWhere(
+        '(u.legalName ILIKE :search OR u.email ILIKE :search OR u.username ILIKE :search)',
+        {
+          search: `%${params.search}%`,
+        },
+      );
+    }
+
+    const [users, total] = await userQb
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getManyAndCount();
+
+    const userIds = users.map((u) => u.id);
+    const subscriptions = userIds.length
+      ? await this.subscriptionRepository.find({
+          where: userIds.map((id) => ({ userId: id })),
+          order: { updatedAt: 'DESC' },
+        })
+      : [];
+
+    const subscriptionByUserId = new Map<number, Subscription>();
+    for (const sub of subscriptions) {
+      if (!subscriptionByUserId.has(sub.userId)) {
+        subscriptionByUserId.set(sub.userId, sub);
+      }
+    }
+
+    const now = new Date();
+
+    const items = users
+      .map((user) => {
+        const sub = subscriptionByUserId.get(user.id);
+        if (!sub) {
+          return {
+            subscriptionId: `trial-${user.id}`,
+            structureId: user.id,
+            structureName: user.legalName || user.name,
+            structureEmail: user.email,
+            structureAccess: {
+              isActive: !!user.isActive,
+              isDeleted: !!user.isDeleted,
+              status: user.isActive && !user.isDeleted ? 'on' : 'off',
+            },
+            planType: PlanType.FREE,
+            status: 'trialing',
+            statusLabel: 'Période d\'essai',
+            isTrialing: true,
+            paymentProvider: null,
+            currentPeriodStart: null,
+            currentPeriodEnd: null,
+            daysRemaining: null,
+            monthlyPriceCents: 0,
+            currency: user.defaultCurrency || 'FC',
+            limits: null,
+            features: null,
+            flags: {
+              isLate: false,
+              isTrialing: true,
+            },
+          };
+        }
+
+        const isLate =
+          !!sub.currentPeriodEnd &&
+          new Date(sub.currentPeriodEnd) < now &&
+          [
+            SubscriptionStatus.PAST_DUE,
+            SubscriptionStatus.UNPAID,
+            SubscriptionStatus.INCOMPLETE,
+          ].includes(sub.status);
+
+        const isTrialing = sub.status === SubscriptionStatus.TRIALING;
+        const statusLabel = isTrialing ? 'Période d\'essai' : sub.status;
+
+        return {
+          subscriptionId: sub.id,
+          structureId: user.id,
+          structureName: user.legalName || user.name,
+          structureEmail: user.email,
+          structureAccess: {
+            isActive: !!user.isActive,
+            isDeleted: !!user.isDeleted,
+            status: user.isActive && !user.isDeleted ? 'on' : 'off',
+          },
+          planType: sub.planType,
+          status: sub.status,
+          statusLabel,
+          isTrialing,
+          paymentProvider: sub.paymentProvider,
+          currentPeriodStart: sub.currentPeriodStart,
+          currentPeriodEnd: sub.currentPeriodEnd,
+          daysRemaining: sub.getDaysRemaining(),
+          monthlyPriceCents: sub.monthlyPriceCents,
+          currency: sub.currency,
+          limits: {
+            maxStaff: sub.maxStaff,
+            maxPatients: sub.maxPatients,
+            maxMonthlyConsultations: sub.maxMonthlyConsultations,
+            maxActiveHospitalizations: sub.maxActiveHospitalizations,
+            maxMonthlySurgeries: sub.maxMonthlySurgeries,
+          },
+          features: {
+            hasIAFeatures: sub.hasIAFeatures,
+            hasAdvancedReports: sub.hasAdvancedReports,
+            hasMultiDepartment: sub.hasMultiDepartment,
+            hasApiAccess: sub.hasApiAccess,
+            hasScheduleAccess: sub.hasScheduleAccess,
+          },
+          flags: {
+            isLate,
+            isTrialing,
+          },
+        };
+      })
+      .filter((item) =>
+        params.status && String(params.status).toLowerCase() !== 'all'
+          ? String(item.status).toLowerCase() ===
+            String(params.status).toLowerCase()
+          : true,
+      );
+
+    return {
+      items,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    };
+  }
+
+  async getBillingIssues() {
+    const now = new Date();
+    const last72h = new Date(now.getTime() - 72 * 60 * 60 * 1000);
+
+    const [riskySubscriptions, recentDenied] = await Promise.all([
+      this.subscriptionRepository.find({
+        where: [
+          { status: SubscriptionStatus.PAST_DUE },
+          { status: SubscriptionStatus.UNPAID },
+          { status: SubscriptionStatus.INCOMPLETE },
+        ],
+        relations: ['user'],
+        order: { updatedAt: 'DESC' },
+        take: 200,
+      }),
+      this.auditLogRepository.find({
+        where: {
+          action: AuditAction.ACCESS_DENIED,
+          createdAt: MoreThan(last72h),
+        },
+        order: { createdAt: 'DESC' },
+        take: 300,
+      }),
+    ]);
+
+    const delayed = riskySubscriptions.filter(
+      (s) => s.currentPeriodEnd && new Date(s.currentPeriodEnd) < now,
+    );
+
+    return {
+      summary: {
+        riskySubscriptions: riskySubscriptions.length,
+        delayedSubscriptions: delayed.length,
+        accessDenied72h: recentDenied.length,
+      },
+      riskySubscriptions: riskySubscriptions.map((s) => ({
+        subscriptionId: s.id,
+        structureId: s.userId,
+        structureName: s.user?.legalName || s.user?.name,
+        structureEmail: s.user?.email,
+        planType: s.planType,
+        status: s.status,
+        currentPeriodEnd: s.currentPeriodEnd,
+        daysRemaining: s.getDaysRemaining(),
+        updatedAt: s.updatedAt,
+      })),
+      recentAccessDenied: recentDenied.slice(0, 100).map((a) => ({
+        id: a.id,
+        createdAt: a.createdAt,
+        endpoint: a.endpoint,
+        action: a.action,
+        errorMessage: a.errorMessage,
+        userId: a.userId,
+        membershipId: a.membershipId,
+      })),
+    };
+  }
+
+  async getBillingWebhookJournal(params: {
+    provider?: 'stripe' | 'flutterwave' | 'paypal';
+    stage?: 'received' | 'processed' | 'failed';
+    from?: string;
+    to?: string;
+    limit?: number;
+  }) {
+    const { fromDate, toDate } = this.resolveDateRange(
+      params.from,
+      params.to,
+      7,
+    );
+    const limit = Math.min(Math.max(Number(params.limit || 200), 1), 1000);
+
+    const logs = await this.auditLogRepository.find({
+      where: {
+        resourceType: AuditResourceType.SYSTEM,
+        createdAt: Between(fromDate, toDate),
+      },
+      order: { createdAt: 'DESC' },
+      take: Math.min(limit * 2, 2000),
+    });
+
+    const filtered = logs
+      .filter((log) => log.metadata?.category === 'payment_webhook')
+      .filter((log) =>
+        params.provider
+          ? String(log.metadata?.provider || '').toLowerCase() ===
+            params.provider
+          : true,
+      )
+      .filter((log) =>
+        params.stage
+          ? String(log.metadata?.stage || '').toLowerCase() === params.stage
+          : true,
+      )
+      .slice(0, limit);
+
+    return {
+      items: filtered.map((log) => ({
+        id: log.id,
+        createdAt: log.createdAt,
+        provider: log.metadata?.provider || null,
+        eventType: log.metadata?.eventType || null,
+        eventId: log.metadata?.eventId || null,
+        stage: log.metadata?.stage || null,
+        success: log.success,
+        errorMessage: log.errorMessage || null,
+        endpoint: log.endpoint,
+        payloadPreview: log.metadata?.payloadPreview || null,
+      })),
+      total: filtered.length,
+      from: fromDate.toISOString(),
+      to: toDate.toISOString(),
+    };
+  }
+
+  async getBillingGovernance(params: {
+    from?: string;
+    to?: string;
+    status?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+    alertThresholdPercent?: number;
+  }) {
+    const page = Math.max(Number(params.page || 1), 1);
+    const limit = Math.min(Math.max(Number(params.limit || 50), 1), 200);
+    const alertThresholdPercent = Math.min(
+      Math.max(Number(params.alertThresholdPercent || 80), 1),
+      100,
+    );
+    const { fromDate, toDate } = this.resolveDateRange(
+      params.from,
+      params.to,
+      30,
+    );
+
+    const qb = this.subscriptionRepository
+      .createQueryBuilder('s')
+      .leftJoinAndSelect('s.user', 'u')
+      .orderBy('s.updatedAt', 'DESC');
+
+    if (params.status) {
+      qb.andWhere('s.status = :status', { status: params.status });
+    }
+
+    if (params.search) {
+      qb.andWhere(
+        '(u.legalName ILIKE :search OR u.email ILIKE :search OR u.username ILIKE :search)',
+        {
+          search: `%${params.search}%`,
+        },
+      );
+    }
+
+    const [subscriptions, total] = await qb
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getManyAndCount();
+
+    const structureIds = [
+      ...new Set(subscriptions.map((s) => s.userId).filter(Boolean)),
+    ];
+    if (!structureIds.length) {
+      return {
+        items: [],
+        summary: {
+          totalStructures: 0,
+          structuresNearLimit: 0,
+          structuresOverLimit: 0,
+          modulesNearLimit: 0,
+          modulesOverLimit: 0,
+          alertThresholdPercent,
+        },
+        period: {
+          from: fromDate.toISOString(),
+          to: toDate.toISOString(),
+        },
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      };
+    }
+
+    const [
+      patientsByStructure,
+      monthlyConsultationsByStructure,
+      activeHospitalizationsByStructure,
+    ] = await Promise.all([
+      this.getGroupedCountByPropNoDate(
+        this.patientRepository,
+        'p',
+        'user',
+        structureIds,
+      ),
+      this.getGroupedCountByProp(
+        this.consultationRepository,
+        'c',
+        'userId',
+        'createdAt',
+        fromDate,
+        toDate,
+        structureIds,
+      ),
+      this.getActiveHospitalizationCountByStructure(structureIds),
+    ]);
+
+    let structuresNearLimit = 0;
+    let structuresOverLimit = 0;
+    let modulesNearLimit = 0;
+    let modulesOverLimit = 0;
+
+    const items = subscriptions.map((sub) => {
+      const key = String(sub.userId);
+
+      const metrics = {
+        patients: this.buildLimitMetric(
+          sub.maxPatients,
+          patientsByStructure.get(key) || 0,
+          alertThresholdPercent,
+        ),
+        monthlyConsultations: this.buildLimitMetric(
+          sub.maxMonthlyConsultations,
+          monthlyConsultationsByStructure.get(key) || 0,
+          alertThresholdPercent,
+        ),
+        activeHospitalizations: this.buildLimitMetric(
+          sub.maxActiveHospitalizations,
+          activeHospitalizationsByStructure.get(key) || 0,
+          alertThresholdPercent,
+        ),
+      };
+
+      const states = Object.values(metrics).map((m) => m.state);
+      const nearCount = states.filter((s) => s === 'near_limit').length;
+      const overCount = states.filter((s) => s === 'over_limit').length;
+
+      modulesNearLimit += nearCount;
+      modulesOverLimit += overCount;
+
+      if (overCount > 0) structuresOverLimit += 1;
+      else if (nearCount > 0) structuresNearLimit += 1;
+
+      return {
+        subscriptionId: sub.id,
+        structureId: sub.userId,
+        structureName:
+          sub.user?.legalName || sub.user?.name || `Structure ${sub.userId}`,
+        structureEmail: sub.user?.email || null,
+        planType: sub.planType,
+        status: sub.status,
+        paymentProvider: sub.paymentProvider,
+        period: {
+          from: fromDate.toISOString(),
+          to: toDate.toISOString(),
+          label: 'Fenêtre mensuelle de consommation',
+        },
+        metrics,
+        flags: {
+          hasNearLimit: nearCount > 0,
+          hasOverLimit: overCount > 0,
+          nearModules: nearCount,
+          overModules: overCount,
+        },
+      };
+    });
+
+    return {
+      items,
+      summary: {
+        totalStructures: items.length,
+        structuresNearLimit,
+        structuresOverLimit,
+        modulesNearLimit,
+        modulesOverLimit,
+        alertThresholdPercent,
+      },
+      period: {
+        from: fromDate.toISOString(),
+        to: toDate.toISOString(),
+      },
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    };
+  }
+
+  async manualUnlock(
+    ownerUser: any,
+    input: {
+      targetType: 'user' | 'staff-auth' | 'membership' | 'subscription';
+      targetId: string;
+      reason: string;
+      proofReference?: string;
+    },
+  ) {
+    if (!input?.targetType || !input?.targetId || !input?.reason) {
+      throw new ForbiddenException(
+        'targetType, targetId et reason sont requis pour le déblocage manuel.',
+      );
+    }
+
+    let before: any = null;
+    let after: any = null;
+
+    if (input.targetType === 'user') {
+      const id = Number(input.targetId);
+      const user = await this.userRepository.findOne({ where: { id } });
+      if (!user)
+        throw new ForbiddenException('Utilisateur structure introuvable.');
+      before = { isActive: user.isActive, isDeleted: user.isDeleted };
+      user.isActive = true;
+      user.isDeleted = false;
+      await this.userRepository.save(user);
+      after = { isActive: user.isActive, isDeleted: user.isDeleted };
+    }
+
+    if (input.targetType === 'staff-auth') {
+      const auth = await this.authAccountRepository.findOne({
+        where: { id: input.targetId },
+      });
+      if (!auth) throw new ForbiddenException('Compte auth staff introuvable.');
+      before = {
+        isActive: auth.isActive,
+        lockedUntil: auth.lockedUntil,
+        failedAttempts: auth.failedAttempts,
+      };
+      auth.isActive = true;
+      auth.lockedUntil = undefined;
+      auth.failedAttempts = 0;
+      await this.authAccountRepository.save(auth);
+      after = {
+        isActive: auth.isActive,
+        lockedUntil: auth.lockedUntil,
+        failedAttempts: auth.failedAttempts,
+      };
+    }
+
+    if (input.targetType === 'membership') {
+      const membership = await this.membershipRepository.findOne({
+        where: { id: input.targetId },
+      });
+      if (!membership)
+        throw new ForbiddenException('Membership staff introuvable.');
+      before = { status: membership.status, endDate: membership.endDate };
+      membership.status = MembershipStatus.ACTIVE;
+      membership.endDate = undefined;
+      await this.membershipRepository.save(membership);
+      after = { status: membership.status, endDate: membership.endDate };
+    }
+
+    if (input.targetType === 'subscription') {
+      const userId = Number(input.targetId);
+      const subscription = await this.subscriptionRepository.findOne({
+        where: { userId },
+      });
+      if (!subscription)
+        throw new ForbiddenException('Abonnement introuvable.');
+      before = { status: subscription.status };
+      subscription.status = SubscriptionStatus.ACTIVE;
+      await this.subscriptionRepository.save(subscription);
+      after = { status: subscription.status };
+    }
+
+    await this.auditLogRepository.save(
+      this.auditLogRepository.create({
+        action: AuditAction.UPDATE,
+        resourceType: AuditResourceType.SYSTEM,
+        resourceId: `${input.targetType}:${input.targetId}`,
+        endpoint: '/owner-control/billing/unlock',
+        httpMethod: 'POST',
+        success: true,
+        userId:
+          Number(ownerUser?.userId || ownerUser?.sub || ownerUser?.id) ||
+          undefined,
+        metadata: {
+          ownerActor: {
+            type: ownerUser?.type,
+            role: ownerUser?.role,
+          },
+          operation: 'manual_unlock',
+          targetType: input.targetType,
+          targetId: input.targetId,
+          reason: input.reason,
+          proofReference: input.proofReference || null,
+          before,
+          after,
+        },
+      }),
+    );
+
+    return {
+      ok: true,
+      message: 'Déblocage manuel appliqué avec succès.',
+      targetType: input.targetType,
+      targetId: input.targetId,
+      before,
+      after,
+    };
+  }
+
+  async setStructureAccess(
+    ownerUser: any,
+    input: {
+      structureId: number;
+      isActive: boolean;
+      reason: string;
+      proofReference?: string;
+    },
+  ) {
+    const structureId = Number(input?.structureId);
+    if (!Number.isFinite(structureId) || structureId <= 0 || !input?.reason) {
+      throw new ForbiddenException('structureId valide et reason sont requis.');
+    }
+
+    const structure = await this.userRepository.findOne({
+      where: { id: structureId },
+      select: ['id', 'role', 'isActive', 'isDeleted', 'email', 'legalName'],
+    });
+
+    if (!structure) {
+      throw new ForbiddenException('Structure introuvable.');
+    }
+
+    const before = {
+      isActive: structure.isActive,
+      isDeleted: structure.isDeleted,
+    };
+
+    structure.isActive = !!input.isActive;
+    if (input.isActive) {
+      structure.isDeleted = false;
+    }
+
+    await this.userRepository.save(structure);
+
+    const after = {
+      isActive: structure.isActive,
+      isDeleted: structure.isDeleted,
+    };
+
+    await this.logOwnerBillingAction(ownerUser, {
+      endpoint: '/owner-control/billing/structure-access',
+      targetType: 'structure',
+      targetId: String(structureId),
+      operation: input.isActive ? 'structure_activate' : 'structure_deactivate',
+      reason: input.reason,
+      proofReference: input.proofReference,
+      before,
+      after,
+    });
+
+    return {
+      ok: true,
+      message: input.isActive
+        ? 'Structure activée manuellement.'
+        : 'Structure désactivée manuellement.',
+      structureId,
+      before,
+      after,
+    };
+  }
+
+  async setStaffAccess(
+    ownerUser: any,
+    input: {
+      identityId: string;
+      isActive: boolean;
+      reason: string;
+      proofReference?: string;
+    },
+  ) {
+    const identityId = String(input?.identityId || '').trim();
+    if (!identityId || !input?.reason) {
+      throw new ForbiddenException('identityId valide et reason sont requis.');
+    }
+
+    const identity = await this.identityRepository.findOne({
+      where: { id: identityId },
+      relations: ['authAccount', 'memberships'],
+    });
+
+    if (!identity) {
+      throw new ForbiddenException('Staff (identity) introuvable.');
+    }
+
+    const before = {
+      auth: identity.authAccount
+        ? {
+            isActive: identity.authAccount.isActive,
+            lockedUntil: identity.authAccount.lockedUntil,
+            failedAttempts: identity.authAccount.failedAttempts,
+          }
+        : null,
+      memberships: (identity.memberships || []).map((m) => ({
+        id: m.id,
+        status: m.status,
+        endDate: m.endDate,
+      })),
+    };
+
+    if (identity.authAccount) {
+      identity.authAccount.isActive = !!input.isActive;
+      if (input.isActive) {
+        identity.authAccount.lockedUntil = undefined;
+        identity.authAccount.failedAttempts = 0;
+      }
+      await this.authAccountRepository.save(identity.authAccount);
+    }
+
+    const memberships = identity.memberships || [];
+    for (const membership of memberships) {
+      membership.status = input.isActive
+        ? MembershipStatus.ACTIVE
+        : MembershipStatus.SUSPENDED;
+      membership.endDate = input.isActive ? undefined : new Date();
+    }
+    if (memberships.length) {
+      await this.membershipRepository.save(memberships);
+    }
+
+    const after = {
+      auth: identity.authAccount
+        ? {
+            isActive: identity.authAccount.isActive,
+            lockedUntil: identity.authAccount.lockedUntil,
+            failedAttempts: identity.authAccount.failedAttempts,
+          }
+        : null,
+      memberships: (memberships || []).map((m) => ({
+        id: m.id,
+        status: m.status,
+        endDate: m.endDate,
+      })),
+    };
+
+    await this.logOwnerBillingAction(ownerUser, {
+      endpoint: '/owner-control/billing/staff-access',
+      targetType: 'staff-identity',
+      targetId: identityId,
+      operation: input.isActive ? 'staff_activate' : 'staff_block_complete',
+      reason: input.reason,
+      proofReference: input.proofReference,
+      before,
+      after,
+    });
+
+    return {
+      ok: true,
+      message: input.isActive
+        ? 'Staff réactivé complètement.'
+        : 'Staff bloqué complètement.',
+      identityId,
+      before,
+      after,
+    };
+  }
+
+  async setStructureAccessBulk(
+    ownerUser: any,
+    input: {
+      isActive: boolean;
+      reason: string;
+      applyTo?: 'all' | 'active' | 'inactive';
+      excludeAdmin?: boolean;
+      limit?: number;
+      dryRun?: boolean;
+      proofReference?: string;
+    },
+  ) {
+    if (!input?.reason) {
+      throw new ForbiddenException('reason est requis.');
+    }
+
+    const applyTo = input.applyTo || 'all';
+    const excludeAdmin = input.excludeAdmin !== false;
+    const limit = Math.min(Math.max(Number(input.limit || 500), 1), 5000);
+    const dryRun = !!input.dryRun;
+
+    const qb = this.userRepository
+      .createQueryBuilder('u')
+      .select([
+        'u.id',
+        'u.role',
+        'u.isActive',
+        'u.isDeleted',
+        'u.email',
+        'u.legalName',
+      ]);
+
+    if (excludeAdmin) {
+      qb.andWhere("LOWER(COALESCE(u.role, '')) <> :adminRole", {
+        adminRole: 'admin',
+      });
+    }
+
+    if (applyTo === 'active') {
+      qb.andWhere('u.isActive = true AND u.isDeleted = false');
+    } else if (applyTo === 'inactive') {
+      qb.andWhere('(u.isActive = false OR u.isDeleted = true)');
+    }
+
+    const candidates = await qb.orderBy('u.id', 'ASC').take(limit).getMany();
+
+    const preview = candidates.slice(0, 20).map((u) => ({
+      id: u.id,
+      name: u.legalName,
+      email: u.email,
+      before: {
+        isActive: u.isActive,
+        isDeleted: u.isDeleted,
+      },
+      after: {
+        isActive: !!input.isActive,
+        isDeleted: input.isActive ? false : u.isDeleted,
+      },
+    }));
+
+    if (dryRun) {
+      return {
+        ok: true,
+        dryRun: true,
+        message: 'Simulation effectuée. Aucune modification appliquée.',
+        totalCandidates: candidates.length,
+        preview,
+      };
+    }
+
+    for (const structure of candidates) {
+      structure.isActive = !!input.isActive;
+      if (input.isActive) {
+        structure.isDeleted = false;
+      }
+    }
+    await this.userRepository.save(candidates);
+
+    await this.logOwnerBillingAction(ownerUser, {
+      endpoint: '/owner-control/billing/structure-access/bulk',
+      targetType: 'structures',
+      targetId: `${candidates.length}`,
+      operation: input.isActive
+        ? 'structures_bulk_activate'
+        : 'structures_bulk_deactivate',
+      reason: input.reason,
+      proofReference: input.proofReference,
+      before: {
+        applyTo,
+        excludeAdmin,
+        limit,
+      },
+      after: {
+        changed: candidates.length,
+        isActive: !!input.isActive,
+      },
+    });
+
+    return {
+      ok: true,
+      dryRun: false,
+      changed: candidates.length,
+      message: input.isActive
+        ? 'Activation en masse appliquée.'
+        : 'Désactivation en masse appliquée.',
+      preview,
+    };
+  }
+
+  async setSubscriptionStatus(
+    ownerUser: any,
+    input: {
+      structureId: number;
+      status: SubscriptionStatusInput;
+      reason: string;
+      proofReference?: string;
+    },
+  ) {
+    const structureId = Number(input?.structureId);
+    if (
+      !Number.isFinite(structureId) ||
+      structureId <= 0 ||
+      !input?.status ||
+      !input?.reason
+    ) {
+      throw new ForbiddenException(
+        'structureId, status et reason sont requis.',
+      );
+    }
+
+    const subscription = await this.subscriptionRepository.findOne({
+      where: { userId: structureId },
+    });
+    if (!subscription) {
+      throw new ForbiddenException(
+        'Abonnement introuvable pour cette structure.',
+      );
+    }
+
+    const nextStatus = this.toSubscriptionStatus(input.status);
+    const before = {
+      status: subscription.status,
+      canceledAt: subscription.canceledAt,
+    };
+
+    subscription.status = nextStatus;
+    subscription.canceledAt =
+      nextStatus === SubscriptionStatus.CANCELED ? new Date() : undefined;
+    await this.subscriptionRepository.save(subscription);
+
+    const after = {
+      status: subscription.status,
+      canceledAt: subscription.canceledAt,
+    };
+
+    await this.logOwnerBillingAction(ownerUser, {
+      endpoint: '/owner-control/billing/subscription/status',
+      targetType: 'subscription',
+      targetId: String(structureId),
+      operation: 'subscription_manual_status_change',
+      reason: input.reason,
+      proofReference: input.proofReference,
+      before,
+      after,
+    });
+
+    return {
+      ok: true,
+      message: 'Statut abonnement mis à jour manuellement.',
+      structureId,
+      before,
+      after,
+    };
+  }
+
+  async setSubscriptionStatusBulk(
+    ownerUser: any,
+    input: {
+      status: SubscriptionStatusInput;
+      reason: string;
+      applyTo?: 'all' | 'status' | 'plan';
+      currentStatus?: SubscriptionStatusInput;
+      planType?: PlanType;
+      limit?: number;
+      dryRun?: boolean;
+      proofReference?: string;
+    },
+  ) {
+    if (!input?.status || !input?.reason) {
+      throw new ForbiddenException('status et reason sont requis.');
+    }
+
+    const applyTo = input.applyTo || 'all';
+    const limit = Math.min(Math.max(Number(input.limit || 500), 1), 5000);
+    const dryRun = !!input.dryRun;
+
+    const qb = this.subscriptionRepository
+      .createQueryBuilder('s')
+      .leftJoinAndSelect('s.user', 'u')
+      .orderBy('s.id', 'ASC');
+
+    if (applyTo === 'status' && input.currentStatus) {
+      qb.andWhere('s.status = :currentStatus', {
+        currentStatus: this.toSubscriptionStatus(input.currentStatus),
+      });
+    }
+
+    if (applyTo === 'plan' && input.planType) {
+      qb.andWhere('s.planType = :planType', { planType: input.planType });
+    }
+
+    const candidates = await qb.take(limit).getMany();
+    const nextStatus = this.toSubscriptionStatus(input.status);
+
+    const preview = candidates.slice(0, 20).map((s) => ({
+      subscriptionId: s.id,
+      structureId: s.userId,
+      structureName: s.user?.legalName || s.user?.name || null,
+      beforeStatus: s.status,
+      afterStatus: nextStatus,
+    }));
+
+    if (dryRun) {
+      return {
+        ok: true,
+        dryRun: true,
+        message: 'Simulation effectuée. Aucune modification appliquée.',
+        totalCandidates: candidates.length,
+        preview,
+      };
+    }
+
+    for (const sub of candidates) {
+      sub.status = nextStatus;
+      sub.canceledAt =
+        nextStatus === SubscriptionStatus.CANCELED
+          ? new Date()
+          : sub.canceledAt;
+    }
+
+    await this.subscriptionRepository.save(candidates);
+
+    await this.logOwnerBillingAction(ownerUser, {
+      endpoint: '/owner-control/billing/subscription/status/bulk',
+      targetType: 'subscriptions',
+      targetId: `${candidates.length}`,
+      operation: 'subscription_bulk_status_change',
+      reason: input.reason,
+      proofReference: input.proofReference,
+      before: {
+        applyTo,
+        currentStatus: input.currentStatus || null,
+        planType: input.planType || null,
+      },
+      after: {
+        status: nextStatus,
+        changed: candidates.length,
+      },
+    });
+
+    return {
+      ok: true,
+      dryRun: false,
+      changed: candidates.length,
+      status: nextStatus,
+      message: 'Mise à jour en masse des abonnements appliquée.',
+      preview,
+    };
+  }
+
+  /**
+   * Activer un plan payant pour une structure en phase d'essai
+   * Transition: TRIALING → ACTIVE + applique les limites du plan
+   */
+  async activatePlan(
+    ownerUser: any,
+    input: {
+      structureId: number;
+      planType: 'starter' | 'professional' | 'enterprise';
+      reason: string;
+      proofReference?: string;
+    },
+  ) {
+    const structureId = Number(input?.structureId);
+    const planType = String(input?.planType || '').toLowerCase();
+
+    if (
+      !Number.isFinite(structureId) ||
+      structureId <= 0 ||
+      !['starter', 'professional', 'enterprise'].includes(planType)
+    ) {
+      throw new ForbiddenException(
+        'structureId et planType (starter/professional/enterprise) sont requis.',
+      );
+    }
+
+    const subscription = await this.subscriptionRepository.findOne({
+      where: { userId: structureId },
+      relations: ['user'],
+    });
+    if (!subscription) {
+      throw new ForbiddenException(
+        'Abonnement introuvable pour cette structure.',
+      );
+    }
+
+    const before = {
+      status: subscription.status,
+      planType: subscription.planType,
+      maxStaff: subscription.maxStaff,
+      maxPatients: subscription.maxPatients,
+      maxMonthlyConsultations: subscription.maxMonthlyConsultations,
+      maxActiveHospitalizations: subscription.maxActiveHospitalizations,
+      maxMonthlySurgeries: subscription.maxMonthlySurgeries,
+      hasIAFeatures: subscription.hasIAFeatures,
+    };
+
+    // Appliquer les limites du plan sélectionné
+    const planLimits = this.getPlanLimits(planType as PlanType);
+    subscription.planType = planType as PlanType;
+    subscription.status = SubscriptionStatus.ACTIVE;
+    subscription.maxStaff = planLimits.maxStaff;
+    subscription.maxPatients = planLimits.maxPatients;
+    subscription.maxMonthlyConsultations = planLimits.maxMonthlyConsultations;
+    subscription.maxActiveHospitalizations =
+      planLimits.maxActiveHospitalizations;
+    subscription.maxMonthlySurgeries = planLimits.maxMonthlySurgeries;
+    subscription.hasIAFeatures = planLimits.hasIAFeatures;
+    subscription.hasAdvancedReports = planLimits.hasAdvancedReports;
+    subscription.hasMultiDepartment = planLimits.hasMultiDepartment;
+    subscription.hasScheduleAccess = planLimits.hasScheduleAccess;
+    subscription.currentPeriodStart = new Date();
+    subscription.currentPeriodEnd = new Date(
+      new Date().getTime() + 30 * 24 * 60 * 60 * 1000,
+    );
+
+    await this.subscriptionRepository.save(subscription);
+
+    const after = {
+      status: subscription.status,
+      planType: subscription.planType,
+      maxStaff: subscription.maxStaff,
+      maxPatients: subscription.maxPatients,
+      maxMonthlyConsultations: subscription.maxMonthlyConsultations,
+      maxActiveHospitalizations: subscription.maxActiveHospitalizations,
+      maxMonthlySurgeries: subscription.maxMonthlySurgeries,
+      hasIAFeatures: subscription.hasIAFeatures,
+    };
+
+    await this.logOwnerBillingAction(ownerUser, {
+      endpoint: '/owner-control/billing/plan/activate',
+      targetType: 'subscription',
+      targetId: String(subscription.id),
+      operation: 'plan_activation',
+      reason: input.reason,
+      proofReference: input.proofReference,
+      before,
+      after,
+    });
+
+    return {
+      ok: true,
+      message: `Plan ${planType} activé pour la structure ${subscription.user?.legalName || subscription.user?.name}.`,
+      subscription: {
+        id: subscription.id,
+        structureId: subscription.userId,
+        planType: subscription.planType,
+        status: subscription.status,
+        limits: after,
+        periodStart: subscription.currentPeriodStart,
+        periodEnd: subscription.currentPeriodEnd,
+      },
+    };
+  }
+
+  /**
+   * Récupérer les limites d'un plan
+   */
+  private getPlanLimits(planType: PlanType) {
+    const limits: Record<PlanType, any> = {
+      [PlanType.FREE]: {
+        maxStaff: -1,
+        maxPatients: 30,
+        maxMonthlyConsultations: 60,
+        maxActiveHospitalizations: 30,
+        maxMonthlySurgeries: -1,
+        hasIAFeatures: true,
+        hasAdvancedReports: false,
+        hasMultiDepartment: false,
+        hasScheduleAccess: false,
+      },
+      [PlanType.STARTER]: {
+        maxStaff: -1,
+        maxPatients: 100,
+        maxMonthlyConsultations: 200,
+        maxActiveHospitalizations: 100,
+        maxMonthlySurgeries: -1,
+        hasIAFeatures: true,
+        hasAdvancedReports: true,
+        hasMultiDepartment: false,
+        hasScheduleAccess: false,
+      },
+      [PlanType.PROFESSIONAL]: {
+        maxStaff: -1,
+        maxPatients: 300,
+        maxMonthlyConsultations: 600,
+        maxActiveHospitalizations: 300,
+        maxMonthlySurgeries: -1,
+        hasIAFeatures: true,
+        hasAdvancedReports: true,
+        hasMultiDepartment: true,
+        hasScheduleAccess: true,
+      },
+      [PlanType.ENTERPRISE]: {
+        maxStaff: -1,
+        maxPatients: -1,
+        maxMonthlyConsultations: -1,
+        maxActiveHospitalizations: -1,
+        maxMonthlySurgeries: -1,
+        hasIAFeatures: true,
+        hasAdvancedReports: true,
+        hasMultiDepartment: true,
+        hasScheduleAccess: true,
+      },
+    };
+    return limits[planType];
+  }
+
+  async getStructureUsage(params: {
+    structureId: number;
+    from?: string;
+    to?: string;
+  }) {
+    const structureId = Number(params.structureId);
+    if (!Number.isFinite(structureId) || structureId <= 0) {
+      throw new ForbiddenException('structureId invalide.');
+    }
+
+    const { fromDate, toDate } = this.resolveDateRange(
+      params.from,
+      params.to,
+      30,
+    );
+    const periodMonth = toDate.toISOString().slice(0, 7);
+
+    const [
+      structure,
+      subscription,
+      patients,
+      consultations,
+      activeHospitalizations,
+      surgeries,
+      iaQuotas,
+    ] = await Promise.all([
+      this.userRepository.findOne({
+        where: { id: structureId },
+        select: [
+          'id',
+          'publicId',
+          'legalName',
+          'name',
+          'email',
+          'isActive',
+          'isDeleted',
+        ],
+      }),
+      this.subscriptionRepository.findOne({ where: { userId: structureId } }),
+      this.getGroupedCountByPropNoDate(this.patientRepository, 'p', 'user', [
+        structureId,
+      ]),
+      this.getGroupedCountByProp(
+        this.consultationRepository,
+        'c',
+        'userId',
+        'createdAt',
+        fromDate,
+        toDate,
+        [structureId],
+      ),
+      this.getActiveHospitalizationCountByStructure([structureId]),
+      this.getGroupedCountByProp(
+        this.acteChirurgicalRepository,
+        'a',
+        'user',
+        'createdAt',
+        fromDate,
+        toDate,
+        [structureId],
+      ),
+      this.subscriptionIaQuotaRepository.find({
+        where: { userId: structureId, periodMonth },
+        order: { quotaType: 'ASC' },
+      }),
+    ]);
+
+    if (!structure) {
+      throw new ForbiddenException('Structure introuvable.');
+    }
+
+    const activeStaff = structure.publicId
+      ? await this.getActiveStaffCountByStructure([structure.publicId])
+      : new Map<string, number>();
+
+    const usage = {
+      staff: activeStaff.get(structure.publicId) || 0,
+      patients: patients.get(String(structureId)) || 0,
+      monthlyConsultations: consultations.get(String(structureId)) || 0,
+      activeHospitalizations:
+        activeHospitalizations.get(String(structureId)) || 0,
+      monthlySurgeries: surgeries.get(String(structureId)) || 0,
+    };
+
+    const metrics = subscription
+      ? {
+          staff: this.buildLimitMetric(subscription.maxStaff, usage.staff, 80),
+          patients: this.buildLimitMetric(
+            subscription.maxPatients,
+            usage.patients,
+            80,
+          ),
+          monthlyConsultations: this.buildLimitMetric(
+            subscription.maxMonthlyConsultations,
+            usage.monthlyConsultations,
+            80,
+          ),
+          activeHospitalizations: this.buildLimitMetric(
+            subscription.maxActiveHospitalizations,
+            usage.activeHospitalizations,
+            80,
+          ),
+          monthlySurgeries: this.buildLimitMetric(
+            subscription.maxMonthlySurgeries,
+            usage.monthlySurgeries,
+            80,
+          ),
+        }
+      : null;
+
+    const iaByType = {
+      consultation:
+        iaQuotas.find((q) => q.quotaType === 'consultation') || null,
+      followup: iaQuotas.find((q) => q.quotaType === 'followup') || null,
+    };
+
+    return {
+      structure: {
+        id: structure.id,
+        publicId: structure.publicId,
+        name: structure.legalName || structure.name,
+        email: structure.email,
+        isActive: structure.isActive,
+        isDeleted: structure.isDeleted,
+      },
+      subscription: subscription
+        ? {
+            id: subscription.id,
+            planType: subscription.planType,
+            status: subscription.status,
+            periodStart: subscription.currentPeriodStart,
+            periodEnd: subscription.currentPeriodEnd,
+            daysRemaining: subscription.getDaysRemaining(),
+            limits: {
+              maxStaff: subscription.maxStaff,
+              maxPatients: subscription.maxPatients,
+              maxMonthlyConsultations: subscription.maxMonthlyConsultations,
+              maxActiveHospitalizations: subscription.maxActiveHospitalizations,
+              maxMonthlySurgeries: subscription.maxMonthlySurgeries,
+            },
+            features: {
+              hasIAFeatures: subscription.hasIAFeatures,
+              hasAdvancedReports: subscription.hasAdvancedReports,
+              hasMultiDepartment: subscription.hasMultiDepartment,
+              hasApiAccess: subscription.hasApiAccess,
+              hasScheduleAccess: subscription.hasScheduleAccess,
+            },
+          }
+        : null,
+      window: {
+        from: fromDate.toISOString(),
+        to: toDate.toISOString(),
+        periodMonth,
+      },
+      usage,
+      metrics,
+      iaQuota: {
+        consultation: iaByType.consultation
+          ? {
+              used: iaByType.consultation.usedCalls,
+              limit: iaByType.consultation.quotaLimit,
+              usagePercent: iaByType.consultation.getUsagePercent(),
+              exceeded: iaByType.consultation.isQuotaExceeded(),
+            }
+          : null,
+        followup: iaByType.followup
+          ? {
+              used: iaByType.followup.usedCalls,
+              limit: iaByType.followup.quotaLimit,
+              usagePercent: iaByType.followup.getUsagePercent(),
+              exceeded: iaByType.followup.isQuotaExceeded(),
+            }
+          : null,
+      },
+    };
+  }
+
+  async getApiHealth(params: { from?: string; to?: string; limit?: number }) {
+    const { fromDate, toDate } = this.resolveDateRange(
+      params.from,
+      params.to,
+      7,
+    );
+    const limit = Math.min(Math.max(Number(params.limit || 50), 1), 200);
+
+    const rows = await this.auditLogRepository
+      .createQueryBuilder('a')
+      .select('a.endpoint', 'endpoint')
+      .addSelect('a.httpMethod', 'httpMethod')
+      .addSelect('COUNT(*)::int', 'totalCalls')
+      .addSelect(
+        'SUM(CASE WHEN a.success = false THEN 1 ELSE 0 END)::int',
+        'failedCalls',
+      )
+      .addSelect(
+        'ROUND(AVG(COALESCE(a.responseTime, 0))::numeric, 2)',
+        'avgResponseMs',
+      )
+      .where('a.createdAt BETWEEN :from AND :to', {
+        from: fromDate,
+        to: toDate,
+      })
+      .groupBy('a.endpoint')
+      .addGroupBy('a.httpMethod')
+      .having('COUNT(*) > 0')
+      .orderBy('SUM(CASE WHEN a.success = false THEN 1 ELSE 0 END)', 'DESC')
+      .addOrderBy('COUNT(*)', 'DESC')
+      .limit(limit)
+      .getRawMany<{
+        endpoint: string;
+        httpMethod: string;
+        totalCalls: string;
+        failedCalls: string;
+        avgResponseMs: string;
+      }>();
+
+    const items = rows.map((row) => {
+      const totalCalls = Number(row.totalCalls || 0);
+      const failedCalls = Number(row.failedCalls || 0);
+      const failureRate =
+        totalCalls > 0
+          ? Number(((failedCalls / totalCalls) * 100).toFixed(2))
+          : 0;
+      return {
+        endpoint: row.endpoint,
+        httpMethod: row.httpMethod,
+        totalCalls,
+        failedCalls,
+        successCalls: Math.max(totalCalls - failedCalls, 0),
+        failureRate,
+        avgResponseMs: Number(row.avgResponseMs || 0),
+      };
+    });
+
+    return {
+      items,
+      from: fromDate.toISOString(),
+      to: toDate.toISOString(),
+      summary: {
+        endpoints: items.length,
+        totalCalls: items.reduce((acc, x) => acc + x.totalCalls, 0),
+        totalFailedCalls: items.reduce((acc, x) => acc + x.failedCalls, 0),
+      },
+    };
+  }
+
+  async getRoleHealth(params: { from?: string; to?: string; limit?: number }) {
+    const { fromDate, toDate } = this.resolveDateRange(
+      params.from,
+      params.to,
+      7,
+    );
+    const limit = Math.min(Math.max(Number(params.limit || 200), 1), 1000);
+
+    const deniedLogs = await this.auditLogRepository.find({
+      where: {
+        action: AuditAction.ACCESS_DENIED,
+        createdAt: Between(fromDate, toDate),
+      },
+      order: { createdAt: 'DESC' },
+      take: limit,
+    });
+
+    const roleMap = new Map<string, number>();
+    const actorMap = new Map<
+      string,
+      {
+        actorType: 'staff' | 'user';
+        actorId: string;
+        deniedCount: number;
+        lastSeen: Date;
+      }
+    >();
+
+    for (const log of deniedLogs) {
+      const metadataRole =
+        (log.metadata?.requiredRole as string | undefined) ||
+        (log.metadata?.role as string | undefined) ||
+        (log.metadata?.requiredRoles as string | undefined) ||
+        'UNKNOWN_ROLE';
+
+      roleMap.set(metadataRole, (roleMap.get(metadataRole) || 0) + 1);
+
+      const actorType = log.membershipId ? 'staff' : log.userId ? 'user' : null;
+      if (!actorType) continue;
+      const actorId =
+        actorType === 'staff' ? String(log.membershipId) : String(log.userId);
+      const key = `${actorType}:${actorId}`;
+      const existing = actorMap.get(key) || {
+        actorType,
+        actorId,
+        deniedCount: 0,
+        lastSeen: log.createdAt,
+      };
+      existing.deniedCount += 1;
+      if (log.createdAt > existing.lastSeen) existing.lastSeen = log.createdAt;
+      actorMap.set(key, existing);
+    }
+
+    const topRoles = [...roleMap.entries()]
+      .map(([role, deniedCount]) => ({ role, deniedCount }))
+      .sort((a, b) => b.deniedCount - a.deniedCount)
+      .slice(0, 30);
+
+    const topActors = [...actorMap.values()]
+      .sort((a, b) => b.deniedCount - a.deniedCount)
+      .slice(0, 50);
+
+    return {
+      from: fromDate.toISOString(),
+      to: toDate.toISOString(),
+      totalDenied: deniedLogs.length,
+      topRoles,
+      topActors,
+    };
+  }
+
+  private resolveDateRange(
+    from?: string,
+    to?: string,
+    defaultDays: number = 30,
+  ) {
+    const now = new Date();
+    const toDate = to ? new Date(to) : now;
+    const fallbackFrom = new Date(
+      now.getTime() - defaultDays * 24 * 60 * 60 * 1000,
+    );
+    const fromDate = from ? new Date(from) : fallbackFrom;
+    return { fromDate, toDate };
+  }
+
+  private toSubscriptionStatus(
+    status: SubscriptionStatusInput,
+  ): SubscriptionStatus {
+    const normalized = String(
+      status || '',
+    ).toLowerCase() as SubscriptionStatusInput;
+    const allowed: Record<SubscriptionStatusInput, SubscriptionStatus> = {
+      active: SubscriptionStatus.ACTIVE,
+      canceled: SubscriptionStatus.CANCELED,
+      past_due: SubscriptionStatus.PAST_DUE,
+      unpaid: SubscriptionStatus.UNPAID,
+      trialing: SubscriptionStatus.TRIALING,
+      incomplete: SubscriptionStatus.INCOMPLETE,
+      incomplete_expired: SubscriptionStatus.INCOMPLETE_EXPIRED,
+    };
+    const mapped = allowed[normalized];
+    if (!mapped) {
+      throw new ForbiddenException('Statut abonnement non supporté.');
+    }
+    return mapped;
+  }
+
+  private async logOwnerBillingAction(
+    ownerUser: any,
+    input: {
+      endpoint: string;
+      targetType: string;
+      targetId: string;
+      operation: string;
+      reason: string;
+      proofReference?: string;
+      before?: any;
+      after?: any;
+    },
+  ) {
+    await this.auditLogRepository.save(
+      this.auditLogRepository.create({
+        action: AuditAction.UPDATE,
+        resourceType: AuditResourceType.SYSTEM,
+        resourceId: `${input.targetType}:${input.targetId}`,
+        endpoint: input.endpoint,
+        httpMethod: 'POST',
+        success: true,
+        userId:
+          Number(ownerUser?.userId || ownerUser?.sub || ownerUser?.id) ||
+          undefined,
+        metadata: {
+          ownerActor: {
+            type: ownerUser?.type,
+            role: ownerUser?.role,
+          },
+          category: 'owner_billing_control',
+          operation: input.operation,
+          reason: input.reason,
+          proofReference: input.proofReference || null,
+          before: input.before || null,
+          after: input.after || null,
+        },
+      }),
+    );
+  }
+
+  private createDailyBuckets(fromDate: Date, toDate: Date): string[] {
+    const buckets: string[] = [];
+    const cursor = new Date(fromDate);
+    cursor.setHours(0, 0, 0, 0);
+    const end = new Date(toDate);
+    end.setHours(0, 0, 0, 0);
+
+    while (cursor <= end) {
+      buckets.push(cursor.toISOString().slice(0, 10));
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    return buckets;
+  }
+
+  private getDbColumn(
+    repository: Repository<any>,
+    propertyName: string,
+  ): string {
+    return (
+      repository.metadata.findColumnWithPropertyName(propertyName)
+        ?.databaseName || propertyName
+    );
+  }
+
+  private async getDailyCountMap(
+    repository: Repository<any>,
+    alias: string,
+    dateProperty: string,
+    fromDate: Date,
+    toDate: Date,
+  ): Promise<Map<string, number>> {
+    const dateColumn = this.getDbColumn(repository, dateProperty);
+    const rows = await repository
+      .createQueryBuilder(alias)
+      .select(`DATE("${alias}"."${dateColumn}")`, 'day')
+      .addSelect('COUNT(*)::int', 'count')
+      .where(`"${alias}"."${dateColumn}" BETWEEN :from AND :to`, {
+        from: fromDate,
+        to: toDate,
+      })
+      .groupBy(`DATE("${alias}"."${dateColumn}")`)
+      .orderBy('day', 'ASC')
+      .getRawMany<{ day: string; count: string }>();
+
+    const map = new Map<string, number>();
+    for (const row of rows) {
+      map.set(row.day, Number(row.count || 0));
+    }
+    return map;
+  }
+
+  private async getDailyAmountMap(
+    repository: Repository<any>,
+    alias: string,
+    dateProperty: string,
+    amountProperties: string[],
+    fromDate: Date,
+    toDate: Date,
+  ): Promise<Map<string, number>> {
+    const dateColumn = this.getDbColumn(repository, dateProperty);
+    const amountColumns = amountProperties.map((p) =>
+      this.getDbColumn(repository, p),
+    );
+    const amountExpr = amountColumns
+      .map((col) => `COALESCE("${alias}"."${col}"::numeric, 0)`)
+      .join(' + ');
+
+    const rows = await repository
+      .createQueryBuilder(alias)
+      .select(`DATE("${alias}"."${dateColumn}")`, 'day')
+      .addSelect(`ROUND(SUM(${amountExpr})::numeric, 2)`, 'amount')
+      .where(`"${alias}"."${dateColumn}" BETWEEN :from AND :to`, {
+        from: fromDate,
+        to: toDate,
+      })
+      .groupBy(`DATE("${alias}"."${dateColumn}")`)
+      .orderBy('day', 'ASC')
+      .getRawMany<{ day: string; amount: string }>();
+
+    const map = new Map<string, number>();
+    for (const row of rows) {
+      map.set(row.day, Number(row.amount || 0));
+    }
+    return map;
+  }
+
+  private async getGroupedCountByProp(
+    repository: Repository<any>,
+    alias: string,
+    groupProperty: string,
+    dateProperty: string,
+    fromDate: Date,
+    toDate: Date,
+    onlyGroupKeys?: Array<string | number>,
+  ): Promise<Map<string, number>> {
+    const dateColumn = this.getDbColumn(repository, dateProperty);
+    const groupColumn = this.getDbColumn(repository, groupProperty);
+
+    const qb = repository
+      .createQueryBuilder(alias)
+      .select(`"${alias}"."${groupColumn}"::text`, 'key')
+      .addSelect('COUNT(*)::int', 'count')
+      .where(`"${alias}"."${dateColumn}" BETWEEN :from AND :to`, {
+        from: fromDate,
+        to: toDate,
+      })
+      .andWhere(`"${alias}"."${groupColumn}" IS NOT NULL`);
+
+    if (onlyGroupKeys?.length) {
+      qb.andWhere(`"${alias}"."${groupColumn}"::text IN (:...groupKeys)`, {
+        groupKeys: onlyGroupKeys.map((x) => String(x)),
+      });
+    }
+
+    const rows = await qb
+      .groupBy(`"${alias}"."${groupColumn}"`)
+      .getRawMany<{ key: string; count: string }>();
+
+    const map = new Map<string, number>();
+    for (const row of rows) {
+      map.set(String(row.key), Number(row.count || 0));
+    }
+    return map;
+  }
+
+  private async getGroupedCountByPropNoDate(
+    repository: Repository<any>,
+    alias: string,
+    groupProperty: string,
+    onlyGroupKeys?: Array<string | number>,
+  ): Promise<Map<string, number>> {
+    const groupColumn = this.getDbColumn(repository, groupProperty);
+
+    const qb = repository
+      .createQueryBuilder(alias)
+      .select(`"${alias}"."${groupColumn}"::text`, 'key')
+      .addSelect('COUNT(*)::int', 'count')
+      .where(`"${alias}"."${groupColumn}" IS NOT NULL`);
+
+    if (onlyGroupKeys?.length) {
+      qb.andWhere(`"${alias}"."${groupColumn}"::text IN (:...groupKeys)`, {
+        groupKeys: onlyGroupKeys.map((x) => String(x)),
+      });
+    }
+
+    const rows = await qb
+      .groupBy(`"${alias}"."${groupColumn}"`)
+      .getRawMany<{ key: string; count: string }>();
+
+    const map = new Map<string, number>();
+    for (const row of rows) {
+      map.set(String(row.key), Number(row.count || 0));
+    }
+    return map;
+  }
+
+  private async getActiveStaffCountByStructure(
+    structureIds: string[],
+  ): Promise<Map<string, number>> {
+    if (!structureIds.length) return new Map();
+
+    const structureColumn = this.getDbColumn(
+      this.membershipRepository,
+      'structureId',
+    );
+
+    const rows = await this.membershipRepository
+      .createQueryBuilder('m')
+      .select(`"m"."${structureColumn}"::text`, 'key')
+      .addSelect('COUNT(*)::int', 'count')
+      .where('m.status = :status', { status: MembershipStatus.ACTIVE })
+      .andWhere(`"m"."${structureColumn}" IN (:...structureIds)`, {
+        structureIds,
+      })
+      .groupBy(`"m"."${structureColumn}"`)
+      .getRawMany<{ key: string; count: string }>();
+
+    const map = new Map<string, number>();
+    for (const row of rows) {
+      map.set(String(row.key), Number(row.count || 0));
+    }
+    return map;
+  }
+
+  private async getActiveHospitalizationCountByStructure(
+    structureIds: number[],
+  ): Promise<Map<string, number>> {
+    if (!structureIds.length) return new Map();
+
+    const userColumn = this.getDbColumn(this.hospitalizationRepository, 'user');
+    const statusColumn = this.getDbColumn(
+      this.hospitalizationRepository,
+      'status',
+    );
+
+    const rows = await this.hospitalizationRepository
+      .createQueryBuilder('h')
+      .select(`"h"."${userColumn}"::text`, 'key')
+      .addSelect('COUNT(*)::int', 'count')
+      .where(`"h"."${statusColumn}" NOT IN (:...closedStatuses)`, {
+        closedStatuses: ['DISCHARGED', 'TRANSFERRED'],
+      })
+      .andWhere(`"h"."${userColumn}"::text IN (:...structureIds)`, {
+        structureIds: structureIds.map((x) => String(x)),
+      })
+      .groupBy(`"h"."${userColumn}"`)
+      .getRawMany<{ key: string; count: string }>();
+
+    const map = new Map<string, number>();
+    for (const row of rows) {
+      map.set(String(row.key), Number(row.count || 0));
+    }
+    return map;
+  }
+
+  private buildLimitMetric(
+    limitValue: number | null | undefined,
+    usedValue: number,
+    alertThresholdPercent: number,
+  ) {
+    const used = Number(usedValue || 0);
+    const hasLimit =
+      typeof limitValue === 'number' &&
+      Number.isFinite(limitValue) &&
+      limitValue > 0;
+    const limit = hasLimit ? Number(limitValue) : null;
+    const usagePercent = hasLimit
+      ? Number(((used / (limit as number)) * 100).toFixed(2))
+      : null;
+
+    let state: 'ok' | 'near_limit' | 'over_limit' | 'unlimited' = 'unlimited';
+    if (hasLimit) {
+      if (used > (limit as number)) state = 'over_limit';
+      else if ((usagePercent || 0) >= alertThresholdPercent)
+        state = 'near_limit';
+      else state = 'ok';
+    }
+
+    return {
+      used,
+      limit,
+      usagePercent,
+      remaining: hasLimit ? Math.max((limit as number) - used, 0) : null,
+      state,
+    };
+  }
+
+  private async getGroupedAmountByProp(
+    repository: Repository<any>,
+    alias: string,
+    groupProperty: string,
+    amountProperties: string[],
+    dateProperty: string,
+    fromDate: Date,
+    toDate: Date,
+  ): Promise<Map<string, number>> {
+    const dateColumn = this.getDbColumn(repository, dateProperty);
+    const groupColumn = this.getDbColumn(repository, groupProperty);
+    const amountColumns = amountProperties.map((p) =>
+      this.getDbColumn(repository, p),
+    );
+    const amountExpr = amountColumns
+      .map((col) => `COALESCE("${alias}"."${col}"::numeric, 0)`)
+      .join(' + ');
+
+    const rows = await repository
+      .createQueryBuilder(alias)
+      .select(`"${alias}"."${groupColumn}"::text`, 'key')
+      .addSelect(`ROUND(SUM(${amountExpr})::numeric, 2)`, 'amount')
+      .where(`"${alias}"."${dateColumn}" BETWEEN :from AND :to`, {
+        from: fromDate,
+        to: toDate,
+      })
+      .andWhere(`"${alias}"."${groupColumn}" IS NOT NULL`)
+      .groupBy(`"${alias}"."${groupColumn}"`)
+      .getRawMany<{ key: string; amount: string }>();
+
+    const map = new Map<string, number>();
+    for (const row of rows) {
+      map.set(String(row.key), Number(row.amount || 0));
+    }
+    return map;
+  }
+
+  private async listUserAccounts(query: OwnerQuery) {
+    const qb = this.userRepository
+      .createQueryBuilder('u')
+      .select([
+        'u.id',
+        'u.publicId',
+        'u.email',
+        'u.username',
+        'u.legalName',
+        'u.role',
+        'u.emailVerified',
+        'u.isActive',
+        'u.isDeleted',
+        'u.createdAt',
+        'u.updatedAt',
+      ]);
+
+    if (query.status === 'active') {
+      qb.andWhere('u.isActive = true AND u.isDeleted = false');
+    } else if (query.status === 'blocked') {
+      qb.andWhere('(u.isActive = false OR u.isDeleted = true)');
+    }
+
+    if (query.search) {
+      qb.andWhere(
+        '(u.email ILIKE :search OR u.username ILIKE :search OR u.legalName ILIKE :search)',
+        {
+          search: `%${query.search}%`,
+        },
+      );
+    }
+
+    const users = await qb.orderBy('u.createdAt', 'DESC').getMany();
+
+    return users.map((u) => ({
+      accountType: 'user',
+      id: u.id,
+      publicId: u.publicId,
+      email: u.email,
+      displayName: u.legalName || u.username,
+      role: u.role,
+      status: u.isActive && !u.isDeleted ? 'active' : 'blocked',
+      emailVerified: u.emailVerified,
+      createdAt: u.createdAt,
+      updatedAt: u.updatedAt,
+      metadata: {
+        username: u.username,
+        legalName: u.legalName,
+      },
+    }));
+  }
+
+  private async listStaffAccounts(query: OwnerQuery) {
+    const qb = this.identityRepository
+      .createQueryBuilder('i')
+      .leftJoinAndSelect('i.authAccount', 'a')
+      .leftJoinAndSelect('i.memberships', 'm')
+      .leftJoinAndSelect('m.roles', 'r')
+      .select([
+        'i.id',
+        'i.email',
+        'i.fullName',
+        'i.verified',
+        'i.deletionRequested',
+        'i.createdAt',
+        'i.updatedAt',
+        'a.id',
+        'a.email',
+        'a.isActive',
+        'a.failedAttempts',
+        'a.lockedUntil',
+        'm.id',
+        'm.structureId',
+        'm.status',
+        'r.id',
+        'r.role',
+      ]);
+
+    if (query.search) {
+      qb.andWhere('(i.email ILIKE :search OR i.fullName ILIKE :search)', {
+        search: `%${query.search}%`,
+      });
+    }
+
+    const identities = await qb.orderBy('i.createdAt', 'DESC').getMany();
+
+    const mapped = identities.map((identity) => {
+      const isLocked =
+        !!identity.authAccount?.lockedUntil &&
+        new Date(identity.authAccount.lockedUntil) > new Date();
+      const hasSuspendedMembership = (identity.memberships || []).some(
+        (m) => m.status === MembershipStatus.SUSPENDED,
+      );
+
+      let status: 'active' | 'blocked' | 'suspended' = 'active';
+      if (hasSuspendedMembership) {
+        status = 'suspended';
+      }
+      if (
+        isLocked ||
+        !identity.authAccount?.isActive ||
+        identity.deletionRequested
+      ) {
+        status = 'blocked';
+      }
+
+      return {
+        accountType: 'staff',
+        id: identity.id,
+        publicId: identity.id,
+        email: identity.email || identity.authAccount?.email,
+        displayName: identity.fullName,
+        role:
+          identity.memberships
+            ?.flatMap((m) => (m.roles || []).map((r) => r.role))
+            .join(', ') || 'N/A',
+        status,
+        emailVerified: identity.verified,
+        createdAt: identity.createdAt,
+        updatedAt: identity.updatedAt,
+        metadata: {
+          lockedUntil: identity.authAccount?.lockedUntil || null,
+          failedAttempts: identity.authAccount?.failedAttempts || 0,
+          memberships: (identity.memberships || []).map((m) => ({
+            id: m.id,
+            structureId: m.structureId,
+            status: m.status,
+            roles: (m.roles || []).map((r) => r.role),
+          })),
+        },
+      };
+    });
+
+    if (query.status === 'active') {
+      return mapped.filter((item) => item.status === 'active');
+    }
+    if (query.status === 'blocked') {
+      return mapped.filter((item) => item.status === 'blocked');
+    }
+    if (query.status === 'suspended') {
+      return mapped.filter((item) => item.status === 'suspended');
+    }
+
+    return mapped;
+  }
+}

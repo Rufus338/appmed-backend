@@ -8,10 +8,13 @@ import {
   Request,
   Delete,
   ParseIntPipe,
+  BadRequestException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { HospitalizationFollowUpService } from './followup.service';
 import { FollowUpIAService } from './followup-ia.service';
+import { CreateFollowUpDto } from './dto/create-followup.dto';
+import { UpdateFollowUpDto } from './dto/update-followup.dto';
 import { RequiredRoles } from '../security/guards/role-based.guard';
 import { UseStaffGuards } from '../staff/decorators/use-staff-guards.decorator';
 import { RequireDepartmentScope } from '../staff/guards/department-scope.guard';
@@ -38,10 +41,17 @@ export class HospitalizationFollowUpController {
   ) {}
 
   @Get('single/:id')
+  @RequiredRoles(...FOLLOWUP_READ_ROLES)
   @ApiOperation({ summary: 'Get a specific followup by ID' })
   // ✅ HAUTE #4: Validation des paramètres d'URL avec ParseIntPipe
-  async findOne(@Param('id', ParseIntPipe) id: number, @Request() req: any) {
-    return this.followupService.findOne(id);
+  async findOne(
+    @Param('id', ParseIntPipe) id: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return this.followupService.findOne(id, membership, userId);
   }
 
   @Get(':hospitalizationId')
@@ -50,9 +60,16 @@ export class HospitalizationFollowUpController {
   // ✅ HAUTE #4: Validation des paramètres d'URL avec ParseIntPipe
   async findAll(
     @Param('hospitalizationId', ParseIntPipe) hospitalizationId: number,
-    @Request() req: any,
+    @GetMembership() membership: StaffMembership,
   ) {
-    return this.followupService.findAllByHospitalization(hospitalizationId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return this.followupService.findAllByHospitalization(
+      hospitalizationId,
+      membership,
+      userId,
+    );
   }
 
   @Post(':hospitalizationId')
@@ -62,7 +79,7 @@ export class HospitalizationFollowUpController {
   // ✅ HAUTE #4: Validation des paramètres d'URL avec ParseIntPipe
   async create(
     @Param('hospitalizationId', ParseIntPipe) hospitalizationId: number,
-    @Body() createFollowupDto: any,
+    @Body() createFollowupDto: CreateFollowUpDto,
     @GetMembership() membership: StaffMembership,
   ) {
     // Adapter le DTO pour inclure l'ID d'hospitalisation
@@ -85,12 +102,16 @@ export class HospitalizationFollowUpController {
   // ✅ HAUTE #4: Validation des paramètres d'URL avec ParseIntPipe
   async generateIAAnalysis(
     @Param('hospitalizationId', ParseIntPipe) hospitalizationId: number,
-    @Body() followupData: any,
+    @Body() followupData: CreateFollowUpDto,
     @GetMembership() membership: StaffMembership,
   ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
     return this.iaService.generateContextualAnalysis(
       hospitalizationId,
       followupData,
+      userId,
     );
   }
 
@@ -104,15 +125,19 @@ export class HospitalizationFollowUpController {
     @Param('followupId', ParseIntPipe) followupId: number,
     @GetMembership() membership: StaffMembership,
   ) {
-    return this.iaService.analyzeExistingFollowup(followupId);
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return this.iaService.analyzeExistingFollowup(followupId, userId);
   }
 
   @Put('update/:followupId')
+  @RequiredRoles(...FOLLOWUP_UPDATE_ROLES)
   @ApiOperation({ summary: 'Update an existing followup' })
   // ✅ HAUTE #4: Validation des paramètres d'URL avec ParseIntPipe
   async update(
     @Param('followupId', ParseIntPipe) followupId: number,
-    @Body() updateData: any,
+    @Body() updateData: UpdateFollowUpDto,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(
@@ -130,8 +155,14 @@ export class HospitalizationFollowUpController {
   @RequiredRoles(...ADMIN_ONLY_ROLES)
   @ApiOperation({ summary: 'Delete a followup (ADMIN_LOCAL only)' })
   // ✅ HAUTE #4: Validation des paramètres d'URL avec ParseIntPipe
-  async remove(@Param('followupId', ParseIntPipe) followupId: number) {
-    return this.followupService.delete(followupId);
+  async remove(
+    @Param('followupId', ParseIntPipe) followupId: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return this.followupService.delete(followupId, membership, userId);
   }
   /**
    * Convertir structureId (UUID) en userId (number) pour compatibilité avec le service legacy

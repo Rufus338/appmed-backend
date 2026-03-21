@@ -48,6 +48,9 @@ export class VersioningInterceptor implements NestInterceptor {
 
     return next.handle().pipe(
       tap(() => {
+        if (response.headersSent) {
+          return;
+        }
         // Ajouter les headers de version à la réponse
         const headers = this.versioningService.getVersionHeaders(version);
         Object.entries(headers).forEach(([key, value]) => {

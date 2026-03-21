@@ -161,31 +161,33 @@ export class StaffService {
   }> {
     // 1. Vérifications de sécurité
     // ✅ Priorité: Si membership est fourni, utiliser son structureId (UUID)
-    let structureId = requestingMembership?.structureId ||
-                      requestingIdentity?.staffMembership?.structureId || 
-                      dto.structureId ||
-                      (requestingStaff?.user?.id ?? requestingStaff?.structureId);
+    let structureId =
+      requestingMembership?.structureId ||
+      requestingIdentity?.staffMembership?.structureId ||
+      dto.structureId ||
+      (requestingStaff?.user?.id ?? requestingStaff?.structureId);
 
     if (!structureId) {
       throw new BadRequestException('Structure ID manquant');
     }
 
     // Valider que structureId est un UUID valide (pas un nombre legacy)
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const uuidRegex =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!uuidRegex.test(String(structureId))) {
       this.logger.warn(`⚠️ structureId invalide (pas UUID): ${structureId}`);
       throw new BadRequestException(
-        `Structure ID invalide - doit être un UUID valide, reçu: ${structureId}`
+        `Structure ID invalide - doit être un UUID valide, reçu: ${structureId}`,
       );
     }
 
     // 2. ✅ Vérifier permissions (système nouveau - MembershipRole)
     // Rôles autorisés pour inviter du staff:
     // - ADMIN_HOPITAL: Administrateur de la structure
-    // - MEDECIN_DIRECTEUR: Médecin directeur 
+    // - MEDECIN_DIRECTEUR: Médecin directeur
     // - MEDECIN_CHEF_SERVICE: Chef de service
     // - INFIRMIER_CHEF: Chef infirmier
-    
+
     const invitationAllowedRoles = [
       StaffRole.ADMIN_HOPITAL,
       StaffRole.MEDECIN_DIRECTEUR,
@@ -258,14 +260,19 @@ export class StaffService {
     }
 
     // 3. Validation métier: numeroOrdre requis pour rôles cliniques
-    const clinicalRoles = [StaffRole.MEDECIN_SIMPLE, StaffRole.MEDECIN_CHEF_SERVICE, StaffRole.PHARMACIEN, StaffRole.INFIRMIER_CHEF];
+    const clinicalRoles = [
+      StaffRole.MEDECIN_SIMPLE,
+      StaffRole.MEDECIN_CHEF_SERVICE,
+      StaffRole.PHARMACIEN,
+      StaffRole.INFIRMIER_CHEF,
+    ];
     const hasClinicalRole = dto.roles.some((role) =>
       clinicalRoles.includes(role as StaffRole),
     );
 
     if (hasClinicalRole && !dto.numeroOrdre?.trim()) {
       throw new BadRequestException(
-        'Le numéro d\'ordre est obligatoire pour les rôles cliniques (médecins, infirmiers, pharmaciens)',
+        "Le numéro d'ordre est obligatoire pour les rôles cliniques (médecins, infirmiers, pharmaciens)",
       );
     }
 
@@ -299,7 +306,9 @@ export class StaffService {
 
       // 📧 Envoyer email d'invitation
       if (!this.emailService) {
-        throw new Error('EmailService not available - invitation email cannot be sent');
+        throw new Error(
+          'EmailService not available - invitation email cannot be sent',
+        );
       }
 
       try {
@@ -322,22 +331,20 @@ export class StaffService {
 
         await this.emailService.sendStaffInvitationEmail(dto.email, {
           inviteeName: 'Nouveau membre du staff', // ✅ Pas de nom puisque l'admin ne le fournit pas
-          structureName: 'AppMed', // ✅ Utiliser valeur par défaut (structure UUID n'a pas de name)
+          structureName: 'MediQora', // ✅ Utiliser valeur par défaut (structure UUID n'a pas de name)
           role: rolesText, // ✅ Multiple roles
           invitedByName: invitedByStaff,
           existingAccount: false,
           acceptanceLink,
           appLink,
           expirationDate: expirationDate.toLocaleDateString('fr-FR'),
-          supportEmail: 'contact@appmed.com', // ✅ Valeur par défaut
+          supportEmail: 'contact@MediQora.com', // ✅ Valeur par défaut
         });
 
         this.logger.log(`✅ Email d'invitation envoyé à ${dto.email}`);
       } catch (emailError) {
         const emailErrorMessage =
-          emailError instanceof Error
-            ? emailError.message
-            : 'Unknown error';
+          emailError instanceof Error ? emailError.message : 'Unknown error';
         this.logger.error(
           `❌ Erreur lors de l'envoi de l'email d'invitation (${dto.email}): ${emailErrorMessage}`,
         );
@@ -364,7 +371,7 @@ export class StaffService {
     // Bloquer la création directe pour forcer l'utilisation du workflow invitation
     throw new BadRequestException(
       'Création directe de Staff dépréciée. Utiliser le flux Identity/StaffMembership via POST /staff/invite. ' +
-      'Workflow: 1. Admin invites (email + roles) → 2. Staff accepts (password) → 3. Staff completes identity',
+        'Workflow: 1. Admin invites (email + roles) → 2. Staff accepts (password) → 3. Staff completes identity',
     );
   }
 
@@ -556,7 +563,29 @@ export class StaffService {
       isActive: staff.isActive,
     };
 
-    Object.assign(staff, dto);
+    // Protection contre le Mass Assignment : seules les propriétés autorisées sont extraites
+    const allowedKeys = [
+      'email',
+      'role',
+      'nom',
+      'prenom',
+      'telephone',
+      'positionTitle',
+      'isActive',
+      'numeroOrdre',
+      'speciality',
+      'matricule',
+      'password',
+      'departmentId',
+    ];
+    Object.keys(dto).forEach((key) => {
+      if (
+        allowedKeys.includes(key) &&
+        dto[key as keyof UpdateStaffDto] !== undefined
+      ) {
+        (staff as any)[key] = dto[key as keyof UpdateStaffDto];
+      }
+    });
     const updatedStaff = await this.staffRepo.save(staff);
 
     // ✅ MOYEN #37: Logger l'action sensible de modification
@@ -664,10 +693,18 @@ export class StaffService {
     // Tri par date de création
     queryBuilder.orderBy('staff.createdAt', 'DESC');
 
-    const staffList = await queryBuilder.getMany();
+    const page = parseInt(query.page, 10) || 1;
+    const limit = parseInt(query.limit, 10) || 10;
+    const skip = (page - 1) * limit;
+
+    const [staffList, total] = await queryBuilder
+      .skip(skip)
+      .take(limit)
+      .getManyAndCount();
 
     return {
       message: 'Staff members retrieved successfully',
+      total,
       data: plainToInstance(StaffResponseDto, staffList, {
         excludeExtraneousValues: true,
       }),
@@ -1408,13 +1445,15 @@ export class StaffService {
     if (dto.numeroOrdre && dto.numeroOrdre !== (identity as any).numeroOrdre) {
       const duplicateCheck = await this.identityRepo
         .createQueryBuilder('identity')
-        .where('identity.numero_ordre = :numeroOrdre', { numeroOrdre: dto.numeroOrdre })
+        .where('identity.numero_ordre = :numeroOrdre', {
+          numeroOrdre: dto.numeroOrdre,
+        })
         .andWhere('identity.id != :id', { id: identityId })
         .getOne();
 
       if (duplicateCheck) {
         throw new BadRequestException(
-          `Le numéro d'ordre "${dto.numeroOrdre}" est déjà utilisé par un autre staff`
+          `Le numéro d'ordre "${dto.numeroOrdre}" est déjà utilisé par un autre staff`,
         );
       }
     }
@@ -1435,7 +1474,11 @@ export class StaffService {
     if (dto.fullName) {
       identity.fullName = dto.fullName;
     } else {
-      const parts = [dto.prenom ?? identity.prenom, dto.postnom ?? identity.postnom, dto.nom ?? identity.nom].filter(Boolean);
+      const parts = [
+        dto.prenom ?? identity.prenom,
+        dto.postnom ?? identity.postnom,
+        dto.nom ?? identity.nom,
+      ].filter(Boolean);
       if (parts.length > 0) identity.fullName = parts.join(' ').trim();
     }
 
@@ -1452,7 +1495,10 @@ export class StaffService {
     const anyDto = dto as any;
     if (Array.isArray(anyDto.specialities)) {
       identity.specialities = anyDto.specialities.filter(Boolean);
-    } else if (typeof anyDto.speciality === 'string' && anyDto.speciality.trim()) {
+    } else if (
+      typeof anyDto.speciality === 'string' &&
+      anyDto.speciality.trim()
+    ) {
       identity.specialities = [anyDto.speciality.trim()];
     }
 
@@ -1740,12 +1786,34 @@ export class StaffService {
     newRole.membershipId = membershipId;
     newRole.role = dto.role;
     newRole.scope = dto.scope || RoleScope.GLOBAL;
+
+    const requiresDepartmentScope =
+      newRole.scope === RoleScope.DEPARTMENT ||
+      newRole.scope === RoleScope.TEMPORARY ||
+      newRole.scope === RoleScope.PROJECT;
+
+    if (requiresDepartmentScope) {
+      const resolvedDepartmentId =
+        dto.departmentId ?? membership.departmentId ?? undefined;
+
+      if (!resolvedDepartmentId || Number.isNaN(Number(resolvedDepartmentId))) {
+        throw new BadRequestException(
+          `departmentId requis pour le scope ${newRole.scope}`,
+        );
+      }
+
+      newRole.departmentId = Number(resolvedDepartmentId);
+    } else {
+      newRole.departmentId = undefined;
+    }
+
+    newRole.projectName =
+      newRole.scope === RoleScope.PROJECT ? dto.projectName : undefined;
     newRole.validFrom = dto.validFrom ? new Date(dto.validFrom) : new Date();
     newRole.validTo = dto.validTo ? new Date(dto.validTo) : undefined;
     // ✅ FIX PROD: owner tokens n'ont pas forcément identityId -> fallback UUID système
     newRole.assignedBy =
-      requesterMembership?.identityId ||
-      '00000000-0000-0000-0000-000000000000';
+      requesterMembership?.identityId || '00000000-0000-0000-0000-000000000000';
     newRole.assignedAt = new Date();
     newRole.assignmentReason = dto.assignmentReason || undefined;
 
@@ -1765,6 +1833,8 @@ export class StaffService {
         newValues: {
           role: newRole.role,
           scope: newRole.scope,
+          departmentId: newRole.departmentId,
+          projectName: newRole.projectName,
           validFrom: newRole.validFrom,
           validTo: newRole.validTo,
           assignedBy: newRole.assignedBy,
@@ -1867,7 +1937,10 @@ export class StaffService {
    * @param includeRevoked Paramètre ignoré (suppression physique = max 1 rôle)
    * @returns Liste des MembershipRole (généralement 0 ou 1 après suppression physique)
    */
-  async getMembershipRoles(membershipId: string, includeRevoked: boolean = false) {
+  async getMembershipRoles(
+    membershipId: string,
+    includeRevoked: boolean = false,
+  ) {
     // 1. Vérifier que le membership existe
     const membership = await this.membershipRepo.findOne({
       where: { id: membershipId },
@@ -1886,19 +1959,23 @@ export class StaffService {
     const roles = await query.getMany();
 
     // ✅ Map results - all existing roles are active (physical deletion guarantees single role)
-    return roles.map(role => ({
+    return roles.map((role) => ({
       ...role,
-      isActive: true
+      isActive: true,
     }));
   }
 
   /**
    * 🎯 ACCEPTER INVITATION STAFF (Workflow SIH Étape 2)
-   * 
+   *
    * Called via POST /staff/accept-invitation with invitation token
    * Wrapper delegates to InvitationService
    */
-  async acceptInvitation(dto: { token: string; password: string; acceptTerms: boolean }): Promise<any> {
+  async acceptInvitation(dto: {
+    token: string;
+    password: string;
+    acceptTerms: boolean;
+  }): Promise<any> {
     if (!this.invitationService) {
       throw new Error('InvitationService not available');
     }
@@ -1907,7 +1984,7 @@ export class StaffService {
 
   /**
    * 🎯 COMPLÉTER IDENTITÉ STAFF (Workflow SIH Étape 3)
-   * 
+   *
    * Called via POST /staff/:membershipId/complete-identity
    * Staff fills personal data: prenom, nom, phone, profession, specialities
    * Only the staff themselves can complete their own identity (RGPD protection)
@@ -1951,6 +2028,8 @@ export class StaffService {
       identity.phone = dto.phone || undefined;
       identity.profession = dto.profession || undefined;
       identity.photoUrl = dto.photoUrl || undefined;
+      identity.numeroOrdre = dto.numeroOrdre || undefined;
+      identity.diplomaYear = dto.diplomaYear || undefined;
       identity.verified = true;
       identity.verifiedAt = new Date();
       identity.dataProcessingConsent = true;
@@ -1996,7 +2075,7 @@ export class StaffService {
 
   /**
    * 🔄 RENVOYER INVITATION STAFF (Admin utility)
-   * 
+   *
    * Called via POST /staff/invitations/:invitationId/resend
    * Admin can resend invitation to staff (rate-limited: 3/day per email)
    */
@@ -2014,7 +2093,10 @@ export class StaffService {
       }
 
       // Delegate to InvitationService for resend logic
-      return this.invitationService.resendInvitation(invitationId, adminMembershipId);
+      return this.invitationService.resendInvitation(
+        invitationId,
+        adminMembershipId,
+      );
     } catch (error) {
       this.logger.error(
         `❌ Erreur resendInvitation: ${error instanceof Error ? error.message : 'Unknown'}`,
@@ -2034,11 +2116,7 @@ export class StaffService {
         id: membershipId,
         identity: { id: identityId },
       },
-      relations: [
-        'identity',
-        'identity.credentials',
-        'roles',
-      ],
+      relations: ['identity', 'identity.credentials', 'roles'],
     });
 
     if (!membership) {
@@ -2050,7 +2128,10 @@ export class StaffService {
     // ✅ Récupérer le credential actif (numeroOrdre)
     const activeCredential = (membership.identity?.credentials || [])
       .filter((c: any) => c.verified && (!c.validTo || c.validTo > new Date()))
-      .sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .sort(
+        (a: any, b: any) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      )
       .shift();
 
     const result = {
@@ -2076,7 +2157,10 @@ export class StaffService {
           specialities: (membership.identity as any).specialities,
           verified: membership.identity.verified,
           // ✅ Récupérer numeroOrdre depuis Identity (priorité), sinon du credential actif
-          numeroOrdre: (membership.identity as any).numeroOrdre || activeCredential?.licenseNumber || undefined,
+          numeroOrdre:
+            (membership.identity as any).numeroOrdre ||
+            activeCredential?.licenseNumber ||
+            undefined,
         },
         roles: membership.roles.map((role) => ({
           id: role.id,

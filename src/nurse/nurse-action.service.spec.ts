@@ -51,12 +51,20 @@ describe('NurseActionService', () => {
 
   it('devrait trouver une action par id', async () => {
     nurseActionRepoMock.findOne.mockResolvedValue({ id: 5 });
-    const result = await service.findOne(5);
+    const membership = {
+      id: '550e8400-e29b-41d4-a716-446655440000',
+      roles: [{ role: StaffRole.INFIRMIER_SIMPLE }],
+    };
+    const result = await service.findOne(5, membership as any);
     expect(result).toHaveProperty('id', 5);
   });
 
   it('devrait lever une erreur si action non trouvée', async () => {
     nurseActionRepoMock.findOne.mockResolvedValue(undefined);
-    await expect(service.findOne(999)).rejects.toThrow();
+    const membership = {
+      id: '550e8400-e29b-41d4-a716-446655440000',
+      roles: [{ role: StaffRole.INFIRMIER_SIMPLE }],
+    };
+    await expect(service.findOne(999, membership as any)).rejects.toThrow();
   });
 }); 

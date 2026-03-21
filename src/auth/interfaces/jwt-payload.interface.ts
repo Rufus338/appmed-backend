@@ -12,7 +12,7 @@
 export type UUID = string;
 
 /**
- * Payload JWT contextualisé pour AppMed
+ * Payload JWT contextualisé pour MediQora
  * Contient toutes les informations nécessaires pour l'autorisation et l'audit
  */
 export interface ContextualJwtPayload {
@@ -65,7 +65,7 @@ export interface ContextualJwtPayload {
   /** Expires at (timestamp Unix) */
   exp: number;
   
-  /** Issuer (AppMed) */
+  /** Issuer (MediQora) */
   iss?: string;
   
   /** Audience (structure ou global) */

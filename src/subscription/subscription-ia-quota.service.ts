@@ -6,18 +6,35 @@
 import { Injectable, Logger, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { SubscriptionIaQuota } from './subscription-ia-quota.entity';
+import {
+  SubscriptionIaQuota,
+  IaQuotaType,
+} from './subscription-ia-quota.entity';
 import { SubscriptionService } from './subscription.service';
 import { TrackingService } from './tracking.service';
 import { PlanType } from './subscription.entity';
 
-// Configuration des quotas IA par plan
-const IA_QUOTA_CONFIG: Record<PlanType, number> = {
+// Quotas IA consultation/mois par plan (plan PDF)
+const IA_CONSULTATION_QUOTA_CONFIG: Record<PlanType, number> = {
   [PlanType.FREE]: 10,
-  [PlanType.STARTER]: 50,
-  [PlanType.PROFESSIONAL]: 200,
-  [PlanType.ENTERPRISE]: -1, // Illimité
+  [PlanType.STARTER]: 100,
+  [PlanType.PROFESSIONAL]: 300,
+  [PlanType.ENTERPRISE]: -1,
 };
+
+// Quotas IA suivi hospitalisation/mois par plan (plan PDF)
+const IA_FOLLOWUP_QUOTA_CONFIG: Record<PlanType, number> = {
+  [PlanType.FREE]: 5,
+  [PlanType.STARTER]: 50,
+  [PlanType.PROFESSIONAL]: 150,
+  [PlanType.ENTERPRISE]: -1,
+};
+
+function getQuotaConfig(quotaType: IaQuotaType): Record<PlanType, number> {
+  return quotaType === 'followup'
+    ? IA_FOLLOWUP_QUOTA_CONFIG
+    : IA_CONSULTATION_QUOTA_CONFIG;
+}
 
 @Injectable()
 export class SubscriptionIaQuotaService {
@@ -33,23 +50,38 @@ export class SubscriptionIaQuotaService {
   /**
    * Incrémenter le compteur d'appels IA et vérifier les limites
    * @param userId - ID de la structure
+   * @param quotaType - Type de quota: 'consultation' | 'followup'
    * @throws ForbiddenException si quota dépassé
    */
-  async incrementAndCheck(userId: number): Promise<SubscriptionIaQuota> {
+  async incrementAndCheck(
+    userId: number,
+    quotaType: IaQuotaType = 'consultation',
+  ): Promise<SubscriptionIaQuota> {
+    if (await this.subscriptionService.isQuotaExemptForLegacyUser(userId)) {
+      return this.quotaRepo.create({
+        userId,
+        periodMonth: this.formatPeriod(new Date()),
+        quotaType,
+        usedCalls: 0,
+        quotaLimit: -1,
+      });
+    }
+
     const subscription =
       await this.subscriptionService.getOrCreateDefaultSubscription(userId);
     const period = this.formatPeriod(new Date());
-    const quotaLimit = IA_QUOTA_CONFIG[subscription.planType];
+    const quotaLimit = getQuotaConfig(quotaType)[subscription.planType];
 
     // Récupérer ou créer l'enregistrement du quota pour ce mois
     let quotaRecord = await this.quotaRepo.findOne({
-      where: { userId, periodMonth: period },
+      where: { userId, periodMonth: period, quotaType },
     });
 
     if (!quotaRecord) {
       quotaRecord = this.quotaRepo.create({
         userId,
         periodMonth: period,
+        quotaType,
         usedCalls: 0,
         quotaLimit,
       });
@@ -71,8 +103,12 @@ export class SubscriptionIaQuotaService {
         `IA quota exceeded for user ${userId}: ${quotaRecord.usedCalls}/${quotaRecord.quotaLimit}`,
       );
 
+      const label =
+        quotaType === 'followup'
+          ? 'Quota IA suivi hospitalisation'
+          : 'Quota IA consultation';
       throw new ForbiddenException(
-        `Quota IA mensuel atteint (${quotaRecord.usedCalls}/${quotaRecord.quotaLimit}). Passez à un plan supérieur pour continuer.`,
+        `[QUOTA_EXCEEDED:ia_${quotaType}] ${label} mensuel atteint : ${quotaRecord.usedCalls}/${quotaRecord.quotaLimit} appels utilisés ce mois. Passez à un plan supérieur pour continuer.`,
       );
     }
 
@@ -95,7 +131,7 @@ export class SubscriptionIaQuotaService {
     }
 
     this.logger.log(
-      `IA call incremented for user ${userId}: ${savedRecord.usedCalls}/${savedRecord.quotaLimit} (${savedRecord.getUsagePercent()}%)`,
+      `IA ${quotaType} call incremented for user ${userId}: ${savedRecord.usedCalls}/${savedRecord.quotaLimit} (${savedRecord.getUsagePercent()}%)`,
     );
 
     return savedRecord;
@@ -104,16 +140,23 @@ export class SubscriptionIaQuotaService {
   /**
    * Vérifier si un utilisateur peut faire un appel IA sans l'incrémenter
    */
-  async canMakeIaCall(userId: number): Promise<boolean> {
+  async canMakeIaCall(
+    userId: number,
+    quotaType: IaQuotaType = 'consultation',
+  ): Promise<boolean> {
+    if (await this.subscriptionService.isQuotaExemptForLegacyUser(userId)) {
+      return true;
+    }
+
     const subscription =
       await this.subscriptionService.getOrCreateDefaultSubscription(userId);
     const period = this.formatPeriod(new Date());
-    const quotaLimit = IA_QUOTA_CONFIG[subscription.planType];
+    const quotaLimit = getQuotaConfig(quotaType)[subscription.planType];
 
     if (quotaLimit === -1) return true;
 
     const quotaRecord = await this.quotaRepo.findOne({
-      where: { userId, periodMonth: period },
+      where: { userId, periodMonth: period, quotaType },
     });
 
     if (!quotaRecord) return true;
@@ -122,9 +165,13 @@ export class SubscriptionIaQuotaService {
   }
 
   /**
-   * Obtenir les informations de quota IA pour un utilisateur
+   * Obtenir les informations de quota IA pour un utilisateur (par type)
    */
-  async getQuotaInfo(userId: number): Promise<{
+  async getQuotaInfo(
+    userId: number,
+    quotaType: IaQuotaType = 'consultation',
+  ): Promise<{
+    quotaType: IaQuotaType;
     usedCalls: number;
     quotaLimit: number;
     remainingCalls: number;
@@ -132,13 +179,25 @@ export class SubscriptionIaQuotaService {
     isApproachingLimit: boolean;
     isQuotaExceeded: boolean;
   }> {
+    if (await this.subscriptionService.isQuotaExemptForLegacyUser(userId)) {
+      return {
+        quotaType,
+        usedCalls: 0,
+        quotaLimit: -1,
+        remainingCalls: -1,
+        usagePercent: 0,
+        isApproachingLimit: false,
+        isQuotaExceeded: false,
+      };
+    }
+
     const subscription =
       await this.subscriptionService.getOrCreateDefaultSubscription(userId);
     const period = this.formatPeriod(new Date());
-    const quotaLimit = IA_QUOTA_CONFIG[subscription.planType];
+    const quotaLimit = getQuotaConfig(quotaType)[subscription.planType];
 
     const quotaRecord = await this.quotaRepo.findOne({
-      where: { userId, periodMonth: period },
+      where: { userId, periodMonth: period, quotaType },
     });
 
     const usedCalls = quotaRecord?.usedCalls || 0;
@@ -150,6 +209,7 @@ export class SubscriptionIaQuotaService {
         : Math.min(100, Math.round((usedCalls / quotaLimit) * 100));
 
     return {
+      quotaType,
       usedCalls,
       quotaLimit,
       remainingCalls,
@@ -160,24 +220,50 @@ export class SubscriptionIaQuotaService {
   }
 
   /**
-   * Obtenir le quota limite pour un plan donné
+   * Obtenir les infos de quota pour les deux types (consultation + followup)
    */
-  getQuotaLimitForPlan(planType: PlanType): number {
-    return IA_QUOTA_CONFIG[planType];
+  async getAllQuotaInfo(userId: number): Promise<{
+    consultation: Awaited<
+      ReturnType<SubscriptionIaQuotaService['getQuotaInfo']>
+    >;
+    followup: Awaited<ReturnType<SubscriptionIaQuotaService['getQuotaInfo']>>;
+  }> {
+    const [consultation, followup] = await Promise.all([
+      this.getQuotaInfo(userId, 'consultation'),
+      this.getQuotaInfo(userId, 'followup'),
+    ]);
+    return { consultation, followup };
+  }
+
+  /**
+   * Obtenir le quota limite pour un plan et un type donné
+   */
+  getQuotaLimitForPlan(
+    planType: PlanType,
+    quotaType: IaQuotaType = 'consultation',
+  ): number {
+    return getQuotaConfig(quotaType)[planType];
   }
 
   /**
    * Réinitialiser le quota pour un utilisateur (utile pour les tests)
    */
-  async resetQuota(userId: number, period?: string): Promise<void> {
+  async resetQuota(
+    userId: number,
+    quotaType?: IaQuotaType,
+    period?: string,
+  ): Promise<void> {
     const periodMonth = period || this.formatPeriod(new Date());
 
-    await this.quotaRepo.delete({
-      userId,
-      periodMonth,
-    });
+    if (quotaType) {
+      await this.quotaRepo.delete({ userId, periodMonth, quotaType });
+    } else {
+      await this.quotaRepo.delete({ userId, periodMonth });
+    }
 
-    this.logger.log(`IA quota reset for user ${userId} period ${periodMonth}`);
+    this.logger.log(
+      `IA quota reset for user ${userId} period ${periodMonth}${quotaType ? ` type=${quotaType}` : ''}`,
+    );
   }
 
   private formatPeriod(date: Date): string {

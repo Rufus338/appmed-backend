@@ -32,7 +32,7 @@ describe('SubscriptionIaQuotaService', () => {
     userId: 1,
     periodMonth: '2024-01',
     usedCalls: 50,
-    quotaLimit: 200,
+    quotaLimit: 300,
     isQuotaExceeded: () => false,
     isApproachingLimit: () => false,
     getUsagePercent: () => 25,
@@ -55,6 +55,7 @@ describe('SubscriptionIaQuotaService', () => {
 
     const mockSubscriptionService = {
       getOrCreateDefaultSubscription: jest.fn(),
+      isQuotaExemptForLegacyUser: jest.fn().mockResolvedValue(false),
     };
 
     const mockTrackingService = {
@@ -97,6 +98,7 @@ describe('SubscriptionIaQuotaService', () => {
       subscriptionService.getOrCreateDefaultSubscription.mockResolvedValue(
         mockSubscription as any,
       );
+      subscriptionService.isQuotaExemptForLegacyUser.mockResolvedValue(false);
     });
 
     it('should create new quota record for first call', async () => {
@@ -112,8 +114,9 @@ describe('SubscriptionIaQuotaService', () => {
       expect(quotaRepo.create).toHaveBeenCalledWith({
         userId: 1,
         periodMonth: expect.stringMatching(/^\d{4}-\d{2}$/),
+        quotaType: 'consultation',
         usedCalls: 0,
-        quotaLimit: 200, // Professional plan
+        quotaLimit: 300, // Professional plan
       });
 
       expect(quotaRepo.save).toHaveBeenCalled();
@@ -134,14 +137,14 @@ describe('SubscriptionIaQuotaService', () => {
       expect(quotaRepo.save).toHaveBeenCalledWith({
         ...existingRecord,
         usedCalls: 51,
-        quotaLimit: 200,
+        quotaLimit: 300,
       });
     });
 
     it('should throw ForbiddenException when quota exceeded', async () => {
       const exceededRecord = createMockQuotaRecord({
         usedCalls: 200,
-        quotaLimit: 200,
+        quotaLimit: 300,
         isQuotaExceeded: () => true,
       });
       quotaRepo.findOne.mockResolvedValue(exceededRecord as any);
@@ -154,8 +157,9 @@ describe('SubscriptionIaQuotaService', () => {
         1,
         PlanType.PROFESSIONAL,
         200,
-        200,
+        300,
       );
+      expect(quotaRepo.save).not.toHaveBeenCalled();
     });
 
     it('should handle unlimited quota for Enterprise plan', async () => {
@@ -184,6 +188,7 @@ describe('SubscriptionIaQuotaService', () => {
       expect(quotaRepo.create).toHaveBeenCalledWith({
         userId: 1,
         periodMonth: expect.stringMatching(/^\d{4}-\d{2}$/),
+        quotaType: 'consultation',
         usedCalls: 0,
         quotaLimit: -1,
       });
@@ -192,7 +197,7 @@ describe('SubscriptionIaQuotaService', () => {
     it('should track approaching limit', async () => {
       const approachingRecord = createMockQuotaRecord({
         usedCalls: 159,
-        quotaLimit: 200,
+        quotaLimit: 300,
         isQuotaExceeded: () => false,
         isApproachingLimit: () => true,
         getUsagePercent: () => 80,
@@ -211,8 +216,21 @@ describe('SubscriptionIaQuotaService', () => {
         'ia',
         80,
         160,
-        200,
+        300,
       );
+    });
+
+    it('should bypass IA quota counting for legacy users', async () => {
+      subscriptionService.isQuotaExemptForLegacyUser.mockResolvedValue(true);
+      quotaRepo.create.mockImplementation((payload: any) => payload as any);
+
+      const result = await service.incrementAndCheck(1, 'followup');
+
+      expect(quotaRepo.findOne).not.toHaveBeenCalled();
+      expect(quotaRepo.save).not.toHaveBeenCalled();
+      expect(result.quotaType).toBe('followup');
+      expect(result.quotaLimit).toBe(-1);
+      expect(result.usedCalls).toBe(0);
     });
   });
 
@@ -221,6 +239,7 @@ describe('SubscriptionIaQuotaService', () => {
       subscriptionService.getOrCreateDefaultSubscription.mockResolvedValue(
         mockSubscription as any,
       );
+      subscriptionService.isQuotaExemptForLegacyUser.mockResolvedValue(false);
     });
 
     it('should return true for unlimited plan', async () => {
@@ -259,6 +278,17 @@ describe('SubscriptionIaQuotaService', () => {
       const result = await service.canMakeIaCall(1);
       expect(result).toBe(true);
     });
+
+    it('should return true for legacy users even with quota record', async () => {
+      subscriptionService.isQuotaExemptForLegacyUser.mockResolvedValue(true);
+      quotaRepo.findOne.mockResolvedValue(
+        createMockQuotaRecord({ isQuotaExceeded: () => true }) as any,
+      );
+
+      const result = await service.canMakeIaCall(1);
+      expect(result).toBe(true);
+      expect(quotaRepo.findOne).not.toHaveBeenCalled();
+    });
   });
 
   describe('getQuotaInfo', () => {
@@ -266,6 +296,7 @@ describe('SubscriptionIaQuotaService', () => {
       subscriptionService.getOrCreateDefaultSubscription.mockResolvedValue(
         mockSubscription as any,
       );
+      subscriptionService.isQuotaExemptForLegacyUser.mockResolvedValue(false);
     });
 
     it('should return quota info for existing record', async () => {
@@ -275,10 +306,11 @@ describe('SubscriptionIaQuotaService', () => {
       const result = await service.getQuotaInfo(1);
 
       expect(result).toEqual({
+        quotaType: 'consultation',
         usedCalls: 50,
-        quotaLimit: 200,
-        remainingCalls: 150,
-        usagePercent: 25,
+        quotaLimit: 300,
+        remainingCalls: 250,
+        usagePercent: 17,
         isApproachingLimit: false,
         isQuotaExceeded: false,
       });
@@ -290,9 +322,10 @@ describe('SubscriptionIaQuotaService', () => {
       const result = await service.getQuotaInfo(1);
 
       expect(result).toEqual({
+        quotaType: 'consultation',
         usedCalls: 0,
-        quotaLimit: 200,
-        remainingCalls: 200,
+        quotaLimit: 300,
+        remainingCalls: 300,
         usagePercent: 0,
         isApproachingLimit: false,
         isQuotaExceeded: false,
@@ -320,20 +353,37 @@ describe('SubscriptionIaQuotaService', () => {
       expect(result.remainingCalls).toBe(-1);
       expect(result.usagePercent).toBe(0);
     });
+
+    it('should return unlimited info for legacy users', async () => {
+      subscriptionService.isQuotaExemptForLegacyUser.mockResolvedValue(true);
+
+      const result = await service.getQuotaInfo(1, 'consultation');
+
+      expect(result).toEqual({
+        quotaType: 'consultation',
+        usedCalls: 0,
+        quotaLimit: -1,
+        remainingCalls: -1,
+        usagePercent: 0,
+        isApproachingLimit: false,
+        isQuotaExceeded: false,
+      });
+      expect(quotaRepo.findOne).not.toHaveBeenCalled();
+    });
   });
 
   describe('getQuotaLimitForPlan', () => {
     it('should return correct limits for each plan', () => {
       expect(service.getQuotaLimitForPlan(PlanType.FREE)).toBe(10);
-      expect(service.getQuotaLimitForPlan(PlanType.STARTER)).toBe(50);
-      expect(service.getQuotaLimitForPlan(PlanType.PROFESSIONAL)).toBe(200);
+      expect(service.getQuotaLimitForPlan(PlanType.STARTER)).toBe(100);
+      expect(service.getQuotaLimitForPlan(PlanType.PROFESSIONAL)).toBe(300);
       expect(service.getQuotaLimitForPlan(PlanType.ENTERPRISE)).toBe(-1);
     });
   });
 
   describe('resetQuota', () => {
     it('should delete quota record for specified period', async () => {
-      await service.resetQuota(1, '2024-01');
+      await service.resetQuota(1, undefined, '2024-01');
 
       expect(quotaRepo.delete).toHaveBeenCalledWith({
         userId: 1,

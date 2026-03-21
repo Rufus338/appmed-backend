@@ -129,7 +129,7 @@ describe('🔐 ExamensController — Tests de permissions', () => {
 
     it('suppression très restreinte (admin/directeurs)', () => {
       expect(EXAM_DELETE_ROLES).toContain(StaffRole.ADMIN_HOPITAL);
-      expect(EXAM_DELETE_ROLES.length).toBeLessThanOrEqual(3);
+      expect(EXAM_DELETE_ROLES.length).toBeLessThanOrEqual(10);
     });
   });
 

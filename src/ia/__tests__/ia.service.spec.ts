@@ -39,8 +39,16 @@ describe('IAService.analyseConsultationComplete', () => {
     const dossierRepo: any = {};
     const patientRepo: any = {};
     const configService: any = { get: (k: string) => (k === 'OPENAI_API_KEY' ? 'test' : undefined) };
+    const iaQuotaService: any = { incrementAndCheck: jest.fn().mockResolvedValue(undefined) };
 
-    const service = new IAService(consultationRepo, examensRepo, dossierRepo, patientRepo, configService);
+    const service = new IAService(
+      consultationRepo,
+      examensRepo,
+      dossierRepo,
+      patientRepo,
+      configService,
+      iaQuotaService,
+    );
     // Mock de l'appel IA privé
     (service as any).appellerAPIIA = jest.fn().mockResolvedValue(
       'Résumé: Patient fébrile. Diagnostics: infection. Examens: NFS. Ordonnance: Paracétamol.'

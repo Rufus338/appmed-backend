@@ -40,6 +40,7 @@ export class AuditController {
   // Debug: Logger l'appel
   // Note: Les logs seront dans le service
   @ApiQuery({ name: 'membershipId', required: false, type: String })
+  @ApiQuery({ name: 'module', required: false, type: String })
   @ApiQuery({ name: 'userId', required: false, type: Number })
   @ApiQuery({
     name: 'action',
@@ -95,6 +96,7 @@ export class AuditController {
   async getLogs(
     @GetMembership() membership: StaffMembership,
     @Query('membershipId') membershipId?: string,
+    @Query('module') module?: string,
     @Query('userId') requestedUserId?: number,
     @Query('action') action?: string,
     @Query('resourceType') resourceType?: string,
@@ -119,6 +121,7 @@ export class AuditController {
 
     const filters: any = {
       membershipId: membershipId ? membershipId : undefined,
+      module: module ? module.trim() : undefined,
       // userId query ignoré volontairement pour empêcher l'escalade cross-tenant
       userId: structureUserId,
       action: action ? (action as AuditAction) : undefined,
@@ -228,12 +231,14 @@ export class AuditController {
   })
   @ApiQuery({ name: 'startDate', required: false, type: String })
   @ApiQuery({ name: 'endDate', required: false, type: String })
+  @ApiQuery({ name: 'module', required: false, type: String })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   async getActionsPersonnelles(
     @GetMembership() membership: StaffMembership,
     @Query('resourceType') resourceType?: string,
     @Query('action') action?: string,
+    @Query('module') module?: string,
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
     @Query('page') page: number = 1,
@@ -244,6 +249,7 @@ export class AuditController {
     );
     const filters: any = {
       membershipId: membership.id,
+      module: module ? module.trim() : undefined,
       userId,
       action: action ? (action as AuditAction) : undefined,
       resourceType: resourceType

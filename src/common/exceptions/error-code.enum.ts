@@ -1,5 +1,5 @@
 /**
- * ✅ 5.2: Codes d'erreur structurés pour AppMed
+ * ✅ 5.2: Codes d'erreur structurés pour MediQora
  * Chaque code d'erreur est unique et permet un suivi précis des erreurs
  */
 export enum ErrorCode {

@@ -734,9 +734,14 @@ export const BILLING_DELETE_ROLES = SUPER_ADMIN_ONLY;
 
 /**
  * Rôles autorisés à CRÉER un programme.
- * ✅ Réservé à : admin uniquement.
+ * ✅ Inclut : admin, médecin directeur, médecin chef de service, infirmier chef.
  */
-export const SCHEDULE_CREATE_ROLES = SUPER_ADMIN_ONLY;
+export const SCHEDULE_CREATE_ROLES = [
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.INFIRMIER_CHEF,
+];
 
 /**
  * Rôles autorisés à LIRE les programmes.
@@ -763,12 +768,13 @@ export const SCHEDULE_READ_ROLES = [
 
 /**
  * Rôles autorisés à MODIFIER un programme.
- * ✅ Réservé à : médecins directeurs, chefs de service, admin.
+ * ✅ Inclut : admin, médecin directeur, médecin chef de service, infirmier chef.
  */
 export const SCHEDULE_UPDATE_ROLES = [
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
   StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.INFIRMIER_CHEF,
 ];
 
 /**
@@ -816,15 +822,21 @@ export const QUEUE_MANAGEMENT_ROLES = [
 
 /**
  * Rôles autorisés à CONSULTER l'audit.
- * ✅ Réservé à : admin uniquement.
+ * ✅ Réservé à : admin & médecin directeur.
  */
-export const AUDIT_READ_ROLES = SUPER_ADMIN_ONLY;
+export const AUDIT_READ_ROLES = [
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+];
 
 /**
  * Rôles autorisés à CONSULTER l'observabilité (métriques, logs).
- * ✅ Réservé à : admin uniquement.
+ * ✅ Réservé à : admin & médecin directeur.
  */
-export const OBSERVABILITY_ROLES = SUPER_ADMIN_ONLY;
+export const OBSERVABILITY_ROLES = [
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+];
 
 /**
  * Rôles autorisés à GÉRER les staff.

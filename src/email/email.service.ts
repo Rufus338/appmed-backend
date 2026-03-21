@@ -190,7 +190,7 @@ export class EmailService {
     // Fallback simple pour assurer que l'email fonctionne toujours
     return `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
-        <h1>AppMed</h1>
+        <h1>MediQora</h1>
         <p>Contenu: ${JSON.stringify(context)}</p>
       </div>
     `;
@@ -265,7 +265,7 @@ export class EmailService {
     try {
       await this.transporter.sendMail({
         to: user.email,
-        subject: 'Vérifiez votre compte AppMed',
+        subject: 'Vérifiez votre compte MediQora',
         html: htmlContent,
       });
 
@@ -338,7 +338,7 @@ export class EmailService {
 
       await this.transporter.sendMail({
         to: userEmail,
-        subject: 'Bienvenue sur AppMed !',
+        subject: 'Bienvenue sur MediQora !',
         html: welcomeHtml,
       });
 
@@ -356,7 +356,7 @@ export class EmailService {
           priority: NotificationPriority.HIGH,
           title: 'Email vérifié',
           message:
-            'Votre adresse email a été vérifiée avec succès. Bienvenue sur AppMed !',
+              'Votre adresse email a été vérifiée avec succès. Bienvenue sur MediQora !',
           data: { email: userEmail },
         });
       } catch (notifError) {
@@ -379,7 +379,7 @@ export class EmailService {
     // ✅ Utiliser l'URL du frontend pour la réinitialisation
     const frontendUrl =
       this.config.get('FRONTEND_URL') || 'http://localhost:5173';
-    const resetUrl = `${frontendUrl}/reset-password/${resetToken}`;
+    const resetUrl = `${frontendUrl}/reset-password?token=${resetToken}`;
 
     // ✅ Utiliser le template Handlebars professionnel
     const htmlContent = this.renderTemplate('password-reset', {
@@ -392,7 +392,7 @@ export class EmailService {
     try {
       await this.transporter.sendMail({
         to: email,
-        subject: 'Réinitialisation de votre mot de passe - AppMed',
+        subject: 'Réinitialisation de votre mot de passe - MediQora',
         html: htmlContent,
       });
 
@@ -453,7 +453,7 @@ export class EmailService {
     try {
       await this.transporter.sendMail({
         to: staff.email,
-        subject: `Bienvenue dans l'équipe de ${staff.user?.legalName || 'AppMed'}`,
+        subject: `Bienvenue dans l'équipe de ${staff.user?.legalName || 'MediQora'}`,
         html: htmlContent,
       });
 
@@ -502,7 +502,7 @@ export class EmailService {
     // ✅ Utiliser l'URL du frontend pour la réinitialisation (même page pour USER et STAFF)
     const frontendUrl =
       this.config.get('FRONTEND_URL') || 'http://localhost:5173';
-    const resetUrl = `${frontendUrl}/reset-password/${token}`;
+    const resetUrl = `${frontendUrl}/reset-password?token=${token}`;
 
     const htmlContent = this.renderTemplate('staff-password-reset', {
       staffName: staff.prenom ? `${staff.prenom} ${staff.nom}` : staff.nom,
@@ -515,7 +515,7 @@ export class EmailService {
     try {
       await this.transporter.sendMail({
         to: email,
-        subject: 'Réinitialisation de votre mot de passe - AppMed Staff',
+        subject: 'Réinitialisation de votre mot de passe - MediQora Staff',
         html: htmlContent,
       });
 
@@ -562,7 +562,7 @@ export class EmailService {
     try {
       await this.transporter.sendMail({
         to: staff.email,
-        subject: 'Votre mot de passe a été modifié - AppMed',
+        subject: 'Votre mot de passe a été modifié - MediQora',
         html: htmlContent,
       });
 
@@ -586,13 +586,13 @@ export class EmailService {
       email: staff.email,
       structureName: staff.user?.legalName || 'votre structure',
       reason: reason || 'Décision administrative',
-      contactEmail: staff.user?.email || 'contact@appmed.com',
+      contactEmail: staff.user?.email || 'contact@MediQora.com',
     });
 
     try {
       await this.transporter.sendMail({
         to: staff.email,
-        subject: 'Votre compte a été suspendu - AppMed',
+        subject: 'Votre compte a été suspendu - MediQora',
         html: htmlContent,
       });
 
@@ -667,14 +667,14 @@ export class EmailService {
       acceptanceLink: invitationData.acceptanceLink,
       appLink: invitationData.appLink,
       expirationDate: invitationData.expirationDate,
-      supportEmail: invitationData.supportEmail || 'contact@appmed.com',
+      supportEmail: invitationData.supportEmail || 'contact@MediQora.com',
     });
 
     try {
       await this.transporter.sendMail({
         from: this.smtpFrom,
         to: email,
-        subject: "📧 Invitation - Rejoins l'équipe AppMed",
+        subject: "📧 Invitation - Rejoins l'équipe MediQora",
         html: htmlContent,
       });
 
@@ -733,12 +733,12 @@ export class EmailService {
       const result = await this.transporter.sendMail({
         from: this.smtpFrom,
         to: testEmail,
-        subject: '🧪 Test Email - AppMed SMTP Configuration',
+        subject: '🧪 Test Email - MediQora SMTP Configuration',
         html: `
           <html>
             <head><meta charset="UTF-8" /></head>
             <body style="font-family: Arial, sans-serif; padding: 20px;">
-              <h2 style="color: #10b981;">✅ AppMed SMTP Configuration Test Successful</h2>
+              <h2 style="color: #10b981;">✅ MediQora SMTP Configuration Test Successful</h2>
               <p>This is a test email to verify that your SMTP configuration is working correctly.</p>
               <p><strong>Test Details:</strong></p>
               <ul>

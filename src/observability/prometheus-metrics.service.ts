@@ -55,6 +55,13 @@ export class PrometheusMetricsService {
   private readonly errorRate: Counter<string>;
   private readonly activeUsers: Gauge<string>;
 
+  // Developer Platform metrics
+  private readonly developerApiRequestsTotal: Counter<string>;
+  private readonly developerApiRequestDuration: Histogram<string>;
+  private readonly developerWebhookDeliveriesTotal: Counter<string>;
+  private readonly developerWebhookDeliveryDuration: Histogram<string>;
+  private readonly developerOauthTokensIssuedTotal: Counter<string>;
+
   constructor(private readonly configService: ConfigService) {
     // Collect default Node.js metrics
     collectDefaultMetrics({ prefix: 'appmed_' });
@@ -173,6 +180,52 @@ export class PrometheusMetricsService {
       name: 'appmed_active_users',
       help: 'Number of active users',
       labelNames: ['user_type', 'structure_id'],
+    });
+
+    // Developer Platform metrics
+    this.developerApiRequestsTotal = new Counter({
+      name: 'appmed_developer_api_requests_total',
+      help: 'Total number of MediQora Developer API requests',
+      labelNames: [
+        'endpoint',
+        'method',
+        'status_code',
+        'environment',
+        'auth_system',
+        'actor_type',
+      ],
+    });
+
+    this.developerApiRequestDuration = new Histogram({
+      name: 'appmed_developer_api_request_duration_seconds',
+      help: 'Duration of MediQora Developer API requests in seconds',
+      labelNames: [
+        'endpoint',
+        'method',
+        'status_code',
+        'environment',
+        'auth_system',
+      ],
+      buckets: [0.01, 0.05, 0.1, 0.3, 0.5, 1, 2, 3, 5, 10],
+    });
+
+    this.developerWebhookDeliveriesTotal = new Counter({
+      name: 'appmed_developer_webhook_deliveries_total',
+      help: 'Total number of webhook deliveries for Developer Platform',
+      labelNames: ['event_name', 'status', 'attempt', 'auth_system'],
+    });
+
+    this.developerWebhookDeliveryDuration = new Histogram({
+      name: 'appmed_developer_webhook_delivery_duration_seconds',
+      help: 'Webhook delivery duration in seconds',
+      labelNames: ['event_name', 'status'],
+      buckets: [0.01, 0.05, 0.1, 0.3, 0.5, 1, 2, 3, 5, 10],
+    });
+
+    this.developerOauthTokensIssuedTotal = new Counter({
+      name: 'appmed_developer_oauth_tokens_issued_total',
+      help: 'Total number of OAuth tokens/codes issued by Developer Platform',
+      labelNames: ['grant_type', 'environment', 'auth_system'],
     });
 
     this.logger.log('Metrics service initialized');
@@ -361,6 +414,115 @@ export class PrometheusMetricsService {
   }
 
   /**
+   * Developer Platform: API request metrics
+   */
+  recordDeveloperApiRequest(input: {
+    endpoint: string;
+    method: string;
+    statusCode: number;
+    latencyMs: number;
+    environment: string;
+    authSystem:
+      | 'staff'
+      | 'user'
+      | 'oauth_client'
+      | 'api_key'
+      | 'anonymous'
+      | 'unknown';
+    actorType: string;
+  }): void {
+    const endpoint = this.normalizeLabel(input.endpoint);
+    const method = this.normalizeLabel(input.method.toUpperCase());
+    const statusCode = input.statusCode.toString();
+    const environment = this.normalizeLabel(input.environment || 'sandbox');
+    const authSystem = this.normalizeLabel(input.authSystem || 'unknown');
+    const actorType = this.normalizeLabel(input.actorType || 'unknown');
+
+    this.developerApiRequestsTotal.inc({
+      endpoint,
+      method,
+      status_code: statusCode,
+      environment,
+      auth_system: authSystem,
+      actor_type: actorType,
+    });
+
+    this.developerApiRequestDuration.observe(
+      {
+        endpoint,
+        method,
+        status_code: statusCode,
+        environment,
+        auth_system: authSystem,
+      },
+      input.latencyMs / 1000,
+    );
+  }
+
+  /**
+   * Developer Platform: webhook delivery metrics
+   */
+  recordDeveloperWebhookDelivery(input: {
+    eventName: string;
+    status: 'success' | 'failed' | 'dead' | 'pending';
+    attempt: number;
+    latencyMs?: number;
+    authSystem?:
+      | 'staff'
+      | 'user'
+      | 'oauth_client'
+      | 'api_key'
+      | 'anonymous'
+      | 'unknown';
+  }): void {
+    const eventName = this.normalizeLabel(input.eventName);
+    const status = this.normalizeLabel(input.status);
+    const attempt = String(Math.max(1, input.attempt));
+    const authSystem = this.normalizeLabel(input.authSystem || 'unknown');
+
+    this.developerWebhookDeliveriesTotal.inc({
+      event_name: eventName,
+      status,
+      attempt,
+      auth_system: authSystem,
+    });
+
+    if (typeof input.latencyMs === 'number' && input.latencyMs >= 0) {
+      this.developerWebhookDeliveryDuration.observe(
+        {
+          event_name: eventName,
+          status,
+        },
+        input.latencyMs / 1000,
+      );
+    }
+  }
+
+  /**
+   * Developer Platform: OAuth issuance metrics
+   */
+  recordDeveloperOauthIssued(input: {
+    grantType:
+      | 'authorization_code'
+      | 'client_credentials'
+      | 'authorization_code_exchange';
+    environment: string;
+    authSystem?:
+      | 'staff'
+      | 'user'
+      | 'oauth_client'
+      | 'api_key'
+      | 'anonymous'
+      | 'unknown';
+  }): void {
+    this.developerOauthTokensIssuedTotal.inc({
+      grant_type: this.normalizeLabel(input.grantType),
+      environment: this.normalizeLabel(input.environment || 'sandbox'),
+      auth_system: this.normalizeLabel(input.authSystem || 'oauth_client'),
+    });
+  }
+
+  /**
    * Get metrics for Prometheus endpoint
    */
   async getMetrics(): Promise<string> {
@@ -406,5 +568,12 @@ export class PrometheusMetricsService {
     // Simple hash for IP privacy
     const crypto = require('crypto');
     return crypto.createHash('sha256').update(ip).digest('hex').substring(0, 8);
+  }
+
+  private normalizeLabel(value: string): string {
+    return String(value || 'unknown')
+      .toLowerCase()
+      .replace(/[^a-z0-9_:\/-]+/g, '_')
+      .slice(0, 120);
   }
 }

@@ -79,6 +79,7 @@ describe('SecureAuthGuard', () => {
     status: MembershipStatus.ACTIVE,
     isCurrentlyActive: jest.fn().mockReturnValue(true),
     getActiveRoles: jest.fn().mockReturnValue([]),
+    getMaxAuthorizationLevel: jest.fn().mockReturnValue(5),
   };
 
   const mockExecutionContext = (token?: string, headers: any = {}) =>
@@ -110,6 +111,7 @@ describe('SecureAuthGuard', () => {
           provide: Reflector,
           useValue: {
             get: jest.fn(),
+            getAllAndOverride: jest.fn().mockReturnValue(false),
           },
         },
         {

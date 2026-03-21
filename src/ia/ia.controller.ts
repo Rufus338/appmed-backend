@@ -227,6 +227,7 @@ export class IAController {
   // Routes de test supprimées - Plus nécessaires en production
 
   @Post('consultation/:id/analyse-automatique')
+  @RequiredRoles(...IA_ACCESS_ROLES)
   @ApiOperation({
     summary: "Déclencher l'analyse automatique des données cliniques",
   })

@@ -23,13 +23,13 @@ describe('DepartmentScopeGuard', () => {
   const mockMembership: Partial<StaffMembership> = {
     id: 'membership-123',
     structureId: 'structure-123',
-    departmentId: 'dept-123',
+    departmentId: 123,
     status: MembershipStatus.ACTIVE,
     getActiveRoles: jest.fn().mockReturnValue([
       {
         role: StaffRole.MEDECIN_SIMPLE,
         scope: RoleScope.DEPARTMENT,
-        departmentId: 'dept-123',
+        departmentId: 123,
         getBasePermissions: jest.fn().mockReturnValue([]),
       },
     ]),
@@ -53,6 +53,7 @@ describe('DepartmentScopeGuard', () => {
         }),
       }),
       getHandler: jest.fn().mockReturnValue(() => {}),
+      getClass: jest.fn().mockReturnValue(class MockController {}),
     }) as unknown as ExecutionContext;
 
   beforeEach(async () => {
@@ -63,6 +64,7 @@ describe('DepartmentScopeGuard', () => {
           provide: Reflector,
           useValue: {
             get: jest.fn(),
+            getAllAndOverride: jest.fn().mockReturnValue(false),
           },
         },
         {
@@ -177,7 +179,7 @@ describe('DepartmentScopeGuard', () => {
       (membershipRepository.findOne as jest.Mock).mockResolvedValue(mockMembership);
       const context = mockExecutionContext(null, {
         membershipId: 'membership-123',
-      }, null, { departmentId: 'dept-123' });
+      }, null, { departmentId: 123 });
       const result = await guard.canActivate(context);
       expect(result).toBe(true);
     });
@@ -197,7 +199,7 @@ describe('DepartmentScopeGuard', () => {
       (membershipRepository.findOne as jest.Mock).mockResolvedValue(adminMembership);
       const context = mockExecutionContext(null, {
         membershipId: 'membership-123',
-      }, null, { departmentId: 'dept-456' });
+      }, null, { departmentId: 456 });
       const result = await guard.canActivate(context);
       expect(result).toBe(true);
     });
@@ -217,7 +219,7 @@ describe('DepartmentScopeGuard', () => {
       (membershipRepository.findOne as jest.Mock).mockResolvedValue(globalMembership);
       const context = mockExecutionContext(null, {
         membershipId: 'membership-123',
-      }, null, { departmentId: 'dept-456' });
+      }, null, { departmentId: 456 });
       const result = await guard.canActivate(context);
       expect(result).toBe(true);
     });
@@ -227,7 +229,7 @@ describe('DepartmentScopeGuard', () => {
       (membershipRepository.findOne as jest.Mock).mockResolvedValue(mockMembership);
       const context = mockExecutionContext(null, {
         membershipId: 'membership-123',
-      }, null, { departmentId: 'dept-456' });
+      }, null, { departmentId: 456 });
       await expect(guard.canActivate(context)).rejects.toThrow(
         ForbiddenException,
       );

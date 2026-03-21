@@ -12,6 +12,7 @@
 
 import { Test, TestingModule } from '@nestjs/testing';
 import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { MembershipGuard } from './membership.guard';
@@ -36,6 +37,12 @@ describe('🛡️ MembershipGuard - Tests de contrat Membership', () => {
             findOne: jest.fn(),
           },
         },
+        {
+          provide: Reflector,
+          useValue: {
+            getAllAndOverride: jest.fn().mockReturnValue(false),
+          },
+        },
       ],
     }).compile();
 
@@ -57,6 +64,8 @@ describe('🛡️ MembershipGuard - Tests de contrat Membership', () => {
       switchToHttp: jest.fn().mockReturnValue({
         getRequest: jest.fn().mockReturnValue(mockRequest),
       }),
+      getHandler: jest.fn().mockReturnValue(() => {}),
+      getClass: jest.fn().mockReturnValue(class {}),
     } as any;
   });
 

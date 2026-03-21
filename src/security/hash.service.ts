@@ -9,9 +9,9 @@ export class HashService {
 
   constructor(private readonly config: ConfigService) {
     const r = this.config.get<number>('BCRYPT_SALT_ROUNDS');
-    const rounds = r ?? 10;
-    if (!Number.isInteger(rounds) || rounds < 1) {
-      throw new Error('Rounds must be a positive integer');
+    const rounds = r ?? 12; // ✅ SÉCURITÉ: minimum 12 rounds pour application médicale
+    if (!Number.isInteger(rounds) || rounds < 10) {
+      throw new Error('Rounds must be an integer >= 10 for adequate security');
     }
     this.rounds = rounds;
   }

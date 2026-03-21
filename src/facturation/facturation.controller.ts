@@ -152,7 +152,7 @@ export class FacturationController {
     );
     const role =
       membership.getActiveRoles()[0]?.role || StaffRole.ADMIN_HOPITAL;
-    await this.facturationService.deleteFacture(id, userId, role as any);
+    await this.facturationService.deleteFacture(id, userId, membership.id, role as any);
     return { message: 'Facture supprimée avec succès' };
   }
 
@@ -250,6 +250,20 @@ export class FacturationController {
       userId,
       membership.id,
     );
+  }
+
+  @Get('factures/:factureId/remises')
+  @RequiredRoles(...BILLING_READ_ROLES)
+  @ApiOperation({ summary: "Remises d'une facture" })
+  async getRemisesByFacture(
+    @Param('factureId', ParseIntPipe) factureId: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const facture = await this.facturationService.getFacture(factureId, userId);
+    return facture.remises || [];
   }
 
   @Get('factures/:id/pdf')

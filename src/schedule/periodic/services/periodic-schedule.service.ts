@@ -9,14 +9,17 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Between, In, MoreThanOrEqual, LessThanOrEqual, Not } from 'typeorm';
+import {
+  Repository,
+  Between,
+  In,
+  MoreThanOrEqual,
+  LessThanOrEqual,
+  Not,
+} from 'typeorm';
 
-import {
-  PeriodicSchedule,
-} from '../entities/periodic-schedule.entity';
-import {
-  PeriodicDailyAssignment,
-} from '../entities/periodic-daily-assignment.entity';
+import { PeriodicSchedule } from '../entities/periodic-schedule.entity';
+import { PeriodicDailyAssignment } from '../entities/periodic-daily-assignment.entity';
 // ⚠️ ANCIENNES ENTITÉS (à supprimer après migration)
 // import {
 //   PeriodicStaffAssignment,
@@ -30,25 +33,32 @@ import {
   ScheduleSlot,
   ScheduleSlotCode,
 } from '../entities/schedule-slot.entity';
+import { SlotStaffAssignment } from '../entities/slot-staff-assignment.entity';
+import { BlocAssignment, BlocNumber } from '../entities/bloc-assignment.entity';
+import { BlocStaffAssignment } from '../entities/bloc-staff-assignment.entity';
 import {
-  SlotStaffAssignment,
-} from '../entities/slot-staff-assignment.entity';
-import {
-  BlocAssignment,
-  BlocNumber,
-} from '../entities/bloc-assignment.entity';
-import {
-  BlocStaffAssignment,
-} from '../entities/bloc-staff-assignment.entity';
-import { ScheduleType, ScheduleStatus } from '../../entities/schedule-enums.entity';
+  ScheduleType,
+  ScheduleStatus,
+} from '../../entities/schedule-enums.entity';
 import { StaffMembership } from '../../../staff/entities/staff-membership.entity';
 import { StaffRole } from '../../../staff/entities/membership-role.entity';
 import { Department } from '../../../department/department.entity';
 import { CreatePeriodicScheduleDto } from '../dto/create-periodic-schedule.dto';
 import { AddDailyAssignmentDto } from '../dto/add-daily-assignment.dto';
 import { ScheduleValidationService } from './schedule-validation.service';
-import { RotationPattern, RotationPatternType, PatternSlot, PatternBloc } from '../entities/rotation-pattern.entity';
+import {
+  RotationPattern,
+  RotationPatternType,
+  PatternSlot,
+  PatternBloc,
+} from '../entities/rotation-pattern.entity';
 import { CreateRotationPatternDto } from '../dto/create-rotation-pattern.dto';
+import {
+  assertDepartmentAccess,
+  getAccessibleDepartmentIds,
+  resolveDepartmentForScopedWrite,
+} from '../../../staff/utils/department-access.util';
+import { SCHEDULE_CREATE_ROLES, SCHEDULE_UPDATE_ROLES } from '../../../staff/permissions/role-groups';
 
 @Injectable()
 export class PeriodicScheduleService {
@@ -96,36 +106,52 @@ export class PeriodicScheduleService {
 
   /**
    * Créer un nouveau programme périodique
-   * ⚠️ VALIDATION: ADMIN_HOPITAL requis
+   * ✅ VALIDATION: Rôles autorisés (ADMIN_HOPITAL, MEDECIN_DIRECTEUR, MEDECIN_CHEF_SERVICE, INFIRMIER_CHEF)
    */
   async create(
     dto: CreatePeriodicScheduleDto,
     userId: number,
     membership: StaffMembership,
   ): Promise<PeriodicSchedule> {
-    const hasAdminRole =
+    const hasAuthorizedRole =
       Array.isArray(membership.roles) &&
-      membership.roles.some((r) => r.role === StaffRole.ADMIN_HOPITAL);
-    if (!hasAdminRole) {
-      throw new ForbiddenException('Seuls les administrateurs hospitaliers peuvent créer des programmes périodiques');
+      membership.roles.some((r) => SCHEDULE_CREATE_ROLES.includes(r.role));
+    if (!hasAuthorizedRole) {
+      throw new ForbiddenException(
+        'Seuls les administrateurs, médecins directeurs, chefs de service et infirmiers chefs peuvent créer des programmes',
+      );
     }
-    console.log('[PeriodicScheduleService] create - userId:', userId, 'membership.id:', membership.id);
+    console.log(
+      '[PeriodicScheduleService] create - userId:',
+      userId,
+      'membership.id:',
+      membership.id,
+    );
 
     // Valider les dates
     const startDate = new Date(dto.startDate);
     const endDate = new Date(dto.endDate);
 
     if (startDate >= endDate) {
-      throw new BadRequestException('La date de début doit être antérieure à la date de fin');
+      throw new BadRequestException(
+        'La date de début doit être antérieure à la date de fin',
+      );
     }
+
+    const scopedDepartmentId = resolveDepartmentForScopedWrite(
+      membership,
+      dto.departmentId,
+    );
 
     // Vérifier que le département existe
     const department = await this.departmentRepository.findOne({
-      where: { id: dto.departmentId },
+      where: { id: scopedDepartmentId },
     });
 
     if (!department) {
-      throw new NotFoundException(`Département ${dto.departmentId} non trouvé`);
+      throw new NotFoundException(
+        `Département ${scopedDepartmentId} non trouvé`,
+      );
     }
 
     // Note: Dans ce système, les départements ne sont pas isolés par tenant
@@ -141,7 +167,7 @@ export class PeriodicScheduleService {
       startDate,
       endDate,
       type: dto.type,
-      departmentId: dto.departmentId,
+      departmentId: scopedDepartmentId,
       status: ScheduleStatus.DRAFT,
       notes: dto.notes,
       createdByMembershipId: membership.id,
@@ -165,54 +191,82 @@ export class PeriodicScheduleService {
    * Récupérer tous les programmes périodiques avec pagination
    * Exclut les programmes archivés
    */
-  async findAll(userId: number, page: number = 1, limit: number = 10) {
-    console.log('[PeriodicScheduleService] findAll - userId:', userId, 'page:', page, 'limit:', limit);
-    
+  async findAll(
+    userId: number,
+    page: number = 1,
+    limit: number = 10,
+    membership?: StaffMembership,
+  ) {
+    console.log(
+      '[PeriodicScheduleService] findAll - userId:',
+      userId,
+      'page:',
+      page,
+      'limit:',
+      limit,
+    );
+
     // Vérifier d'abord tous les programmes (sans filtre userId) pour debug
     const allSchedules = await this.periodicScheduleRepository.find({
       select: ['id', 'userId', 'status', 'startDate', 'createdByMembershipId'],
       take: 10,
     });
-    console.log('[PeriodicScheduleService] findAll - Tous les programmes (premiers 10):', allSchedules);
-    
+    console.log(
+      '[PeriodicScheduleService] findAll - Tous les programmes (premiers 10):',
+      allSchedules,
+    );
+
     // Test 1 : Vérifier la requête avec seulement userId
     const testByUserId = await this.periodicScheduleRepository.findAndCount({
       where: { userId },
       take: 5,
     });
-    console.log('[PeriodicScheduleService] findAll - Test avec seulement userId:', {
-      total: testByUserId[1],
-      count: testByUserId[0].length,
-      statuses: testByUserId[0].map(s => ({ id: s.id, status: s.status })),
-    });
-    
+    console.log(
+      '[PeriodicScheduleService] findAll - Test avec seulement userId:',
+      {
+        total: testByUserId[1],
+        count: testByUserId[0].length,
+        statuses: testByUserId[0].map((s) => ({ id: s.id, status: s.status })),
+      },
+    );
+
     // Test 2 : Vérifier la requête avec Not(ARCHIVED) seul
     const testByStatus = await this.periodicScheduleRepository.findAndCount({
-      where: { 
+      where: {
         status: Not(ScheduleStatus.ARCHIVED),
       },
       take: 5,
     });
-    console.log('[PeriodicScheduleService] findAll - Test avec seulement Not(ARCHIVED):', {
-      total: testByStatus[1],
-      count: testByStatus[0].length,
-      statuses: testByStatus[0].map(s => ({ id: s.id, status: s.status })),
-    });
-    
+    console.log(
+      '[PeriodicScheduleService] findAll - Test avec seulement Not(ARCHIVED):',
+      {
+        total: testByStatus[1],
+        count: testByStatus[0].length,
+        statuses: testByStatus[0].map((s) => ({ id: s.id, status: s.status })),
+      },
+    );
+
     // Test 3 : Vérifier avec les deux conditions combinées (sans relations)
     const testCombined = await this.periodicScheduleRepository.findAndCount({
-      where: { 
+      where: {
         userId,
         status: Not(ScheduleStatus.ARCHIVED),
       },
       take: 5,
     });
-    console.log('[PeriodicScheduleService] findAll - Test combiné (sans relations):', {
-      total: testCombined[1],
-      count: testCombined[0].length,
-      data: testCombined[0].map(s => ({ id: s.id, userId: s.userId, status: s.status })),
-    });
-    
+    console.log(
+      '[PeriodicScheduleService] findAll - Test combiné (sans relations):',
+      {
+        total: testCombined[1],
+        count: testCombined[0].length,
+        data: testCombined[0].map((s) => ({
+          id: s.id,
+          userId: s.userId,
+          status: s.status,
+        })),
+      },
+    );
+
     // Requête finale avec relations
     // ⚠️ FIX: Utiliser une approche différente car Not() peut avoir des problèmes avec TypeORM
     // Récupérer tous les statuts sauf ARCHIVED explicitement
@@ -223,12 +277,21 @@ export class PeriodicScheduleService {
       ScheduleStatus.COMPLETED,
       ScheduleStatus.CANCELLED,
     ];
-    
+
+    const accessibleDepartmentIds = getAccessibleDepartmentIds(membership);
+
     const [data, total] = await this.periodicScheduleRepository.findAndCount({
-      where: { 
-        userId,
-        status: In(allowedStatuses),
-      },
+      where:
+        accessibleDepartmentIds === null
+          ? {
+              userId,
+              status: In(allowedStatuses),
+            }
+          : {
+              userId,
+              status: In(allowedStatuses),
+              departmentId: In(accessibleDepartmentIds),
+            },
       relations: ['department', 'createdByMembership', 'dailyAssignments'],
       order: { startDate: 'DESC' },
       skip: (page - 1) * limit,
@@ -239,7 +302,7 @@ export class PeriodicScheduleService {
       userId,
       total,
       dataCount: data.length,
-      dataIds: data.map(s => s.id),
+      dataIds: data.map((s) => s.id),
     });
 
     return {
@@ -256,12 +319,26 @@ export class PeriodicScheduleService {
   /**
    * Récupérer tous les programmes archivés avec pagination
    */
-  async findArchived(userId: number, page: number = 1, limit: number = 10) {
+  async findArchived(
+    userId: number,
+    page: number = 1,
+    limit: number = 10,
+    membership?: StaffMembership,
+  ) {
+    const accessibleDepartmentIds = getAccessibleDepartmentIds(membership);
+
     const [data, total] = await this.periodicScheduleRepository.findAndCount({
-      where: { 
-        userId,
-        status: ScheduleStatus.ARCHIVED,
-      },
+      where:
+        accessibleDepartmentIds === null
+          ? {
+              userId,
+              status: ScheduleStatus.ARCHIVED,
+            }
+          : {
+              userId,
+              status: ScheduleStatus.ARCHIVED,
+              departmentId: In(accessibleDepartmentIds),
+            },
       relations: ['department', 'createdByMembership', 'dailyAssignments'],
       order: { endDate: 'DESC' },
       skip: (page - 1) * limit,
@@ -282,21 +359,35 @@ export class PeriodicScheduleService {
   /**
    * Récupérer un programme par ID avec toutes les relations
    */
-  async findOne(id: number, userId: number): Promise<PeriodicSchedule> {
+  async findOne(
+    id: number,
+    userId: number,
+    membership?: StaffMembership,
+  ): Promise<PeriodicSchedule> {
+    const accessibleDepartmentIds = getAccessibleDepartmentIds(membership);
+
     const schedule = await this.periodicScheduleRepository.findOne({
-      where: { id, userId },
+      where:
+        accessibleDepartmentIds === null
+          ? { id, userId }
+          : { id, userId, departmentId: In(accessibleDepartmentIds) },
       relations: [
         'department',
         'createdByMembership',
+        'createdByMembership.identity',
         'dailyAssignments',
         'dailyAssignments.slots',
         'dailyAssignments.slots.supervisorMembership',
+          'dailyAssignments.slots.supervisorMembership.identity',
         'dailyAssignments.slots.staffAssignments',
         'dailyAssignments.slots.staffAssignments.staffMembership',
+          'dailyAssignments.slots.staffAssignments.staffMembership.identity',
         'dailyAssignments.blocAssignments',
         'dailyAssignments.blocAssignments.supervisorMembership',
+          'dailyAssignments.blocAssignments.supervisorMembership.identity',
         'dailyAssignments.blocAssignments.staffAssignments',
         'dailyAssignments.blocAssignments.staffAssignments.staffMembership',
+          'dailyAssignments.blocAssignments.staffAssignments.staffMembership.identity',
         'dailyAssignments.surgicalBlocks',
       ],
     });
@@ -316,18 +407,36 @@ export class PeriodicScheduleService {
     userId: number,
     departmentId?: number,
     type?: ScheduleType,
+    membership?: StaffMembership,
   ): Promise<PeriodicDailyAssignment[]> {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
     // Récupérer tous les programmes ACTIFS/CONFIRMED/DRAFT qui couvrent aujourd'hui
+    if (membership && departmentId) {
+      assertDepartmentAccess(
+        membership,
+        departmentId,
+        `le département ${departmentId}`,
+      );
+    }
+
+    const accessibleDepartmentIds = getAccessibleDepartmentIds(membership);
+
     const activeSchedules = await this.periodicScheduleRepository.find({
       where: {
         userId,
-        status: In([ScheduleStatus.ACTIVE, ScheduleStatus.CONFIRMED, ScheduleStatus.DRAFT]),
+        status: In([
+          ScheduleStatus.ACTIVE,
+          ScheduleStatus.CONFIRMED,
+          ScheduleStatus.DRAFT,
+        ]),
         startDate: LessThanOrEqual(today),
         endDate: MoreThanOrEqual(today),
         ...(departmentId && { departmentId }),
+        ...(!departmentId && accessibleDepartmentIds !== null
+          ? { departmentId: In(accessibleDepartmentIds) }
+          : {}),
         ...(type && { type }),
       },
       relations: ['department'],
@@ -348,12 +457,16 @@ export class PeriodicScheduleService {
         'periodicSchedule.department',
         'slots',
         'slots.supervisorMembership',
+          'slots.supervisorMembership.identity',
         'slots.staffAssignments',
         'slots.staffAssignments.staffMembership',
+          'slots.staffAssignments.staffMembership.identity',
         'blocAssignments',
         'blocAssignments.supervisorMembership',
+          'blocAssignments.supervisorMembership.identity',
         'blocAssignments.staffAssignments',
         'blocAssignments.staffAssignments.staffMembership',
+          'blocAssignments.staffAssignments.staffMembership.identity',
         'surgicalBlocks',
       ],
     });
@@ -370,19 +483,37 @@ export class PeriodicScheduleService {
     weekStart: Date,
     departmentId?: number,
     type?: ScheduleType,
+    membership?: StaffMembership,
   ): Promise<PeriodicDailyAssignment[]> {
     const weekEnd = new Date(weekStart);
     weekEnd.setDate(weekEnd.getDate() + 6);
     weekEnd.setHours(23, 59, 59, 999);
 
     // Récupérer tous les programmes ACTIFS/CONFIRMED/DRAFT qui chevauchent cette semaine
+    if (membership && departmentId) {
+      assertDepartmentAccess(
+        membership,
+        departmentId,
+        `le département ${departmentId}`,
+      );
+    }
+
+    const accessibleDepartmentIds = getAccessibleDepartmentIds(membership);
+
     const activeSchedules = await this.periodicScheduleRepository.find({
       where: {
         userId,
-        status: In([ScheduleStatus.ACTIVE, ScheduleStatus.CONFIRMED, ScheduleStatus.DRAFT]),
+        status: In([
+          ScheduleStatus.ACTIVE,
+          ScheduleStatus.CONFIRMED,
+          ScheduleStatus.DRAFT,
+        ]),
         startDate: LessThanOrEqual(weekEnd),
         endDate: MoreThanOrEqual(weekStart),
         ...(departmentId && { departmentId }),
+        ...(!departmentId && accessibleDepartmentIds !== null
+          ? { departmentId: In(accessibleDepartmentIds) }
+          : {}),
         ...(type && { type }),
       },
       relations: ['department'],
@@ -403,12 +534,16 @@ export class PeriodicScheduleService {
         'periodicSchedule.department',
         'slots',
         'slots.supervisorMembership',
+        'slots.supervisorMembership.identity',
         'slots.staffAssignments',
         'slots.staffAssignments.staffMembership',
+        'slots.staffAssignments.staffMembership.identity',
         'blocAssignments',
         'blocAssignments.supervisorMembership',
+        'blocAssignments.supervisorMembership.identity',
         'blocAssignments.staffAssignments',
         'blocAssignments.staffAssignments.staffMembership',
+        'blocAssignments.staffAssignments.staffMembership.identity',
         'surgicalBlocks',
       ],
       order: {
@@ -428,7 +563,18 @@ export class PeriodicScheduleService {
     monthStart: Date,
     departmentId?: number,
     type?: ScheduleType,
+    membership?: StaffMembership,
   ): Promise<PeriodicDailyAssignment[]> {
+    if (membership && departmentId) {
+      assertDepartmentAccess(
+        membership,
+        departmentId,
+        `le département ${departmentId}`,
+      );
+    }
+
+    const accessibleDepartmentIds = getAccessibleDepartmentIds(membership);
+
     const monthEnd = new Date(monthStart);
     monthEnd.setMonth(monthEnd.getMonth() + 1);
     monthEnd.setDate(0); // Dernier jour du mois
@@ -448,7 +594,7 @@ export class PeriodicScheduleService {
       ScheduleStatus.CONFIRMED,
       ScheduleStatus.ACTIVE,
     ];
-    
+
     const activeSchedules = await this.periodicScheduleRepository.find({
       where: {
         userId,
@@ -456,12 +602,18 @@ export class PeriodicScheduleService {
         startDate: LessThanOrEqual(monthEnd),
         endDate: MoreThanOrEqual(monthStart),
         ...(departmentId && { departmentId }),
+        ...(!departmentId && accessibleDepartmentIds !== null
+          ? { departmentId: In(accessibleDepartmentIds) }
+          : {}),
         ...(type && { type }),
       },
       relations: ['department'],
     });
 
-    console.log('[PeriodicScheduleService] getMonthSchedule - Programmes trouvés:', activeSchedules.length);
+    console.log(
+      '[PeriodicScheduleService] getMonthSchedule - Programmes trouvés:',
+      activeSchedules.length,
+    );
 
     if (activeSchedules.length === 0) {
       return [];
@@ -478,12 +630,16 @@ export class PeriodicScheduleService {
         'periodicSchedule.department',
         'slots',
         'slots.supervisorMembership',
+        'slots.supervisorMembership.identity',
         'slots.staffAssignments',
         'slots.staffAssignments.staffMembership',
+        'slots.staffAssignments.staffMembership.identity',
         'blocAssignments',
         'blocAssignments.supervisorMembership',
+        'blocAssignments.supervisorMembership.identity',
         'blocAssignments.staffAssignments',
         'blocAssignments.staffAssignments.staffMembership',
+        'blocAssignments.staffAssignments.staffMembership.identity',
         'surgicalBlocks',
       ],
       order: {
@@ -491,18 +647,24 @@ export class PeriodicScheduleService {
       },
     });
 
-    console.log('[PeriodicScheduleService] getMonthSchedule - Assignations trouvées:', dailyAssignments.length);
+    console.log(
+      '[PeriodicScheduleService] getMonthSchedule - Assignations trouvées:',
+      dailyAssignments.length,
+    );
     const firstAssignment = dailyAssignments[0];
     if (firstAssignment) {
-      console.log('[PeriodicScheduleService] getMonthSchedule - Première assignation:', {
-        id: firstAssignment.id,
-        date: firstAssignment.date,
-        scheduleId: firstAssignment.periodicScheduleId,
-        hasSlots: !!firstAssignment.slots,
-        slotsCount: firstAssignment.slots?.length || 0,
-        hasBlocs: !!firstAssignment.blocAssignments,
-        blocsCount: firstAssignment.blocAssignments?.length || 0,
-      });
+      console.log(
+        '[PeriodicScheduleService] getMonthSchedule - Première assignation:',
+        {
+          id: firstAssignment.id,
+          date: firstAssignment.date,
+          scheduleId: firstAssignment.periodicScheduleId,
+          hasSlots: !!firstAssignment.slots,
+          slotsCount: firstAssignment.slots?.length || 0,
+          hasBlocs: !!firstAssignment.blocAssignments,
+          blocsCount: firstAssignment.blocAssignments?.length || 0,
+        },
+      );
     }
 
     return dailyAssignments;
@@ -559,7 +721,9 @@ export class PeriodicScheduleService {
     if (status) {
       qb.andWhere('schedule.status = :status', { status });
     } else {
-      qb.andWhere('schedule.status != :cancelled', { cancelled: ScheduleStatus.CANCELLED });
+      qb.andWhere('schedule.status != :cancelled', {
+        cancelled: ScheduleStatus.CANCELLED,
+      });
     }
 
     qb.orderBy('schedule.startDate', 'DESC')
@@ -585,7 +749,7 @@ export class PeriodicScheduleService {
 
   /**
    * Ajouter/modifier les assignations d'un jour
-   * ⚠️ VALIDATIONS STRICTES selon le type de programme
+   * ✅ VALIDATIONS strictes selon le type de programme
    */
   async addDailyAssignment(
     scheduleId: number,
@@ -593,36 +757,47 @@ export class PeriodicScheduleService {
     userId: number,
     membership: StaffMembership,
   ): Promise<PeriodicDailyAssignment> {
-    const hasAdminRole =
+    const hasAuthorizedRole =
       Array.isArray(membership.roles) &&
-      membership.roles.some((r) => r.role === StaffRole.ADMIN_HOPITAL);
-    if (!hasAdminRole) {
-      throw new ForbiddenException('Seuls les administrateurs hospitaliers peuvent modifier les assignations');
+      membership.roles.some((r) => SCHEDULE_UPDATE_ROLES.includes(r.role));
+    if (!hasAuthorizedRole) {
+      throw new ForbiddenException(
+        'Seuls les administrateurs, médecins directeurs, chefs de service et infirmiers chefs peuvent modifier les assignations',
+      );
     }
 
     // Récupérer le programme
-    const schedule = await this.periodicScheduleRepository.findOne({
-      where: { id: scheduleId, userId },
-    });
+    const schedule = await this.findOne(scheduleId, userId, membership);
 
     if (!schedule) {
-      throw new NotFoundException(`Programme périodique ${scheduleId} non trouvé`);
+      throw new NotFoundException(
+        `Programme périodique ${scheduleId} non trouvé`,
+      );
     }
 
     // ✅ SÉCURITÉ: Seul le créateur peut modifier son programme
     if (schedule.createdByMembershipId !== membership.id) {
-      throw new ForbiddenException('Vous ne pouvez modifier que les programmes que vous avez créés');
+      throw new ForbiddenException(
+        'Vous ne pouvez modifier que les programmes que vous avez créés',
+      );
     }
 
     // ✅ VALIDATION: Ne peut être modifié que si DRAFT
     if (!schedule.canBeModified()) {
-      throw new BadRequestException('Le programme ne peut être modifié qu\'en statut DRAFT');
+      throw new BadRequestException(
+        "Le programme ne peut être modifié qu'en statut DRAFT",
+      );
     }
 
     // Valider que la date est dans la période
     const assignmentDate = new Date(dto.date);
-    if (assignmentDate < schedule.startDate || assignmentDate > schedule.endDate) {
-      throw new BadRequestException('La date doit être dans la période du programme');
+    if (
+      assignmentDate < schedule.startDate ||
+      assignmentDate > schedule.endDate
+    ) {
+      throw new BadRequestException(
+        'La date doit être dans la période du programme',
+      );
     }
 
     // Vérifier si une assignation existe déjà pour ce jour
@@ -631,7 +806,12 @@ export class PeriodicScheduleService {
         periodicScheduleId: scheduleId,
         date: assignmentDate,
       },
-      relations: ['slots', 'slots.staffAssignments', 'blocAssignments', 'blocAssignments.staffAssignments'],
+      relations: [
+        'slots',
+        'slots.staffAssignments',
+        'blocAssignments',
+        'blocAssignments.staffAssignments',
+      ],
     });
 
     if (!dailyAssignment) {
@@ -642,21 +822,29 @@ export class PeriodicScheduleService {
       await this.dailyAssignmentRepository.save(dailyAssignment);
     } else {
       // Supprimer les créneaux et blocs existants (cascade supprimera les assignations)
-      await this.scheduleSlotRepository.delete({ dailyAssignmentId: dailyAssignment.id });
-      await this.blocAssignmentRepository.delete({ dailyAssignmentId: dailyAssignment.id });
+      await this.scheduleSlotRepository.delete({
+        dailyAssignmentId: dailyAssignment.id,
+      });
+      await this.blocAssignmentRepository.delete({
+        dailyAssignmentId: dailyAssignment.id,
+      });
     }
 
     // ✅ VALIDATIONS STRICTES selon le type
     if (schedule.type === ScheduleType.PERMANENCE) {
       // PERMANENCE: Utiliser les créneaux (A, B, AB)
       if (!dto.slots || dto.slots.length === 0) {
-        throw new BadRequestException('Au moins un créneau horaire est requis pour une PERMANENCE');
+        throw new BadRequestException(
+          'Au moins un créneau horaire est requis pour une PERMANENCE',
+        );
       }
 
       // Valider que chaque créneau a un superviseur
       for (const slotDto of dto.slots) {
         if (!slotDto.supervisorMembershipId) {
-          throw new BadRequestException('Chaque créneau doit avoir un médecin superviseur');
+          throw new BadRequestException(
+            'Chaque créneau doit avoir un médecin superviseur',
+          );
         }
 
         // Valider que le superviseur appartient à la structure (tenant)
@@ -691,17 +879,20 @@ export class PeriodicScheduleService {
           }
         }
       }
-
     } else if (schedule.type === ScheduleType.BLOC_OPERATOIRE) {
       // BLOC_OPERATOIRE: Utiliser les blocs opératoires (Bloc 1, Bloc 2, etc.)
       if (!dto.blocs || dto.blocs.length === 0) {
-        throw new BadRequestException('Au moins un bloc opératoire est requis pour un BLOC_OPERATOIRE');
+        throw new BadRequestException(
+          'Au moins un bloc opératoire est requis pour un BLOC_OPERATOIRE',
+        );
       }
 
       // Valider que chaque bloc a un superviseur
       for (const blocDto of dto.blocs) {
         if (!blocDto.supervisorMembershipId) {
-          throw new BadRequestException('Chaque bloc opératoire doit avoir un médecin superviseur');
+          throw new BadRequestException(
+            'Chaque bloc opératoire doit avoir un médecin superviseur',
+          );
         }
 
         // Valider que le superviseur appartient à la structure (tenant)
@@ -721,7 +912,9 @@ export class PeriodicScheduleService {
         );
 
         if (!validation.isValid) {
-          throw new BadRequestException(`Conflits détectés : ${validation.errors.join(', ')}`);
+          throw new BadRequestException(
+            `Conflits détectés : ${validation.errors.join(', ')}`,
+          );
         }
 
         // Créer le bloc opératoire
@@ -760,8 +953,12 @@ export class PeriodicScheduleService {
 
       if (!finalValidation.isValid) {
         // Rollback : supprimer ce qui a été créé
-        await this.blocAssignmentRepository.delete({ dailyAssignmentId: dailyAssignment.id });
-        throw new BadRequestException(`Conflits détectés après création : ${finalValidation.errors.join(', ')}`);
+        await this.blocAssignmentRepository.delete({
+          dailyAssignmentId: dailyAssignment.id,
+        });
+        throw new BadRequestException(
+          `Conflits détectés après création : ${finalValidation.errors.join(', ')}`,
+        );
       }
 
       // Afficher les warnings si présents
@@ -798,18 +995,22 @@ export class PeriodicScheduleService {
     userId: number,
     membership: StaffMembership,
   ): Promise<PeriodicSchedule> {
-    const hasAdminRole =
+    const hasAuthorizedRole =
       Array.isArray(membership.roles) &&
-      membership.roles.some((r) => r.role === StaffRole.ADMIN_HOPITAL);
-    if (!hasAdminRole) {
-      throw new ForbiddenException('Seuls les administrateurs hospitaliers peuvent confirmer un programme');
+      membership.roles.some((r) => SCHEDULE_UPDATE_ROLES.includes(r.role));
+    if (!hasAuthorizedRole) {
+      throw new ForbiddenException(
+        'Seuls les administrateurs, médecins directeurs, chefs de service et infirmiers chefs peuvent confirmer un programme',
+      );
     }
 
-    const schedule = await this.findOne(id, userId);
+    const schedule = await this.findOne(id, userId, membership);
 
     // ✅ SÉCURITÉ: Seul le créateur peut modifier son programme
     if (schedule.createdByMembershipId !== membership.id) {
-      throw new ForbiddenException('Vous ne pouvez modifier que les programmes que vous avez créés');
+      throw new ForbiddenException(
+        'Vous ne pouvez modifier que les programmes que vous avez créés',
+      );
     }
 
     if (!schedule.canBeConfirmed()) {
@@ -830,18 +1031,22 @@ export class PeriodicScheduleService {
     userId: number,
     membership: StaffMembership,
   ): Promise<PeriodicSchedule> {
-    const hasAdminRole =
+    const hasAuthorizedRole =
       Array.isArray(membership.roles) &&
-      membership.roles.some((r) => r.role === StaffRole.ADMIN_HOPITAL);
-    if (!hasAdminRole) {
-      throw new ForbiddenException('Seuls les administrateurs hospitaliers peuvent activer un programme');
+      membership.roles.some((r) => SCHEDULE_UPDATE_ROLES.includes(r.role));
+    if (!hasAuthorizedRole) {
+      throw new ForbiddenException(
+        'Seuls les administrateurs, médecins directeurs, chefs de service et infirmiers chefs peuvent activer un programme',
+      );
     }
 
-    const schedule = await this.findOne(id, userId);
+    const schedule = await this.findOne(id, userId, membership);
 
     // ✅ SÉCURITÉ: Seul le créateur peut modifier son programme
     if (schedule.createdByMembershipId !== membership.id) {
-      throw new ForbiddenException('Vous ne pouvez modifier que les programmes que vous avez créés');
+      throw new ForbiddenException(
+        'Vous ne pouvez modifier que les programmes que vous avez créés',
+      );
     }
 
     if (!schedule.canBeActivated()) {
@@ -861,18 +1066,22 @@ export class PeriodicScheduleService {
     userId: number,
     membership: StaffMembership,
   ): Promise<PeriodicSchedule> {
-    const hasAdminRole =
+    const hasAuthorizedRole =
       Array.isArray(membership.roles) &&
-      membership.roles.some((r) => r.role === StaffRole.ADMIN_HOPITAL);
-    if (!hasAdminRole) {
-      throw new ForbiddenException('Seuls les administrateurs hospitaliers peuvent annuler un programme');
+      membership.roles.some((r) => SCHEDULE_UPDATE_ROLES.includes(r.role));
+    if (!hasAuthorizedRole) {
+      throw new ForbiddenException(
+        'Seuls les administrateurs, médecins directeurs, chefs de service et infirmiers chefs peuvent annuler un programme',
+      );
     }
 
-    const schedule = await this.findOne(id, userId);
+    const schedule = await this.findOne(id, userId, membership);
 
     // ✅ SÉCURITÉ: Seul le créateur peut modifier son programme
     if (schedule.createdByMembershipId !== membership.id) {
-      throw new ForbiddenException('Vous ne pouvez modifier que les programmes que vous avez créés');
+      throw new ForbiddenException(
+        'Vous ne pouvez modifier que les programmes que vous avez créés',
+      );
     }
 
     if (!schedule.canBeCancelled()) {
@@ -888,24 +1097,37 @@ export class PeriodicScheduleService {
    * Supprimer un programme
    * ⚠️ Interdit si CONFIRMED ou ACTIVE
    */
-  async delete(id: number, userId: number, membership: StaffMembership): Promise<void> {
+  async delete(
+    id: number,
+    userId: number,
+    membership: StaffMembership,
+  ): Promise<void> {
     const hasAdminRole =
       Array.isArray(membership.roles) &&
       membership.roles.some((r) => r.role === StaffRole.ADMIN_HOPITAL);
     if (!hasAdminRole) {
-      throw new ForbiddenException('Seuls les administrateurs hospitaliers peuvent supprimer un programme');
+      throw new ForbiddenException(
+        'Seuls les administrateurs hospitaliers peuvent supprimer un programme',
+      );
     }
 
-    const schedule = await this.findOne(id, userId);
+    const schedule = await this.findOne(id, userId, membership);
 
     // ✅ SÉCURITÉ: Seul le créateur peut supprimer son programme
     if (schedule.createdByMembershipId !== membership.id) {
-      throw new ForbiddenException('Vous ne pouvez supprimer que les programmes que vous avez créés');
+      throw new ForbiddenException(
+        'Vous ne pouvez supprimer que les programmes que vous avez créés',
+      );
     }
 
     // ✅ VALIDATION: Ne peut être supprimé que si DRAFT ou CANCELLED
-    if (schedule.status === ScheduleStatus.CONFIRMED || schedule.status === ScheduleStatus.ACTIVE) {
-      throw new BadRequestException('Un programme confirmé ou actif ne peut pas être supprimé');
+    if (
+      schedule.status === ScheduleStatus.CONFIRMED ||
+      schedule.status === ScheduleStatus.ACTIVE
+    ) {
+      throw new BadRequestException(
+        'Un programme confirmé ou actif ne peut pas être supprimé',
+      );
     }
 
     await this.periodicScheduleRepository.remove(schedule);
@@ -927,7 +1149,9 @@ export class PeriodicScheduleService {
     });
 
     if (!m) {
-      throw new ForbiddenException('Ce staff n\'appartient pas à votre établissement');
+      throw new ForbiddenException(
+        "Ce staff n'appartient pas à votre établissement",
+      );
     }
   }
 
@@ -943,18 +1167,22 @@ export class PeriodicScheduleService {
     userId: number,
     membership: StaffMembership,
   ): Promise<RotationPattern> {
-    const hasAdminRole =
+    const hasAuthorizedRole =
       Array.isArray(membership.roles) &&
-      membership.roles.some((r) => r.role === StaffRole.ADMIN_HOPITAL);
-    if (!hasAdminRole) {
-      throw new ForbiddenException('Seuls les administrateurs hospitaliers peuvent créer des modèles de roulement');
+      membership.roles.some((r) => SCHEDULE_UPDATE_ROLES.includes(r.role));
+    if (!hasAuthorizedRole) {
+      throw new ForbiddenException(
+        'Seuls les administrateurs, médecins directeurs, chefs de service et infirmiers chefs peuvent créer des modèles de roulement',
+      );
     }
 
     // Si periodicScheduleId est fourni, valider qu'il existe et appartient au tenant
     if (dto.periodicScheduleId) {
-      const schedule = await this.periodicScheduleRepository.findOne({
-        where: { id: dto.periodicScheduleId, userId },
-      });
+      const schedule = await this.findOne(
+        dto.periodicScheduleId,
+        userId,
+        membership,
+      );
       if (!schedule) {
         throw new NotFoundException('Programme non trouvé');
       }
@@ -963,20 +1191,32 @@ export class PeriodicScheduleService {
     // ✅ Sécurité: valider toutes les références membership (anti cross-tenant)
     if (dto.slots) {
       for (const s of dto.slots) {
-        await this.validateMembershipBelongsToStructure(s.supervisorMembershipId, membership.structureId);
+        await this.validateMembershipBelongsToStructure(
+          s.supervisorMembershipId,
+          membership.structureId,
+        );
         if (s.collaboratorMembershipIds) {
           for (const cId of s.collaboratorMembershipIds) {
-            await this.validateMembershipBelongsToStructure(cId, membership.structureId);
+            await this.validateMembershipBelongsToStructure(
+              cId,
+              membership.structureId,
+            );
           }
         }
       }
     }
     if (dto.blocs) {
       for (const b of dto.blocs) {
-        await this.validateMembershipBelongsToStructure(b.supervisorMembershipId, membership.structureId);
+        await this.validateMembershipBelongsToStructure(
+          b.supervisorMembershipId,
+          membership.structureId,
+        );
         if (b.collaborators) {
           for (const c of b.collaborators) {
-            await this.validateMembershipBelongsToStructure(c.staffMembershipId, membership.structureId);
+            await this.validateMembershipBelongsToStructure(
+              c.staffMembershipId,
+              membership.structureId,
+            );
           }
         }
       }
@@ -1004,24 +1244,26 @@ export class PeriodicScheduleService {
     userId: number,
     membership: StaffMembership,
   ): Promise<PeriodicDailyAssignment[]> {
-    const hasAdminRole =
+    const hasAuthorizedRole =
       Array.isArray(membership.roles) &&
-      membership.roles.some((r) => r.role === StaffRole.ADMIN_HOPITAL);
-    if (!hasAdminRole) {
-      throw new ForbiddenException('Seuls les administrateurs hospitaliers peuvent appliquer des modèles de roulement');
+      membership.roles.some((r) => SCHEDULE_UPDATE_ROLES.includes(r.role));
+    if (!hasAuthorizedRole) {
+      throw new ForbiddenException(
+        'Seuls les administrateurs, médecins directeurs, chefs de service et infirmiers chefs peuvent appliquer des modèles de roulement',
+      );
     }
 
     // Récupérer le programme
-    const schedule = await this.periodicScheduleRepository.findOne({
-      where: { id: scheduleId, userId },
-    });
+    const schedule = await this.findOne(scheduleId, userId, membership);
     if (!schedule) {
       throw new NotFoundException('Programme non trouvé');
     }
 
     // Valider que le programme est en DRAFT
     if (schedule.status !== ScheduleStatus.DRAFT) {
-      throw new BadRequestException('Le programme doit être en brouillon pour appliquer un modèle de roulement');
+      throw new BadRequestException(
+        'Le programme doit être en brouillon pour appliquer un modèle de roulement',
+      );
     }
 
     // Récupérer le pattern
@@ -1063,8 +1305,12 @@ export class PeriodicScheduleService {
         await this.dailyAssignmentRepository.save(dailyAssignment);
       } else {
         // Supprimer les créneaux et blocs existants
-        await this.scheduleSlotRepository.delete({ dailyAssignmentId: dailyAssignment.id });
-        await this.blocAssignmentRepository.delete({ dailyAssignmentId: dailyAssignment.id });
+        await this.scheduleSlotRepository.delete({
+          dailyAssignmentId: dailyAssignment.id,
+        });
+        await this.blocAssignmentRepository.delete({
+          dailyAssignmentId: dailyAssignment.id,
+        });
       }
 
       // Appliquer les slots du pattern (pour PERMANENCE)
@@ -1085,13 +1331,20 @@ export class PeriodicScheduleService {
             const savedSlot = await this.scheduleSlotRepository.save(slot);
 
             // Créer les assignations de collaborateurs
-            if (patternSlot.collaboratorMembershipIds && patternSlot.collaboratorMembershipIds.length > 0) {
+            if (
+              patternSlot.collaboratorMembershipIds &&
+              patternSlot.collaboratorMembershipIds.length > 0
+            ) {
               for (const collaboratorId of patternSlot.collaboratorMembershipIds) {
-                await this.validateMembershipBelongsToStructure(collaboratorId, membership.structureId);
-                const staffAssignment = this.slotStaffAssignmentRepository.create({
-                  slotId: savedSlot.id,
-                  staffMembershipId: collaboratorId,
-                });
+                await this.validateMembershipBelongsToStructure(
+                  collaboratorId,
+                  membership.structureId,
+                );
+                const staffAssignment =
+                  this.slotStaffAssignmentRepository.create({
+                    slotId: savedSlot.id,
+                    staffMembershipId: collaboratorId,
+                  });
                 await this.slotStaffAssignmentRepository.save(staffAssignment);
               }
             }
@@ -1117,17 +1370,21 @@ export class PeriodicScheduleService {
             const savedBloc = await this.blocAssignmentRepository.save(bloc);
 
             // Créer les assignations de collaborateurs
-            if (patternBloc.collaborators && patternBloc.collaborators.length > 0) {
+            if (
+              patternBloc.collaborators &&
+              patternBloc.collaborators.length > 0
+            ) {
               for (const collaborator of patternBloc.collaborators) {
                 await this.validateMembershipBelongsToStructure(
                   collaborator.staffMembershipId,
                   membership.structureId,
                 );
-                const staffAssignment = this.blocStaffAssignmentRepository.create({
-                  blocAssignmentId: savedBloc.id,
-                  staffMembershipId: collaborator.staffMembershipId,
-                  scheduleRole: collaborator.scheduleRole,
-                });
+                const staffAssignment =
+                  this.blocStaffAssignmentRepository.create({
+                    blocAssignmentId: savedBloc.id,
+                    staffMembershipId: collaborator.staffMembershipId,
+                    scheduleRole: collaborator.scheduleRole,
+                  });
                 await this.blocStaffAssignmentRepository.save(staffAssignment);
               }
             }
@@ -1161,12 +1418,13 @@ export class PeriodicScheduleService {
   /**
    * Récupérer les modèles de roulement d'un programme
    */
-  async getRotationPatterns(scheduleId: number, userId: number): Promise<RotationPattern[]> {
+  async getRotationPatterns(
+    scheduleId: number,
+    userId: number,
+    membership?: StaffMembership,
+  ): Promise<RotationPattern[]> {
     // ✅ Sécurité tenant: le programme doit appartenir à userId
-    const schedule = await this.periodicScheduleRepository.findOne({
-      where: { id: scheduleId, userId },
-      select: ['id'],
-    });
+    const schedule = await this.findOne(scheduleId, userId, membership);
     if (!schedule) {
       throw new NotFoundException('Programme non trouvé');
     }
@@ -1176,4 +1434,3 @@ export class PeriodicScheduleService {
     });
   }
 }
-

@@ -43,6 +43,7 @@ describe('RoleBasedGuard', () => {
           provide: Reflector,
           useValue: {
             get: jest.fn(),
+            getAllAndOverride: jest.fn().mockReturnValue(false),
           },
         },
       ],

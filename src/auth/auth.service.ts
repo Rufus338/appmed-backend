@@ -57,7 +57,7 @@ export class AuthService {
           type: NotificationType.ACCOUNT_CREATED,
           priority: NotificationPriority.HIGH,
           title: 'Compte créé avec succès',
-          message: 'Votre compte AppMed a été créé. Veuillez vérifier votre email pour activer votre compte.',
+          message: 'Votre compte MediQora a été créé. Veuillez vérifier votre email pour activer votre compte.',
           data: { email: user.email },
         });
       } catch (notifError) {
@@ -92,12 +92,14 @@ export class AuthService {
     const user = await this.userService.findByEmail(email);
     if (!user) {
       this.logger.warn(`Tentative de connexion avec email inconnu: ${email}`);
-      throw new UnauthorizedException('Utilisateur introuvable');
+      // ✅ SÉCURITÉ: Message générique pour empêcher l'énumération de comptes
+      throw new UnauthorizedException('Email ou mot de passe incorrect');
     }
     const ok = await this.hashService.compare(pass, user.hashedPassword);
     if (!ok) {
       this.logger.warn(`Mot de passe invalide pour: ${email}`);
-      throw new UnauthorizedException('Mot de passe invalide');
+      // ✅ SÉCURITÉ: Même message générique que ci-dessus
+      throw new UnauthorizedException('Email ou mot de passe incorrect');
     }
     return user;
   }

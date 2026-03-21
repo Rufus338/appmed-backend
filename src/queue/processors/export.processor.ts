@@ -142,7 +142,7 @@ export class ExportProcessor {
       size: 'A4',
       info: {
         Title: `Export ${entity}`,
-        Author: 'AppMed',
+        Author: 'MediQora',
         Subject: `Export de données ${entity}`,
         CreationDate: new Date(),
       },

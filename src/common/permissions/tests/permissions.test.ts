@@ -31,9 +31,9 @@ describe('PermissionsService', () => {
     email: 'secretaire@test.com',
   };
 
-  const adminHopitalContext: StaffContext = {
+  const adminLocalContext: StaffContext = {
     staffId: 4,
-    staffRole: StaffRole.ADMIN_HOPITAL,
+    staffRole: StaffRole.ADMIN_LOCAL,
     structureId: 1,
     userId: 4,
     email: 'admin@test.com',
@@ -133,7 +133,7 @@ describe('PermissionsService', () => {
       const autorisedRoles = [
         medecinContext,
         infirmierContext,
-        adminHopitalContext,
+        adminLocalContext,
       ];
 
       autorisedRoles.forEach((context) => {
@@ -220,7 +220,7 @@ describe('PermissionsService', () => {
       const autorisedRoles = [
         medecinContext,
         infirmierContext,
-        adminHopitalContext,
+        adminLocalContext,
       ];
 
       autorisedRoles.forEach((context) => {
@@ -237,7 +237,7 @@ describe('PermissionsService', () => {
   describe('Permissions DASHBOARD', () => {
     it('Seul ADMIN_HOPITAL peut VIEW_STATISTICS', () => {
       const adminResult = service.hasPermission(
-        adminHopitalContext,
+        adminLocalContext,
         ResourceType.DASHBOARD,
         Permission.VIEW_STATISTICS,
       );
@@ -333,7 +333,8 @@ describe('PermissionsService', () => {
 
     it("ADMIN_HOPITAL peut accéder aux ressources d'autres utilisateurs", () => {
       const result = service.canAccessResource(
-        adminHopitalContext,
+        adminLocalContext,
+        
         ResourceType.CONSULTATION,
         Permission.READ,
         medecinContext.userId, // autre utilisateur

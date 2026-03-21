@@ -13,6 +13,7 @@ import { DossierMedical } from '../dossier-medical/dossier-medical.entity';
 import { Patient } from '../patient/patient.entity';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
+import { SubscriptionIaQuotaService } from '../subscription/subscription-ia-quota.service';
 
 @Injectable()
 export class IAService {
@@ -28,6 +29,7 @@ export class IAService {
     @InjectRepository(Patient)
     private readonly patientRepo: Repository<Patient>,
     private readonly configService: ConfigService,
+    private readonly iaQuotaService: SubscriptionIaQuotaService,
   ) {
     this.initializeIA();
   }
@@ -377,6 +379,9 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
       this.logger.debug(
         `Analyse consultation ${consultationId} pour utilisateur ${userId}`,
       );
+
+      // ✅ QUOTA IA CONSULTATION: incrémente + bloque si dépassé
+      await this.iaQuotaService.incrementAndCheck(userId, 'consultation');
 
       const consultation = await this.consultationRepo.findOne({
         where: { id: consultationId },

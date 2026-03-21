@@ -15,7 +15,7 @@ export class AppController {
     return {
       status: 'ok',
       timestamp: new Date().toISOString(),
-      message: 'AppMed backend is running',
+      message: 'MediQora backend is running',
     };
   }
 }

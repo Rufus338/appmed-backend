@@ -265,7 +265,7 @@ describe('OrdonnanceController', () => {
       } as any);
       const result = await controller.getByConsultation(
         consultationId,
-        mockMembership,
+        mockMembership as unknown as StaffMembership,
       );
       expect(service.getOrdonnancesByConsultationId).toHaveBeenCalledWith(
         consultationId,
@@ -319,7 +319,10 @@ describe('OrdonnanceController', () => {
       };
 
       await expect(
-        controller.getByConsultation(1, mockMembership),
+        controller.getByConsultation(
+          1,
+          mockMembership as unknown as StaffMembership,
+        ),
       ).rejects.toThrow(error);
     });
   });
@@ -362,32 +365,21 @@ describe('OrdonnanceController', () => {
         positionTitle: undefined,
         departmentId: undefined,
       };
-      const mockRes = {
-        type: jest.fn().mockReturnThis(),
-        set: jest.fn().mockReturnThis(),
-        send: jest.fn(),
-      };
 
       jest
         .spyOn(service, 'exportCsvByConsultation')
         .mockResolvedValue(Buffer.from('csv data'));
 
-      await controller.exportCsv(
+      const stream = await controller.exportCsv(
         consultationId,
-        mockMembership,
-        mockRes as any,
+        mockMembership as unknown as StaffMembership,
       );
 
       expect(service.exportCsvByConsultation).toHaveBeenCalledWith(
         consultationId,
         1,
       );
-      expect(mockRes.type).toHaveBeenCalledWith('text/csv');
-      expect(mockRes.set).toHaveBeenCalledWith(
-        'Content-Disposition',
-        expect.stringContaining('ordonnances_consultation_1.csv'),
-      );
-      expect(mockRes.send).toHaveBeenCalled();
+      expect(stream).toBeDefined();
     });
   });
 });

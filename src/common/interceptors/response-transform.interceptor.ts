@@ -5,6 +5,7 @@ import {
   CallHandler,
   HttpException,
   Logger,
+  StreamableFile,
 } from '@nestjs/common';
 import { Observable, throwError } from 'rxjs';
 import { map, catchError } from 'rxjs/operators';
@@ -24,6 +25,11 @@ export class ResponseTransformInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
     return next.handle().pipe(
       map((data) => {
+        // ⚠️ IMPORTANT: Ne jamais envelopper les réponses binaires/stream
+        if (data instanceof StreamableFile || Buffer.isBuffer(data)) {
+          return data;
+        }
+
         // Si la réponse est un tableau avec count (pagination)
         if (
           Array.isArray(data) &&

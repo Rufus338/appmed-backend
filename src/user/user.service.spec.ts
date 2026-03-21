@@ -10,6 +10,7 @@ import { AppLogger } from '../common/logger/logger.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { ConflictException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
+import { Identity } from '../auth/entities/identity.entity';
 
 // Mock repository
 const mockUserRepository = () => ({
@@ -38,6 +39,14 @@ describe('UserService', () => {
           useValue: {
             find: jest.fn(),
             save: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(Identity),
+          useValue: {
+            findOne: jest.fn(),
+            save: jest.fn(),
+            create: jest.fn(),
           },
         },
         {

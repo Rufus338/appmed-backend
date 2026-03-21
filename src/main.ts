@@ -178,6 +178,7 @@ async function bootstrap() {
           'http://localhost:3001',
           'http://localhost:5173',
           'http://localhost:5174',
+          'http://localhost:8081',
           'http://127.0.0.1:3000',
           'http://127.0.0.1:5173',
         ];
@@ -222,6 +223,7 @@ async function bootstrap() {
       'http://localhost:3001',
       'http://localhost:5173',
       'http://localhost:5174',
+      'http://localhost:8081',
       'http://127.0.0.1:3000',
       'http://127.0.0.1:5173',
     ];
@@ -328,7 +330,10 @@ async function bootstrap() {
       skipMissingProperties: false,
       skipUndefinedProperties: true,
       transformOptions: {
-        enableImplicitConversion: true,
+        // ✅ SÉCURITÉ: enableImplicitConversion désactivé
+        // Empêche les attaquants de contourner les validations de type
+        // (ex: envoyer une string où un number est attendu)
+        enableImplicitConversion: false,
       },
       disableErrorMessages: nodeEnv === 'production',
       exceptionFactory: (errors) => {
@@ -350,8 +355,8 @@ async function bootstrap() {
     // Swagger configuration (development only)
     if (nodeEnv !== 'production') {
       const swaggerConfig = new DocumentBuilder()
-        .setTitle('AppMed API')
-        .setDescription('Documentation API AppMed')
+        .setTitle('MediQora API')
+        .setDescription('Documentation API MediQora')
         .setVersion('1.0')
         .addBearerAuth(
           { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
@@ -370,14 +375,21 @@ async function bootstrap() {
     // Health check endpoint
     const server = app.getHttpAdapter().getInstance();
     server.get('/api/health', (_req: any, res: any) => {
-      res.status(200).json({
+      // ✅ SÉCURITÉ: Ne pas exposer les infos sensibles en production
+      const healthResponse: Record<string, any> = {
         status: 'ok',
         timestamp: new Date().toISOString(),
-        env: nodeEnv,
-        version: process.env.npm_package_version,
-        uptime: process.uptime(),
-        memory: process.memoryUsage(),
-      });
+      };
+
+      // Infos détaillées uniquement en développement
+      if (nodeEnv !== 'production') {
+        healthResponse.env = nodeEnv;
+        healthResponse.version = process.env.npm_package_version;
+        healthResponse.uptime = process.uptime();
+        healthResponse.memory = process.memoryUsage();
+      }
+
+      res.status(200).json(healthResponse);
     });
 
     // Global prefix

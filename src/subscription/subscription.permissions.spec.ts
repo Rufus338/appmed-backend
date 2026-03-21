@@ -11,6 +11,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Reflector } from '@nestjs/core';
 import { SubscriptionController } from './subscription.controller';
 import { SubscriptionService } from './subscription.service';
+import { PaymentService } from '../payment/payment.service';
 import { AccessDecisionService } from '../security/access-decision.service';
 import { BreakGlassService } from '../security/break-glass.service';
 import {
@@ -41,6 +42,7 @@ describe('🔐 SubscriptionController — Tests de permissions', () => {
         },
         { provide: JwtService, useValue: { verifyAsync: jest.fn(), sign: jest.fn() } },
         { provide: ConfigService, useValue: { get: jest.fn() } },
+        { provide: PaymentService, useValue: { getGateway: jest.fn() } },
         { provide: Reflector, useValue: { get: jest.fn() } },
         { provide: 'IdentityRepository', useValue: { findOneBy: jest.fn() } },
         { provide: 'StaffMembershipRepository', useValue: { findByIdentityId: jest.fn() } },
@@ -56,7 +58,9 @@ describe('🔐 SubscriptionController — Tests de permissions', () => {
   });
 
   afterAll(async () => {
-    await app.close();
+    if (app) {
+      await app.close();
+    }
   });
 
   describe('✅ ROLE GROUPS — Vérification', () => {

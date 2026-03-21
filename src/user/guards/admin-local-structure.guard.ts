@@ -37,7 +37,25 @@ export class AdminLocalStructureGuard implements CanActivate {
       throw new UnauthorizedException('Vous devez être connecté');
     }
 
-    // 2. Vérifier que le contexte membership est présent
+    // 2. ✅ BYPASS pour le propriétaire de la plateforme (Global Admin)
+    if (user?.role === 'admin') {
+      this.logger.log('Guard AdminLocalStructure: ✅ GLOBAL ADMIN BYPASS');
+      return true;
+    }
+
+    // 3. ✅ BYPASS partiel pour les propriétaires de structure (Hospital Owner)
+    // Ils n'ont pas de "vrai" membership mais doivent pouvoir modifier LEUR structure
+    if (user?.isOwner) {
+      const targetUserId = parseInt(request.params.id, 10);
+      if (user.userId === targetUserId) {
+        this.logger.log(
+          `Guard AdminLocalStructure: ✅ OWNER ACCESS - structure ${user.userId}`,
+        );
+        return true;
+      }
+    }
+
+    // 4. Vérifier que le contexte membership est présent (pour le staff standard)
     if (!user.membership) {
       this.logger.warn(
         `Guard AdminLocalStructure: L'utilisateur ${user.userId} n'a pas de membership actif`,
@@ -54,7 +72,7 @@ export class AdminLocalStructureGuard implements CanActivate {
       (role) => role.role === StaffRole.ADMIN_HOPITAL,
     );
 
-    // 3. Vérifier que le membre a le rôle ADMIN_HOPITAL
+    // 5. Vérifier que le membre a le rôle ADMIN_HOPITAL
     if (!hasAdminRole) {
       this.logger.warn(
         `Guard AdminLocalStructure: Membership ${membership.id} sans rôle ADMIN_HOPITAL`,
@@ -64,7 +82,7 @@ export class AdminLocalStructureGuard implements CanActivate {
       );
     }
 
-    // 5. Extraire le userId de la route
+    // 6. Extraire le userId de la route
     const targetUserId = parseInt(request.params.id, 10);
     if (isNaN(targetUserId)) {
       this.logger.warn(
@@ -73,7 +91,7 @@ export class AdminLocalStructureGuard implements CanActivate {
       throw new ForbiddenException('ID utilisateur invalide');
     }
 
-    // 5. Vérifier que le staff appartient bien à cette structure
+    // 7. Vérifier que le staff appartient bien à cette structure
     const tokenUserId = user.userId;
     if (!tokenUserId) {
       this.logger.warn(

@@ -10,11 +10,18 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Hospitalization, HospitalizationStatus, DischargeType } from './hospitalization.entity';
+import {
+  Hospitalization,
+  HospitalizationStatus,
+  DischargeType,
+} from './hospitalization.entity';
 import { HospitalizationFollowUp } from './hospitalization-followup.entity';
 import { CreateHospitalizationDto } from './dto/create-hospitalization.dto';
 import { Patient } from '../patient/patient.entity';
-import { Consultation, ConsultationOutcome } from '../consultation/consultation.entity';
+import {
+  Consultation,
+  ConsultationOutcome,
+} from '../consultation/consultation.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { StaffRole } from '../staff/entities/membership-role.entity';
 import { User } from '../user/user.entity';
@@ -28,9 +35,18 @@ import { Cache } from 'cache-manager';
 import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
 import { DashboardCacheService } from '../dashboard/dashboard-cache.service';
 import { NotificationService } from '../notification/notification.service';
-import { NotificationType, NotificationPriority } from '../notification/notification.entity';
+import {
+  NotificationType,
+  NotificationPriority,
+} from '../notification/notification.entity';
 import { SubscriptionLimitsService } from '../subscription/subscription-limits.service';
 import { In } from 'typeorm';
+import {
+  applyDepartmentScopeToQuery,
+  assertDepartmentAccess,
+  getAccessibleDepartmentIds,
+  getDepartmentScopeCacheKey,
+} from '../staff/utils/department-access.util';
 
 @Injectable()
 export class HospitalizationService {
@@ -58,7 +74,8 @@ export class HospitalizationService {
     private readonly cursorPaginationService: CursorPaginationService,
     private readonly subscriptionLimitsService: SubscriptionLimitsService,
     private readonly dashboardCacheService: DashboardCacheService,
-    @Optional() @Inject(forwardRef(() => NotificationService))
+    @Optional()
+    @Inject(forwardRef(() => NotificationService))
     private readonly notificationService?: NotificationService,
   ) {}
 
@@ -81,25 +98,37 @@ export class HospitalizationService {
     return actor?.user?.id ?? 0;
   }
 
-  async create(createHospitalizationDto: CreateHospitalizationDto, membership: StaffMembership, userId: number): Promise<Hospitalization> {
+  async create(
+    createHospitalizationDto: CreateHospitalizationDto,
+    membership: StaffMembership,
+    userId: number,
+  ): Promise<Hospitalization> {
     try {
       // ✅ VÉRIFICATION LIMITE ABONNEMENT: Hospitalisations actives
-      const activeHospitalizationsCount = await this.hospitalizationRepository.count({
-        where: {
-          user: { id: userId },
-          status: In([
-            HospitalizationStatus.ADMITTED,
-            HospitalizationStatus.IN_TREATMENT,
-            HospitalizationStatus.STABLE,
-            HospitalizationStatus.CRITICAL,
-            HospitalizationStatus.PENDING_DISCHARGE,
-          ]),
-        },
-      });
-      await this.subscriptionLimitsService.checkHospitalizationLimit(userId, activeHospitalizationsCount);
-      this.logger.log(`✅ Limite abonnement vérifiée: ${activeHospitalizationsCount} hospitalisations actives`);
+      const activeHospitalizationsCount =
+        await this.hospitalizationRepository.count({
+          where: {
+            user: { id: userId },
+            status: In([
+              HospitalizationStatus.ADMITTED,
+              HospitalizationStatus.IN_TREATMENT,
+              HospitalizationStatus.STABLE,
+              HospitalizationStatus.CRITICAL,
+              HospitalizationStatus.PENDING_DISCHARGE,
+            ]),
+          },
+        });
+      await this.subscriptionLimitsService.checkHospitalizationLimit(
+        userId,
+        activeHospitalizationsCount,
+      );
+      this.logger.log(
+        `✅ Limite abonnement vérifiée: ${activeHospitalizationsCount} hospitalisations actives`,
+      );
 
-      const ownerUser = await this.userRepository.findOne({ where: { id: userId } });
+      const ownerUser = await this.userRepository.findOne({
+        where: { id: userId },
+      });
       if (!ownerUser) {
         throw new NotFoundException('Utilisateur propriétaire introuvable');
       }
@@ -109,220 +138,312 @@ export class HospitalizationService {
       });
 
       if (!patient) {
-        throw new NotFoundException(`Patient avec l'ID ${createHospitalizationDto.patientId} non trouvé`);
+        throw new NotFoundException(
+          `Patient avec l'ID ${createHospitalizationDto.patientId} non trouvé`,
+        );
       }
 
-    // ✅ CRITIQUE: Vérifier que le membership du médecin responsable existe ET appartient au même tenant
-    const responsibleDoctorMembership = await this.membershipRepository.findOne({
-      where: { 
-        id: createHospitalizationDto.responsibleDoctorMembershipId,
-        structureId: membership.structureId, // ✅ Isolation tenant stricte
-      },
-      relations: ['roles']
-    });
+      // ✅ CRITIQUE: Vérifier que le membership du médecin responsable existe ET appartient au même tenant
+      const responsibleDoctorMembership =
+        await this.membershipRepository.findOne({
+          where: {
+            id: createHospitalizationDto.responsibleDoctorMembershipId,
+            structureId: membership.structureId, // ✅ Isolation tenant stricte
+          },
+          relations: ['roles'],
+        });
 
-    if (!responsibleDoctorMembership) {
-      throw new NotFoundException(`Médecin membership avec l'ID ${createHospitalizationDto.responsibleDoctorMembershipId} non trouvé ou n'appartient pas à votre structure`);
-    }
+      if (!responsibleDoctorMembership) {
+        throw new NotFoundException(
+          `Médecin membership avec l'ID ${createHospitalizationDto.responsibleDoctorMembershipId} non trouvé ou n'appartient pas à votre structure`,
+        );
+      }
 
-    // ✅ Vérifier que le membership est actif
-    if (!responsibleDoctorMembership.isCurrentlyActive()) {
-      throw new BadRequestException('Le membership du médecin responsable n\'est pas actif');
-    }
+      // ✅ Vérifier que le membership est actif
+      if (!responsibleDoctorMembership.isCurrentlyActive()) {
+        throw new BadRequestException(
+          "Le membership du médecin responsable n'est pas actif",
+        );
+      }
 
-    // ✅ Vérifier que le membership a un rôle médical
-    if (!responsibleDoctorMembership.hasMedicalRoles()) {
-      throw new BadRequestException('Le membership sélectionné n\'a pas de rôle médical');
-    }
-    
-    // Vérifier si le département existe
-    const department = await this.departmentRepository.findOne({
-      where: { id: createHospitalizationDto.departmentId },
-    });
-    
-    if (!department) {
-      throw new NotFoundException(`Département avec l'ID ${createHospitalizationDto.departmentId} non trouvé`);
-    }
+      // ✅ Vérifier que le membership a un rôle médical
+      if (!responsibleDoctorMembership.hasMedicalRoles()) {
+        throw new BadRequestException(
+          "Le membership sélectionné n'a pas de rôle médical",
+        );
+      }
 
-    // Vérifier la consultation d'origine si spécifiée
-    let originConsultation: Consultation | null = null;
-    if (createHospitalizationDto.originConsultationId) {
-      originConsultation = await this.consultationRepository.findOne({
-        where: { 
-          id: createHospitalizationDto.originConsultationId,
-          patient: { id: patient.id },
-          user: { id: userId } 
+      // Vérifier si le département existe
+      const department = await this.departmentRepository.findOne({
+        where: { id: createHospitalizationDto.departmentId },
+      });
+
+      if (!department) {
+        throw new NotFoundException(
+          `Département avec l'ID ${createHospitalizationDto.departmentId} non trouvé`,
+        );
+      }
+
+      assertDepartmentAccess(
+        membership,
+        department.id,
+        `le département ${department.id}`,
+      );
+
+      // Vérifier la consultation d'origine si spécifiée
+      let originConsultation: Consultation | null = null;
+      if (createHospitalizationDto.originConsultationId) {
+        originConsultation = await this.consultationRepository.findOne({
+          where: {
+            id: createHospitalizationDto.originConsultationId,
+            patient: { id: patient.id },
+            user: { id: userId },
+          },
+        });
+
+        if (!originConsultation) {
+          throw new NotFoundException(
+            `Consultation avec l'ID ${createHospitalizationDto.originConsultationId} non trouvée`,
+          );
+        }
+
+        // Mettre à jour le résultat de la consultation
+        originConsultation.outcome = ConsultationOutcome.TRANSFERT;
+        await this.consultationRepository.save(originConsultation);
+      }
+
+      // Créer l'hospitalisation
+      const hospitalizationData: any = {
+        patient,
+        user: ownerUser,
+        responsibleDoctorMembership: { id: responsibleDoctorMembership.id },
+        responsibleDoctorMembershipId: responsibleDoctorMembership.id,
+        department,
+        createdByMembershipId: membership.id, // ✅ SÉCURITÉ: Ownership
+        admissionReason: createHospitalizationDto.admissionReason,
+        admissionDate: createHospitalizationDto.admissionDate || new Date(),
+        status:
+          createHospitalizationDto.status || HospitalizationStatus.ADMITTED,
+      };
+
+      // Ajouter les propriétés optionnelles seulement si elles existent
+      if (createHospitalizationDto.room !== undefined)
+        hospitalizationData.room = createHospitalizationDto.room;
+      if (createHospitalizationDto.bed !== undefined)
+        hospitalizationData.bed = createHospitalizationDto.bed;
+      if (createHospitalizationDto.medicalNotes !== undefined)
+        hospitalizationData.medicalNotes =
+          createHospitalizationDto.medicalNotes;
+      if (createHospitalizationDto.treatmentPlan !== undefined)
+        hospitalizationData.treatmentPlan =
+          createHospitalizationDto.treatmentPlan;
+
+      // Ajouter originConsultation seulement si elle existe
+      if (originConsultation) {
+        hospitalizationData.originConsultation = originConsultation;
+      }
+
+      const hospitalization =
+        this.hospitalizationRepository.create(hospitalizationData);
+
+      const savedHospitalization = (await this.hospitalizationRepository.save(
+        hospitalization,
+      )) as unknown as Hospitalization;
+      this.logger.log(
+        `Patient ${patient.id} hospitalisé dans le département ${department.name}`,
+      );
+
+      // Enregistrer l'action dans l'audit
+      await this.auditService.logAsync({
+        action: AuditAction.CREATE,
+        resourceType: AuditResourceType.HOSPITALIZATION,
+        resourceId: savedHospitalization.id,
+        membershipId: responsibleDoctorMembership.id, // ✅ Utiliser membership ID
+        userId: userId,
+        endpoint: '/api/hospitalizations',
+        httpMethod: 'POST',
+        newValues: {
+          id: savedHospitalization.id,
+          patientId: patient.id,
+          departmentId: department.id,
+          responsibleDoctorMembershipId: responsibleDoctorMembership.id,
+        },
+        metadata: {
+          message: 'Hospitalisation créée',
+          patientId: patient.id,
+          departmentId: department.id,
         },
       });
 
-      if (!originConsultation) {
-        throw new NotFoundException(`Consultation avec l'ID ${createHospitalizationDto.originConsultationId} non trouvée`);
-      }
-
-      // Mettre à jour le résultat de la consultation
-      originConsultation.outcome = ConsultationOutcome.TRANSFERT;
-      await this.consultationRepository.save(originConsultation);
-    }
-
-    // Créer l'hospitalisation
-    const hospitalizationData: any = {
-      patient,
-      user: ownerUser,
-      responsibleDoctorMembership: { id: responsibleDoctorMembership.id },
-      responsibleDoctorMembershipId: responsibleDoctorMembership.id,
-      department,
-      createdByMembershipId: membership.id, // ✅ SÉCURITÉ: Ownership
-      admissionReason: createHospitalizationDto.admissionReason,
-      admissionDate: createHospitalizationDto.admissionDate || new Date(),
-      status: createHospitalizationDto.status || HospitalizationStatus.ADMITTED,
-    };
-    
-    // Ajouter les propriétés optionnelles seulement si elles existent
-    if (createHospitalizationDto.room !== undefined) hospitalizationData.room = createHospitalizationDto.room;
-    if (createHospitalizationDto.bed !== undefined) hospitalizationData.bed = createHospitalizationDto.bed;
-    if (createHospitalizationDto.medicalNotes !== undefined) hospitalizationData.medicalNotes = createHospitalizationDto.medicalNotes;
-    if (createHospitalizationDto.treatmentPlan !== undefined) hospitalizationData.treatmentPlan = createHospitalizationDto.treatmentPlan;
-    
-    // Ajouter originConsultation seulement si elle existe
-    if (originConsultation) {
-      hospitalizationData.originConsultation = originConsultation;
-    }
-    
-    const hospitalization = this.hospitalizationRepository.create(hospitalizationData);
-
-    const savedHospitalization = await this.hospitalizationRepository.save(hospitalization) as unknown as Hospitalization;
-    this.logger.log(`Patient ${patient.id} hospitalisé dans le département ${department.name}`);
-
-    // Enregistrer l'action dans l'audit
-    await this.auditService.logAsync({
-      action: AuditAction.CREATE,
-      resourceType: AuditResourceType.HOSPITALIZATION,
-      resourceId: savedHospitalization.id,
-      membershipId: responsibleDoctorMembership.id, // ✅ Utiliser membership ID
-      userId: userId,
-      endpoint: '/api/hospitalizations',
-      httpMethod: 'POST',
-      newValues: {
-        id: savedHospitalization.id,
+      // Émettre un événement pour les WebSockets
+      this.eventEmitter.emit('patient.hospitalized', {
+        hospitalizationId: savedHospitalization.id,
         patientId: patient.id,
         departmentId: department.id,
-        responsibleDoctorMembershipId: responsibleDoctorMembership.id,
-      },
-      metadata: {
-        message: 'Hospitalisation créée',
-        patientId: patient.id,
-        departmentId: department.id,
-      },
-    });
+        departmentName: department.name,
+        doctorMembershipId: responsibleDoctorMembership.id,
+      });
 
-    // Émettre un événement pour les WebSockets
-    this.eventEmitter.emit('patient.hospitalized', {
-      hospitalizationId: savedHospitalization.id,
-      patientId: patient.id,
-      departmentId: department.id,
-      departmentName: department.name,
-      doctorMembershipId: responsibleDoctorMembership.id,
-    });
-
-    // Notifier via WebSocket
-    try {
-      this.gateway.notifyStatsUpdate();
-      this.gateway.notifyDepartmentUpdate(department.id, { action: 'hospitalized', id: savedHospitalization.id });
-      this.gateway.notifyHospitalizationUpdate(savedHospitalization.id, { action: 'created' });
-    } catch {}
-
-    // ✅ Notification: Nouvelle admission
-    if (this.notificationService) {
+      // Notifier via WebSocket
       try {
-        const patientName = `${patient.firstName} ${patient.lastName}`;
-        
-        // Notifier le médecin responsable
-        await this.notificationService.createNotification({
-          membershipId: responsibleDoctorMembership.id, // ✅ Utiliser membership ID
-          type: NotificationType.HOSPITALIZATION_ADMISSION,
-          priority: NotificationPriority.HIGH,
-          title: '🏥 Nouvelle admission',
-          message: `Patient ${patientName} admis en ${department.name}`,
-          data: {
-            hospitalizationId: savedHospitalization.id,
-            patientId: patient.id,
-            departmentId: department.id,
-            departmentName: department.name,
-          },
-          link: `/hospitalizations/${savedHospitalization.id}`,
+        this.gateway.notifyStatsUpdate();
+        this.gateway.notifyDepartmentUpdate(department.id, {
+          action: 'hospitalized',
+          id: savedHospitalization.id,
         });
-
-        // Notifier les infirmiers du département (via leurs memberships)
-        const infirmierMemberships = await this.membershipRepository.find({
-          where: {
-            structureId: membership.structureId,
-            status: 'ACTIVE' as any,
-          },
-          relations: ['roles']
+        this.gateway.notifyHospitalizationUpdate(savedHospitalization.id, {
+          action: 'created',
         });
+      } catch {}
 
-        const infirmiers = infirmierMemberships.filter(m => m.hasNursingRoles());
+      // ✅ Notification: Nouvelle admission
+      if (this.notificationService) {
+        try {
+          const patientName = `${patient.firstName} ${patient.lastName}`;
 
-        for (const infirmierMembership of infirmiers) {
+          // Notifier le médecin responsable
           await this.notificationService.createNotification({
-            membershipId: infirmierMembership.id, // ✅ Utiliser membership ID
+            membershipId: responsibleDoctorMembership.id, // ✅ Utiliser membership ID
             type: NotificationType.HOSPITALIZATION_ADMISSION,
-            priority: NotificationPriority.MEDIUM,
+            priority: NotificationPriority.HIGH,
             title: '🏥 Nouvelle admission',
             message: `Patient ${patientName} admis en ${department.name}`,
             data: {
               hospitalizationId: savedHospitalization.id,
               patientId: patient.id,
+              departmentId: department.id,
+              departmentName: department.name,
             },
             link: `/hospitalizations/${savedHospitalization.id}`,
           });
+
+          // Notifier les infirmiers du département (via leurs memberships)
+          const infirmierMemberships = await this.membershipRepository.find({
+            where: {
+              structureId: membership.structureId,
+              status: 'ACTIVE' as any,
+            },
+            relations: ['roles'],
+          });
+
+          const infirmiers = infirmierMemberships.filter((m) =>
+            m.hasNursingRoles(),
+          );
+
+          for (const infirmierMembership of infirmiers) {
+            await this.notificationService.createNotification({
+              membershipId: infirmierMembership.id, // ✅ Utiliser membership ID
+              type: NotificationType.HOSPITALIZATION_ADMISSION,
+              priority: NotificationPriority.MEDIUM,
+              title: '🏥 Nouvelle admission',
+              message: `Patient ${patientName} admis en ${department.name}`,
+              data: {
+                hospitalizationId: savedHospitalization.id,
+                patientId: patient.id,
+              },
+              link: `/hospitalizations/${savedHospitalization.id}`,
+            });
+          }
+        } catch (notifError) {
+          this.logger.error(
+            `Erreur notification admission: ${notifError instanceof Error ? notifError.message : String(notifError)}`,
+          );
         }
-      } catch (notifError) {
-        this.logger.error(`Erreur notification admission: ${notifError instanceof Error ? notifError.message : String(notifError)}`);
       }
-    }
 
-    // ✅ Invalider le cache du dashboard après création
-    await this.dashboardCacheService.invalidateDashboardCache(userId);
+      // ✅ Invalider le cache du dashboard après création
+      await this.dashboardCacheService.invalidateDashboardCache(userId);
 
-    return savedHospitalization;
+      return savedHospitalization;
     } catch (error: any) {
-      throw new NotFoundException(`Erreur lors de la création de l'hospitalisation: ${error.message}`);
+      throw new NotFoundException(
+        `Erreur lors de la création de l'hospitalisation: ${error.message}`,
+      );
     }
   }
 
-  async findAll(actor: User): Promise<Hospitalization[]> {
+  async findAll(
+    actor: User,
+    membership?: StaffMembership,
+  ): Promise<Hospitalization[]> {
     const ownerUserId = this.resolveOwnerUserId(actor);
+    const accessibleDepartmentIds = getAccessibleDepartmentIds(membership);
+
     return this.hospitalizationRepository.find({
-      where: { user: { id: ownerUserId } },
-      relations: ['patient', 'responsibleDoctorMembership', 'responsibleDoctorMembership.identity', 'originConsultation', 'department'],
+      where:
+        accessibleDepartmentIds === null
+          ? { user: { id: ownerUserId } }
+          : {
+              user: { id: ownerUserId },
+              department: { id: In(accessibleDepartmentIds) },
+            },
+      relations: [
+        'patient',
+        'responsibleDoctorMembership',
+        'responsibleDoctorMembership.identity',
+        'originConsultation',
+        'department',
+      ],
       order: { admissionDate: 'DESC' },
     });
   }
 
-  async findByDepartment(departmentId: number, actor: User): Promise<Hospitalization[]> {
+  async findByDepartment(
+    departmentId: number,
+    actor: User,
+    membership?: StaffMembership,
+  ): Promise<Hospitalization[]> {
     const ownerUserId = this.resolveOwnerUserId(actor);
+    if (membership) {
+      assertDepartmentAccess(
+        membership,
+        departmentId,
+        `le département ${departmentId}`,
+      );
+    }
     return this.hospitalizationRepository.find({
-      where: { 
+      where: {
         department: { id: departmentId },
-        user: { id: ownerUserId }
+        user: { id: ownerUserId },
       },
-      relations: ['patient', 'responsibleDoctorMembership', 'responsibleDoctorMembership.identity', 'department'],
+      relations: [
+        'patient',
+        'responsibleDoctorMembership',
+        'responsibleDoctorMembership.identity',
+        'department',
+      ],
       order: { admissionDate: 'DESC' },
     });
   }
 
-  async findActive(actor: User): Promise<Hospitalization[]> {
+  async findActive(
+    actor: User,
+    membership?: StaffMembership,
+  ): Promise<Hospitalization[]> {
     const ownerUserId = this.resolveOwnerUserId(actor);
+    const accessibleDepartmentIds = getAccessibleDepartmentIds(membership);
+    const baseWhere =
+      accessibleDepartmentIds === null
+        ? { user: { id: ownerUserId } }
+        : {
+            user: { id: ownerUserId },
+            department: { id: In(accessibleDepartmentIds) },
+          };
+
     return this.hospitalizationRepository.find({
       where: [
-        { status: HospitalizationStatus.ADMITTED, user: { id: ownerUserId } },
-        { status: HospitalizationStatus.IN_TREATMENT, user: { id: ownerUserId } },
-        { status: HospitalizationStatus.STABLE, user: { id: ownerUserId } },
-        { status: HospitalizationStatus.CRITICAL, user: { id: ownerUserId } },
-        { status: HospitalizationStatus.PENDING_DISCHARGE, user: { id: ownerUserId } },
+        { ...baseWhere, status: HospitalizationStatus.ADMITTED },
+        { ...baseWhere, status: HospitalizationStatus.IN_TREATMENT },
+        { ...baseWhere, status: HospitalizationStatus.STABLE },
+        { ...baseWhere, status: HospitalizationStatus.CRITICAL },
+        { ...baseWhere, status: HospitalizationStatus.PENDING_DISCHARGE },
       ],
-      relations: ['patient', 'responsibleDoctorMembership', 'responsibleDoctorMembership.identity', 'department'],
+      relations: [
+        'patient',
+        'responsibleDoctorMembership',
+        'responsibleDoctorMembership.identity',
+        'department',
+      ],
       order: { admissionDate: 'DESC' },
     });
   }
@@ -333,11 +454,15 @@ export class HospitalizationService {
    * - Cache Redis (TTL: 300s)
    * - Isolation tenant stricte
    */
-  async findOne(id: number, actor: User): Promise<Hospitalization> {
+  async findOne(
+    id: number,
+    actor: User,
+    membership?: StaffMembership,
+  ): Promise<Hospitalization> {
     const ownerUserId = this.resolveOwnerUserId(actor);
-    
+
     // ✅ Cache key
-    const cacheKey = `hospitalization:${id}:${ownerUserId}`;
+    const cacheKey = `hospitalization:${id}:${ownerUserId}:${getDepartmentScopeCacheKey(membership)}`;
     const cached = await this.cacheManager.get<Hospitalization>(cacheKey);
     if (cached) {
       this.logger.debug(`Cache HIT for hospitalization: ${cacheKey}`);
@@ -345,21 +470,32 @@ export class HospitalizationService {
     }
 
     // ✅ OPTIMISATION SQL: QueryBuilder optimisé
-    const hospitalization = await this.hospitalizationRepository
+    const queryBuilder = this.hospitalizationRepository
       .createQueryBuilder('h')
       .leftJoinAndSelect('h.patient', 'patient')
       .leftJoinAndSelect('patient.user', 'patientUser')
-      .leftJoinAndSelect('h.responsibleDoctorMembership', 'responsibleDoctorMembership')
-      .leftJoinAndSelect('responsibleDoctorMembership.identity', 'responsibleDoctorIdentity')
+      .leftJoinAndSelect(
+        'h.responsibleDoctorMembership',
+        'responsibleDoctorMembership',
+      )
+      .leftJoinAndSelect(
+        'responsibleDoctorMembership.identity',
+        'responsibleDoctorIdentity',
+      )
       .leftJoinAndSelect('h.originConsultation', 'originConsultation')
       .leftJoinAndSelect('h.department', 'department')
       .leftJoinAndSelect('h.user', 'user')
       .where('h.id = :id', { id })
-      .andWhere('h.userId = :userId', { userId: ownerUserId })
-      .getOne();
+      .andWhere('h.userId = :userId', { userId: ownerUserId });
+
+    applyDepartmentScopeToQuery(queryBuilder, membership, ['h.departmentId']);
+
+    const hospitalization = await queryBuilder.getOne();
 
     if (!hospitalization) {
-      throw new NotFoundException(`Hospitalisation avec l'ID ${id} non trouvée ou accès refusé`);
+      throw new NotFoundException(
+        `Hospitalisation avec l'ID ${id} non trouvée ou accès refusé`,
+      );
     }
 
     // ✅ Mettre en cache (TTL: 300s = 5 minutes)
@@ -368,17 +504,38 @@ export class HospitalizationService {
     return hospitalization;
   }
 
-  async findByPatient(patientId: number, actor: User): Promise<Hospitalization[]> {
+  async findByPatient(
+    patientId: number,
+    actor: User,
+    membership?: StaffMembership,
+  ): Promise<Hospitalization[]> {
     const ownerUserId = this.resolveOwnerUserId(actor);
+    const accessibleDepartmentIds = getAccessibleDepartmentIds(membership);
+
     return this.hospitalizationRepository.find({
-      where: { patient: { id: patientId }, user: { id: ownerUserId } },
-      relations: ['responsibleDoctorMembership', 'responsibleDoctorMembership.identity', 'department'],
+      where:
+        accessibleDepartmentIds === null
+          ? { patient: { id: patientId }, user: { id: ownerUserId } }
+          : {
+              patient: { id: patientId },
+              user: { id: ownerUserId },
+              department: { id: In(accessibleDepartmentIds) },
+            },
+      relations: [
+        'responsibleDoctorMembership',
+        'responsibleDoctorMembership.identity',
+        'department',
+      ],
       order: { admissionDate: 'DESC' },
     });
   }
 
-
-  async updateStatus(id: number, status: HospitalizationStatus, notes: string, actor: User): Promise<Hospitalization> {
+  async updateStatus(
+    id: number,
+    status: HospitalizationStatus,
+    notes: string,
+    actor: User,
+  ): Promise<Hospitalization> {
     const hospitalization = await this.findOne(id, actor);
     const oldStatus = hospitalization.status;
 
@@ -390,13 +547,15 @@ export class HospitalizationService {
     }
 
     await this.hospitalizationRepository.save(hospitalization);
-    
+
     // ✅ Invalider cache après modification
     const ownerUserId = this.resolveOwnerUserId(actor);
     await this.cacheManager.del(`hospitalization:${id}:${ownerUserId}`);
     await this.cacheManager.del(`hospitalizations:${ownerUserId}:*`);
 
-    this.logger.log(`Statut de l'hospitalisation ${id} mis à jour: ${oldStatus} -> ${status}`);
+    this.logger.log(
+      `Statut de l'hospitalisation ${id} mis à jour: ${oldStatus} -> ${status}`,
+    );
 
     // Émettre un événement pour les WebSockets
     this.eventEmitter.emit('hospitalization.status_updated', {
@@ -407,9 +566,15 @@ export class HospitalizationService {
     });
 
     try {
-      this.gateway.notifyHospitalizationUpdate(hospitalization.id, { action: 'status', oldStatus, newStatus: status });
+      this.gateway.notifyHospitalizationUpdate(hospitalization.id, {
+        action: 'status',
+        oldStatus,
+        newStatus: status,
+      });
       this.gateway.notifyStatsUpdate();
-      this.gateway.notifyDepartmentUpdate(hospitalization.department.id, { action: 'status' });
+      this.gateway.notifyDepartmentUpdate(hospitalization.department.id, {
+        action: 'status',
+      });
     } catch {}
 
     return hospitalization;
@@ -435,13 +600,15 @@ export class HospitalizationService {
     hospitalization.dischargeSummary = summary;
 
     await this.hospitalizationRepository.save(hospitalization);
-    
+
     // ✅ Invalider cache après modification
     const ownerUserId = this.resolveOwnerUserId(actor);
     await this.cacheManager.del(`hospitalization:${id}:${ownerUserId}`);
     await this.cacheManager.del(`hospitalizations:${ownerUserId}:*`);
-    
-    this.logger.log(`Patient ${hospitalization.patient.id} libéré de l'hospitalisation ${id}`);
+
+    this.logger.log(
+      `Patient ${hospitalization.patient.id} libéré de l'hospitalisation ${id}`,
+    );
 
     // Émettre un événement pour les WebSockets
     this.eventEmitter.emit('patient.discharged', {
@@ -452,16 +619,20 @@ export class HospitalizationService {
     });
 
     try {
-      this.gateway.notifyHospitalizationUpdate(hospitalization.id, { action: 'discharged' });
+      this.gateway.notifyHospitalizationUpdate(hospitalization.id, {
+        action: 'discharged',
+      });
       this.gateway.notifyStatsUpdate();
-      this.gateway.notifyDepartmentUpdate(hospitalization.department.id, { action: 'discharged' });
+      this.gateway.notifyDepartmentUpdate(hospitalization.department.id, {
+        action: 'discharged',
+      });
     } catch {}
 
     // ✅ Notification: Patient sorti
     if (this.notificationService) {
       try {
         const patientName = `${hospitalization.patient.firstName} ${hospitalization.patient.lastName}`;
-        
+
         // Notifier le médecin responsable
         if (hospitalization.responsibleDoctorMembership) {
           await this.notificationService.createNotification({
@@ -479,7 +650,9 @@ export class HospitalizationService {
           });
         }
       } catch (notifError) {
-        this.logger.error(`Erreur notification sortie: ${notifError instanceof Error ? notifError.message : String(notifError)}`);
+        this.logger.error(
+          `Erreur notification sortie: ${notifError instanceof Error ? notifError.message : String(notifError)}`,
+        );
       }
     }
 
@@ -489,36 +662,69 @@ export class HospitalizationService {
   /**
    * Mise à jour complète d'une hospitalisation
    */
-  async update(id: number, updateData: Partial<CreateHospitalizationDto>, membership: StaffMembership, userId: number): Promise<Hospitalization> {
-    const hospitalization = await this.findOne(id, { id: userId } as User);
-    this.logger.log(`🔄 Données reçues pour la mise à jour:`, JSON.stringify(updateData, null, 2));
-    this.logger.log(`📊 Statut actuel: ${hospitalization.status}, dischargeType: ${hospitalization.dischargeType}`);
+  async update(
+    id: number,
+    updateData: Partial<CreateHospitalizationDto>,
+    membership: StaffMembership,
+    userId: number,
+  ): Promise<Hospitalization> {
+    const hospitalization = await this.findOne(
+      id,
+      { id: userId } as User,
+      membership,
+    );
+    this.logger.log(
+      `🔄 Données reçues pour la mise à jour:`,
+      JSON.stringify(updateData, null, 2),
+    );
+    this.logger.log(
+      `📊 Statut actuel: ${hospitalization.status}, dischargeType: ${hospitalization.dischargeType}`,
+    );
 
     // ✅ Vérifier si l'hospitalisation peut être modifiée
     // Permettre les changements de statut/dischargeType même si l'hospitalisation était dans un état "final"
     // Mais bloquer les autres modifications si l'hospitalisation est dans un état final
-    
-    const isChangingStatus = updateData.status && updateData.status !== hospitalization.status;
-    const isChangingDischargeType = updateData.dischargeType && updateData.dischargeType !== hospitalization.dischargeType;
+
+    const isChangingStatus =
+      updateData.status && updateData.status !== hospitalization.status;
+    const isChangingDischargeType =
+      updateData.dischargeType &&
+      updateData.dischargeType !== hospitalization.dischargeType;
     const isChangingFinalState = isChangingStatus || isChangingDischargeType;
-    
+
     // Si le statut actuel est TRANSFERRED, bloquer les modifications sauf si on change le statut
-    if (hospitalization.status === HospitalizationStatus.TRANSFERRED && !isChangingFinalState) {
-      this.logger.warn(`❌ Tentative de modification d'une hospitalisation TRANSFERRED (ID: ${id}) sans changement de statut`);
-      throw new ForbiddenException('Cette hospitalisation ne peut plus être modifiée car le patient a été transféré');
+    if (
+      hospitalization.status === HospitalizationStatus.TRANSFERRED &&
+      !isChangingFinalState
+    ) {
+      this.logger.warn(
+        `❌ Tentative de modification d'une hospitalisation TRANSFERRED (ID: ${id}) sans changement de statut`,
+      );
+      throw new ForbiddenException(
+        'Cette hospitalisation ne peut plus être modifiée car le patient a été transféré',
+      );
     }
-    
+
     // Si le statut actuel est DISCHARGED avec dischargeType TRANSFER ou DECEASED, bloquer les modifications sauf si on change le statut/dischargeType
     if (hospitalization.status === HospitalizationStatus.DISCHARGED) {
-      if (hospitalization.dischargeType === DischargeType.TRANSFER || hospitalization.dischargeType === DischargeType.DECEASED) {
+      if (
+        hospitalization.dischargeType === DischargeType.TRANSFER ||
+        hospitalization.dischargeType === DischargeType.DECEASED
+      ) {
         if (!isChangingFinalState) {
-          this.logger.warn(`❌ Tentative de modification d'une hospitalisation DISCHARGED avec TRANSFER/DECEASED (ID: ${id}) sans changement de statut/dischargeType`);
-          throw new ForbiddenException('Cette hospitalisation ne peut plus être modifiée car le patient a été transféré ou est décédé');
+          this.logger.warn(
+            `❌ Tentative de modification d'une hospitalisation DISCHARGED avec TRANSFER/DECEASED (ID: ${id}) sans changement de statut/dischargeType`,
+          );
+          throw new ForbiddenException(
+            'Cette hospitalisation ne peut plus être modifiée car le patient a été transféré ou est décédé',
+          );
         }
       }
     }
 
-    this.logger.log(`✅ Hospitalisation modifiable, traitement de la mise à jour...`);
+    this.logger.log(
+      `✅ Hospitalisation modifiable, traitement de la mise à jour...`,
+    );
 
     // Sauvegarder les anciennes valeurs pour l'audit (avant les modifications)
     const oldValues = {
@@ -529,7 +735,8 @@ export class HospitalizationService {
       treatmentPlan: hospitalization.treatmentPlan,
       dischargeSummary: hospitalization.dischargeSummary,
       departmentId: hospitalization.department?.id,
-        responsibleDoctorMembershipId: hospitalization.responsibleDoctorMembership?.id,
+      responsibleDoctorMembershipId:
+        hospitalization.responsibleDoctorMembership?.id,
       admissionReason: hospitalization.admissionReason,
       admissionDate: hospitalization.admissionDate,
       dischargeType: hospitalization.dischargeType,
@@ -540,22 +747,26 @@ export class HospitalizationService {
     if (updateData.admissionReason !== undefined) {
       hospitalization.admissionReason = updateData.admissionReason;
     }
-    
+
     if (updateData.admissionDate !== undefined) {
       hospitalization.admissionDate = new Date(updateData.admissionDate);
     }
-    
+
     if (updateData.status !== undefined) {
-      this.logger.log(`📊 Mise à jour du statut: ${hospitalization.status} -> ${updateData.status}`);
+      this.logger.log(
+        `📊 Mise à jour du statut: ${hospitalization.status} -> ${updateData.status}`,
+      );
       hospitalization.status = updateData.status as HospitalizationStatus;
     } else {
-      this.logger.log(`⚠️ Aucun statut fourni dans updateData. Statut actuel conservé: ${hospitalization.status}`);
+      this.logger.log(
+        `⚠️ Aucun statut fourni dans updateData. Statut actuel conservé: ${hospitalization.status}`,
+      );
     }
-    
+
     if (updateData.dischargeType !== undefined) {
       hospitalization.dischargeType = updateData.dischargeType as DischargeType;
     }
-    
+
     if (updateData.dischargeDate !== undefined) {
       if (updateData.dischargeDate) {
         hospitalization.dischargeDate = new Date(updateData.dischargeDate);
@@ -563,86 +774,113 @@ export class HospitalizationService {
         delete hospitalization.dischargeDate;
       }
     }
-    
+
     if (updateData.room !== undefined) {
       hospitalization.room = updateData.room;
     }
-    
+
     if (updateData.bed !== undefined) {
       hospitalization.bed = updateData.bed;
     }
-    
+
     if (updateData.medicalNotes !== undefined) {
       hospitalization.medicalNotes = updateData.medicalNotes;
     }
-    
+
     if (updateData.treatmentPlan !== undefined) {
       hospitalization.treatmentPlan = updateData.treatmentPlan;
     }
-    
+
     if (updateData.dischargeSummary !== undefined) {
       hospitalization.dischargeSummary = updateData.dischargeSummary;
     }
 
     // Mise à jour du département si fourni
     if (updateData.departmentId) {
-      const department = await this.departmentRepository.findOne({ where: { id: updateData.departmentId } });
+      const department = await this.departmentRepository.findOne({
+        where: { id: updateData.departmentId },
+      });
       if (!department) {
-        throw new NotFoundException(`Département avec l'ID ${updateData.departmentId} non trouvé`);
+        throw new NotFoundException(
+          `Département avec l'ID ${updateData.departmentId} non trouvé`,
+        );
       }
+      assertDepartmentAccess(
+        membership,
+        department.id,
+        `le département ${department.id}`,
+      );
       hospitalization.department = department;
     }
 
     // Mise à jour du médecin responsable si fourni
     if (updateData.responsibleDoctorMembershipId) {
       // ✅ Utiliser directement le membership ID (UUID)
-      const responsibleDoctorMembership = await this.membershipRepository.findOne({
-        where: { 
-          id: updateData.responsibleDoctorMembershipId,
-          structureId: membership.structureId, // ✅ Isolation tenant stricte
-        },
-        relations: ['roles']
-      });
-      
+      const responsibleDoctorMembership =
+        await this.membershipRepository.findOne({
+          where: {
+            id: updateData.responsibleDoctorMembershipId,
+            structureId: membership.structureId, // ✅ Isolation tenant stricte
+          },
+          relations: ['roles'],
+        });
+
       if (!responsibleDoctorMembership) {
-        throw new NotFoundException(`Médecin membership avec l'ID ${updateData.responsibleDoctorMembershipId} non trouvé ou n'appartient pas à votre structure`);
+        throw new NotFoundException(
+          `Médecin membership avec l'ID ${updateData.responsibleDoctorMembershipId} non trouvé ou n'appartient pas à votre structure`,
+        );
       }
 
       // ✅ Vérifier que le membership est actif et a un rôle médical
       if (!responsibleDoctorMembership.isCurrentlyActive()) {
-        throw new BadRequestException('Le membership du médecin responsable n\'est pas actif');
+        throw new BadRequestException(
+          "Le membership du médecin responsable n'est pas actif",
+        );
       }
 
       if (!responsibleDoctorMembership.hasMedicalRoles()) {
-        throw new BadRequestException('Le membership sélectionné n\'a pas de rôle médical');
+        throw new BadRequestException(
+          "Le membership sélectionné n'a pas de rôle médical",
+        );
       }
-      
-      this.logger.log(`✅ Médecin responsable trouvé: membershipId=${responsibleDoctorMembership.id}`);
+
+      this.logger.log(
+        `✅ Médecin responsable trouvé: membershipId=${responsibleDoctorMembership.id}`,
+      );
       hospitalization.responsibleDoctorMembership = responsibleDoctorMembership;
-      hospitalization.responsibleDoctorMembershipId = responsibleDoctorMembership.id;
+      hospitalization.responsibleDoctorMembershipId =
+        responsibleDoctorMembership.id;
     }
 
     // Mise à jour de la consultation d'origine si fournie
     if (updateData.originConsultationId) {
       const originConsultation = await this.consultationRepository.findOne({
-        where: { id: updateData.originConsultationId, user: { id: userId } }
+        where: { id: updateData.originConsultationId, user: { id: userId } },
       });
-      
+
       if (!originConsultation) {
-        throw new NotFoundException(`Consultation avec l'ID ${updateData.originConsultationId} non trouvée`);
+        throw new NotFoundException(
+          `Consultation avec l'ID ${updateData.originConsultationId} non trouvée`,
+        );
       }
       hospitalization.originConsultation = originConsultation;
     }
 
     // Sauvegarder les modifications
-    this.logger.log(`💾 Sauvegarde de l'hospitalisation ${id} avec statut: ${hospitalization.status}`);
+    this.logger.log(
+      `💾 Sauvegarde de l'hospitalisation ${id} avec statut: ${hospitalization.status}`,
+    );
     const updated = await this.hospitalizationRepository.save(hospitalization);
-    this.logger.log(`✅ Hospitalisation ${id} sauvegardée avec statut: ${updated.status}`);
-    
+    this.logger.log(
+      `✅ Hospitalisation ${id} sauvegardée avec statut: ${updated.status}`,
+    );
+
     // ✅ Invalider cache après modification
-    await this.cacheManager.del(`hospitalization:${id}:${userId}`);
+    await this.cacheManager.del(
+      `hospitalization:${id}:${userId}:${getDepartmentScopeCacheKey(membership)}`,
+    );
     await this.cacheManager.del(`hospitalizations:${userId}:*`);
-    
+
     this.logger.log(`✅ Hospitalisation ${id} mise à jour avec succès`);
 
     // Audit log
@@ -667,8 +905,8 @@ export class HospitalizationService {
       },
       metadata: {
         message: `Mise à jour de l'hospitalisation ${updated.id}`,
-        hospitalizationId: updated.id
-      }
+        hospitalizationId: updated.id,
+      },
     });
 
     // Émettre un événement pour les WebSockets
@@ -679,17 +917,30 @@ export class HospitalizationService {
     });
 
     try {
-      this.gateway.notifyHospitalizationUpdate(updated.id, { action: 'updated', updateData });
+      this.gateway.notifyHospitalizationUpdate(updated.id, {
+        action: 'updated',
+        updateData,
+      });
       this.gateway.notifyStatsUpdate();
-      this.gateway.notifyDepartmentUpdate(updated.department.id, { action: 'updated' });
+      this.gateway.notifyDepartmentUpdate(updated.department.id, {
+        action: 'updated',
+      });
     } catch {}
 
     // Recharger avec toutes les relations pour la réponse
-    return this.findOne(id, { id: userId } as User);
+    return this.findOne(id, { id: userId } as User, membership);
   }
 
-  async getFollowUps(hospitalizationId: number, actor: User): Promise<HospitalizationFollowUp[]> {
-    const hospitalization = await this.findOne(hospitalizationId, actor);
+  async getFollowUps(
+    hospitalizationId: number,
+    actor: User,
+    membership?: StaffMembership,
+  ): Promise<HospitalizationFollowUp[]> {
+    const hospitalization = await this.findOne(
+      hospitalizationId,
+      actor,
+      membership,
+    );
 
     return this.followUpRepository.find({
       where: { hospitalization: { id: hospitalization.id } },
@@ -701,14 +952,18 @@ export class HospitalizationService {
   /**
    * Obtenir les statistiques d'hospitalisation par département
    */
-  async getHospitalizationStatsByDepartment(actor: User, startDate?: string, endDate?: string) {
+  async getHospitalizationStatsByDepartment(
+    actor: User,
+    startDate?: string,
+    endDate?: string,
+  ) {
     const ownerUserId = this.resolveOwnerUserId(actor);
     const dateFilter: any = {};
-    
+
     if (startDate && endDate) {
       dateFilter.admissionDate = {
         $gte: new Date(startDate),
-        $lte: new Date(endDate)
+        $lte: new Date(endDate),
       };
     }
 
@@ -726,12 +981,18 @@ export class HospitalizationService {
         'COUNT(CASE WHEN h.status = :critical THEN 1 END) as critical',
         'COUNT(CASE WHEN h.status = :pendingDischarge THEN 1 END) as pendingDischarge',
         'COUNT(CASE WHEN h.status = :discharged THEN 1 END) as discharged',
-        'COUNT(CASE WHEN h.status = :transferred THEN 1 END) as transferred'
+        'COUNT(CASE WHEN h.status = :transferred THEN 1 END) as transferred',
       ])
       .leftJoin('h.department', 'd')
       .where('h.user.id = :userId', { userId: ownerUserId })
-      .andWhere(startDate && endDate ? 'h.admissionDate BETWEEN :startDate AND :endDate' : '1=1', 
-        startDate && endDate ? { startDate: new Date(startDate), endDate: new Date(endDate) } : {})
+      .andWhere(
+        startDate && endDate
+          ? 'h.admissionDate BETWEEN :startDate AND :endDate'
+          : '1=1',
+        startDate && endDate
+          ? { startDate: new Date(startDate), endDate: new Date(endDate) }
+          : {},
+      )
       .setParameter('admitted', HospitalizationStatus.ADMITTED)
       .setParameter('inTreatment', HospitalizationStatus.IN_TREATMENT)
       .setParameter('stable', HospitalizationStatus.STABLE)
@@ -740,42 +1001,62 @@ export class HospitalizationService {
       .setParameter('discharged', HospitalizationStatus.DISCHARGED)
       .setParameter('transferred', HospitalizationStatus.TRANSFERRED)
       .groupBy('d.id, d.name, d.code')
-      .orderBy('totalHospitalizations', 'DESC')
-      .getRawMany();
+      .orderBy('totalHospitalizations', 'DESC');
+
+    applyDepartmentScopeToQuery(stats, actor as any, ['h.departmentId']);
+
+    const departmentStats = await stats.getRawMany();
 
     // Calculer les statistiques globales
-    const totalStats = await this.hospitalizationRepository
+    const totalStatsQuery = this.hospitalizationRepository
       .createQueryBuilder('h')
       .select([
         'COUNT(h.id) as totalHospitalizations',
         'COUNT(CASE WHEN h.status IN (:...activeStatuses) THEN 1 END) as activeHospitalizations',
-        'COUNT(CASE WHEN h.status = :discharged THEN 1 END) as dischargedHospitalizations'
+        'COUNT(CASE WHEN h.status = :discharged THEN 1 END) as dischargedHospitalizations',
       ])
       .where('h.user.id = :userId', { userId: ownerUserId })
-      .andWhere(startDate && endDate ? 'h.admissionDate BETWEEN :startDate AND :endDate' : '1=1',
-        startDate && endDate ? { startDate: new Date(startDate), endDate: new Date(endDate) } : {})
+      .andWhere(
+        startDate && endDate
+          ? 'h.admissionDate BETWEEN :startDate AND :endDate'
+          : '1=1',
+        startDate && endDate
+          ? { startDate: new Date(startDate), endDate: new Date(endDate) }
+          : {},
+      )
       .setParameter('activeStatuses', [
         HospitalizationStatus.ADMITTED,
         HospitalizationStatus.IN_TREATMENT,
         HospitalizationStatus.STABLE,
         HospitalizationStatus.CRITICAL,
-        HospitalizationStatus.PENDING_DISCHARGE
+        HospitalizationStatus.PENDING_DISCHARGE,
       ])
-      .setParameter('discharged', HospitalizationStatus.DISCHARGED)
-      .getRawOne();
+      .setParameter('discharged', HospitalizationStatus.DISCHARGED);
+
+    applyDepartmentScopeToQuery(totalStatsQuery, actor as any, [
+      'h.departmentId',
+    ]);
+
+    const totalStats = await totalStatsQuery.getRawOne();
 
     return {
       period: {
         startDate: startDate || null,
-        endDate: endDate || null
+        endDate: endDate || null,
       },
       summary: {
-        totalDepartments: stats.length,
-        totalHospitalizations: parseInt(totalStats?.totalHospitalizations || '0'),
-        activeHospitalizations: parseInt(totalStats?.activeHospitalizations || '0'),
-        dischargedHospitalizations: parseInt(totalStats?.dischargedHospitalizations || '0')
+        totalDepartments: departmentStats.length,
+        totalHospitalizations: parseInt(
+          totalStats?.totalHospitalizations || '0',
+        ),
+        activeHospitalizations: parseInt(
+          totalStats?.activeHospitalizations || '0',
+        ),
+        dischargedHospitalizations: parseInt(
+          totalStats?.dischargedHospitalizations || '0',
+        ),
       },
-      byDepartment: stats.map(stat => ({
+      byDepartment: departmentStats.map((stat) => ({
         departmentId: parseInt(stat.departmentId),
         departmentName: stat.departmentName,
         departmentCode: stat.departmentCode,
@@ -787,12 +1068,15 @@ export class HospitalizationService {
           critical: parseInt(stat.critical),
           pendingDischarge: parseInt(stat.pendingDischarge),
           discharged: parseInt(stat.discharged),
-          transferred: parseInt(stat.transferred)
+          transferred: parseInt(stat.transferred),
         },
-        activePatients: parseInt(stat.admitted) + parseInt(stat.inTreatment) + 
-                       parseInt(stat.stable) + parseInt(stat.critical) + 
-                       parseInt(stat.pendingDischarge)
-      }))
+        activePatients:
+          parseInt(stat.admitted) +
+          parseInt(stat.inTreatment) +
+          parseInt(stat.stable) +
+          parseInt(stat.critical) +
+          parseInt(stat.pendingDischarge),
+      })),
     };
   }
 
@@ -805,32 +1089,38 @@ export class HospitalizationService {
       HospitalizationStatus.IN_TREATMENT,
       HospitalizationStatus.STABLE,
       HospitalizationStatus.CRITICAL,
-      HospitalizationStatus.PENDING_DISCHARGE
+      HospitalizationStatus.PENDING_DISCHARGE,
     ];
 
-    const stats = await this.hospitalizationRepository
+    const statsQuery = this.hospitalizationRepository
       .createQueryBuilder('h')
       .select([
         'd.id as departmentId',
         'd.name as departmentName',
         'd.code as departmentCode',
-        'COUNT(h.id) as currentPatients'
+        'COUNT(h.id) as currentPatients',
       ])
       .leftJoin('h.department', 'd')
       .where('h.user.id = :userId', { userId: actor.id })
       .andWhere('h.status IN (:...activeStatuses)', { activeStatuses })
       .groupBy('d.id, d.name, d.code')
-      .orderBy('currentPatients', 'DESC')
-      .getRawMany();
+      .orderBy('currentPatients', 'DESC');
+
+    applyDepartmentScopeToQuery(statsQuery, actor as any, ['h.departmentId']);
+
+    const stats = await statsQuery.getRawMany();
 
     return {
-      totalActivePatients: stats.reduce((sum, stat) => sum + parseInt(stat.currentPatients), 0),
-      departments: stats.map(stat => ({
+      totalActivePatients: stats.reduce(
+        (sum, stat) => sum + parseInt(stat.currentPatients),
+        0,
+      ),
+      departments: stats.map((stat) => ({
         departmentId: parseInt(stat.departmentId),
         departmentName: stat.departmentName,
         departmentCode: stat.departmentCode,
-        currentPatients: parseInt(stat.currentPatients)
-      }))
+        currentPatients: parseInt(stat.currentPatients),
+      })),
     };
   }
 
@@ -838,25 +1128,46 @@ export class HospitalizationService {
    * Supprimer une hospitalisation
    * ✅ SÉCURITÉ: Seul ADMIN peut supprimer une hospitalisation
    */
-  async delete(id: number, membership: StaffMembership, userId: number): Promise<{ message: string }> {
+  async delete(
+    id: number,
+    membership: StaffMembership,
+    userId: number,
+  ): Promise<{ message: string }> {
     // ✅ SÉCURITÉ: Seul ADMIN peut supprimer
     if (!membership.hasAdminRoles()) {
-      throw new ForbiddenException('Seul un administrateur peut supprimer une hospitalisation.');
+      throw new ForbiddenException(
+        'Seul un administrateur peut supprimer une hospitalisation.',
+      );
     }
 
     const hospitalization = await this.hospitalizationRepository.findOne({
       where: { id },
-      relations: ['patient', 'responsibleDoctorMembership', 'department', 'user']
+      relations: [
+        'patient',
+        'responsibleDoctorMembership',
+        'department',
+        'user',
+      ],
     });
 
     if (!hospitalization) {
-      throw new NotFoundException(`Hospitalisation avec l'ID ${id} non trouvée`);
+      throw new NotFoundException(
+        `Hospitalisation avec l'ID ${id} non trouvée`,
+      );
     }
 
     // ✅ SÉCURITÉ: Vérifier que l'hospitalisation appartient au tenant
     if (hospitalization.user.id !== userId) {
-      throw new ForbiddenException('Vous n\'avez pas le droit de supprimer cette hospitalisation');
+      throw new ForbiddenException(
+        "Vous n'avez pas le droit de supprimer cette hospitalisation",
+      );
     }
+
+    assertDepartmentAccess(
+      membership,
+      hospitalization.department?.id,
+      `l'hospitalisation ${id}`,
+    );
 
     // Enregistrer l'audit avant suppression
     await this.auditService.logAsync({
@@ -875,18 +1186,23 @@ export class HospitalizationService {
       metadata: {
         message: `Suppression de l'hospitalisation ${id}`,
         patientId: hospitalization.patient.id,
-        departmentId: hospitalization.department.id
-      }
+        departmentId: hospitalization.department.id,
+      },
     });
 
     // Supprimer l'hospitalisation
     await this.hospitalizationRepository.remove(hospitalization);
-    this.logger.log(`Hospitalisation ${id} supprimée par le membership ${membership.id}`);
+    this.logger.log(
+      `Hospitalisation ${id} supprimée par le membership ${membership.id}`,
+    );
 
     // Notifier via WebSocket
     try {
       this.gateway.notifyStatsUpdate();
-      this.gateway.notifyDepartmentUpdate(hospitalization.department.id, { action: 'deleted', id });
+      this.gateway.notifyDepartmentUpdate(hospitalization.department.id, {
+        action: 'deleted',
+        id,
+      });
     } catch {}
 
     return { message: 'Hospitalisation supprimée avec succès' };
@@ -898,18 +1214,20 @@ export class HospitalizationService {
   private hasAdminAccess(user: User): boolean {
     // Vérifier les rôles d'administration possibles
     const userAny = user as any;
-    return userAny.role === 'admin' || 
-           userAny.role === 'ADMIN_LOCAL' || 
-           userAny.role === 'ADMIN_GLOBAL' ||
-           userAny.staffRole === 'ADMIN_LOCAL' ||
-           userAny.staffRole === 'ADMIN_GLOBAL';
+    return (
+      userAny.role === 'admin' ||
+      userAny.role === 'ADMIN_LOCAL' ||
+      userAny.role === 'ADMIN_GLOBAL' ||
+      userAny.staffRole === 'ADMIN_LOCAL' ||
+      userAny.staffRole === 'ADMIN_GLOBAL'
+    );
   }
 
   /**
    * Liste des patients en état critique
    */
-  async getPatientsCritiques(userId: number) {
-    return await this.hospitalizationRepository
+  async getPatientsCritiques(userId: number, membership?: StaffMembership) {
+    const queryBuilder = this.hospitalizationRepository
       .createQueryBuilder('h')
       .leftJoinAndSelect('h.patient', 'patient')
       .leftJoinAndSelect('h.responsibleDoctorMembership', 'doctorMembership')
@@ -917,18 +1235,23 @@ export class HospitalizationService {
       .leftJoinAndSelect('h.department', 'department')
       .leftJoin('h.user', 'user')
       .where('user.id = :userId', { userId })
-      .andWhere('h.status = :status', { status: HospitalizationStatus.CRITICAL })
+      .andWhere('h.status = :status', {
+        status: HospitalizationStatus.CRITICAL,
+      })
       .orderBy('h.admissionDate', 'DESC')
-      .limit(20)
-      .getMany();
+      .limit(20);
+
+    applyDepartmentScopeToQuery(queryBuilder, membership, ['h.departmentId']);
+
+    return await queryBuilder.getMany();
   }
 
   /**
    * Liste des sorties prévues aujourd'hui
    * Note: Utilise dischargeDate si disponible, sinon admissionDate comme fallback
    */
-  async getSortiesPrevues(userId: number) {
-    return await this.hospitalizationRepository
+  async getSortiesPrevues(userId: number, membership?: StaffMembership) {
+    const queryBuilder = this.hospitalizationRepository
       .createQueryBuilder('h')
       .leftJoinAndSelect('h.patient', 'patient')
       .leftJoinAndSelect('h.responsibleDoctorMembership', 'doctorMembership')
@@ -936,9 +1259,14 @@ export class HospitalizationService {
       .leftJoinAndSelect('h.department', 'department')
       .leftJoin('h.user', 'user')
       .where('user.id = :userId', { userId })
-      .andWhere('h.status = :status', { status: HospitalizationStatus.PENDING_DISCHARGE })
+      .andWhere('h.status = :status', {
+        status: HospitalizationStatus.PENDING_DISCHARGE,
+      })
       .orderBy('h.dischargeDate', 'ASC', 'NULLS LAST') // Utiliser dischargeDate au lieu de expectedDischargeDate
-      .limit(20)
-      .getMany();
+      .limit(20);
+
+    applyDepartmentScopeToQuery(queryBuilder, membership, ['h.departmentId']);
+
+    return await queryBuilder.getMany();
   }
-} 
+}

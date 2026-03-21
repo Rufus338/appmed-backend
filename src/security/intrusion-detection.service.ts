@@ -289,7 +289,7 @@ export class IntrusionDetectionService {
     await this.auditService.logAsync({
       userId: event.userId,
       staffId: event.staffId,
-      action: AuditAction.READ, // Ou créer un AuditAction.INTRUSION_DETECTED
+      action: AuditAction.SECURITY_VIOLATION,
       resourceType: AuditResourceType.USER,
       endpoint: '/security/intrusion',
       httpMethod: 'POST',

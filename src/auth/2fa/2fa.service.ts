@@ -8,7 +8,7 @@ export class TwoFactorAuthService {
   }
 
   generateOtpAuthUrl(userEmail: string, secret: string): string {
-    return authenticator.keyuri(userEmail, 'AppMed', secret);
+    return authenticator.keyuri(userEmail, 'MediQora', secret);
   }
 
   verifyCode(secret: string, code: string): boolean {

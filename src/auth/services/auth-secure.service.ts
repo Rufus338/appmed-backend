@@ -21,10 +21,7 @@ import {
   StaffMembership,
   MembershipStatus,
 } from '../../staff/entities/staff-membership.entity';
-import {
-  AuditService,
-  CreateAuditLogInput,
-} from '../../audit/audit.service';
+import { AuditService, CreateAuditLogInput } from '../../audit/audit.service';
 import { AuditAction, AuditResourceType } from '../../audit/audit.entity';
 import {
   AccessDecisionService,
@@ -32,6 +29,7 @@ import {
 } from '../../security/access-decision.service';
 import { StaffMigrationService } from '../../staff/services/staff-migration.service';
 import { RedisCacheService } from '../../cache/redis-cache.service';
+import { EmailService } from '../../email/email.service';
 
 /**
  * Résultat d'authentification étape 1
@@ -194,6 +192,7 @@ export class AuthSecureService {
     private readonly accessDecisionService: AccessDecisionService,
     private readonly staffMigrationService: StaffMigrationService,
     private readonly redisCache: RedisCacheService,
+    private readonly emailService: EmailService,
   ) {}
 
   /**
@@ -218,29 +217,37 @@ export class AuthSecureService {
 
       // 🔄 FALLBACK: Si pas d'AuthAccount, vérifier si c'est un User avant de migrer
       if (!authAccount) {
-        this.logger.debug(`[LOGIN] AuthAccount non trouvé pour ${email}, vérification si c'est un User...`);
-        
+        this.logger.debug(
+          `[LOGIN] AuthAccount non trouvé pour ${email}, vérification si c'est un User...`,
+        );
+
         // ✅ Vérifier si l'email existe dans la table User (structure)
         const user = await this.userRepository.findOne({
           where: { email: email.toLowerCase().trim() },
         });
-        
+
         if (user) {
           // C'est un User (structure), pas un Staff - rejeter immédiatement pour permettre le fallback
-          this.logger.debug(`[LOGIN] Email ${email} trouvé dans table User, rejet pour permettre fallback vers AuthService`);
+          this.logger.debug(
+            `[LOGIN] Email ${email} trouvé dans table User, rejet pour permettre fallback vers AuthService`,
+          );
           await this.auditFailedLogin(email, 'NOT_STAFF_ACCOUNT', clientInfo);
           throw new UnauthorizedException('Email ou mot de passe incorrect');
         }
-        
+
         // Si ce n'est pas un User, essayer de migrer depuis Staff legacy
-        this.logger.debug(`[LOGIN] Email ${email} n'est pas un User, tentative de migration depuis Staff legacy...`);
+        this.logger.debug(
+          `[LOGIN] Email ${email} n'est pas un User, tentative de migration depuis Staff legacy...`,
+        );
         try {
           this.logger.debug(`[LOGIN] 🔄 Appel migrateByEmail(${email})...`);
           const migrationStart = Date.now();
           await this.staffMigrationService.migrateByEmail(email);
           const migrationDuration = Date.now() - migrationStart;
-          this.logger.debug(`[LOGIN] ✅ Migration terminée en ${migrationDuration}ms pour ${email}, recherche de l'AuthAccount...`);
-          
+          this.logger.debug(
+            `[LOGIN] ✅ Migration terminée en ${migrationDuration}ms pour ${email}, recherche de l'AuthAccount...`,
+          );
+
           // Re-chercher l'AuthAccount après migration
           authAccount = await this.authAccountRepository.findOne({
             where: { email: email.toLowerCase().trim() },
@@ -250,21 +257,29 @@ export class AuthSecureService {
               'identity.memberships.roles',
             ],
           });
-          
+
           if (authAccount) {
-            this.logger.debug(`[LOGIN] ✅✅✅ AuthAccount trouvé après migration pour ${email}, id=${authAccount.id}`);
+            this.logger.debug(
+              `[LOGIN] ✅✅✅ AuthAccount trouvé après migration pour ${email}, id=${authAccount.id}`,
+            );
           } else {
-            this.logger.debug(`[LOGIN] ❌❌❌ AuthAccount toujours introuvable après migration pour ${email}`);
+            this.logger.debug(
+              `[LOGIN] ❌❌❌ AuthAccount toujours introuvable après migration pour ${email}`,
+            );
           }
         } catch (migrationError) {
-          this.logger.debug(`[LOGIN] ❌❌❌ ERREUR lors de la migration pour ${email}: ${migrationError instanceof Error ? migrationError.message : 'Unknown'}`);
+          this.logger.debug(
+            `[LOGIN] ❌❌❌ ERREUR lors de la migration pour ${email}: ${migrationError instanceof Error ? migrationError.message : 'Unknown'}`,
+          );
           // Ne pas logger la stack trace complète en debug pour éviter le bruit
         }
       }
 
       // Si toujours pas d'AuthAccount après migration, rejeter
       if (!authAccount) {
-        this.logger.debug(`[LOGIN] ❌❌❌ Aucun AuthAccount trouvé pour ${email} après migration, rejet de la connexion`);
+        this.logger.debug(
+          `[LOGIN] ❌❌❌ Aucun AuthAccount trouvé pour ${email} après migration, rejet de la connexion`,
+        );
         await this.auditFailedLogin(email, 'ACCOUNT_NOT_FOUND', clientInfo);
         throw new UnauthorizedException('Email ou mot de passe incorrect');
       }
@@ -284,14 +299,19 @@ export class AuthSecureService {
       // Détecter le type de hash
       const hash = authAccount.passwordHash;
       const isArgon2Hash = hash.startsWith('$argon2');
-      const isBcryptHash = hash.startsWith('$2a$') || hash.startsWith('$2b$') || hash.startsWith('$2y$');
+      const isBcryptHash =
+        hash.startsWith('$2a$') ||
+        hash.startsWith('$2b$') ||
+        hash.startsWith('$2y$');
 
       if (isArgon2Hash) {
         // Vérifier avec Argon2
         try {
           passwordValid = await argon2.verify(hash, password);
         } catch (error) {
-          this.logger.warn(`Erreur vérification Argon2 pour ${email}: ${error instanceof Error ? error.message : 'Unknown'}`);
+          this.logger.warn(
+            `Erreur vérification Argon2 pour ${email}: ${error instanceof Error ? error.message : 'Unknown'}`,
+          );
           passwordValid = false;
         }
       } else if (isBcryptHash) {
@@ -300,12 +320,16 @@ export class AuthSecureService {
           passwordValid = await bcrypt.compare(password, hash);
           needsMigration = true; // Marquer pour migration vers Argon2
         } catch (error) {
-          this.logger.warn(`Erreur vérification bcrypt pour ${email}: ${error instanceof Error ? error.message : 'Unknown'}`);
+          this.logger.warn(
+            `Erreur vérification bcrypt pour ${email}: ${error instanceof Error ? error.message : 'Unknown'}`,
+          );
           passwordValid = false;
         }
       } else {
         // Format de hash inconnu
-        this.logger.error(`Format de hash inconnu pour ${email}: ${hash.substring(0, 20)}...`);
+        this.logger.error(
+          `Format de hash inconnu pour ${email}: ${hash.substring(0, 20)}...`,
+        );
         passwordValid = false;
       }
 
@@ -328,9 +352,13 @@ export class AuthSecureService {
           });
           authAccount.passwordHash = newArgon2Hash;
           await this.authAccountRepository.save(authAccount);
-          this.logger.log(`✅ Password migré de bcrypt vers Argon2 pour ${email}`);
+          this.logger.log(
+            `✅ Password migré de bcrypt vers Argon2 pour ${email}`,
+          );
         } catch (error) {
-          this.logger.error(`Erreur migration password vers Argon2 pour ${email}: ${error instanceof Error ? error.message : 'Unknown'}`);
+          this.logger.error(
+            `Erreur migration password vers Argon2 pour ${email}: ${error instanceof Error ? error.message : 'Unknown'}`,
+          );
           // Ne pas bloquer le login si la migration échoue
         }
       }
@@ -339,8 +367,10 @@ export class AuthSecureService {
       if (authAccount.mfaEnabled) {
         if (!mfaCode) {
           // ✅ Construire l'identité minimale pour MFA (sans credentials sensibles)
-          const identityInfo = await this.buildIdentityInfo(authAccount.identity);
-          
+          const identityInfo = await this.buildIdentityInfo(
+            authAccount.identity,
+          );
+
           return {
             tempToken: '',
             identity: identityInfo, // ✅ Requis par AuthStep1Result
@@ -438,7 +468,9 @@ export class AuthSecureService {
       });
 
       if (!membership) {
-        this.logger.error(`[SELECT-STRUCTURE] Membership ${membershipId} non trouvé pour identity ${identityId}`);
+        this.logger.error(
+          `[SELECT-STRUCTURE] Membership ${membershipId} non trouvé pour identity ${identityId}`,
+        );
         await this.auditStructureSelectionFailed(
           identityId,
           membershipId,
@@ -470,8 +502,11 @@ export class AuthSecureService {
         today.setHours(0, 0, 0, 0);
         const startDate = new Date(membership.startDate);
         startDate.setHours(0, 0, 0, 0);
-        
-        if (startDate > today && membership.status === MembershipStatus.ACTIVE) {
+
+        if (
+          startDate > today &&
+          membership.status === MembershipStatus.ACTIVE
+        ) {
           this.logger.warn(
             `[SELECT-STRUCTURE] ⚠️ Membership ${membershipId} a startDate dans le futur, correction automatique...`,
           );
@@ -496,7 +531,7 @@ export class AuthSecureService {
           );
         }
       }
-      
+
       // ✅ Re-vérifier après correction éventuelle
       if (!membership.isCurrentlyActive()) {
         this.logger.error(
@@ -635,13 +670,14 @@ export class AuthSecureService {
       // 4. Vérifier token binding (plus flexible pour refresh tokens)
       // Pour les refresh tokens, utiliser les valeurs du token si clientInfo manquant
       const effectiveClientInfo: ClientInfo = {
-        deviceFingerprint: clientInfo.deviceFingerprint || payload.deviceFingerprint,
+        deviceFingerprint:
+          clientInfo.deviceFingerprint || payload.deviceFingerprint,
         sessionId: clientInfo.sessionId || payload.sessionId,
         userAgent: clientInfo.userAgent || '',
         ipAddress: clientInfo.ipAddress || '',
         timestamp: clientInfo.timestamp || new Date(),
       };
-      
+
       if (!this.validateTokenBinding(payload, effectiveClientInfo)) {
         this.logger.warn(
           `Token binding invalide pour refresh: deviceFingerprint=${payload.deviceFingerprint}, sessionId=${payload.sessionId}`,
@@ -748,8 +784,8 @@ export class AuthSecureService {
 
     // Générer secret MFA
     const secret = speakeasy.generateSecret({
-      name: `AppMed (${identity.fullName})`,
-      issuer: 'AppMed SIH',
+      name: `MediQora (${identity.fullName})`,
+      issuer: 'MediQora SIH',
     });
 
     // Sauvegarder secret (temporaire jusqu'à validation)
@@ -826,8 +862,43 @@ export class AuthSecureService {
 
     await this.authAccountRepository.save(authAccount);
 
-    // TODO: Envoyer email
-    // await this.emailService.sendPasswordReset(email, resetToken, authAccount.identity.fullName);
+    // Envoyer email de réinitialisation pour Identity/AuthAccount
+    try {
+      const frontendUrl =
+        this.configService.get<string>('FRONTEND_URL') ||
+        'http://localhost:5173';
+      const resetUrl = `${frontendUrl}/reset-password?token=${resetToken}`;
+
+      await this.emailService.sendEmail({
+        to: authAccount.email,
+        subject: 'Réinitialisation de votre mot de passe - MediQora',
+        html: `
+          <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+            <h2>Réinitialisation du mot de passe</h2>
+            <p>Bonjour ${authAccount.identity?.fullName || 'Utilisateur'},</p>
+            <p>Vous avez demandé la réinitialisation de votre mot de passe MediQora.</p>
+            <p>
+              <a href="${resetUrl}" style="display:inline-block;background:#2563eb;color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px;">
+                Réinitialiser mon mot de passe
+              </a>
+            </p>
+            <p>Ce lien expire dans 24 heures.</p>
+            <p>Si vous n'êtes pas à l'origine de cette demande, ignorez cet email.</p>
+          </div>
+        `,
+      });
+
+      this.logger.log(
+        `[PASSWORD-RESET] Email de réinitialisation envoyé à ${authAccount.email}`,
+      );
+    } catch (emailError) {
+      this.logger.error(
+        `[PASSWORD-RESET] Échec envoi email reset pour ${authAccount.email}: ${
+          emailError instanceof Error ? emailError.message : String(emailError)
+        }`,
+      );
+      // On ne révèle pas d'information sensible côté API
+    }
 
     // Audit demande reset
     await this.auditService.logAsync(
@@ -912,19 +983,22 @@ export class AuthSecureService {
         return {
           membershipId: membership.id,
           structureId: membership.structureId,
-          structureName: structure?.legalName || `Structure ${membership.structureId}`, // ✅ FIX: Use legalName instead of UUID
+          structureName:
+            structure?.legalName || `Structure ${membership.structureId}`, // ✅ FIX: Use legalName instead of UUID
           roles: membership.getActiveRoles().map((role) => role.role),
           status: membership.status,
           canAccess: !isSuspended && membership.isCurrentlyActive(),
           accessMessage: isSuspended
             ? AuthSecureService.SUSPENDED_STRUCTURE_MESSAGE
             : undefined,
-          departmentId: membership.departmentId ? String(membership.departmentId) : undefined,
+          departmentId: membership.departmentId
+            ? String(membership.departmentId)
+            : undefined,
           departmentName: membership.departmentId
             ? `Département ${membership.departmentId}`
             : undefined,
         };
-      })
+      }),
     );
 
     return structures.sort((a, b) => {
@@ -1037,7 +1111,7 @@ export class AuthSecureService {
   private validateTokenBinding(payload: any, clientInfo: ClientInfo): boolean {
     // ✅ Token binding plus flexible : si les headers ne sont pas présents,
     // utiliser les valeurs du token (pour compatibilité avec anciens tokens)
-    
+
     // Vérifier device fingerprint (seulement si présent dans le token ET dans la requête)
     if (payload.deviceFingerprint && clientInfo.deviceFingerprint) {
       if (payload.deviceFingerprint !== clientInfo.deviceFingerprint) {
@@ -1072,7 +1146,9 @@ export class AuthSecureService {
     // ✅ Si aucun binding n'est présent, accepter (pour compatibilité avec anciens tokens)
     if (process.env.NODE_ENV === 'development') {
       if (!payload.deviceFingerprint && !payload.sessionId) {
-        this.logger.debug('[AuthSecureService] Token sans binding - accepté pour compatibilité');
+        this.logger.debug(
+          '[AuthSecureService] Token sans binding - accepté pour compatibilité',
+        );
       }
     }
 
@@ -1216,13 +1292,50 @@ export class AuthSecureService {
     } as CreateAuditLogInput;
   }
 
-
   /**
    * 🔒 SECURITY HELPERS
    */
   private async checkLoginRateLimit(email: string, ip: string): Promise<void> {
-    // Implémentation rate limiting
-    // En production: utiliser Redis avec sliding window
+    // ✅ SÉCURITÉ: Rate limiting par email ET par IP via Redis sliding window
+    try {
+      const emailKey = `ratelimit:login:email:${email.toLowerCase().trim()}`;
+      const ipKey = `ratelimit:login:ip:${ip}`;
+      const windowMs = 15 * 60; // 15 minutes en secondes
+      const maxAttemptsPerEmail = 5;
+      const maxAttemptsPerIp = 20;
+
+      // Vérifier rate limit par email
+      const emailAttempts = await this.redisCache.get<number>(emailKey, { prefix: 'auth:' });
+      if (emailAttempts && emailAttempts >= maxAttemptsPerEmail) {
+        this.logger.warn(`Rate limit atteint pour email: ${email}`);
+        throw new HttpException(
+          'Trop de tentatives de connexion. Veuillez réessayer dans 15 minutes.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+
+      // Vérifier rate limit par IP
+      const ipAttempts = await this.redisCache.get<number>(ipKey, { prefix: 'auth:' });
+      if (ipAttempts && ipAttempts >= maxAttemptsPerIp) {
+        this.logger.warn(`Rate limit atteint pour IP: ${ip}`);
+        throw new HttpException(
+          'Trop de tentatives de connexion depuis cette adresse. Veuillez réessayer dans 15 minutes.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+
+      // Incrémenter les compteurs
+      const currentEmailCount = (emailAttempts || 0) + 1;
+      const currentIpCount = (ipAttempts || 0) + 1;
+      await this.redisCache.set(emailKey, currentEmailCount, { ttl: windowMs, prefix: 'auth:' });
+      await this.redisCache.set(ipKey, currentIpCount, { ttl: windowMs, prefix: 'auth:' });
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+      // Si Redis est indisponible, logger mais ne pas bloquer le login
+      this.logger.warn(`Rate limiting indisponible: ${error instanceof Error ? error.message : 'Unknown'}`);
+    }
   }
 
   /**
@@ -1237,7 +1350,7 @@ export class AuthSecureService {
       try {
         const payload = this.jwtService.decode(token) as any;
         tokenId = payload.jti || this.hashToken(token);
-        
+
         // Calculer le TTL basé sur l'expiration du token
         if (payload.exp) {
           const now = Math.floor(Date.now() / 1000);
@@ -1252,7 +1365,10 @@ export class AuthSecureService {
       const blacklistKey = `blacklist:token:${tokenId}`;
       await this.redisCache.set(
         blacklistKey,
-        { token: this.hashToken(token), blacklistedAt: new Date().toISOString() },
+        {
+          token: this.hashToken(token),
+          blacklistedAt: new Date().toISOString(),
+        },
         {
           ttl: expiresIn,
           prefix: 'auth:',
@@ -1290,11 +1406,12 @@ export class AuthSecureService {
 
       return blacklisted;
     } catch (error) {
-      // En cas d'erreur Redis, considérer comme non blacklisté (fail-open)
-      this.logger.warn(
-        `Erreur lors de la vérification blacklist, considéré comme valide: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      // ✅ SÉCURITÉ: fail-secure - en cas d'erreur Redis, considérer comme blacklisté
+      // Un attaquant ne doit pas pouvoir exploiter une panne Redis pour réutiliser un token révoqué
+      this.logger.error(
+        `Erreur lors de la vérification blacklist, considéré comme révoqué (fail-secure): ${error instanceof Error ? error.message : 'Unknown error'}`,
       );
-      return false;
+      return true;
     }
   }
 
@@ -1324,7 +1441,9 @@ export class AuthSecureService {
         },
       );
 
-      this.logger.debug(`Tokens précédents invalidés pour identity: ${identityId}`);
+      this.logger.debug(
+        `Tokens précédents invalidés pour identity: ${identityId}`,
+      );
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : String(error);
@@ -1351,7 +1470,10 @@ export class AuthSecureService {
       const invalidationTTL = 30 * 24 * 3600; // 30 jours
       await this.redisCache.set(
         globalInvalidationKey,
-        { invalidatedAt: new Date().toISOString(), reason: 'ALL_TOKENS_INVALIDATED' },
+        {
+          invalidatedAt: new Date().toISOString(),
+          reason: 'ALL_TOKENS_INVALIDATED',
+        },
         {
           ttl: invalidationTTL,
           prefix: 'auth:',

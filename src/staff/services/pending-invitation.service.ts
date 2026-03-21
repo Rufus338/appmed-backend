@@ -16,7 +16,11 @@ import {
   StaffMembership,
   MembershipStatus,
 } from '../entities/staff-membership.entity';
-import { MembershipRole, StaffRole, RoleScope } from '../entities/membership-role.entity';
+import {
+  MembershipRole,
+  StaffRole,
+  RoleScope,
+} from '../entities/membership-role.entity';
 import { User } from '../../user/user.entity';
 import { Department } from '../../department/department.entity';
 import { EmailService } from '../../email/email.service';
@@ -97,8 +101,8 @@ export class PendingInvitationService {
     private readonly emailService: EmailService,
     private readonly auditService: AuditService,
     private readonly configService: ConfigService,
-    private readonly redisStore: RedisInvitationStore,  // ✅ AJOUT: Redis pour stocker les invitations
-    private readonly invitationService: InvitationService,  // ✅ AJOUT: Pour récupérer les invitations
+    private readonly redisStore: RedisInvitationStore, // ✅ AJOUT: Redis pour stocker les invitations
+    private readonly invitationService: InvitationService, // ✅ AJOUT: Pour récupérer les invitations
   ) {
     // Cleanup expired tokens every 5 minutes
     setInterval(() => this.cleanupExpired(), 5 * 60 * 1000);
@@ -150,7 +154,7 @@ export class PendingInvitationService {
     if (existingUser) {
       throw new ConflictException(
         'Cet email est déjà associé à un compte propriétaire de structure. ' +
-        'Veuillez utiliser un email différent pour ce membre du personnel.',
+          'Veuillez utiliser un email différent pour ce membre du personnel.',
       );
     }
 
@@ -165,9 +169,12 @@ export class PendingInvitationService {
 
     // ✅ SECURITY: Validate name fields if provided (prevent injection/special chars)
     const nameRegex = /^[a-zA-ZÀ-ÿ\s\-'\.]+$/;
-    if (prenom && !nameRegex.test(prenom)) throw new BadRequestException('Invalid characters in prenom field');
-    if (nom && !nameRegex.test(nom)) throw new BadRequestException('Invalid characters in nom field');
-    if (postnom && !nameRegex.test(postnom)) throw new BadRequestException('Invalid characters in postnom field');
+    if (prenom && !nameRegex.test(prenom))
+      throw new BadRequestException('Invalid characters in prenom field');
+    if (nom && !nameRegex.test(nom))
+      throw new BadRequestException('Invalid characters in nom field');
+    if (postnom && !nameRegex.test(postnom))
+      throw new BadRequestException('Invalid characters in postnom field');
 
     // ✅ SECURITY: Validate role is provided
     if (!roles || roles.length === 0) {
@@ -202,7 +209,7 @@ export class PendingInvitationService {
         this.configService.get('FRONTEND_URL') || 'http://localhost:5173';
 
       // 🔗 Fetch real structure/department/inviter names
-      let structureName = 'AppMed Structure';
+      let structureName = 'MediQora Structure';
       let departmentName = 'All Departments';
       let inviterName = 'Administrator';
 
@@ -257,7 +264,8 @@ export class PendingInvitationService {
       }
 
       await this.emailService.sendStaffInvitationEmail(normalized, {
-        inviteeName: prenom && nom ? `${prenom} ${nom}` : 'Nouveau membre du staff',
+        inviteeName:
+          prenom && nom ? `${prenom} ${nom}` : 'Nouveau membre du staff',
         structureName: structureName,
         departmentName: departmentName,
         role: roles.join(', '),
@@ -270,10 +278,11 @@ export class PendingInvitationService {
           Date.now() + 24 * 60 * 60 * 1000,
         ).toISOString(),
         supportEmail:
-          this.configService.get('SUPPORT_EMAIL') || 'support@appmed.com',
+          this.configService.get('SUPPORT_EMAIL') || 'support@MediQora.com',
       });
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
       const errorStack = error instanceof Error ? error.stack : '';
       this.logger.error(
         `Failed to send staff invitation email to ${normalized}: ${errorMessage}`,
@@ -281,14 +290,14 @@ export class PendingInvitationService {
       );
       // Clean up the Redis entry if email send fails
       await this.redisStore.delete(redisInvitationId);
-      
+
       // Provide detailed error message for debugging
       if (errorMessage.includes('SMTP') || errorMessage.includes('connect')) {
         throw new BadRequestException(
           `Email service configuration error. Please check SMTP settings (SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS) in your environment configuration.`,
         );
       }
-      
+
       throw new BadRequestException(
         `Could not send invitation email: ${errorMessage}`,
       );
@@ -349,7 +358,8 @@ export class PendingInvitationService {
     }
 
     // ✅ SECURITY: Find pending invitation in Redis (not in memory)
-    const storedInvitation = await this.redisStore.getByToken(verificationToken);
+    const storedInvitation =
+      await this.redisStore.getByToken(verificationToken);
 
     if (!storedInvitation) {
       this.logger.error(
@@ -453,7 +463,9 @@ export class PendingInvitationService {
 
     // ✅ SECURITY: Check RGPD consent was given (should have acceptedAt timestamp from verifyAndConsent)
     if (!pending.acceptedAt) {
-      throw new BadRequestException('Email verification required first - please go back and accept the terms');
+      throw new BadRequestException(
+        'Email verification required first - please go back and accept the terms',
+      );
     }
 
     // ✅ Check if Identity already exists BEFORE password validation
@@ -464,18 +476,22 @@ export class PendingInvitationService {
     let identityAlreadyExists = false;
 
     // ✅ SECURITY: Validate password strength (only if new staff)
-    if (!identity && (!password || password.length < 12)) {
-      throw new BadRequestException('Password must be at least 12 characters for new account');
+    if (!identity && (!password || password.length < 8)) {
+      throw new BadRequestException(
+        'Password must be at least 8 characters for new account',
+      );
     }
 
     // ✅ If identity exists, password is optional
-    if (identity && password && password.length < 12) {
-      throw new BadRequestException('If providing a password, it must be at least 12 characters');
+    if (identity && password && password.length < 8) {
+      throw new BadRequestException(
+        'If providing a password, it must be at least 8 characters',
+      );
     }
 
     try {
       // 🔗 Fetch structure name
-      let structureName = 'AppMed';
+      let structureName = 'MediQora';
       try {
         const user = await this.userRepository.findOne({
           where: { publicId: pending.structureId },
@@ -579,10 +595,18 @@ export class PendingInvitationService {
 
       // ✅ SECURITY: Create MembershipRoles (one per role in pending list)
       for (const role of pending.roles) {
+        const roleScope = pending.departmentId
+          ? RoleScope.DEPARTMENT
+          : RoleScope.GLOBAL;
+
         const memberRole = this.roleRepository.create({
           membershipId: membership.id,
           role: role as StaffRole,
-          scope: RoleScope.GLOBAL,
+          scope: roleScope,
+          departmentId:
+            roleScope === RoleScope.DEPARTMENT
+              ? pending.departmentId
+              : undefined,
           validFrom: new Date(),
           assignedBy: pending.invitedBy,
           assignedAt: new Date(),

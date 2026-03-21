@@ -2,7 +2,7 @@ import { HttpException, HttpStatus } from '@nestjs/common';
 import { ErrorCode } from './error-code.enum';
 
 /**
- * ✅ 5.2: Exception structurée pour AppMed
+ * ✅ 5.2: Exception structurée pour MediQora
  * Permet un suivi précis des erreurs avec codes et métadonnées
  */
 export class AppException extends HttpException {

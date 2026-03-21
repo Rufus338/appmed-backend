@@ -27,6 +27,8 @@ import { CursorPaginationService } from '../common/pagination/cursor-pagination.
 import { CacheKeys } from '../common/cache/cache-keys';
 import { StaffRole } from '../staff/entities/membership-role.entity';
 import { CurrencyService } from '../common/currency/currency.service';
+import { AuditService } from '../audit/audit.service';
+import { AuditAction, AuditResourceType } from '../audit/audit.entity';
 
 @Injectable()
 export class FacturationService {
@@ -56,6 +58,7 @@ export class FacturationService {
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
     private readonly cursorPaginationService: CursorPaginationService,
     private readonly currencyService: CurrencyService,
+    private readonly auditService: AuditService,
   ) {}
 
   // ========== FACTURES ==========
@@ -93,6 +96,20 @@ export class FacturationService {
     const savedFacture = await this.factureRepo.save(facture);
     savedFacture.calculerMontants();
     const finalFacture = await this.factureRepo.save(savedFacture);
+
+    // ✅ AUDIT EXPLICIT: Création de facture
+    this.auditService.logAsync({
+      userId,
+      membershipId,
+      action: AuditAction.CREATE,
+      resourceType: AuditResourceType.FACTURE,
+      resourceId: finalFacture.id,
+      endpoint: '/facturation/factures', // Endpoint approx ou passer via les params si possible
+      httpMethod: 'POST',
+      metadata: { numeroFacture: finalFacture.numeroFacture, total: finalFacture.montantNet },
+      success: true,
+      containsSensitiveData: true, // Contient des infos financières/patientes
+    }).catch(err => this.logger.error('Audit failure', err));
 
     // ✅ Invalider cache après création
     await this.cacheManager.del(this.cacheKeys.factures(userId));
@@ -281,7 +298,7 @@ export class FacturationService {
   /**
    * ✅ OPTIMISÉ: Vérification ADMIN_HOPITAL + Invalidation cache
    */
-  async deleteFacture(id: number, userId: number, staffRole: StaffRole): Promise<void> {
+  async deleteFacture(id: number, userId: number, membershipId: string, staffRole: StaffRole): Promise<void> {
     // ✅ SÉCURITÉ: Seul ADMIN_HOPITAL peut supprimer
     if (staffRole !== StaffRole.ADMIN_HOPITAL) {
       throw new ForbiddenException('Seul l\'administrateur hôpital peut supprimer une facture');
@@ -300,6 +317,19 @@ export class FacturationService {
 
     // Supprimer la facture
     await this.factureRepo.remove(facture);
+
+    // ✅ AUDIT EXPLICIT: Suppression de facture
+    this.auditService.logAsync({
+      userId,
+      membershipId,
+      action: AuditAction.DELETE,
+      resourceType: AuditResourceType.FACTURE,
+      resourceId: id,
+      endpoint: `/facturation/factures/${id}`,
+      httpMethod: 'DELETE',
+      metadata: { numeroFacture: facture.numeroFacture },
+      success: true,
+    }).catch(err => this.logger.error('Audit failure', err));
 
     // ✅ Invalider cache après suppression
     await this.cacheManager.del(this.cacheKeys.facture(userId, id));
@@ -330,6 +360,19 @@ export class FacturationService {
     facture.dateValidation = new Date();
 
     const saved = await this.factureRepo.save(facture);
+
+    // ✅ AUDIT EXPLICIT: Validation de facture
+    this.auditService.logAsync({
+      userId,
+      membershipId,
+      action: AuditAction.VALIDATE,
+      resourceType: AuditResourceType.FACTURE,
+      resourceId: id,
+      endpoint: `/facturation/factures/${id}/valider`,
+      httpMethod: 'PATCH',
+      metadata: { numeroFacture: facture.numeroFacture },
+      success: true,
+    }).catch(err => this.logger.error('Audit failure', err));
 
     // ✅ Invalider cache après validation
     await this.cacheManager.del(this.cacheKeys.facture(userId, id));

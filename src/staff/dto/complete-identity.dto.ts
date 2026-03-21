@@ -11,6 +11,9 @@ import {
   IsDateString,
   IsUrl,
   IsISO8601,
+  IsNumber,
+  Min,
+  Max,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { StaffProfession } from '../../auth/entities/identity.entity';
@@ -105,6 +108,25 @@ export class CompleteIdentityDto {
   profession?: StaffProfession;
 
   @ApiPropertyOptional({
+    description: "Numéro d'ordre professionnel",
+    example: 'ORD-12345',
+  })
+  @IsOptional()
+  @IsString({ message: "Numéro d'ordre doit être texte" })
+  @Length(1, 50, { message: "Numéro d'ordre trop long" })
+  numeroOrdre?: string;
+
+  @ApiPropertyOptional({
+    description: "Année d'obtention du diplôme",
+    example: 2010,
+  })
+  @IsOptional()
+  @IsNumber({}, { message: "Année diplôme doit être un nombre" })
+  @Min(1950, { message: 'Année diplôme >= 1950' })
+  @Max(new Date().getFullYear(), { message: 'Année diplôme invalide' })
+  diplomaYear?: number;
+
+  @ApiPropertyOptional({
     description: 'Spécialités (array, ex: Cardiologie, Neurochirurgie)',
     example: ['Cardiologie', 'Chirurgie générale'],
     type: [String],
@@ -116,7 +138,7 @@ export class CompleteIdentityDto {
 
   @ApiPropertyOptional({
     description: 'URL sécurisée photo de profil',
-    example: 'https://cdn.appmed.com/profiles/jean-dupont.jpg',
+    example: 'https://cdn.mediqora.com/profiles/jean-dupont.jpg',
     maxLength: 500,
   })
   @IsOptional()

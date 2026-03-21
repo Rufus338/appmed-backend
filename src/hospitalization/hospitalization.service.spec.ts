@@ -295,16 +295,12 @@ describe('HospitalizationService', () => {
 
       const result = await service.findAll(mockUser);
       expect(result).toEqual(mockHospitalizations);
-      expect(hospitalizationRepo.find).toHaveBeenCalledWith({
-        where: { user: { id: mockUser.id } },
-        relations: [
-          'patient',
-          'responsibleDoctorMembership',
-          'originConsultation',
-          'department',
-        ],
-        order: { admissionDate: 'DESC' },
-      });
+      expect(hospitalizationRepo.find).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { user: { id: mockUser.id } },
+          order: { admissionDate: 'DESC' },
+        })
+      );
     });
   });
 

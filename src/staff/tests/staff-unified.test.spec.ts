@@ -13,6 +13,9 @@ import {
 import { UnifiedStaffGuard } from '../guards/staff-unified.guard';
 import { HashService } from '../../security/hash.service';
 import { User, UserRole } from '../../user/user.entity';
+import { StaffMembership } from '../entities/staff-membership.entity';
+import { Identity } from '../../auth/entities/identity.entity';
+import { MembershipRole } from '../entities/membership-role.entity';
 import { UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 

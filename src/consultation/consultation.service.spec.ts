@@ -236,7 +236,12 @@ describe('ConsultationService', () => {
       id: 'membership-1',
       hasAdminRoles: () => true,
     } as any;
-    consultationRepo.findOne.mockResolvedValue({ id: 1, user: { id: 2 } });
+    consultationRepo.findOne.mockResolvedValue({
+      id: 1,
+      user: { id: 2 },
+      departmentId: 1,
+      department: { id: 1 },
+    });
     consultationRepo.remove.mockResolvedValue({ id: 1 });
     const result = await service.remove(1, mockMembership, 2);
     expect(result).toEqual({ message: 'Consultation successfully deleted' });
@@ -364,6 +369,8 @@ describe('ConsultationService', () => {
       medecin: { id: 2 },
       patient: { id: 3 },
       user: { id: 2 },
+      departmentId: 1,
+      department: { id: 1 },
       motifConsultation: 'Test',
       diagnosticsConfirmes: ['Test'],
       planTraitement: 'Test',
@@ -401,6 +408,8 @@ describe('ConsultationService', () => {
       user: { id: 2 },
       patient: { id: 1, user: { id: 2 } },
       medecin: { id: 2 },
+      departmentId: 1,
+      department: { id: 1 },
       estValidee: true,
       ordonnances: [],
       examens: [],

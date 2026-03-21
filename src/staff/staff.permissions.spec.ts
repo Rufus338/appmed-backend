@@ -11,6 +11,8 @@ import { Reflector } from '@nestjs/core';
 import { StaffController } from './staff.controller';
 import { StaffService } from './staff.service';
 import { InvitationService } from './services/invitation.service';
+import { PendingInvitationService } from './services/pending-invitation.service';
+import { MembershipRoleService } from './services/membership-role.service';
 import { LegacyCompatibilityService } from './services/legacy-compatibility.service';
 import { AccessDecisionService } from '../security/access-decision.service';
 import { BreakGlassService } from '../security/break-glass.service';
@@ -46,6 +48,21 @@ describe('🔐 StaffController — Tests de permissions', () => {
           useValue: {},
         },
         {
+          provide: PendingInvitationService,
+          useValue: {
+            initiateVerification: jest.fn(),
+            acceptAndCreateIdentity: jest.fn(),
+            verifyAndConsent: jest.fn(),
+          },
+        },
+        {
+          provide: MembershipRoleService,
+          useValue: {
+            getAvailableRoles: jest.fn(),
+            getRoleForStaffType: jest.fn(),
+          },
+        },
+        {
           provide: LegacyCompatibilityService,
           useValue: {
             getUserIdFromStructureId: jest.fn().mockResolvedValue(1),
@@ -71,7 +88,9 @@ describe('🔐 StaffController — Tests de permissions', () => {
   });
 
   afterAll(async () => {
-    await app.close();
+    if (app) {
+      await app.close();
+    }
   });
 
   describe('✅ ROLE GROUPS — Vérification', () => {

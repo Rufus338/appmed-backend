@@ -16,6 +16,7 @@ import {
   ForbiddenException,
   Req,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import * as path from 'path';
@@ -30,6 +31,9 @@ import { UpdateIdentityDto } from './dto/update-identity.dto';
 import { UpdateMembershipDto } from './dto/update-membership.dto';
 import { AssignRoleDto } from './dto/assign-role.dto';
 import { RevokeRoleDto } from './dto/revoke-role.dto';
+import { CompleteIdentityDto } from './dto/complete-identity.dto';
+import { VerifyInvitationRequestDto } from './dto/verify-invitation-request.dto';
+import { GetStaffListDto } from './dto/get-staff-list.dto';
 import { StaffRole } from './entities/membership-role.entity';
 import {
   ApiBearerAuth,
@@ -59,6 +63,7 @@ import { Repository } from 'typeorm';
 import { Staff } from './staff.entity';
 import { User } from '../user/user.entity';
 import { StaffIdentityMapping } from './entities/staff-identity-mapping.entity';
+import { validateFileMagicBytes } from '../common/utils/file-validation.util';
 
 @ApiTags('Staff')
 @Controller('staff')
@@ -154,6 +159,7 @@ export class StaffController {
   // ✅ COMPLÉTER IDENTITÉ STAFF - Workflow SIH Étape 3
   @Post(':membershipId/complete-identity')
   @AllowPublic()
+  @Throttle({ default: { limit: 10, ttl: 900000 } }) // ✅ SÉCURITÉ: 10 tentatives / 15 min (anti brute-force membershipId)
   @ApiOperation({
     summary: "Compléter l'identité du staff (RGPD)",
     description:
@@ -195,7 +201,7 @@ export class StaffController {
   @ApiResponse({ status: 404, description: 'Membership non trouvé' })
   async completeIdentity(
     @Param('membershipId') membershipId: string,
-    @Body() dto: any, // CompleteIdentityDto
+    @Body() dto: CompleteIdentityDto,
   ) {
     // Sans JWT, on vérifie juste que le membershipId existe
     // Le service sera responsable de vérifier les permissions
@@ -321,7 +327,7 @@ export class StaffController {
   })
   async findAll(
     @GetMembership() membership: StaffMembership,
-    @Query() query: any,
+    @Query() query: GetStaffListDto,
   ) {
     const userId = await this.getUserIdFromStructureId(membership.structureId);
     return this.staffService.findAll(userId, query);
@@ -390,15 +396,9 @@ export class StaffController {
     });
   }
 
-  // 🧪 ENDPOINT DE DEBUG - Voir tous les staff (temporaire)
-  @Get('debug/all')
-  @ApiOperation({
-    summary: 'Debug - Voir tous les staff de toutes les structures',
-    description: 'Endpoint de debug temporaire pour voir tous les staff',
-  })
-  async debugAllStaff() {
-    return this.staffService.debugAllStaff();
-  }
+  // ❌ SUPPRIMÉ: GET debug/all - Information disclosure critique
+  // Exposait TOUS les staff de TOUTES les structures sans isolation tenant
+  // En production, utiliser GET /staff avec isolation par structureId
 
   // ✅ PROFIL PERSONNEL - Tous les staff authentifiés (sauf stagiaires)
   @Get('me')
@@ -888,6 +888,11 @@ export class StaffController {
       throw new BadRequestException('Aucun fichier fourni');
     }
 
+    // ✅ SÉCURITÉ: Validation des magic bytes du fichier
+    if (file.buffer) {
+      validateFileMagicBytes(file.buffer, file.mimetype);
+    }
+
     const legacyStaffId = await this.getLegacyStaffIdFromMembership(membership);
     // Vérifier que l'utilisateur modifie sa propre photo
     if (id !== legacyStaffId) {
@@ -945,6 +950,7 @@ export class StaffController {
   // ✅ REPRENDRE INSCRIPTION - Utilisateur bloqué/expiration
   @Post('resume-invitation')
   @AllowPublic()
+  @Throttle({ default: { limit: 5, ttl: 900000 } }) // ✅ SÉCURITÉ: 5 tentatives / 15 min (anti brute-force email)
   @ApiOperation({
     summary: 'Reprendre une inscription incomplète',
     description:
@@ -988,6 +994,7 @@ export class StaffController {
   // ✅ ACCEPTER INVITATION - Endpoint public
   @Post('accept-invitation')
   @AllowPublic()
+  @Throttle({ default: { limit: 10, ttl: 900000 } }) // ✅ SÉCURITÉ: 10 tentatives / 15 min (anti brute-force token)
   @ApiOperation({
     summary: 'Accepter une invitation staff',
     description:
@@ -1178,6 +1185,11 @@ export class StaffController {
       throw new BadRequestException('Aucun fichier fourni');
     }
 
+    // ✅ SÉCURITÉ: Validation des magic bytes du fichier
+    if (file.buffer) {
+      validateFileMagicBytes(file.buffer, file.mimetype);
+    }
+
     // Construire l'URL de la photo
     const photoUrl = `/uploads/staff-photos/${file.filename}`;
 
@@ -1267,11 +1279,16 @@ export class StaffController {
   ) {
     // Note: Permissions vérifiées par le backend automatiquement
     // (Le backend valide que l'utilisateur est admin OU c'est son propre membership)
-    return this.staffService.getAuditLogs(membershipId, {
-      action,
-      limit,
-      offset,
-    }, membership, req?.user?.isOwner === true);
+    return this.staffService.getAuditLogs(
+      membershipId,
+      {
+        action,
+        limit,
+        offset,
+      },
+      membership,
+      req?.user?.isOwner === true,
+    );
   }
 
   /**
@@ -1324,10 +1341,10 @@ export class StaffController {
     description: 'Account already exists for this email',
   })
   async verifyInvitation(
-    @Body() dto: any,
+    @Body() dto: VerifyInvitationRequestDto,
     @GetMembership() membership: StaffMembership,
   ) {
-    // Extract from frontend payload
+    // Extract from validated DTO
     const { email, prenom, nom, postnom, roles, departmentId } = dto;
 
     // Initiate verification - creates pending invitation and sends email
@@ -1336,7 +1353,7 @@ export class StaffController {
       prenom,
       nom,
       postnom,
-      roles: roles || ['INFIRMIER_SIMPLE'],
+      roles: (roles || ['INFIRMIER_SIMPLE']) as any[],
       structureId: membership.structureId,
       departmentId,
       invitedBy: membership.id.toString(),
@@ -1357,6 +1374,7 @@ export class StaffController {
    */
   @Post('accept-verified-invitation')
   @AllowPublic()
+  @Throttle({ default: { limit: 10, ttl: 900000 } }) // ✅ SÉCURITÉ: 10 tentatives / 15 min
   @ApiOperation({
     summary: '[RGPD] Step 3: Accept verified invitation and create account',
     description:
@@ -1437,6 +1455,7 @@ export class StaffController {
    */
   @Post('verify-and-consent')
   @AllowPublic()
+  @Throttle({ default: { limit: 10, ttl: 900000 } }) // ✅ SÉCURITÉ: 10 tentatives / 15 min
   @ApiOperation({
     summary: '[RGPD] Step 2a: Verify email and accept RGPD terms',
     description:
@@ -1488,14 +1507,10 @@ export class StaffController {
     },
   ) {
     const result = await this.pendingInvitationService.verifyAndConsent(dto);
+    // ✅ SÉCURITÉ: Ne plus exposer les infos de debug dans la réponse
     return {
       status: 201,
       data: result,
-      debug: {
-        tokenReceived: dto.verificationToken?.substring(0, 16) + '...',
-        acceptTerms: dto.acceptTerms,
-        consentGDPR: dto.consentGDPR,
-      },
     };
   }
 

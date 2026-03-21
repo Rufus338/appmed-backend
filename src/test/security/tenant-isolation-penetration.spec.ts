@@ -42,6 +42,10 @@ import { DossierMedical } from '../../dossier-medical/dossier-medical.entity';
 import { PublicIdConverter } from '../../common/utils/public-id-converter.helper';
 import { NotificationService } from '../../notification/notification.service';
 import { StaffMembership } from '../../staff/entities/staff-membership.entity';
+import { Identity } from '../../auth/entities/identity.entity';
+import { MembershipRole } from '../../staff/entities/membership-role.entity';
+import { EmailService } from '../../email/email.service';
+import { InvitationService } from '../../staff/services/invitation.service';
 
 describe('🔒 Tests de Pénétration - Isolation Tenant', () => {
   let patientService: PatientService;
@@ -205,7 +209,15 @@ describe('🔒 Tests de Pénétration - Isolation Tenant', () => {
           useValue: mockUserRepository,
         },
         {
+          provide: getRepositoryToken(Identity),
+          useValue: mockRepository,
+        },
+        {
           provide: getRepositoryToken(StaffMembership),
+          useValue: mockRepository,
+        },
+        {
+          provide: getRepositoryToken(MembershipRole),
           useValue: mockRepository,
         },
         {
@@ -231,6 +243,19 @@ describe('🔒 Tests de Pénétration - Isolation Tenant', () => {
         {
           provide: HashService,
           useValue: mockHashService,
+        },
+        {
+          provide: EmailService,
+          useValue: {
+            sendVerificationEmail: jest.fn().mockResolvedValue(undefined),
+            sendInvitationEmail: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        {
+          provide: InvitationService,
+          useValue: {
+            createInvitation: jest.fn().mockResolvedValue({ invitationId: 'inv-1' }),
+          },
         },
         {
           provide: NotificationService,
