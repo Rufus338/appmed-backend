@@ -22,6 +22,7 @@ import { NotificationModule } from '../notification/notification.module';
 import { ConsultationModule } from '../consultation/consultation.module';
 import { EventEmitterModule } from '@nestjs/event-emitter';
 import { JwtModule } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
 import { HospitalizationGateway } from './hospitalization.gateway';
 import { PaginationModule } from '../common/pagination/pagination.module'; // ✅ Pagination cursor-based
 import { SubscriptionModule } from '../subscription/subscription.module'; // ✅ Vérification limites abonnement
@@ -54,13 +55,16 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     DashboardModule, // ✅ Pour invalider le cache du dashboard
     ConfigModule,
     EventEmitterModule.forRoot(),
-    JwtModule.register({
-      secret:
-        process.env.JWT_SECRET ??
-        (() => {
-          throw new Error('JWT_SECRET is required');
-        })(),
-      signOptions: { expiresIn: process.env.JWT_EXPIRATION || '3600s' } as any,
+    JwtModule.registerAsync({
+      inject: [ConfigService],
+      useFactory: async (configService: ConfigService) => {
+        const secret = configService.get<string>('JWT_SECRET') || process.env.JWT_SECRET;
+        if (!secret) throw new Error('JWT_SECRET is required');
+        return {
+          secret,
+          signOptions: { expiresIn: configService.get<string>('JWT_EXPIRATION') || process.env.JWT_EXPIRATION || '3600s' },
+        } as any;
+      },
     }),
   ],
   controllers: [HospitalizationController, HospitalizationFollowUpController],

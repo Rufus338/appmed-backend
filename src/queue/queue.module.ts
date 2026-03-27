@@ -65,13 +65,16 @@ import { forwardRef } from '@nestjs/common';
     PatientModule,
     forwardRef(() => StaffModule),
     forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
-    JwtModule.register({
-      secret:
-        process.env.JWT_SECRET ??
-        (() => {
-          throw new Error('JWT_SECRET is required');
-        })(),
-      signOptions: { expiresIn: '1h' },
+    JwtModule.registerAsync({
+      inject: [ConfigService],
+      useFactory: async (configService: ConfigService) => {
+        const secret = configService.get<string>('JWT_SECRET') || process.env.JWT_SECRET;
+        if (!secret) throw new Error('JWT_SECRET is required');
+        return {
+          secret,
+          signOptions: { expiresIn: configService.get<string>('JWT_EXPIRATION') || process.env.JWT_EXPIRATION || '1h' },
+        } as any;
+      },
     }),
   ],
   controllers: [QueueController],

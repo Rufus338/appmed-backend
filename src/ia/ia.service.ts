@@ -4,6 +4,7 @@ import {
   InternalServerErrorException,
   ForbiddenException,
   Logger,
+  OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -16,7 +17,7 @@ import OpenAI from 'openai';
 import { SubscriptionIaQuotaService } from '../subscription/subscription-ia-quota.service';
 
 @Injectable()
-export class IAService {
+export class IAService implements OnModuleInit {
   private readonly logger = new Logger(IAService.name);
 
   constructor(
@@ -31,7 +32,18 @@ export class IAService {
     private readonly configService: ConfigService,
     private readonly iaQuotaService: SubscriptionIaQuotaService,
   ) {
-    this.initializeIA();
+  }
+
+  async onModuleInit() {
+    try {
+      this.initializeIA();
+    } catch (err) {
+      // Do not crash the whole application in development; disable IA features gracefully.
+      if ((process.env.NODE_ENV || 'development') === 'production') {
+        throw err;
+      }
+      this.logger.warn(`IAService initialization skipped: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /**

@@ -13,6 +13,7 @@ import { DossierMedicalModule } from '../dossier-medical/dossier-medical.module'
 import { StaffModule } from '../staff/staff.module';
 import { SecurityModule } from '../security/security.module';
 import { JwtModule } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
 import { ConfigModule } from '@nestjs/config';
 import { IAModule } from '../ia/ia.module';
 import { AuditModule } from '../audit/audit.module';
@@ -40,13 +41,16 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     forwardRef(() => NotificationModule), // ✅ Notifications temps réel
     PaginationModule, // ✅ Pagination cursor-based
     DashboardModule, // ✅ Pour invalider le cache du dashboard
-    JwtModule.register({
-      secret:
-        process.env.JWT_SECRET ??
-        (() => {
-          throw new Error('JWT_SECRET is required');
-        })(),
-      signOptions: { expiresIn: process.env.JWT_EXPIRATION || '3600s' } as any,
+    JwtModule.registerAsync({
+      inject: [ConfigService],
+      useFactory: async (configService: ConfigService) => {
+        const secret = configService.get<string>('JWT_SECRET') || process.env.JWT_SECRET;
+        if (!secret) throw new Error('JWT_SECRET is required');
+        return {
+          secret,
+          signOptions: { expiresIn: configService.get<string>('JWT_EXPIRATION') || process.env.JWT_EXPIRATION || '3600s' },
+        } as any;
+      },
     }),
     ConfigModule,
     IAModule,

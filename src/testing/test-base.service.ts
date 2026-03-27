@@ -43,7 +43,7 @@ export abstract class TestBase {
           REDIS_PORT: 6379,
           DATABASE_HOST: 'localhost',
           DATABASE_PORT: 5432,
-          DATABASE_NAME: 'appmed_db',
+          DATABASE_NAME: 'mediqora_db',
         };
         return config[key] || defaultValue;
       }),

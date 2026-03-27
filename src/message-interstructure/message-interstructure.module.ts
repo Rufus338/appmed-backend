@@ -13,6 +13,7 @@ import { Ordonnance } from '../ordonnance/ordonnance.entity';
 import { Hospitalization } from '../hospitalization/hospitalization.entity';
 import { NotificationModule } from '../notification/notification.module';
 import { JwtModule } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
 import { StaffModule } from '../staff/staff.module';
 import { SecurityModule } from '../security/security.module';
 import { Identity } from '../auth/entities/identity.entity';
@@ -31,13 +32,16 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
       Identity,
       StaffMembership,
     ]),
-    JwtModule.register({
-      secret:
-        process.env.JWT_SECRET ??
-        (() => {
-          throw new Error('JWT_SECRET is required');
-        })(),
-      signOptions: { expiresIn: process.env.JWT_EXPIRATION || '3600s' } as any,
+    JwtModule.registerAsync({
+      inject: [ConfigService],
+      useFactory: async (configService: ConfigService) => {
+        const secret = configService.get<string>('JWT_SECRET') || process.env.JWT_SECRET;
+        if (!secret) throw new Error('JWT_SECRET is required');
+        return {
+          secret,
+          signOptions: { expiresIn: configService.get<string>('JWT_EXPIRATION') || process.env.JWT_EXPIRATION || '3600s' },
+        } as any;
+      },
     }),
     forwardRef(() => StaffModule),
     forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard

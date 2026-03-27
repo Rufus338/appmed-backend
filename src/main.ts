@@ -473,11 +473,15 @@ async function bootstrap() {
 
     // Prefer AppLogger as Nest logger and expose it globally for legacy code
     try {
-      const appLogger = app.get(AppLogger);
+      // AppLogger is a request/transient-scoped provider. Using app.get() here
+      // can throw InvalidClassScopeException. Use app.resolve() which supports
+      // resolving scoped providers and returns a promise.
+      const appLogger = await app.resolve(AppLogger);
       app.useLogger(appLogger);
       (globalThis as any).__APP_LOGGER = appLogger;
     } catch (e) {
-      // ignore if AppLogger not available yet
+      // ignore if AppLogger not available yet or resolution failed
+      // (application will continue to run with Nest default logger)
     }
 
     // Start server

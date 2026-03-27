@@ -12,7 +12,7 @@ const AppDataSource = new DataSource({
   port: parseInt(process.env.DATABASE_PORT || '5432', 10),
   username: process.env.DATABASE_USERNAME || 'postgres',
   password: process.env.DATABASE_PASSWORD || '3220RufusM',
-  database: process.env.DATABASE_NAME || 'appmed_db',
+  database: process.env.DATABASE_NAME || 'mediqora_db',
   synchronize: false,
   migrationsRun: false, // false PARTOUT (on lance migration:run manuellement !)
   entities: [path.join(__dirname, '/**/*.entity.{js,ts}')],

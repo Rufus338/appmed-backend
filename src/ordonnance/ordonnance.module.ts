@@ -11,6 +11,7 @@ import { User } from '../user/user.entity';
 import { StaffModule } from '../staff/staff.module'; // Fournit StaffGuard et JwtService
 import { SecurityModule } from '../security/security.module';
 import { JwtModule } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
 import { PaginationModule } from '../common/pagination/pagination.module'; // ✅ Pagination cursor-based
 import { DashboardModule } from '../dashboard/dashboard.module';
 import { Identity } from '../auth/entities/identity.entity';
@@ -32,13 +33,16 @@ import { LegacyCompatibilityService } from '../staff/services/legacy-compatibili
     forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
     PaginationModule, // ✅ Pagination cursor-based
     DashboardModule, // ✅ Pour invalider le cache du dashboard
-    JwtModule.register({
-      secret:
-        process.env.JWT_SECRET ??
-        (() => {
-          throw new Error('JWT_SECRET is required');
-        })(),
-      signOptions: { expiresIn: process.env.JWT_EXPIRATION || '3600s' } as any,
+    JwtModule.registerAsync({
+      inject: [ConfigService],
+      useFactory: async (configService: ConfigService) => {
+        const secret = configService.get<string>('JWT_SECRET') || process.env.JWT_SECRET;
+        if (!secret) throw new Error('JWT_SECRET is required');
+        return {
+          secret,
+          signOptions: { expiresIn: configService.get<string>('JWT_EXPIRATION') || process.env.JWT_EXPIRATION || '3600s' },
+        } as any;
+      },
     }),
   ],
   controllers: [OrdonnanceController],

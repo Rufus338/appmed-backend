@@ -82,19 +82,19 @@ export class PrometheusMetricsService {
 
     // Database metrics
     this.dbConnectionsActive = new Gauge({
-      name: 'appmed_db_connections_active',
+      name: 'mediqora_db_connections_active',
       help: 'Number of active database connections',
     });
 
     this.dbQueryDuration = new Histogram({
-      name: 'appmed_db_query_duration_seconds',
+      name: 'mediqora_db_query_duration_seconds',
       help: 'Database query duration in seconds',
       labelNames: ['operation', 'entity'],
       buckets: [0.01, 0.05, 0.1, 0.3, 0.5, 1, 3, 5],
     });
 
     this.dbQueriesTotal = new Counter({
-      name: 'appmed_db_queries_total',
+      name: 'mediqora_db_queries_total',
       help: 'Total number of database queries',
       labelNames: ['operation', 'entity', 'success'],
     });

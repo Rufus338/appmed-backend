@@ -290,8 +290,25 @@ export class EmailService {
         }
       }
     } catch (err) {
+      // Log error but do not throw to avoid blocking user flows when SMTP is
+      // temporarily unavailable (dev machines, local misconfigurations).
       this.logger.error("Échec de l'envoi de l'e-mail:", err);
-      throw new InternalServerErrorException("Échec de l'envoi de l'e-mail");
+      // Optionally create a notification for operators
+      if (this.notificationService) {
+        try {
+          await this.notificationService.createNotification({
+            userId: user?.id,
+            type: NotificationType.SYSTEM,
+            priority: NotificationPriority.HIGH,
+            title: 'Email non envoyé',
+            message: `Échec envoi email de vérification à ${user?.email}`,
+            data: { error: (err && (err as any).message) || String(err) },
+          });
+        } catch (notifErr) {
+          this.logger.warn('Erreur création notification après échec email:', notifErr);
+        }
+      }
+      return;
     }
   }
 
@@ -419,13 +436,27 @@ export class EmailService {
         }
       }
     } catch (err) {
+      // Log error but do not throw to keep password-reset endpoint idempotent and
+      // avoid leaking or failing user flows when SMTP is down locally.
       this.logger.error(
         "Échec de l'envoi de l'e-mail de réinitialisation:",
         err,
       );
-      throw new InternalServerErrorException(
-        "Échec de l'envoi de l'e-mail de réinitialisation",
-      );
+      if (this.notificationService) {
+        try {
+          await this.notificationService.createNotification({
+            userId: user?.id,
+            type: NotificationType.PASSWORD_RESET,
+            priority: NotificationPriority.HIGH,
+            title: 'Échec envoi email reset',
+            message: `Échec envoi email reset pour ${user?.email}`,
+            data: { error: (err && (err as any).message) || String(err) },
+          });
+        } catch (notifErr) {
+          this.logger.warn('Erreur création notification après échec email reset:', notifErr);
+        }
+      }
+      return;
     }
   }
 

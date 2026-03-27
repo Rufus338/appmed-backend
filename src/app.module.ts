@@ -7,6 +7,8 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import * as fs from 'fs';
+import * as path from 'path';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Reflector } from '@nestjs/core';
@@ -94,6 +96,46 @@ import {
   securityConfig,
 } from './config';
 
+// Vérifier lisibilité des fichiers .env avant la définition du décorateur @Module
+const _envLocalPath = path.resolve(process.cwd(), '.env.local');
+const _envPath = path.resolve(process.cwd(), '.env');
+let _ignoreEnvFile = false;
+try {
+  // essayer de lire le fichier pour détecter EPERM sur Windows (ACL)
+  try {
+    fs.readFileSync(_envLocalPath, { encoding: 'utf8' });
+  } catch (e) {
+    try {
+      fs.readFileSync(_envPath, { encoding: 'utf8' });
+    } catch (e2) {
+      _ignoreEnvFile = true;
+    }
+  }
+} catch (e) {
+  // en cas d'erreur inattendue, ignorer le fichier d'env pour éviter plantage
+  _ignoreEnvFile = true;
+}
+
+// DEBUG INFO: afficher l'état du fichier .env et des variables process.env clés
+try {
+  const envExists = fs.existsSync(_envPath);
+  let envReadable = false;
+  try {
+    fs.accessSync(_envPath, fs.constants.R_OK);
+    envReadable = true;
+  } catch (_accessErr) {
+    envReadable = false;
+  }
+
+  // Ne PAS logger les secrets eux-mêmes — uniquement présence/absence
+  // eslint-disable-next-line no-console
+  console.log(`[startup] .env exists=${envExists} readable=${envReadable} ignoreEnvFile=${_ignoreEnvFile}`);
+  // eslint-disable-next-line no-console
+  console.log(`[startup] process.env.SMTP_HOST=${process.env.SMTP_HOST ? process.env.SMTP_HOST : '<not set>'}, SMTP_PORT=${process.env.SMTP_PORT ? process.env.SMTP_PORT : '<not set>'}, OPENAI_API_KEY=${process.env.OPENAI_API_KEY ? 'present' : 'missing'}`);
+} catch (logErr) {
+  // ignore logging errors
+}
+
 /**
  * Module principal de l'application MediQora
  *
@@ -109,36 +151,66 @@ import {
     // ========================================
     // 1. CONFIGURATION GLOBALE
     // ========================================
+    // Ne fournir envFilePath que si les fichiers sont lisibles
     ConfigModule.forRoot({
+      ignoreEnvFile: _ignoreEnvFile,
       isGlobal: true,
       load: [databaseConfig, redisConfig, sentryConfig, securityConfig],
-      envFilePath: ['.env.local', '.env'],
+      envFilePath: _ignoreEnvFile ? [] : ['.env.local', '.env'],
       validationSchema: Joi.object({
         // Environnement
         NODE_ENV: Joi.string()
           .valid('development', 'production', 'test')
           .default('development'),
 
-        // Base de données - CRITIQUE: Variables d'environnement obligatoires
+        // Base de données - en prod les champs sensibles sont requis, en dev on accepte des valeurs par défaut
         DATABASE_HOST: Joi.string().default('localhost'),
         DATABASE_PORT: Joi.number().default(5432),
         DATABASE_USERNAME: Joi.string().default('postgres'),
-        DATABASE_PASSWORD: Joi.string().required().min(6),
-        DATABASE_NAME: Joi.string().default('appmed_db'),
+        DATABASE_PASSWORD: Joi.alternatives().conditional('NODE_ENV', {
+          is: 'production',
+          then: Joi.string().required().min(6),
+          otherwise: Joi.string().allow('').default(''),
+        }),
+        DATABASE_NAME: Joi.string().default('mediqora_db'),
 
-        // JWT et sécurité - CRITIQUE: Variables d'environnement obligatoires
-        JWT_SECRET: Joi.string().required().min(32),
-        JWT_REFRESH_SECRET: Joi.string().required().min(32),
+        // JWT et sécurité - requis en production, en développement on fournit une valeur par défaut de test
+        JWT_SECRET: Joi.alternatives().conditional('NODE_ENV', {
+          is: 'production',
+          then: Joi.string().required().min(32),
+          otherwise: Joi.string().default('dev-jwt-secret-please-change-0000000000'),
+        }),
+        JWT_REFRESH_SECRET: Joi.alternatives().conditional('NODE_ENV', {
+          is: 'production',
+          then: Joi.string().required().min(32),
+          otherwise: Joi.string().default('dev-jwt-refresh-secret-please-change-0000'),
+        }),
         JWT_EXPIRATION: Joi.string().default('3600s'),
         JWT_REFRESH_EXPIRES_IN: Joi.string().default('7d'),
         BCRYPT_SALT_ROUNDS: Joi.number().default(12),
 
-        // Email - Variables d'environnement obligatoires
-        SMTP_HOST: Joi.string().required(),
+        // Email - en production requis; en dev on accepte localhost ou valeurs de test
+        SMTP_HOST: Joi.alternatives().conditional('NODE_ENV', {
+          is: 'production',
+          then: Joi.string().required(),
+          otherwise: Joi.string().default('localhost'),
+        }),
         SMTP_PORT: Joi.number().default(587),
-        SMTP_USER: Joi.string().required(),
-        SMTP_PASS: Joi.string().required(),
-        APP_URL: Joi.string().uri().required(),
+        SMTP_USER: Joi.alternatives().conditional('NODE_ENV', {
+          is: 'production',
+          then: Joi.string().required(),
+          otherwise: Joi.string().default('dev-smtp-user'),
+        }),
+        SMTP_PASS: Joi.alternatives().conditional('NODE_ENV', {
+          is: 'production',
+          then: Joi.string().required(),
+          otherwise: Joi.string().default('dev-smtp-pass'),
+        }),
+        APP_URL: Joi.alternatives().conditional('NODE_ENV', {
+          is: 'production',
+          then: Joi.string().uri().required(),
+          otherwise: Joi.string().uri().default('http://localhost:3000'),
+        }),
 
         // Rate limiting
         THROTTLE_TTL: Joi.number().default(900),
@@ -245,7 +317,7 @@ import {
         const dbPort = configService.get('DATABASE_PORT', 5432);
         const dbUsername = configService.get('DATABASE_USERNAME', 'postgres');
         const dbPassword = configService.get('DATABASE_PASSWORD', '');
-        const dbName = configService.get('DATABASE_NAME', 'appmed_db');
+        const dbName = configService.get('DATABASE_NAME', 'mediqora_db');
 
         const config = {
           type: 'postgres' as const,

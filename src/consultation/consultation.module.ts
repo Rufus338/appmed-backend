@@ -56,9 +56,8 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
       }),
       inject: [ConfigService],
     }),
-    ConfigModule.forRoot({
-      isGlobal: true,
-    }),
+    // ConfigModule is initialized globally in AppModule; do not call forRoot() again here
+    ConfigModule,
   ],
   controllers: [ConsultationController],
   providers: [ConsultationService, PublicIdConverter],

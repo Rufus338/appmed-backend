@@ -29,7 +29,7 @@ if (hasLocalConfig) {
     port: parseInt(process.env.DATABASE_PORT || '5432', 10),
     username: process.env.DATABASE_USERNAME || 'postgres',
     password: process.env.DATABASE_PASSWORD || '',
-    database: process.env.DATABASE_NAME || 'appmed_db',
+    database: process.env.DATABASE_NAME || 'mediqora_db',
     // Pas de SSL pour la connexion locale
     ssl: process.env.DATABASE_SSL === 'true' 
       ? { rejectUnauthorized: false }

@@ -14,6 +14,7 @@ import { ActeChirurgical } from '../acte-chirurgical/acte-chirurgical.entity';
 import { DossierMedical } from '../dossier-medical/dossier-medical.entity';
 import { StaffIdentityMapping } from '../staff/entities/staff-identity-mapping.entity';
 import { JwtModule } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
 import { AuditModule } from '../audit/audit.module';
 import { PaginationModule } from '../common/pagination/pagination.module';
 import { DashboardModule } from '../dashboard/dashboard.module';
@@ -34,13 +35,16 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
       Identity,
       StaffMembership,
     ]),
-    JwtModule.register({
-      secret:
-        process.env.JWT_SECRET ??
-        (() => {
-          throw new Error('JWT_SECRET is required');
-        })(),
-      signOptions: { expiresIn: process.env.JWT_EXPIRATION || '3600s' } as any,
+    JwtModule.registerAsync({
+      inject: [ConfigService],
+      useFactory: async (configService: ConfigService) => {
+        const secret = configService.get<string>('JWT_SECRET') || process.env.JWT_SECRET;
+        if (!secret) throw new Error('JWT_SECRET is required');
+        return {
+          secret,
+          signOptions: { expiresIn: configService.get<string>('JWT_EXPIRATION') || process.env.JWT_EXPIRATION || '3600s' },
+        } as any;
+      },
     }),
     forwardRef(() => StaffModule),
     forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
