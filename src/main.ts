@@ -164,7 +164,7 @@ async function bootstrap() {
             sameSite: 'strict', // Protection CSRF
             maxAge: 24 * 60 * 60 * 1000, // 24 heures
           },
-          name: 'appmed.sid', // Nom de cookie personnalisé
+          name: 'mediqora.sid', // Nom de cookie personnalisé
         }),
       );
     } catch (error) {
