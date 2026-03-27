@@ -1,4 +1,5 @@
 import { forwardRef, Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtModule } from '@nestjs/jwt';
 import { User } from './user.entity';
@@ -21,13 +22,18 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
       Identity,
       StaffMembership,
     ]),
-    JwtModule.register({
-      secret:
-        process.env.JWT_SECRET ??
-        (() => {
+    JwtModule.registerAsync({
+      inject: [ConfigService],
+      useFactory: async (configService: ConfigService) => {
+        const secret = configService.get<string>('JWT_SECRET') || process.env.JWT_SECRET;
+        if (!secret) {
           throw new Error('JWT_SECRET is required');
-        })(),
-      signOptions: { expiresIn: process.env.JWT_EXPIRATION || '3600s' } as any,
+        }
+        return {
+          secret,
+          signOptions: { expiresIn: configService.get<string>('JWT_EXPIRATION') || process.env.JWT_EXPIRATION || '3600s' },
+        } as any;
+      },
     }),
     forwardRef(() => SecurityModule),
     AuditModule,
