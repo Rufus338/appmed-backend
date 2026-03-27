@@ -1,0 +1,8 @@
+#!/bin/sh
+# Prevent accidental commits of .env files or common secret files
+STAGED=$(git diff --cached --name-only)
+echo "$STAGED" | grep -E "(^|/)\.env$|(^|/)\.env\.|(^|/)\.env\.development|(^|/)\.env\.test" && {
+  echo "\nERROR: Attempt to commit .env or .env.* file. Remove it from the commit and keep secrets out of the repo.\n"
+  exit 1
+}
+exit 0
