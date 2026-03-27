@@ -47,7 +47,11 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: async (configService: ConfigService) => ({
-        secret: configService.get<string>('JWT_SECRET') || 'fallback-secret',
+        secret:
+          configService.get<string>('JWT_SECRET') ??
+          (() => {
+            throw new Error('JWT_SECRET is required');
+          })(),
         signOptions: { expiresIn: '1h' },
       }),
       inject: [ConfigService],

@@ -55,12 +55,26 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     ConfigModule,
     EventEmitterModule.forRoot(),
     JwtModule.register({
-      secret: process.env.JWT_SECRET || 'fallback-secret',
+      secret:
+        process.env.JWT_SECRET ??
+        (() => {
+          throw new Error('JWT_SECRET is required');
+        })(),
       signOptions: { expiresIn: process.env.JWT_EXPIRATION || '3600s' } as any,
     }),
   ],
   controllers: [HospitalizationController, HospitalizationFollowUpController],
-  providers: [HospitalizationService, HospitalizationFollowUpService, FollowUpIAService, HospitalizationGateway],
-  exports: [HospitalizationService, HospitalizationFollowUpService, FollowUpIAService, HospitalizationGateway],
+  providers: [
+    HospitalizationService,
+    HospitalizationFollowUpService,
+    FollowUpIAService,
+    HospitalizationGateway,
+  ],
+  exports: [
+    HospitalizationService,
+    HospitalizationFollowUpService,
+    FollowUpIAService,
+    HospitalizationGateway,
+  ],
 })
-export class HospitalizationModule {} 
+export class HospitalizationModule {}

@@ -40,7 +40,11 @@ import { LegacyCompatibilityService } from '../staff/services/legacy-compatibili
     forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
     CurrencyModule, // ✅ NOUVEAU : Pour conversions multi-devises
     JwtModule.register({
-      secret: process.env.JWT_SECRET || 'fallback-secret',
+      secret:
+        process.env.JWT_SECRET ??
+        (() => {
+          throw new Error('JWT_SECRET is required');
+        })(),
       signOptions: { expiresIn: process.env.JWT_EXPIRATION || '3600s' } as any,
     }),
   ],

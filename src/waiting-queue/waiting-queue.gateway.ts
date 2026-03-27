@@ -13,7 +13,14 @@ import { ConfigService } from '@nestjs/config';
 
 @WebSocketGateway({
   cors: {
-    origin: '*',
+    origin: (
+      process.env.CORS_ORIGIN ||
+      process.env.FRONTEND_URL ||
+      'http://localhost:5173'
+    )
+      .split(',')
+      .map((s) => s.trim()),
+    credentials: true,
   },
   namespace: 'waiting-queue',
 })
@@ -45,7 +52,9 @@ export class WaitingQueueGateway
       // ✅ CRITIQUE: Vérifier JWT avec le secret
       const jwtSecret = this.configService.get<string>('JWT_SECRET');
       if (!jwtSecret) {
-        this.logger.error('JWT_SECRET non défini - impossible d\'authentifier les WebSockets');
+        this.logger.error(
+          "JWT_SECRET non défini - impossible d'authentifier les WebSockets",
+        );
         client.disconnect();
         return;
       }
@@ -53,10 +62,12 @@ export class WaitingQueueGateway
       const payload = await this.jwtService.verifyAsync(token, {
         secret: jwtSecret,
       });
-      
+
       client.data.user = payload;
     } catch (error: any) {
-      this.logger.error(`Authentication error: ${error?.message || 'Unknown error'}`);
+      this.logger.error(
+        `Authentication error: ${error?.message || 'Unknown error'}`,
+      );
       client.disconnect();
     }
   }
@@ -83,4 +94,4 @@ export class WaitingQueueGateway
     this.server.to(`department-${departmentId}`).emit('queueUpdate', data);
     this.logger.log(`Queue update sent to department-${departmentId}`);
   }
-} 
+}

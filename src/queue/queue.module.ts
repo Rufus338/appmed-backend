@@ -50,14 +50,27 @@ import { forwardRef } from '@nestjs/common';
     //   { name: 'transfer' },
     //   { name: 'notification' },
     // ),
-    TypeOrmModule.forFeature([Consultation, Patient, Examen, DossierMedical, User, Staff, Identity, StaffMembership]),
+    TypeOrmModule.forFeature([
+      Consultation,
+      Patient,
+      Examen,
+      DossierMedical,
+      User,
+      Staff,
+      Identity,
+      StaffMembership,
+    ]),
     HttpModule,
     EmailModule,
     PatientModule,
     forwardRef(() => StaffModule),
     forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
     JwtModule.register({
-      secret: process.env.JWT_SECRET || 'default-secret',
+      secret:
+        process.env.JWT_SECRET ??
+        (() => {
+          throw new Error('JWT_SECRET is required');
+        })(),
       signOptions: { expiresIn: '1h' },
     }),
   ],

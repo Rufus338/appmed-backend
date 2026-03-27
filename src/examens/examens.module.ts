@@ -24,7 +24,15 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Examen, Consultation, Hospitalization, HospitalizationFollowUp, Ordonnance, Identity, StaffMembership]),
+    TypeOrmModule.forFeature([
+      Examen,
+      Consultation,
+      Hospitalization,
+      HospitalizationFollowUp,
+      Ordonnance,
+      Identity,
+      StaffMembership,
+    ]),
     DossierMedicalModule,
     forwardRef(() => StaffModule),
     forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
@@ -33,11 +41,15 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     PaginationModule, // ✅ Pagination cursor-based
     DashboardModule, // ✅ Pour invalider le cache du dashboard
     JwtModule.register({
-      secret: process.env.JWT_SECRET || 'fallback-secret',
+      secret:
+        process.env.JWT_SECRET ??
+        (() => {
+          throw new Error('JWT_SECRET is required');
+        })(),
       signOptions: { expiresIn: process.env.JWT_EXPIRATION || '3600s' } as any,
     }),
     ConfigModule,
-    IAModule
+    IAModule,
   ],
   controllers: [ExamensController],
   providers: [ExamenService, ExamensIAService, ExamensIntegrationService],

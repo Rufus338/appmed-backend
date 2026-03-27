@@ -18,7 +18,11 @@ import { ConfigModule } from '@nestjs/config';
     HttpModule,
     ConfigModule,
     JwtModule.register({
-      secret: process.env.JWT_SECRET || 'default-secret',
+      secret:
+        process.env.JWT_SECRET ??
+        (() => {
+          throw new Error('JWT_SECRET is required');
+        })(),
       signOptions: { expiresIn: '1h' },
     }),
   ],

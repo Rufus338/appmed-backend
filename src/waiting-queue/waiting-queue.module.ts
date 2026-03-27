@@ -30,7 +30,11 @@ import { LegacyCompatibilityService } from '../staff/services/legacy-compatibili
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
-        secret: configService.get('JWT_SECRET') || 'fallback-secret',
+        secret:
+          configService.get('JWT_SECRET') ??
+          (() => {
+            throw new Error('JWT_SECRET is required');
+          })(),
         signOptions: { expiresIn: '1h' },
       }),
     }),

@@ -41,7 +41,11 @@ import { AuditLog } from '../audit/audit.entity';
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: (cs: ConfigService) => ({
-        secret: cs.get<string>('JWT_SECRET') || 'fallback-secret',
+        secret:
+          cs.get<string>('JWT_SECRET') ??
+          (() => {
+            throw new Error('JWT_SECRET is required');
+          })(),
         signOptions: {
           expiresIn: cs.get<string>('JWT_EXPIRATION') || '3600s',
         } as any,

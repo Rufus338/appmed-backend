@@ -51,13 +51,17 @@ import { EmailModule } from '../email/email.module';
     ]),
     // ✅ NOTE: CacheModule is globally registered in app.module.ts - do not re-register here
     // Using global CacheModule for consistent Redis/in-memory cache across all services
-    
+
     // ✅ NOUVEAU: Schedule Module pour CronJobs
     ScheduleModule.forRoot(),
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: (cs: ConfigService) => ({
-        secret: cs.get<string>('JWT_SECRET') || 'fallback-secret',
+        secret:
+          cs.get<string>('JWT_SECRET') ??
+          (() => {
+            throw new Error('JWT_SECRET is required');
+          })(),
         signOptions: {
           expiresIn: cs.get<string>('JWT_EXPIRES_IN') || '3600s',
         } as any,

@@ -28,7 +28,11 @@ export class HybridAuthGuard implements CanActivate {
     const token = authHeader.split(' ')[1];
     try {
       const jwtPayload = await this.jwtService.verifyAsync(token, {
-        secret: this.configService.get('JWT_SECRET') || 'fallback-secret',
+        secret:
+          this.configService.get('JWT_SECRET') ??
+          (() => {
+            throw new Error('JWT_SECRET is required');
+          })(),
       });
 
       // Déterminer le type de token et configurer request.user
@@ -38,14 +42,14 @@ export class HybridAuthGuard implements CanActivate {
           id: jwtPayload.userId, // ID de la structure (User)
           staffId: jwtPayload.sub, // ID du staff
           role: jwtPayload.role, // Rôle du staff
-          type: 'staff'
+          type: 'staff',
         };
       } else {
         // Token User : { sub: userId, role: userRole }
         request.user = {
           id: jwtPayload.sub, // ID de l'utilisateur
           role: jwtPayload.role, // Rôle de l'utilisateur
-          type: 'user'
+          type: 'user',
         };
       }
 
@@ -56,9 +60,3 @@ export class HybridAuthGuard implements CanActivate {
     }
   }
 }
-
-
-
-
-
-

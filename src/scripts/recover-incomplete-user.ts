@@ -296,7 +296,7 @@ async function recoverIncompleteUser() {
     <h3 style="color: #333; margin-top: 30px;">❓ Questions ?</h3>
 
     <p style="color: #555; font-size: 14px;">
-      Si vous rencontrez des problèmes, contactez-nous à contact@MediQora.com
+      Si vous rencontrez des problèmes, contactez-nous à contact@mediqora.org
     </p>
 
     <div style="margin-top: 40px; padding-top: 20px; border-top: 1px solid #eee; color: #999; font-size: 12px;">

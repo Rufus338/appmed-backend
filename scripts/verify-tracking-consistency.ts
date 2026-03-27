@@ -106,12 +106,12 @@ class TrackingConsistencyChecker {
     const relativePath = path.relative(path.join(__dirname, '../src'), filePath);
     
     // Extraire le nom de l'événement
-    const eventMatch = line.match(/['"`]([^'"`]+)['"`]/);
-    const eventName = eventMatch ? eventMatch[1] : 'UNKNOWN';
+    const eventMatch = line.match(/['"`"]([^'"`]+)['"`]/);
+    const eventName = eventMatch?.[1] ?? 'UNKNOWN';
     
     // Extraire la méthode appelée
     const methodMatch = line.match(/(\w+)\s*\(/);
-    const method = methodMatch ? methodMatch[1] : 'UNKNOWN';
+    const method = methodMatch?.[1] ?? 'UNKNOWN';
     
     this.trackingCalls.push({
       file: relativePath,
@@ -120,6 +120,17 @@ class TrackingConsistencyChecker {
       eventName,
       context: line.trim(),
     });
+  }
+
+  /**
+   * Vérifier les méthodes/classes globales susceptibles d'être sans tracking.
+   * Note: la détection principale est faite dans `checkForTrackingInMethod` lors du scan.
+   * Ici on peut consolider ou ajouter des règles globales si nécessaire.
+   */
+  private checkForMissingTracking(): void {
+    // Placeholder: la logique de détection est faite pendant le scan (checkForTrackingInMethod)
+    // Cette fonction existe pour éviter les erreurs TypeScript lorsqu'elle est appelée.
+    return;
   }
 
   private checkForTrackingInMethod(
@@ -134,9 +145,12 @@ class TrackingConsistencyChecker {
     // Chercher le tracking dans les 20 lignes suivantes
     let hasTracking = false;
     for (let i = lineNumber; i < Math.min(lineNumber + 20, lines.length); i++) {
-      if (lines[i].includes('trackingService') || 
-          lines[i].includes('trackEvent') ||
-          lines[i].includes('record(')) {
+      const currentLine = lines[i] ?? '';
+      if (
+        currentLine.includes('trackingService') ||
+        currentLine.includes('trackEvent') ||
+        currentLine.includes('record(')
+      ) {
         hasTracking = true;
         break;
       }
@@ -248,8 +262,9 @@ class TrackingConsistencyChecker {
     
     // Grouper par type
     const issuesByType = this.issues.reduce((acc, issue) => {
-      acc[issue.type] = acc[issue.type] || [];
-      acc[issue.type].push(issue);
+      const list = acc[issue.type] || [];
+      list.push(issue);
+      acc[issue.type] = list;
       return acc;
     }, {} as Record<string, TrackingIssue[]>);
     
@@ -283,7 +298,7 @@ class TrackingConsistencyChecker {
         totalCalls: this.trackingCalls.length,
         totalIssues: this.issues.length,
         issuesByType: Object.keys(issuesByType).reduce((acc, type) => {
-          acc[type] = issuesByType[type].length;
+          acc[type] = (issuesByType[type] || []).length;
           return acc;
         }, {} as Record<string, number>),
       },

@@ -15,9 +15,18 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([User, PasswordHistory, Identity, StaffMembership]),
+    TypeOrmModule.forFeature([
+      User,
+      PasswordHistory,
+      Identity,
+      StaffMembership,
+    ]),
     JwtModule.register({
-      secret: process.env.JWT_SECRET || 'fallback-secret',
+      secret:
+        process.env.JWT_SECRET ??
+        (() => {
+          throw new Error('JWT_SECRET is required');
+        })(),
       signOptions: { expiresIn: process.env.JWT_EXPIRATION || '3600s' } as any,
     }),
     forwardRef(() => SecurityModule),

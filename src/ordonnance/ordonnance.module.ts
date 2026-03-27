@@ -33,7 +33,11 @@ import { LegacyCompatibilityService } from '../staff/services/legacy-compatibili
     PaginationModule, // ✅ Pagination cursor-based
     DashboardModule, // ✅ Pour invalider le cache du dashboard
     JwtModule.register({
-      secret: process.env.JWT_SECRET || 'fallback-secret',
+      secret:
+        process.env.JWT_SECRET ??
+        (() => {
+          throw new Error('JWT_SECRET is required');
+        })(),
       signOptions: { expiresIn: process.env.JWT_EXPIRATION || '3600s' } as any,
     }),
   ],

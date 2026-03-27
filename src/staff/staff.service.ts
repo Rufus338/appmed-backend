@@ -338,7 +338,7 @@ export class StaffService {
           acceptanceLink,
           appLink,
           expirationDate: expirationDate.toLocaleDateString('fr-FR'),
-          supportEmail: 'contact@MediQora.com', // ✅ Valeur par défaut
+          supportEmail: 'contact@mediqora.org', // ✅ Valeur par défaut
         });
 
         this.logger.log(`✅ Email d'invitation envoyé à ${dto.email}`);

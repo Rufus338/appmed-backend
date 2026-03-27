@@ -51,10 +51,16 @@ export class AppLogger implements LoggerService {
       ),
       transports: [
         new winston.transports.Console({
+          level: this.configService.get('CONSOLE_LOG_LEVEL', 'info'),
           format: winston.format.combine(
             winston.format.colorize(),
             winston.format.simple(),
           ),
+        }),
+        // Debug-level logs go to a separate file so console stays clean unless explicitly configured
+        new winston.transports.File({
+          filename: 'logs/debug.log',
+          level: 'debug',
         }),
         new winston.transports.File({
           filename: 'logs/error.log',

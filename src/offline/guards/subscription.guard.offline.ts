@@ -14,7 +14,10 @@ import { Request } from 'express';
 
 import { ConnectionManagerService } from '../services/connection-manager.service';
 import { TrustLevel } from '../enums/trust-level.enum';
-import { SubscriptionStatus, Subscription } from '../../subscription/subscription.entity';
+import {
+  SubscriptionStatus,
+  Subscription,
+} from '../../subscription/subscription.entity';
 import { DatabaseRoutingService } from '../services/database-routing.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -25,16 +28,16 @@ import { Repository } from 'typeorm';
 export interface SignedSubscriptionCache {
   /** ID utilisateur (structure) */
   userId: number;
-  
+
   /** Données d'abonnement sérialisées */
   data: string;
-  
+
   /** Signature HMAC */
   signature: string;
-  
+
   /** Date d'expiration du cache */
   expiresAt: Date;
-  
+
   /** Timestamp de mise en cache */
   cachedAt: number;
 }
@@ -74,7 +77,11 @@ export class SubscriptionGuardOffline implements CanActivate {
     @InjectRepository(Subscription)
     private subscriptionRepository: Repository<Subscription>,
   ) {
-    this.secret = this.configService.get<string>('JWT_SECRET') || 'default-secret';
+    this.secret =
+      this.configService.get<string>('JWT_SECRET') ??
+      (() => {
+        throw new Error('JWT_SECRET is required');
+      })();
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -118,12 +125,16 @@ export class SubscriptionGuardOffline implements CanActivate {
     if (expiresAt && now > expiresAt) {
       return {
         valid: false,
-        message: 'Votre abonnement a expiré. Veuillez vous reconnecter pour renouveler.',
+        message:
+          'Votre abonnement a expiré. Veuillez vous reconnecter pour renouveler.',
       };
     }
 
     // Vérifier le statut
-    const validStatuses = [SubscriptionStatus.ACTIVE, SubscriptionStatus.TRIALING];
+    const validStatuses = [
+      SubscriptionStatus.ACTIVE,
+      SubscriptionStatus.TRIALING,
+    ];
     if (!validStatuses.includes(user.subscriptionStatus)) {
       return {
         valid: false,
@@ -140,7 +151,7 @@ export class SubscriptionGuardOffline implements CanActivate {
   private async checkSubscriptionOnline(userId: number): Promise<boolean> {
     try {
       this.logger.debug(`Online subscription check for user ${userId}`);
-      
+
       // Récupérer l'abonnement depuis la DB
       const subscription = await this.subscriptionRepository.findOne({
         where: { userId },
@@ -153,16 +164,22 @@ export class SubscriptionGuardOffline implements CanActivate {
       }
 
       // Vérifier le statut
-      const isValid = subscription.status === SubscriptionStatus.ACTIVE || 
-                     subscription.status === SubscriptionStatus.TRIALING;
+      const isValid =
+        subscription.status === SubscriptionStatus.ACTIVE ||
+        subscription.status === SubscriptionStatus.TRIALING;
 
       if (!isValid) {
-        this.logger.warn(`Subscription for user ${userId} is not active: ${subscription.status}`);
+        this.logger.warn(
+          `Subscription for user ${userId} is not active: ${subscription.status}`,
+        );
         return false;
       }
 
       // Vérifier la date d'expiration si elle existe (currentPeriodEnd)
-      if (subscription.currentPeriodEnd && new Date(subscription.currentPeriodEnd) < new Date()) {
+      if (
+        subscription.currentPeriodEnd &&
+        new Date(subscription.currentPeriodEnd) < new Date()
+      ) {
         this.logger.warn(`Subscription for user ${userId} has expired`);
         return false;
       }
@@ -171,8 +188,8 @@ export class SubscriptionGuardOffline implements CanActivate {
       const cacheData: SubscriptionCacheData = {
         status: subscription.status,
         planType: subscription.planType,
-        expiresAt: subscription.currentPeriodEnd 
-          ? new Date(subscription.currentPeriodEnd).getTime() 
+        expiresAt: subscription.currentPeriodEnd
+          ? new Date(subscription.currentPeriodEnd).getTime()
           : null,
         maxStaff: subscription.maxStaff,
         maxPatients: subscription.maxPatients,
@@ -186,10 +203,13 @@ export class SubscriptionGuardOffline implements CanActivate {
         cachedAt: Date.now(),
       };
       await this.updateSubscriptionCache(userId, cacheData);
-      
+
       return true;
     } catch (error) {
-      this.logger.error(`Error checking subscription online for user ${userId}:`, error);
+      this.logger.error(
+        `Error checking subscription online for user ${userId}:`,
+        error,
+      );
       // En cas d'erreur, on retourne false pour être sûr
       return false;
     }
@@ -208,17 +228,17 @@ export class SubscriptionGuardOffline implements CanActivate {
     if (!cached) {
       // Pas de cache disponible
       const offlineDuration = this.connectionManager.getOfflineDuration();
-      
+
       // Grace period: autoriser jusqu'à 24h sans cache
       if (offlineDuration < this.MAX_OFFLINE_DURATION) {
         this.logger.warn(
-          `No subscription cache for user ${userId}, allowing grace period`
+          `No subscription cache for user ${userId}, allowing grace period`,
         );
         return true;
       }
 
       throw new ForbiddenException(
-        'Mode offline trop long. Veuillez vous reconnecter pour vérifier votre abonnement.'
+        'Mode offline trop long. Veuillez vous reconnecter pour vérifier votre abonnement.',
       );
     }
 
@@ -226,17 +246,17 @@ export class SubscriptionGuardOffline implements CanActivate {
     const expectedSignature = this.calculateSignature(cached.data);
     if (!this.secureCompare(expectedSignature, cached.signature)) {
       this.logger.error(
-        `⚠️ Signature invalide pour userId ${userId} - Tentative de manipulation détectée!`
+        `⚠️ Signature invalide pour userId ${userId} - Tentative de manipulation détectée!`,
       );
       throw new ForbiddenException(
-        "Données d'abonnement corrompues. Veuillez vous reconnecter."
+        "Données d'abonnement corrompues. Veuillez vous reconnecter.",
       );
     }
 
     // ✅ 3. Vérifier l'expiration du cache
     if (new Date() > cached.expiresAt) {
       throw new ForbiddenException(
-        "Cache d'abonnement expiré. Veuillez vous reconnecter pour vérifier votre abonnement."
+        "Cache d'abonnement expiré. Veuillez vous reconnecter pour vérifier votre abonnement.",
       );
     }
 
@@ -247,15 +267,18 @@ export class SubscriptionGuardOffline implements CanActivate {
     // Vérifier l'expiration de l'abonnement
     if (subscriptionData.expiresAt && now > subscriptionData.expiresAt) {
       throw new ForbiddenException(
-        'Votre abonnement a expiré. Veuillez vous reconnecter pour renouveler.'
+        'Votre abonnement a expiré. Veuillez vous reconnecter pour renouveler.',
       );
     }
 
     // Vérifier le statut
-    const validStatuses = [SubscriptionStatus.ACTIVE, SubscriptionStatus.TRIALING];
+    const validStatuses = [
+      SubscriptionStatus.ACTIVE,
+      SubscriptionStatus.TRIALING,
+    ];
     if (!validStatuses.includes(subscriptionData.status)) {
       throw new ForbiddenException(
-        "Votre abonnement n'est pas actif. Veuillez vous reconnecter."
+        "Votre abonnement n'est pas actif. Veuillez vous reconnecter.",
       );
     }
 
@@ -263,7 +286,7 @@ export class SubscriptionGuardOffline implements CanActivate {
     const offlineDuration = now - subscriptionData.cachedAt;
     if (offlineDuration > this.MAX_OFFLINE_DURATION) {
       throw new ForbiddenException(
-        'Mode offline trop long. Veuillez vous reconnecter pour vérifier votre abonnement.'
+        'Mode offline trop long. Veuillez vous reconnecter pour vérifier votre abonnement.',
       );
     }
 
@@ -308,10 +331,7 @@ export class SubscriptionGuardOffline implements CanActivate {
    * Calcule la signature HMAC
    */
   private calculateSignature(data: string): string {
-    return crypto
-      .createHmac('sha256', this.secret)
-      .update(data)
-      .digest('hex');
+    return crypto.createHmac('sha256', this.secret).update(data).digest('hex');
   }
 
   /**
@@ -332,4 +352,3 @@ export class SubscriptionGuardOffline implements CanActivate {
     return subscriptionCache.get(userId);
   }
 }
-

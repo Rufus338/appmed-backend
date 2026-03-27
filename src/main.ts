@@ -1,3 +1,39 @@
+// Load environment variables as early as possible so modules reading process.env at import time work correctly
+import * as dotenv from 'dotenv';
+dotenv.config();
+
+// Suppress noisy debug console output coming from legacy console.log calls
+// Keep debug output only when LOG_LEVEL or CONSOLE_LOG_LEVEL is set to 'debug'
+{
+  const _origConsoleLog = console.log.bind(console);
+  const _origConsoleDebug =
+    (console.debug && console.debug.bind(console)) || _origConsoleLog;
+  const isDebug = process.env.DEBUG === 'true' || 
+                 process.env.LOG_LEVEL?.toLowerCase() === 'debug' ||
+                 process.env.CONSOLE_LOG_LEVEL?.toLowerCase() === 'debug';
+
+  if (!isDebug) {
+    console.debug = (..._args: any[]) => {
+      /* suppressed */
+    };
+
+    console.log = (...args: any[]) => {
+      try {
+        const first = args[0];
+        if (typeof first === 'string' && (first.includes('[DEBUG]') || first.includes('[VERBOSE]'))) {
+          return; // drop debug-prefixed console messages
+        }
+      } catch (e) {
+        // ignore
+      }
+      _origConsoleLog(...args);
+    };
+  } else {
+    // restore original debug if debug requested
+    console.debug = _origConsoleDebug;
+  }
+}
+
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -11,20 +47,50 @@ import { ResponseTransformInterceptor } from './common/interceptors/response-tra
 import { TrimPipe } from './common/pipes/trim.pipe'; // ✅ MOYEN #18
 import { LowercaseEmailPipe } from './common/pipes/lowercase-email.pipe'; // ✅ MOYEN #18
 
-// Chargement des variables d'environnement au démarrage
-import * as dotenv from 'dotenv';
-dotenv.config();
-
 async function bootstrap() {
   try {
-    // ✅ FIX CRITIQUE: Ajouter un timeout pour éviter le blocage infini
-    const createPromise = NestFactory.create(AppModule, {
-      // ✅ En dev: logs complets pour diagnostic (debug inclus)
-      // ✅ En prod: erreurs uniquement
-      logger:
-        (process.env.NODE_ENV || 'development') === 'development'
-          ? ['error', 'warn', 'log', 'debug']
-          : ['error'],
+    function isPrivateLanOrigin(origin: string): boolean {
+      try {
+        const url = new URL(origin);
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+          return false;
+        }
+
+        const host = url.hostname.toLowerCase();
+
+        if (host === 'localhost' || host === '127.0.0.1' || host === '::1') {
+          return true;
+        }
+
+        if (/^10\./.test(host)) {
+          return true;
+        }
+
+        if (/^192\.168\./.test(host)) {
+          return true;
+        }
+
+        const match172 = host.match(/^172\.(\d{1,3})\./);
+        if (match172) {
+          const secondOctet = Number(match172[1]);
+          return secondOctet >= 16 && secondOctet <= 31;
+        }
+
+        return false;
+      } catch {
+        return false;
+      }
+    }
+
+    // ✅ DIAGNOSTIC: On active tous les logs pour voir où ça bloque
+    console.log('--- 🚀 INITIALISATION DE L\'APPLICATION ---');
+    console.log('NODE_ENV:', process.env.NODE_ENV);
+    console.log('DATABASE_HOST:', process.env.DATABASE_HOST);
+
+    // Réactiver le logger NestJS pour voir ce qui se passe
+    const createPromise = NestFactory.create(AppModule, { 
+      logger: ['error', 'warn', 'log', 'debug', 'verbose'],
+      abortOnError: false // Ne pas quitter immédiatement pour voir l'erreur
     });
 
     const timeoutPromise = new Promise((_, reject) => {
@@ -37,10 +103,12 @@ async function bootstrap() {
       }, 30000); // 30 secondes de timeout
     });
 
+    console.log('--- ⏳ Attente de NestFactory.create... ---');
     const tempApp = (await Promise.race([
       createPromise,
       timeoutPromise,
     ])) as any;
+    console.log('--- ✅ NestFactory.create TERMINÉ ---');
     const configService = tempApp.get(ConfigService) as ConfigService;
     const nodeEnv = configService.get<string>(
       'NODE_ENV',
@@ -185,7 +253,9 @@ async function bootstrap() {
 
         if (
           origin &&
-          (devOrigins.includes(origin) || allowedOrigins.includes(origin))
+          (devOrigins.includes(origin) ||
+            allowedOrigins.includes(origin) ||
+            isPrivateLanOrigin(origin))
         ) {
           res.setHeader('Access-Control-Allow-Origin', origin);
           res.setHeader('Access-Control-Allow-Credentials', 'true');
@@ -245,7 +315,9 @@ async function bootstrap() {
           const isAllowed =
             nodeEnv === 'production'
               ? allowedOrigins.includes(origin)
-              : devOrigins.includes(origin) || allowedOrigins.includes(origin);
+              : devOrigins.includes(origin) ||
+                allowedOrigins.includes(origin) ||
+                isPrivateLanOrigin(origin);
 
           if (isAllowed) {
             res.header('Access-Control-Allow-Origin', origin);
@@ -284,7 +356,9 @@ async function bootstrap() {
         const isAllowed =
           nodeEnv === 'production'
             ? allowedOrigins.includes(origin)
-            : devOrigins.includes(origin) || allowedOrigins.includes(origin);
+            : devOrigins.includes(origin) ||
+              allowedOrigins.includes(origin) ||
+              isPrivateLanOrigin(origin);
 
         if (isAllowed) {
           res.header('Access-Control-Allow-Origin', origin);
@@ -397,17 +471,32 @@ async function bootstrap() {
       exclude: ['/health', '/api/health'], // Exclure health check du préfixe pour éviter les warnings
     });
 
+    // Prefer AppLogger as Nest logger and expose it globally for legacy code
+    try {
+      const appLogger = app.get(AppLogger);
+      app.useLogger(appLogger);
+      (globalThis as any).__APP_LOGGER = appLogger;
+    } catch (e) {
+      // ignore if AppLogger not available yet
+    }
+
     // Start server
     const port = Number(configService.get('PORT')) || 3000;
-    await app.listen(port);
-
-    // ✅ Log minimal pour confirmer le démarrage
-    if (nodeEnv !== 'production') {
-      console.log(`🚀 Serveur démarré sur http://localhost:${port}`);
-      console.log(
-        `📚 Swagger disponible sur http://localhost:${port}/api/docs`,
-      );
+    console.log(`🚀 Tentative d'écoute sur le port ${port}...`);
+    try {
+      await app.listen(port);
+      console.log(`✅ Application démarrée sur http://localhost:${port}`);
+      console.log(`📚 Documentation API: http://localhost:${port}/api/docs`);
+    } catch (listenError) {
+      if ((listenError as any).code === 'EADDRINUSE') {
+        console.error(`❌ ERREUR: Le port ${port} est déjà utilisé par un autre processus.`);
+        console.error(`👉 Essayez d'arrêter l'autre processus ou changez le port dans le fichier .env (PORT=...)`);
+      } else {
+        throw listenError;
+      }
     }
+
+    // Logs de démarrage frontaux supprimés pour accélérer le bootstrap
   } catch (error) {
     console.error('❌ ERREUR CRITIQUE lors du démarrage:', error);
     if (error instanceof Error) {

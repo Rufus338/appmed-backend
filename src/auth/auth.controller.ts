@@ -1,4 +1,21 @@
-import { Controller, Post, Body, UseGuards, Req, Get, HttpCode, HttpStatus, Request, Logger, NotFoundException, UnauthorizedException, Patch, UseInterceptors, UploadedFile, BadRequestException } from '@nestjs/common';
+import {
+  Controller,
+  Post,
+  Body,
+  UseGuards,
+  Req,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Request,
+  Logger,
+  NotFoundException,
+  UnauthorizedException,
+  Patch,
+  UseInterceptors,
+  UploadedFile,
+  BadRequestException,
+} from '@nestjs/common';
 import { Request as ExpressRequest } from 'express';
 import * as crypto from 'crypto';
 import * as path from 'path';
@@ -12,6 +29,7 @@ import {
   ApiConsumes,
   ApiBody,
 } from '@nestjs/swagger';
+import { ConfigService } from '@nestjs/config';
 import { AppLogger } from '../common/logger/logger.service';
 import { validateFileMagicBytes } from '../common/utils/file-validation.util';
 import { AuthService } from './auth.service';
@@ -40,14 +58,15 @@ export class AuthController {
     private readonly authSecure: AuthSecureService,
     private readonly jwtService: JwtService,
     private readonly userService: UserService,
+    private readonly configService: ConfigService,
   ) {}
 
   // ✅ Health check endpoint (pour vérifier que le controller est chargé)
   @SkipThrottle()
   @Get('health')
-  @ApiOperation({ 
+  @ApiOperation({
     summary: 'Health check',
-    description: 'Vérifier que le module d\'authentification est actif'
+    description: "Vérifier que le module d'authentification est actif",
   })
   health() {
     return { status: 'ok', module: 'auth', timestamp: new Date() };
@@ -56,12 +75,12 @@ export class AuthController {
   // ✅ INSCRIPTION - Endpoint public avec limitation anti-abus
   @Throttle({ default: { limit: 10, ttl: 3600000 } }) // ✅ SÉCURITÉ: 10 inscriptions / heure (anti mass-registration)
   @Post('signup')
-  @ApiOperation({ 
+  @ApiOperation({
     summary: 'Inscription',
-    description: 'Créer un nouveau compte utilisateur'
+    description: 'Créer un nouveau compte utilisateur',
   })
   @ApiBody({ type: CreateUserDto })
-  @ApiResponse({ 
+  @ApiResponse({
     status: 201,
     description: 'Utilisateur créé avec succès',
     schema: {
@@ -71,10 +90,10 @@ export class AuthController {
           id: 1,
           email: 'user@example.com',
           username: 'user123',
-          role: 'USER'
-        }
-      }
-    }
+          role: 'USER',
+        },
+      },
+    },
   })
   @ApiResponse({ status: 400, description: 'Données invalides' })
   @ApiResponse({ status: 409, description: 'Email déjà utilisé' })
@@ -85,13 +104,14 @@ export class AuthController {
   // ✅ CONNEXION STANDARD - Endpoint public avec limitation adaptée au taux de tentatives normal
   @Throttle({ default: { limit: 30, ttl: 900000 } }) // ✅ CRITIQUE #8: 30 tentatives / 15 minutes (anti-bruteforce + usage normal)
   @Post('login')
-  @ApiOperation({ 
+  @ApiOperation({
     summary: 'Connexion standard',
-    description: 'Connexion utilisateur avec email et mot de passe. Maximum 30 tentatives par 15 minutes.'
+    description:
+      'Connexion utilisateur avec email et mot de passe. Maximum 30 tentatives par 15 minutes.',
   })
   @ApiBody({ type: LoginDto })
-  @ApiResponse({ 
-    status: 200, 
+  @ApiResponse({
+    status: 200,
     description: 'Connexion réussie avec tokens',
     schema: {
       example: {
@@ -102,19 +122,31 @@ export class AuthController {
         user: {
           id: 1,
           email: 'user@example.com',
-          role: 'USER'
-        }
-      }
-    }
+          role: 'USER',
+        },
+      },
+    },
   })
   @ApiResponse({ status: 401, description: 'Identifiants invalides' })
-  @ApiResponse({ status: 429, description: 'Trop de tentatives (30 max par 15 minutes). Veuillez réessayer plus tard.' })
+  @ApiResponse({
+    status: 429,
+    description:
+      'Trop de tentatives (30 max par 15 minutes). Veuillez réessayer plus tard.',
+  })
   async login(@Body() dto: LoginDto, @Req() req: ExpressRequest) {
     // ✅ ÉLEVÉE #6: Masquer email dans les logs pour sécurité
     const ip = req.ip || req.socket?.remoteAddress;
-    const emailHash = crypto.createHash('sha256').update(dto.email).digest('hex').substring(0, 8);
-    const ipHash = ip ? crypto.createHash('sha256').update(ip).digest('hex').substring(0, 8) : 'unknown';
-    this.logger.warn(`Login attempt from IP: ${ipHash}... for email: ${emailHash}...`);
+    const emailHash = crypto
+      .createHash('sha256')
+      .update(dto.email)
+      .digest('hex')
+      .substring(0, 8);
+    const ipHash = ip
+      ? crypto.createHash('sha256').update(ip).digest('hex').substring(0, 8)
+      : 'unknown';
+    this.logger.warn(
+      `Login attempt from IP: ${ipHash}... for email: ${emailHash}...`,
+    );
     return this.auth.login(dto);
   }
 
@@ -124,7 +156,8 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Connexion unifiée (User ou Staff)',
-    description: 'Détecte automatiquement si l\'utilisateur est un User ou un Staff et génère le token approprié. Maximum 30 tentatives par 15 minutes.'
+    description:
+      "Détecte automatiquement si l'utilisateur est un User ou un Staff et génère le token approprié. Maximum 30 tentatives par 15 minutes.",
   })
   @ApiBody({ type: LoginDto })
   @ApiResponse({
@@ -135,28 +168,43 @@ export class AuthController {
       properties: {
         access_token: { type: 'string', description: 'Token JWT' },
         token_type: { type: 'string', example: 'Bearer' },
-        expires_in: { type: 'number', description: 'Durée de validité en secondes' },
+        expires_in: {
+          type: 'number',
+          description: 'Durée de validité en secondes',
+        },
         user_type: { type: 'string', enum: ['user', 'staff'] },
         user: {
           type: 'object',
-          description: 'Informations utilisateur (si user_type = user)'
+          description: 'Informations utilisateur (si user_type = user)',
         },
         staff: {
           type: 'object',
-          description: 'Informations staff (si user_type = staff)'
-        }
-      }
-    }
+          description: 'Informations staff (si user_type = staff)',
+        },
+      },
+    },
   })
   @ApiResponse({ status: 401, description: 'Identifiants invalides' })
-  @ApiResponse({ status: 429, description: 'Trop de tentatives (30 max par 15 minutes). Veuillez réessayer plus tard.' })
+  @ApiResponse({
+    status: 429,
+    description:
+      'Trop de tentatives (30 max par 15 minutes). Veuillez réessayer plus tard.',
+  })
   async unifiedLogin(@Body() dto: LoginDto, @Req() req: ExpressRequest) {
     // ✅ ÉLEVÉE #6: Masquer email dans les logs pour sécurité
     const ip = req.ip || req.socket?.remoteAddress;
-    const emailHash = crypto.createHash('sha256').update(dto.email).digest('hex').substring(0, 8);
-    const ipHash = ip ? crypto.createHash('sha256').update(ip).digest('hex').substring(0, 8) : 'unknown';
-    this.logger.warn(`SIH unified login attempt from IP: ${ipHash}... for email: ${emailHash}...`);
-    
+    const emailHash = crypto
+      .createHash('sha256')
+      .update(dto.email)
+      .digest('hex')
+      .substring(0, 8);
+    const ipHash = ip
+      ? crypto.createHash('sha256').update(ip).digest('hex').substring(0, 8)
+      : 'unknown';
+    this.logger.warn(
+      `SIH unified login attempt from IP: ${ipHash}... for email: ${emailHash}...`,
+    );
+
     const clientInfo = {
       ipAddress: ip || 'unknown',
       userAgent: req.get('User-Agent') || '',
@@ -173,53 +221,59 @@ export class AuthController {
         password: dto.password,
         clientInfo,
       });
-      
+
       // Si succès, c'est un staff (nouveau système)
-      this.logger.log(`[UNIFIED-LOGIN] ✅ Connexion réussie via nouveau système (Staff)`);
+      this.logger.log(
+        `[UNIFIED-LOGIN] ✅ Connexion réussie via nouveau système (Staff)`,
+      );
       return result;
     } catch (error) {
       // Si échec avec AuthSecureService, essayer avec AuthService pour les users
       this.logger.debug(
         `[UNIFIED-LOGIN] Nouveau système échoué, tentative avec AuthService (User): ${error instanceof Error ? error.message : 'Unknown error'}`,
       );
-      
+
       // 2. Utiliser AuthService.login() pour les users (pas de staff legacy)
       try {
         const tokens = await this.auth.login(dto);
-        
+
         // Si 2FA requis, retourner l'info
         if (tokens && 'twoFactorRequired' in tokens) {
           return tokens;
         }
-        
+
         // Retourner le format unifié pour les users (avec structure info)
-        this.logger.log(`[UNIFIED-LOGIN] ✅ Connexion réussie via AuthService (User)`);
+        this.logger.log(
+          `[UNIFIED-LOGIN] ✅ Connexion réussie via AuthService (User)`,
+        );
         // Charger les infos utilisateur + structure pour le frontend
         const userInfo = await this.userService.findByEmail(dto.email);
-        const structureData = userInfo ? {
-          publicId: userInfo.publicId,
-          legalName: userInfo.legalName,
-          registrationNumber: userInfo.registrationNumber,
-          structureType: userInfo.structureType,
-          legalForm: userInfo.legalForm,
-          address: userInfo.address,
-          phone: userInfo.phone,
-          country: userInfo.country,
-          city: userInfo.city,
-          name: userInfo.name,
-          email: userInfo.email,
-          profilePhoto: userInfo.profilePhoto,
-          website: userInfo.website,
-          specialties: userInfo.specialties,
-          services: userInfo.services,
-          capacity: userInfo.capacity,
-          directorName: userInfo.directorName,
-          directorPhone: userInfo.directorPhone,
-          directorEmail: userInfo.directorEmail,
-          billingContactName: userInfo.billingContactName,
-          billingContactEmail: userInfo.billingContactEmail,
-          billingContactPhone: userInfo.billingContactPhone,
-        } : undefined;
+        const structureData = userInfo
+          ? {
+              publicId: userInfo.publicId,
+              legalName: userInfo.legalName,
+              registrationNumber: userInfo.registrationNumber,
+              structureType: userInfo.structureType,
+              legalForm: userInfo.legalForm,
+              address: userInfo.address,
+              phone: userInfo.phone,
+              country: userInfo.country,
+              city: userInfo.city,
+              name: userInfo.name,
+              email: userInfo.email,
+              profilePhoto: userInfo.profilePhoto,
+              website: userInfo.website,
+              specialties: userInfo.specialties,
+              services: userInfo.services,
+              capacity: userInfo.capacity,
+              directorName: userInfo.directorName,
+              directorPhone: userInfo.directorPhone,
+              directorEmail: userInfo.directorEmail,
+              billingContactName: userInfo.billingContactName,
+              billingContactEmail: userInfo.billingContactEmail,
+              billingContactPhone: userInfo.billingContactPhone,
+            }
+          : undefined;
         return {
           requiresStructureSelection: false,
           access_token: tokens.accessToken,
@@ -227,13 +281,15 @@ export class AuthController {
           token_type: 'Bearer' as const,
           expires_in: 3600,
           user_type: 'user' as const,
-          user: userInfo ? {
-            publicId: userInfo.publicId,
-            id: userInfo.id,
-            email: userInfo.email,
-            role: userInfo.role,
-            structure: structureData,
-          } : undefined,
+          user: userInfo
+            ? {
+                publicId: userInfo.publicId,
+                id: userInfo.id,
+                email: userInfo.email,
+                role: userInfo.role,
+                structure: structureData,
+              }
+            : undefined,
         };
       } catch (userError) {
         // Si les deux échouent, propager l'erreur
@@ -250,20 +306,22 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Rafraîchir les tokens',
-    description: 'Obtenir de nouveaux tokens avec un refresh token valide. Supporte les staff (nouveau système) et les users.'
+    description:
+      'Obtenir de nouveaux tokens avec un refresh token valide. Supporte les staff (nouveau système) et les users.',
   })
-  @ApiBody({ 
+  @ApiBody({
     schema: {
       type: 'object',
       properties: {
         refresh_token: {
           type: 'string',
-          description: 'Refresh token précédemment émis (staff: membershipId, user: sub)',
-          example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...'
-        }
+          description:
+            'Refresh token précédemment émis (staff: membershipId, user: sub)',
+          example: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+        },
       },
-      required: ['refresh_token']
-    }
+      required: ['refresh_token'],
+    },
   })
   @ApiResponse({
     status: 200,
@@ -274,12 +332,21 @@ export class AuthController {
         access_token: { type: 'string', description: 'Nouveau token JWT' },
         refresh_token: { type: 'string', description: 'Nouveau refresh token' },
         token_type: { type: 'string', example: 'Bearer' },
-        expires_in: { type: 'number', description: 'Durée de validité en secondes' },
-      }
-    }
+        expires_in: {
+          type: 'number',
+          description: 'Durée de validité en secondes',
+        },
+      },
+    },
   })
-  @ApiResponse({ status: 401, description: 'Refresh token invalide, expiré ou révoqué' })
-  async refresh(@Body() body: { refresh_token: string }, @Req() req: ExpressRequest) {
+  @ApiResponse({
+    status: 401,
+    description: 'Refresh token invalide, expiré ou révoqué',
+  })
+  async refresh(
+    @Body() body: { refresh_token: string },
+    @Req() req: ExpressRequest,
+  ) {
     const clientInfo = {
       ipAddress: req.ip || req.connection?.remoteAddress || 'unknown',
       userAgent: req.get('User-Agent') || '',
@@ -290,12 +357,25 @@ export class AuthController {
 
     try {
       // Détecter le type de token (staff nouveau système vs user)
-      const payload = this.jwtService.verify(body.refresh_token) as any;
-      
+      // ✅ SÉCURITÉ: Vérifier avec JWT_REFRESH_SECRET, pas le secret des access tokens
+      const refreshSecret =
+        this.configService.get<string>('JWT_REFRESH_SECRET');
+      if (!refreshSecret) {
+        throw new UnauthorizedException('Configuration serveur invalide');
+      }
+      const payload = this.jwtService.verify(body.refresh_token, {
+        secret: refreshSecret,
+      }) as any;
+
       // Si le token contient membershipId, c'est un staff (nouveau système)
       if (payload.membershipId) {
-        this.logger.log(`[REFRESH] Staff (nouveau système) - membershipId: ${payload.membershipId}`);
-        const result = await this.authSecure.refreshTokens(body.refresh_token, clientInfo);
+        this.logger.log(
+          `[REFRESH] Staff (nouveau système) - membershipId: ${payload.membershipId}`,
+        );
+        const result = await this.authSecure.refreshTokens(
+          body.refresh_token,
+          clientInfo,
+        );
         return {
           access_token: result.accessToken,
           refresh_token: result.refreshToken,
@@ -303,7 +383,7 @@ export class AuthController {
           expires_in: result.expiresIn,
         };
       }
-      
+
       // Sinon, c'est un user (pas de membershipId, pas de type 'staff')
       if (payload.sub && !payload.membershipId && payload.type !== 'staff') {
         this.logger.log(`[REFRESH] User - userId: ${payload.sub}`);
@@ -315,7 +395,7 @@ export class AuthController {
           expires_in: 3600,
         };
       }
-      
+
       // Token invalide (pas de membershipId ni de sub valide)
       throw new UnauthorizedException('Token invalide: format non reconnu');
     } catch (error) {
@@ -323,7 +403,9 @@ export class AuthController {
         throw error;
       }
       // Si la vérification échoue, essayer avec AuthService (user)
-      this.logger.debug(`[REFRESH] Vérification échouée, tentative avec AuthService (User)`);
+      this.logger.debug(
+        `[REFRESH] Vérification échouée, tentative avec AuthService (User)`,
+      );
       try {
         const tokens = await this.auth.refreshTokens(body.refresh_token);
         return {
@@ -333,7 +415,9 @@ export class AuthController {
           expires_in: 3600,
         };
       } catch (userError) {
-        this.logger.error(`[REFRESH] ❌ Échec refresh: ${userError instanceof Error ? userError.message : 'Unknown error'}`);
+        this.logger.error(
+          `[REFRESH] ❌ Échec refresh: ${userError instanceof Error ? userError.message : 'Unknown error'}`,
+        );
         throw new UnauthorizedException('Refresh token invalide');
       }
     }
@@ -343,51 +427,58 @@ export class AuthController {
   @Post('unified-logout')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('JWT')
-  @ApiOperation({ 
+  @ApiOperation({
     summary: 'Déconnexion unifiée',
-    description: 'Révoque le token courant et met fin à la session. Supporte les staff (nouveau système) et les users.'
+    description:
+      'Révoque le token courant et met fin à la session. Supporte les staff (nouveau système) et les users.',
   })
-  @ApiResponse({ 
-    status: 200, 
+  @ApiResponse({
+    status: 200,
     description: 'Déconnexion réussie',
-    schema: { example: { message: 'Déconnexion réussie' } }
+    schema: { example: { message: 'Déconnexion réussie' } },
   })
   @ApiResponse({ status: 401, description: 'Token invalide' })
   async unifiedLogout(@Req() req: any) {
     // Le guard JWT attache le payload décodé dans req.user
     const { sub, membershipId, identityId, jti, type } = req.user || {};
-    
+
     // Extraire le token depuis les headers
     const authHeader = req.headers.authorization;
     const accessToken = authHeader?.replace('Bearer ', '') || '';
-    
+
     // Si le token contient membershipId, c'est un staff (nouveau système)
     if (membershipId) {
       const identityIdToUse = sub || identityId;
       if (!identityIdToUse) {
-        this.logger.error(`[UNIFIED-LOGOUT] Staff: Aucun identityId/sub présent dans le token`);
+        this.logger.error(
+          `[UNIFIED-LOGOUT] Staff: Aucun identityId/sub présent dans le token`,
+        );
         throw new BadRequestException('Token invalide: identityId manquant');
       }
-      
+
       this.logger.log(
         `[UNIFIED-LOGOUT] Déconnexion Staff (nouveau système) - identityId: ${identityIdToUse}, membershipId: ${membershipId}`,
       );
       await this.authSecure.logout(identityIdToUse, accessToken);
       return { message: 'Déconnexion réussie' };
     }
-    
+
     // Sinon, c'est un user (pas de membershipId)
     if (sub && typeof sub === 'number' && !membershipId && type !== 'staff') {
       if (!jti) {
-        this.logger.warn(`[UNIFIED-LOGOUT] User: Aucun jti présent dans le token pour userId: ${sub}`);
+        this.logger.warn(
+          `[UNIFIED-LOGOUT] User: Aucun jti présent dans le token pour userId: ${sub}`,
+        );
         return { message: 'Déconnexion réussie (token sans jti)' };
       }
-      
-      this.logger.log(`[UNIFIED-LOGOUT] Déconnexion User - userId: ${sub}, jti: ${jti}`);
+
+      this.logger.log(
+        `[UNIFIED-LOGOUT] Déconnexion User - userId: ${sub}, jti: ${jti}`,
+      );
       await this.auth.revoke(sub, jti);
       return { message: 'Déconnexion réussie' };
     }
-    
+
     // Token invalide (pas de membershipId ni de sub valide)
     this.logger.error(`[UNIFIED-LOGOUT] Token invalide: format non reconnu`);
     throw new BadRequestException('Token invalide: format non reconnu');
@@ -395,13 +486,13 @@ export class AuthController {
 
   // ✅ CONNEXION 2FA - Authentification à deux facteurs
   @Post('2fa/login')
-  @ApiOperation({ 
+  @ApiOperation({
     summary: 'Connexion avec 2FA',
-    description: 'Connexion avec authentification à deux facteurs'
+    description: 'Connexion avec authentification à deux facteurs',
   })
   @ApiBody({ type: Login2faDto })
-  @ApiResponse({ 
-    status: 200, 
+  @ApiResponse({
+    status: 200,
     description: 'Connexion 2FA réussie',
     schema: {
       example: {
@@ -409,10 +500,10 @@ export class AuthController {
         user: {
           id: 1,
           email: 'user@example.com',
-          twoFactorEnabled: true
-        }
-      }
-    }
+          twoFactorEnabled: true,
+        },
+      },
+    },
   })
   @ApiResponse({ status: 401, description: 'Code 2FA invalide' })
   async login2fa(@Body() dto: Login2faDto) {
@@ -422,19 +513,20 @@ export class AuthController {
   // ✅ MOT DE PASSE OUBLIÉ - Demande de réinitialisation
   @Throttle({ default: { limit: 5, ttl: 900000 } }) // ✅ ÉLEVÉ #5: 5 tentatives par 15 minutes (assouplissement pour dev)
   @Post('forgot-password')
-  @ApiOperation({ 
+  @ApiOperation({
     summary: 'Demander la réinitialisation du mot de passe',
-    description: 'Envoie un email avec un lien de réinitialisation'
+    description: 'Envoie un email avec un lien de réinitialisation',
   })
   @ApiBody({ type: ForgotPasswordDto })
-  @ApiResponse({ 
-    status: 200, 
+  @ApiResponse({
+    status: 200,
     description: 'Email de réinitialisation envoyé',
     schema: {
       example: {
-        message: 'Si votre email existe, vous recevrez un lien de réinitialisation'
-      }
-    }
+        message:
+          'Si votre email existe, vous recevrez un lien de réinitialisation',
+      },
+    },
   })
   @ApiResponse({ status: 400, description: 'Email invalide' })
   async forgotPassword(@Body() dto: ForgotPasswordDto) {
@@ -447,19 +539,19 @@ export class AuthController {
   // ✅ RÉINITIALISATION MOT DE PASSE - Avec token
   @Throttle({ default: { limit: 5, ttl: 900000 } }) // ✅ ÉLEVÉ #5: 5 tentatives par 15 minutes
   @Post('reset-password')
-  @ApiOperation({ 
+  @ApiOperation({
     summary: 'Réinitialiser le mot de passe',
-    description: 'Réinitialise le mot de passe avec le token reçu par email'
+    description: 'Réinitialise le mot de passe avec le token reçu par email',
   })
   @ApiBody({ type: ResetPasswordDto })
-  @ApiResponse({ 
-    status: 200, 
+  @ApiResponse({
+    status: 200,
     description: 'Mot de passe réinitialisé avec succès',
     schema: {
       example: {
-        message: 'Mot de passe réinitialisé avec succès'
-      }
-    }
+        message: 'Mot de passe réinitialisé avec succès',
+      },
+    },
   })
   @ApiResponse({ status: 400, description: 'Token invalide ou expiré' })
   async resetPassword(@Body() dto: ResetPasswordDto) {
@@ -480,31 +572,29 @@ export class AuthController {
   @ApiBearerAuth('JWT')
   @Throttle({ default: { limit: 5, ttl: 3600000 } }) // 5 tentatives par heure
   @Post('change-password')
-  @ApiOperation({ 
+  @ApiOperation({
     summary: 'Changer le mot de passe',
-    description: 'Change le mot de passe de l\'utilisateur connecté. Nécessite l\'ancien mot de passe.'
+    description:
+      "Change le mot de passe de l'utilisateur connecté. Nécessite l'ancien mot de passe.",
   })
   @ApiBody({ type: ChangePasswordDto })
-  @ApiResponse({ 
-    status: 200, 
+  @ApiResponse({
+    status: 200,
     description: 'Mot de passe changé avec succès',
     schema: {
       example: {
-        message: 'Mot de passe changé avec succès'
-      }
-    }
+        message: 'Mot de passe changé avec succès',
+      },
+    },
   })
   @ApiResponse({ status: 401, description: 'Ancien mot de passe incorrect' })
   @ApiResponse({ status: 400, description: 'Données invalides' })
-  async changePassword(
-    @Req() req: any,
-    @Body() dto: ChangePasswordDto,
-  ) {
+  async changePassword(@Req() req: any, @Body() dto: ChangePasswordDto) {
     const userId = req.user?.sub || req.user?.userId;
     if (!userId) {
       throw new BadRequestException('Utilisateur non authentifié');
     }
-    
+
     await this.auth.changePassword(userId, dto.oldPassword, dto.newPassword);
     return { message: 'Mot de passe changé avec succès' };
   }
@@ -513,18 +603,18 @@ export class AuthController {
   @Post('logout')
   @UseGuards(JwtAuthGuard, StaffGuard)
   @ApiBearerAuth('JWT')
-  @ApiOperation({ 
+  @ApiOperation({
     summary: 'Déconnexion',
-    description: 'Déconnecte l\'utilisateur et révoque le token'
+    description: "Déconnecte l'utilisateur et révoque le token",
   })
-  @ApiResponse({ 
-    status: 200, 
+  @ApiResponse({
+    status: 200,
     description: 'Déconnexion réussie',
     schema: {
       example: {
-        message: 'Déconnexion réussie'
-      }
-    }
+        message: 'Déconnexion réussie',
+      },
+    },
   })
   @ApiResponse({ status: 401, description: 'Token invalide' })
   async logout(@Req() req: any) {
@@ -547,12 +637,13 @@ export class AuthController {
   @Get('profile')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth('JWT')
-  @ApiOperation({ 
+  @ApiOperation({
     summary: 'Obtenir le profil utilisateur',
-    description: 'Récupère les informations du profil de l\'utilisateur connecté'
+    description:
+      "Récupère les informations du profil de l'utilisateur connecté",
   })
-  @ApiResponse({ 
-    status: 200, 
+  @ApiResponse({
+    status: 200,
     description: 'Profil utilisateur',
     schema: {
       example: {
@@ -561,9 +652,9 @@ export class AuthController {
         username: 'user123',
         role: 'USER',
         twoFactorEnabled: false,
-        createdAt: '2024-01-15T10:00:00Z'
-      }
-    }
+        createdAt: '2024-01-15T10:00:00Z',
+      },
+    },
   })
   @ApiResponse({ status: 401, description: 'Token invalide' })
   getProfile(@Req() req: any) {
@@ -576,7 +667,8 @@ export class AuthController {
   @ApiBearerAuth('JWT')
   @ApiOperation({
     summary: 'Upgrader un token User vers Staff',
-    description: 'Convertit un token utilisateur en token staff si un compte staff existe'
+    description:
+      'Convertit un token utilisateur en token staff si un compte staff existe',
   })
   @ApiResponse({
     status: 200,
@@ -594,7 +686,7 @@ export class AuthController {
   @ApiBearerAuth('JWT')
   @ApiOperation({
     summary: 'Détecter le type de token',
-    description: 'Identifie si le token est de type user ou staff'
+    description: 'Identifie si le token est de type user ou staff',
   })
   @ApiResponse({
     status: 200,
@@ -611,59 +703,75 @@ export class AuthController {
   @ApiBearerAuth('JWT')
   @ApiOperation({
     summary: 'Test de recherche par email (DIAGNOSTIC - Admin uniquement)',
-    description: 'Endpoint de diagnostic réservé aux administrateurs. BLOQUÉ EN PRODUCTION.'
+    description:
+      'Endpoint de diagnostic réservé aux administrateurs. BLOQUÉ EN PRODUCTION.',
   })
   @ApiBody({
     schema: {
       type: 'object',
       properties: {
-        email: { type: 'string', example: 'admin.local@hopital-central.com' }
+        email: { type: 'string', example: 'admin.local@hopital-central.com' },
       },
-      required: ['email']
-    }
+      required: ['email'],
+    },
   })
-  @ApiResponse({ status: 404, description: 'Endpoint non disponible en production' })
+  @ApiResponse({
+    status: 404,
+    description: 'Endpoint non disponible en production',
+  })
   @ApiResponse({ status: 401, description: 'Accès non autorisé' })
   async testFindEmail(@Body() body: { email: string }, @Req() req: any) {
     // ✅ CRITIQUE #1: BLOQUER EN PRODUCTION
     if (process.env.NODE_ENV === 'production') {
       throw new NotFoundException('Endpoint non disponible en production');
     }
-    
+
     // ✅ Vérifier que l'utilisateur est admin (isolation tenant stricte)
     const userRole = req.user?.role;
     if (userRole !== 'ADMIN' && userRole !== 'ADMIN_LOCAL') {
       throw new UnauthorizedException('Accès réservé aux administrateurs');
     }
-    
+
     // ✅ Isolation tenant stricte
     const tenantId = req.user?.userId ?? req.user?.sub;
     if (!tenantId) {
       throw new UnauthorizedException('Tenant ID manquant');
     }
-    
+
     const email = body.email?.toLowerCase().trim();
-    const emailHash = crypto.createHash('sha256').update(email).digest('hex').substring(0, 8);
-    this.logger.log(`[TEST] Recherche pour email: ${emailHash}... (tenant: ${tenantId})`);
-    
+    const emailHash = crypto
+      .createHash('sha256')
+      .update(email)
+      .digest('hex')
+      .substring(0, 8);
+    this.logger.log(
+      `[TEST] Recherche pour email: ${emailHash}... (tenant: ${tenantId})`,
+    );
+
     try {
       // Test user avec isolation tenant (staff legacy supprimé)
       const user = await this.userService.findByEmail(email);
-      const userResult = user && user.id === tenantId ? {
-        found: true,
-        id: user.id,
-        email: user.email,
-        isActive: user.isActive,
-        isDeleted: user.isDeleted
-      } : { found: false };
+      const userResult =
+        user && user.id === tenantId
+          ? {
+              found: true,
+              id: user.id,
+              email: user.email,
+              isActive: user.isActive,
+              isDeleted: user.isDeleted,
+            }
+          : { found: false };
 
       return {
         email: emailHash + '...', // ✅ Masquer email dans la réponse
         user: userResult,
-        message: 'Test de recherche terminé (données masquées pour sécurité) - Staff legacy supprimé'
+        message:
+          'Test de recherche terminé (données masquées pour sécurité) - Staff legacy supprimé',
       };
     } catch (error) {
-      this.logger.error(`[TEST] Erreur lors du test: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      this.logger.error(
+        `[TEST] Erreur lors du test: ${error instanceof Error ? error.message : 'Unknown error'}`,
+      );
       throw new BadRequestException('Erreur lors du test');
     }
   }
@@ -677,33 +785,38 @@ export class AuthController {
    */
   @Throttle({ default: { limit: 5, ttl: 900000 } }) // ✅ ÉLEVÉ #5: 5 tentatives par 15 minutes (assouplissement pour dev)
   @Post('forgot-password-unified')
-  @ApiOperation({ 
+  @ApiOperation({
     summary: 'Mot de passe oublié (Unifié USER/STAFF)',
-    description: 'Détecte automatiquement si l\'email appartient à un USER ou un STAFF et envoie l\'email de réinitialisation approprié. Maximum 5 tentatives par 15 minutes.'
+    description:
+      "Détecte automatiquement si l'email appartient à un USER ou un STAFF et envoie l'email de réinitialisation approprié. Maximum 5 tentatives par 15 minutes.",
   })
-  @ApiBody({ 
-    schema: { 
+  @ApiBody({
+    schema: {
       type: 'object',
-      properties: { 
-        email: { 
+      properties: {
+        email: {
           type: 'string',
           example: 'user@example.com ou staff@example.com',
-          description: 'Email du compte (USER ou STAFF)'
-        } 
+          description: 'Email du compte (USER ou STAFF)',
+        },
       },
-      required: ['email']
-    } 
+      required: ['email'],
+    },
   })
-  @ApiResponse({ 
-    status: 200, 
+  @ApiResponse({
+    status: 200,
     description: 'Email envoyé si le compte existe',
     schema: {
       example: {
-        message: 'Si votre email existe, vous recevrez un lien de réinitialisation dans quelques instants.'
-      }
-    }
+        message:
+          'Si votre email existe, vous recevrez un lien de réinitialisation dans quelques instants.',
+      },
+    },
   })
-  @ApiResponse({ status: 429, description: 'Trop de tentatives (5 max par 15 minutes)' })
+  @ApiResponse({
+    status: 429,
+    description: 'Trop de tentatives (5 max par 15 minutes)',
+  })
   async forgotPasswordUnified(@Body('email') email: string) {
     if (!email) {
       throw new BadRequestException('Email requis');
@@ -714,10 +827,11 @@ export class AuthController {
 
     // Identity/AuthAccount (staff membership unifié)
     await this.authSecure.initiatePasswordReset(email);
-    
+
     // Message générique pour ne pas révéler le type de compte
-    return { 
-      message: 'Si votre email existe, vous recevrez un lien de réinitialisation dans quelques instants.' 
+    return {
+      message:
+        'Si votre email existe, vous recevrez un lien de réinitialisation dans quelques instants.',
     };
   }
 
@@ -732,17 +846,24 @@ export class AuthController {
   @Post('select-structure')
   @ApiOperation({
     summary: 'Sélectionner une structure (Étape 2 workflow SIH)',
-    description: 'Permet de sélectionner une structure après login et génère un JWT contextualisé.'
+    description:
+      'Permet de sélectionner une structure après login et génère un JWT contextualisé.',
   })
   @ApiBody({
     schema: {
       type: 'object',
       properties: {
-        tempToken: { type: 'string', description: 'Token temporaire reçu lors du login' },
-        membershipId: { type: 'string', description: 'ID du membership à activer' }
+        tempToken: {
+          type: 'string',
+          description: 'Token temporaire reçu lors du login',
+        },
+        membershipId: {
+          type: 'string',
+          description: 'ID du membership à activer',
+        },
       },
-      required: ['tempToken', 'membershipId']
-    }
+      required: ['tempToken', 'membershipId'],
+    },
   })
   @ApiResponse({
     status: 200,
@@ -753,12 +874,18 @@ export class AuthController {
         refreshToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
         expiresIn: 3600,
         identity: { id: 'uuid', fullName: 'Dr. Martin' },
-        membership: { id: 'uuid', structureId: 'uuid', roles: ['MEDECIN'] }
-      }
-    }
+        membership: { id: 'uuid', structureId: 'uuid', roles: ['MEDECIN'] },
+      },
+    },
   })
-  @ApiResponse({ status: 401, description: 'Token temporaire invalide ou membership non autorisé' })
-  async selectStructure(@Body() body: { tempToken: string; membershipId: string }, @Req() req: any) {
+  @ApiResponse({
+    status: 401,
+    description: 'Token temporaire invalide ou membership non autorisé',
+  })
+  async selectStructure(
+    @Body() body: { tempToken: string; membershipId: string },
+    @Req() req: any,
+  ) {
     const clientInfo = {
       ipAddress: req.ip || req.connection?.remoteAddress || 'unknown',
       userAgent: req.get('User-Agent') || '',
@@ -786,14 +913,15 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Health Check Kubernetes (/healthz)',
-    description: 'Endpoint health check standard pour Kubernetes et orchestrateurs'
+    description:
+      'Endpoint health check standard pour Kubernetes et orchestrateurs',
   })
   @ApiResponse({
     status: 200,
     description: 'Service sain',
     schema: {
-      example: 'ok'
-    }
+      example: 'ok',
+    },
   })
   getHealthz() {
     return 'ok';
@@ -813,7 +941,8 @@ export class AuthController {
   @SkipThrottle()
   @ApiOperation({
     summary: 'Profil utilisateur avec infos structure',
-    description: 'Retourne le profil complet de l\'utilisateur (propriétaire de structure) avec les informations de l\'hôpital'
+    description:
+      "Retourne le profil complet de l'utilisateur (propriétaire de structure) avec les informations de l'hôpital",
   })
   @ApiResponse({ status: 200, description: 'Profil utilisateur + structure' })
   @ApiResponse({ status: 401, description: 'Non authentifié' })
@@ -834,9 +963,13 @@ export class AuthController {
   @ApiBearerAuth('JWT')
   @ApiOperation({
     summary: 'Mettre à jour les infos de la structure',
-    description: 'Permet au propriétaire d\'une structure (utilisateur) de mettre à jour les informations de son hôpital/clinique'
+    description:
+      "Permet au propriétaire d'une structure (utilisateur) de mettre à jour les informations de son hôpital/clinique",
   })
-  @ApiResponse({ status: 200, description: 'Structure mise à jour avec succès' })
+  @ApiResponse({
+    status: 200,
+    description: 'Structure mise à jour avec succès',
+  })
   @ApiResponse({ status: 401, description: 'Non authentifié' })
   @ApiBody({ type: UpdateStructureDto })
   async updateMyStructure(@Req() req: any, @Body() dto: UpdateStructureDto) {
@@ -857,7 +990,8 @@ export class AuthController {
       storage: diskStorage({
         destination: './uploads/profile-photos',
         filename: (req, file, cb) => {
-          const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
+          const uniqueSuffix =
+            Date.now() + '-' + Math.round(Math.random() * 1e9);
           const ext = path.extname(file.originalname);
           cb(null, `profile-${uniqueSuffix}${ext}`);
         },
@@ -866,19 +1000,29 @@ export class AuthController {
         fileSize: 5 * 1024 * 1024,
       },
       fileFilter: (req, file, cb) => {
-        const allowedMimeTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+        const allowedMimeTypes = [
+          'image/jpeg',
+          'image/jpg',
+          'image/png',
+          'image/webp',
+        ];
         const allowedExtensions = ['.jpg', '.jpeg', '.png', '.webp'];
 
         if (!allowedMimeTypes.includes(file.mimetype)) {
           return cb(
-            new BadRequestException('Seuls les fichiers JPEG, PNG et WebP sont autorisés'),
+            new BadRequestException(
+              'Seuls les fichiers JPEG, PNG et WebP sont autorisés',
+            ),
             false,
           );
         }
 
         const ext = path.extname(file.originalname).toLowerCase();
         if (!allowedExtensions.includes(ext)) {
-          return cb(new BadRequestException('Extension de fichier non autorisée'), false);
+          return cb(
+            new BadRequestException('Extension de fichier non autorisée'),
+            false,
+          );
         }
 
         cb(null, true);
@@ -888,7 +1032,8 @@ export class AuthController {
   @ApiBearerAuth('JWT')
   @ApiOperation({
     summary: 'Uploader la photo de profil de sa structure',
-    description: 'Permet au propriétaire user de glisser-déposer/uploader le logo de sa structure.',
+    description:
+      'Permet au propriétaire user de glisser-déposer/uploader le logo de sa structure.',
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -906,7 +1051,10 @@ export class AuthController {
   @ApiResponse({ status: 200, description: 'Photo uploadée avec succès' })
   @ApiResponse({ status: 400, description: 'Fichier invalide' })
   @ApiResponse({ status: 401, description: 'Non authentifié' })
-  async uploadMyStructurePhoto(@Req() req: any, @UploadedFile() file: Express.Multer.File) {
+  async uploadMyStructurePhoto(
+    @Req() req: any,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
     const userId = req.user?.sub || req.user?.userId || req.user?.id;
     if (!userId) {
       throw new UnauthorizedException('Utilisateur non identifié');

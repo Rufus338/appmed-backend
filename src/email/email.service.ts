@@ -214,6 +214,7 @@ export class EmailService {
       }
 
       await this.transporter.sendMail({
+        from: this.smtpFrom,
         to: options.to,
         subject: options.subject,
         html: content,
@@ -264,6 +265,7 @@ export class EmailService {
 
     try {
       await this.transporter.sendMail({
+        from: this.smtpFrom,
         to: user.email,
         subject: 'Vérifiez votre compte MediQora',
         html: htmlContent,
@@ -337,6 +339,7 @@ export class EmailService {
       });
 
       await this.transporter.sendMail({
+        from: this.smtpFrom,
         to: userEmail,
         subject: 'Bienvenue sur MediQora !',
         html: welcomeHtml,
@@ -356,7 +359,7 @@ export class EmailService {
           priority: NotificationPriority.HIGH,
           title: 'Email vérifié',
           message:
-              'Votre adresse email a été vérifiée avec succès. Bienvenue sur MediQora !',
+            'Votre adresse email a été vérifiée avec succès. Bienvenue sur MediQora !',
           data: { email: userEmail },
         });
       } catch (notifError) {
@@ -391,6 +394,7 @@ export class EmailService {
 
     try {
       await this.transporter.sendMail({
+        from: this.smtpFrom,
         to: email,
         subject: 'Réinitialisation de votre mot de passe - MediQora',
         html: htmlContent,
@@ -452,6 +456,7 @@ export class EmailService {
 
     try {
       await this.transporter.sendMail({
+        from: this.smtpFrom,
         to: staff.email,
         subject: `Bienvenue dans l'équipe de ${staff.user?.legalName || 'MediQora'}`,
         html: htmlContent,
@@ -514,6 +519,7 @@ export class EmailService {
 
     try {
       await this.transporter.sendMail({
+        from: this.smtpFrom,
         to: email,
         subject: 'Réinitialisation de votre mot de passe - MediQora Staff',
         html: htmlContent,
@@ -561,6 +567,7 @@ export class EmailService {
 
     try {
       await this.transporter.sendMail({
+        from: this.smtpFrom,
         to: staff.email,
         subject: 'Votre mot de passe a été modifié - MediQora',
         html: htmlContent,
@@ -586,11 +593,12 @@ export class EmailService {
       email: staff.email,
       structureName: staff.user?.legalName || 'votre structure',
       reason: reason || 'Décision administrative',
-      contactEmail: staff.user?.email || 'contact@MediQora.com',
+      contactEmail: staff.user?.email || 'contact@mediqora.org',
     });
 
     try {
       await this.transporter.sendMail({
+        from: this.smtpFrom,
         to: staff.email,
         subject: 'Votre compte a été suspendu - MediQora',
         html: htmlContent,
@@ -667,7 +675,7 @@ export class EmailService {
       acceptanceLink: invitationData.acceptanceLink,
       appLink: invitationData.appLink,
       expirationDate: invitationData.expirationDate,
-      supportEmail: invitationData.supportEmail || 'contact@MediQora.com',
+      supportEmail: invitationData.supportEmail || 'contact@mediqora.org',
     });
 
     try {

@@ -254,12 +254,20 @@ export class StaffMembership {
    */
   getActiveRoles(): MembershipRole[] {
     const now = new Date();
-    console.log(
-      `[DEBUG] getActiveRoles() called - total roles: ${this.roles?.length || 0}, now: ${now}`,
-    );
+    if (process.env.LOG_LEVEL === 'debug') {
+      // prefer AppLogger when available
+      /* eslint-disable @typescript-eslint/no-var-requires */
+      const { debugLog } = require('../../common/logger/global-debug');
+      debugLog(
+        `[DEBUG] getActiveRoles() called - total roles: ${this.roles?.length || 0}, now: ${now}`,
+      );
+    }
 
     if (!this.roles || this.roles.length === 0) {
-      console.log(`[DEBUG] getActiveRoles() - no roles array or empty`);
+      if (process.env.LOG_LEVEL === 'debug') {
+        const { debugLog } = require('../../common/logger/global-debug');
+        debugLog(`[DEBUG] getActiveRoles() - no roles array or empty`);
+      }
       return [];
     }
 
@@ -268,16 +276,22 @@ export class StaffMembership {
       const validToOk = !role.validTo || role.validTo > now;
       const passes = validFromOk && validToOk;
 
-      console.log(
-        `[DEBUG] Role filter: ${role.role}, validFrom=${role.validFrom?.toISOString()}, validTo=${role.validTo?.toISOString()}, validFromOk=${validFromOk}, validToOk=${validToOk}, passes=${passes}`,
-      );
+      if (process.env.LOG_LEVEL === 'debug') {
+        const { debugLog } = require('../../common/logger/global-debug');
+        debugLog(
+          `[DEBUG] Role filter: ${role.role}, validFrom=${role.validFrom?.toISOString()}, validTo=${role.validTo?.toISOString()}, validFromOk=${validFromOk}, validToOk=${validToOk}, passes=${passes}`,
+        );
+      }
 
       return passes;
     });
 
-    console.log(
-      `[DEBUG] getActiveRoles() result: ${filtered.length} active roles`,
-    );
+    if (process.env.LOG_LEVEL === 'debug') {
+      const { debugLog } = require('../../common/logger/global-debug');
+      debugLog(
+        `[DEBUG] getActiveRoles() result: ${filtered.length} active roles`,
+      );
+    }
     return filtered;
   }
 
@@ -406,28 +420,38 @@ export class StaffMembership {
     const now = new Date();
 
     // ✅ Debug: Show all roles
-    console.log(
-      `[DEBUG] getMaxAuthorizationLevel() - membership ${this.id.substring(0, 8)}...`,
-    );
-    console.log(
-      `[DEBUG] Total roles in membership: ${this.roles?.length || 0}`,
-    );
+    if (process.env.LOG_LEVEL === 'debug') {
+      const { debugLog } = require('../../common/logger/global-debug');
+      debugLog(
+        `[DEBUG] getMaxAuthorizationLevel() - membership ${this.id.substring(0, 8)}...`,
+      );
+      debugLog(`[DEBUG] Total roles in membership: ${this.roles?.length || 0}`);
+    }
     if (this.roles && this.roles.length > 0) {
       this.roles.forEach((role, idx) => {
         const validFromCheck = role.validFrom <= now;
         const validToCheck = !role.validTo || role.validTo > now;
         const isActive = validFromCheck && validToCheck;
-        console.log(
-          `[DEBUG] Role ${idx}: ${role.role}, validFrom=${role.validFrom}, validTo=${role.validTo}, now=${now}, active=${isActive} (validFromOk=${validFromCheck}, validToOk=${validToCheck})`,
-        );
+        if (process.env.LOG_LEVEL === 'debug') {
+          const { debugLog } = require('../../common/logger/global-debug');
+          debugLog(
+            `[DEBUG] Role ${idx}: ${role.role}, validFrom=${role.validFrom}, validTo=${role.validTo}, now=${now}, active=${isActive} (validFromOk=${validFromCheck}, validToOk=${validToCheck})`,
+          );
+        }
       });
     }
 
     const activeRoles = this.getActiveRoles();
-    console.log(`[DEBUG] Active roles after filter: ${activeRoles.length}`);
+    if (process.env.LOG_LEVEL === 'debug') {
+      const { debugLog } = require('../../common/logger/global-debug');
+      debugLog(`[DEBUG] Active roles after filter: ${activeRoles.length}`);
+    }
 
     if (activeRoles.length === 0) {
-      console.log(`[DEBUG] ⚠️ No active roles found, returning maxLevel=0`);
+      if (process.env.LOG_LEVEL === 'debug') {
+        const { debugLog } = require('../../common/logger/global-debug');
+        debugLog(`[DEBUG] ⚠️ No active roles found, returning maxLevel=0`);
+      }
       return 0;
     }
 
@@ -450,7 +474,10 @@ export class StaffMembership {
     const maxLevel = Math.max(
       ...activeRoles.map((role) => roleLevels[role.role] || 0),
     );
-    console.log(`[DEBUG] Calculated maxLevel: ${maxLevel}`);
+    if (process.env.LOG_LEVEL === 'debug') {
+      const { debugLog } = require('../../common/logger/global-debug');
+      debugLog(`[DEBUG] Calculated maxLevel: ${maxLevel}`);
+    }
     return maxLevel;
   }
 

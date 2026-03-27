@@ -11,10 +11,21 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 
 @WebSocketGateway({
-  cors: { origin: '*' },
+  cors: {
+    origin: (
+      process.env.CORS_ORIGIN ||
+      process.env.FRONTEND_URL ||
+      'http://localhost:5173'
+    )
+      .split(',')
+      .map((s) => s.trim()),
+    credentials: true,
+  },
   namespace: 'hospitalizations',
 })
-export class HospitalizationGateway implements OnGatewayConnection, OnGatewayDisconnect {
+export class HospitalizationGateway
+  implements OnGatewayConnection, OnGatewayDisconnect
+{
   private readonly logger = new Logger(HospitalizationGateway.name);
 
   @WebSocketServer()
@@ -33,11 +44,13 @@ export class HospitalizationGateway implements OnGatewayConnection, OnGatewayDis
         client.disconnect();
         return;
       }
-      
+
       // ✅ CRITIQUE: Vérifier JWT avec le secret
       const jwtSecret = this.configService.get<string>('JWT_SECRET');
       if (!jwtSecret) {
-        this.logger.error('JWT_SECRET non défini - impossible d\'authentifier les WebSockets');
+        this.logger.error(
+          "JWT_SECRET non défini - impossible d'authentifier les WebSockets",
+        );
         client.disconnect();
         return;
       }
@@ -45,10 +58,12 @@ export class HospitalizationGateway implements OnGatewayConnection, OnGatewayDis
       const payload = await this.jwtService.verifyAsync(token, {
         secret: jwtSecret,
       });
-      
+
       client.data.user = payload;
     } catch (error: any) {
-      this.logger.error(`Authentication error: ${error?.message || 'Unknown error'}`);
+      this.logger.error(
+        `Authentication error: ${error?.message || 'Unknown error'}`,
+      );
       client.disconnect();
     }
   }
@@ -77,23 +92,14 @@ export class HospitalizationGateway implements OnGatewayConnection, OnGatewayDis
   }
 
   notifyDepartmentUpdate(departmentId: number, data?: any) {
-    this.server.to(`department-${departmentId}`).emit('departmentUpdate', data || {});
+    this.server
+      .to(`department-${departmentId}`)
+      .emit('departmentUpdate', data || {});
   }
 
   notifyHospitalizationUpdate(hospitalizationId: number, data?: any) {
-    this.server.to(`hospitalization-${hospitalizationId}`).emit('hospitalizationUpdate', data || {});
+    this.server
+      .to(`hospitalization-${hospitalizationId}`)
+      .emit('hospitalizationUpdate', data || {});
   }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-

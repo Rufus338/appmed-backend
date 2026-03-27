@@ -29,7 +29,11 @@ import { LegacyCompatibilityService } from '../staff/services/legacy-compatibili
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({
-        secret: configService.get<string>('JWT_SECRET') || 'fallback-secret',
+        secret:
+          configService.get<string>('JWT_SECRET') ??
+          (() => {
+            throw new Error('JWT_SECRET is required');
+          })(),
         signOptions: {
           expiresIn: configService.get<string>('JWT_EXPIRES_IN') || '3600s',
         } as any,
