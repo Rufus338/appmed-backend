@@ -16,7 +16,9 @@ export const typeOrmConfig = (
   password: configService.get<string>('DATABASE_PASSWORD') ?? '',
   // prefer mediqora_db as default; check multiple possible config keys for compatibility
   database:
-    configService.get<string>('DATABASE_NAME') ?? configService.get<string>('database.name') ?? 'mediqora_db',
+    configService.get<string>('DATABASE_NAME') ??
+    configService.get<string>('database.name') ??
+    'mediqora_db',
   entities: [User, Patient, Consultation],
   synchronize: false,
 });

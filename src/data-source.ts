@@ -16,14 +16,15 @@ let dbConfig: {
 };
 
 // Vérifier si les variables locales sont définies
-const hasLocalConfig = process.env.DATABASE_HOST || 
-                       process.env.DATABASE_USERNAME || 
-                       process.env.DATABASE_NAME;
+const hasLocalConfig =
+  process.env.DATABASE_HOST ||
+  process.env.DATABASE_USERNAME ||
+  process.env.DATABASE_NAME;
 
 if (hasLocalConfig) {
   // ✅ UTILISER LA BASE LOCALE (PostgreSQL local)
   console.log('🔧 Utilisation de la base PostgreSQL locale');
-  
+
   dbConfig = {
     host: process.env.DATABASE_HOST || 'localhost',
     port: parseInt(process.env.DATABASE_PORT || '5432', 10),
@@ -31,9 +32,10 @@ if (hasLocalConfig) {
     password: process.env.DATABASE_PASSWORD || '',
     database: process.env.DATABASE_NAME || 'mediqora_db',
     // Pas de SSL pour la connexion locale
-    ssl: process.env.DATABASE_SSL === 'true' 
-      ? { rejectUnauthorized: false }
-      : false,
+    ssl:
+      process.env.DATABASE_SSL === 'true'
+        ? { rejectUnauthorized: false }
+        : false,
   };
 } else if (process.env.DATABASE_URL) {
   // Fallback: Parser l'URL de connexion Neon si aucune variable locale
@@ -45,15 +47,17 @@ if (hasLocalConfig) {
     username: url.username,
     password: url.password,
     database: url.pathname.slice(1),
-    ssl: url.searchParams.get('sslmode') === 'require' || url.searchParams.get('sslmode') === 'prefer'
-      ? { rejectUnauthorized: false }
-      : false,
+    ssl:
+      url.searchParams.get('sslmode') === 'require' ||
+      url.searchParams.get('sslmode') === 'prefer'
+        ? { rejectUnauthorized: false }
+        : false,
   };
 } else {
   // Aucune configuration trouvée
   throw new Error(
     '❌ Aucune configuration de base de données trouvée. ' +
-    'Veuillez définir DATABASE_HOST/DATABASE_USERNAME/DATABASE_NAME ou DATABASE_URL',
+      'Veuillez définir DATABASE_HOST/DATABASE_USERNAME/DATABASE_NAME ou DATABASE_URL',
   );
 }
 

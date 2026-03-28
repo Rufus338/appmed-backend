@@ -404,7 +404,7 @@ export class SyncService implements OnModuleInit {
                   ...conflict.remoteData,
                   syncStatus: 'synced',
                   lastModifiedAt: Date.now(),
-                },
+                } as any,
               );
             }
             return { status: 'success', conflictResolution: policy };
@@ -437,7 +437,7 @@ export class SyncService implements OnModuleInit {
                 ...merged,
                 syncStatus: 'synced',
                 lastModifiedAt: Date.now(),
-              },
+              } as any,
             );
             
             this.logger.log(`Merged conflict for ${op.entityType} ${op.entityId}`);
@@ -579,7 +579,7 @@ export class SyncService implements OnModuleInit {
         {
           cloudId: (cloudEntity as any).id,
           syncStatus: 'synced',
-        },
+        } as any,
       );
     } else if (op.operationType === 'UPDATE') {
       // Mettre à jour dans le cloud
@@ -590,7 +590,7 @@ export class SyncService implements OnModuleInit {
         // Mettre à jour le statut local
         await localRepo.update(
           { id: op.entityId },
-          { syncStatus: 'synced' },
+          { syncStatus: 'synced' } as any,
         );
       }
     }
@@ -749,7 +749,7 @@ export class SyncService implements OnModuleInit {
         // Mettre à jour le statut local
         await localRepo.update(
           { id: String(conflict.entityId) },
-          { syncStatus: 'synced', lastModifiedAt: Date.now() },
+          { syncStatus: 'synced', lastModifiedAt: Date.now() } as any,
         );
       } else if (resolution === 'remote') {
         // Appliquer les données cloud au local
@@ -759,7 +759,7 @@ export class SyncService implements OnModuleInit {
             ...conflict.remoteData,
             syncStatus: 'synced',
             lastModifiedAt: Date.now(),
-          },
+          } as any,
         );
       } else if (resolution === 'merged' && mergedData) {
         // Appliquer les données fusionnées
@@ -772,7 +772,7 @@ export class SyncService implements OnModuleInit {
             ...mergedData,
             syncStatus: 'synced',
             lastModifiedAt: Date.now(),
-          },
+          } as any,
         );
       }
 

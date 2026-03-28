@@ -155,7 +155,7 @@ export const sqliteDataSourceOptions: DataSourceOptions = {
   synchronize: true,
   
   // Options SQLite spécifiques
-  enableWAL: true, // Write-Ahead Logging pour de meilleures performances
+  // enableWAL: true, // Write-Ahead Logging pour de meilleures performances
   
   // Logging en développement uniquement
   logging: process.env.NODE_ENV !== 'production',

@@ -21,9 +21,8 @@ const AppDataSource = new DataSource({
   migrations: [path.join(__dirname, '/migrations/*.{js,ts}')],
   logging: process.env.NODE_ENV !== 'production',
   // ✅ Pas de SSL pour PostgreSQL local (seulement en production avec DATABASE_SSL=true)
-  ssl: process.env.DATABASE_SSL === 'true'
-    ? { rejectUnauthorized: false }
-    : false,
+  ssl:
+    process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : false,
 });
 
 export default AppDataSource;

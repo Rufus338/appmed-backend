@@ -305,7 +305,10 @@ export class EmailService {
             data: { error: (err && (err as any).message) || String(err) },
           });
         } catch (notifErr) {
-          this.logger.warn('Erreur création notification après échec email:', notifErr);
+          this.logger.warn(
+            'Erreur création notification après échec email:',
+            notifErr,
+          );
         }
       }
       return;
@@ -453,7 +456,10 @@ export class EmailService {
             data: { error: (err && (err as any).message) || String(err) },
           });
         } catch (notifErr) {
-          this.logger.warn('Erreur création notification après échec email reset:', notifErr);
+          this.logger.warn(
+            'Erreur création notification après échec email reset:',
+            notifErr,
+          );
         }
       }
       return;

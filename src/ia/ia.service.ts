@@ -31,8 +31,7 @@ export class IAService implements OnModuleInit {
     private readonly patientRepo: Repository<Patient>,
     private readonly configService: ConfigService,
     private readonly iaQuotaService: SubscriptionIaQuotaService,
-  ) {
-  }
+  ) {}
 
   async onModuleInit() {
     try {
@@ -42,7 +41,9 @@ export class IAService implements OnModuleInit {
       if ((process.env.NODE_ENV || 'development') === 'production') {
         throw err;
       }
-      this.logger.warn(`IAService initialization skipped: ${err instanceof Error ? err.message : String(err)}`);
+      this.logger.warn(
+        `IAService initialization skipped: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 

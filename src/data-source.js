@@ -20,4 +20,4 @@ const AppDataSource = new DataSource({
   logging: process.env.NODE_ENV !== 'production',
 });
 
-module.exports = AppDataSource; 
+module.exports = AppDataSource;

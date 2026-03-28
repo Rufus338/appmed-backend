@@ -30,11 +30,17 @@ import { LegacyCompatibilityService } from '../staff/services/legacy-compatibili
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: async (configService: ConfigService) => {
-        const secret = configService.get<string>('JWT_SECRET') || process.env.JWT_SECRET;
+        const secret =
+          configService.get<string>('JWT_SECRET') || process.env.JWT_SECRET;
         if (!secret) throw new Error('JWT_SECRET is required');
         return {
           secret,
-          signOptions: { expiresIn: configService.get<string>('JWT_EXPIRATION') || process.env.JWT_EXPIRATION || '3600s' },
+          signOptions: {
+            expiresIn:
+              configService.get<string>('JWT_EXPIRATION') ||
+              process.env.JWT_EXPIRATION ||
+              '3600s',
+          },
         } as any;
       },
     }),
