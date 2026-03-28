@@ -303,6 +303,11 @@ async function bootstrap() {
 
     // ✅ CORS middleware personnalisé - Sécurisé contre les attaques CSRF
     app.use((req: any, res: any, next: any) => {
+      // Exclure les routes de healthcheck des vérifications strictes d'origine
+      if (req.path === '/api/health' || req.path === '/health' || req.path.startsWith('/api/health/') || req.path.startsWith('/health/')) {
+        return next();
+      }
+      
       const origin = req.headers.origin;
 
       // Gérer les requêtes OPTIONS (preflight)
