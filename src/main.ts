@@ -8,9 +8,10 @@ dotenv.config();
   const _origConsoleLog = console.log.bind(console);
   const _origConsoleDebug =
     (console.debug && console.debug.bind(console)) || _origConsoleLog;
-  const isDebug = process.env.DEBUG === 'true' || 
-                 process.env.LOG_LEVEL?.toLowerCase() === 'debug' ||
-                 process.env.CONSOLE_LOG_LEVEL?.toLowerCase() === 'debug';
+  const isDebug =
+    process.env.DEBUG === 'true' ||
+    process.env.LOG_LEVEL?.toLowerCase() === 'debug' ||
+    process.env.CONSOLE_LOG_LEVEL?.toLowerCase() === 'debug';
 
   if (!isDebug) {
     console.debug = (..._args: any[]) => {
@@ -20,7 +21,10 @@ dotenv.config();
     console.log = (...args: any[]) => {
       try {
         const first = args[0];
-        if (typeof first === 'string' && (first.includes('[DEBUG]') || first.includes('[VERBOSE]'))) {
+        if (
+          typeof first === 'string' &&
+          (first.includes('[DEBUG]') || first.includes('[VERBOSE]'))
+        ) {
           return; // drop debug-prefixed console messages
         }
       } catch (e) {
@@ -83,14 +87,14 @@ async function bootstrap() {
     }
 
     // ✅ DIAGNOSTIC: On active tous les logs pour voir où ça bloque
-    console.log('--- 🚀 INITIALISATION DE L\'APPLICATION ---');
+    console.log("--- 🚀 INITIALISATION DE L'APPLICATION ---");
     console.log('NODE_ENV:', process.env.NODE_ENV);
     console.log('DATABASE_HOST:', process.env.DATABASE_HOST);
 
     // Réactiver le logger NestJS pour voir ce qui se passe
-    const createPromise = NestFactory.create(AppModule, { 
+    const createPromise = NestFactory.create(AppModule, {
       logger: ['error', 'warn', 'log', 'debug', 'verbose'],
-      abortOnError: false // Ne pas quitter immédiatement pour voir l'erreur
+      abortOnError: false, // Ne pas quitter immédiatement pour voir l'erreur
     });
 
     const timeoutPromise = new Promise((_, reject) => {
@@ -251,12 +255,11 @@ async function bootstrap() {
           'http://127.0.0.1:5173',
         ];
 
-        if (
-          origin &&
-          (devOrigins.includes(origin) ||
-            allowedOrigins.includes(origin) ||
-            isPrivateLanOrigin(origin))
-        ) {
+        const isAllowed = nodeEnv === 'production' 
+          ? allowedOrigins.includes(origin)
+          : (devOrigins.includes(origin) || allowedOrigins.includes(origin) || isPrivateLanOrigin(origin));
+
+        if (origin && isAllowed) {
           res.setHeader('Access-Control-Allow-Origin', origin);
           res.setHeader('Access-Control-Allow-Credentials', 'true');
         }
@@ -493,8 +496,12 @@ async function bootstrap() {
       console.log(`📚 Documentation API: http://localhost:${port}/api/docs`);
     } catch (listenError) {
       if ((listenError as any).code === 'EADDRINUSE') {
-        console.error(`❌ ERREUR: Le port ${port} est déjà utilisé par un autre processus.`);
-        console.error(`👉 Essayez d'arrêter l'autre processus ou changez le port dans le fichier .env (PORT=...)`);
+        console.error(
+          `❌ ERREUR: Le port ${port} est déjà utilisé par un autre processus.`,
+        );
+        console.error(
+          `👉 Essayez d'arrêter l'autre processus ou changez le port dans le fichier .env (PORT=...)`,
+        );
       } else {
         throw listenError;
       }

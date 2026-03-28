@@ -129,9 +129,13 @@ try {
 
   // Ne PAS logger les secrets eux-mêmes — uniquement présence/absence
   // eslint-disable-next-line no-console
-  console.log(`[startup] .env exists=${envExists} readable=${envReadable} ignoreEnvFile=${_ignoreEnvFile}`);
+  console.log(
+    `[startup] .env exists=${envExists} readable=${envReadable} ignoreEnvFile=${_ignoreEnvFile}`,
+  );
   // eslint-disable-next-line no-console
-  console.log(`[startup] process.env.SMTP_HOST=${process.env.SMTP_HOST ? process.env.SMTP_HOST : '<not set>'}, SMTP_PORT=${process.env.SMTP_PORT ? process.env.SMTP_PORT : '<not set>'}, OPENAI_API_KEY=${process.env.OPENAI_API_KEY ? 'present' : 'missing'}`);
+  console.log(
+    `[startup] process.env.SMTP_HOST=${process.env.SMTP_HOST ? process.env.SMTP_HOST : '<not set>'}, SMTP_PORT=${process.env.SMTP_PORT ? process.env.SMTP_PORT : '<not set>'}, OPENAI_API_KEY=${process.env.OPENAI_API_KEY ? 'present' : 'missing'}`,
+  );
 } catch (logErr) {
   // ignore logging errors
 }
@@ -178,12 +182,16 @@ try {
         JWT_SECRET: Joi.alternatives().conditional('NODE_ENV', {
           is: 'production',
           then: Joi.string().required().min(32),
-          otherwise: Joi.string().default('dev-jwt-secret-please-change-0000000000'),
+          otherwise: Joi.string().default(
+            'dev-jwt-secret-please-change-0000000000',
+          ),
         }),
         JWT_REFRESH_SECRET: Joi.alternatives().conditional('NODE_ENV', {
           is: 'production',
           then: Joi.string().required().min(32),
-          otherwise: Joi.string().default('dev-jwt-refresh-secret-please-change-0000'),
+          otherwise: Joi.string().default(
+            'dev-jwt-refresh-secret-please-change-0000',
+          ),
         }),
         JWT_EXPIRATION: Joi.string().default('3600s'),
         JWT_REFRESH_EXPIRES_IN: Joi.string().default('7d'),
@@ -326,6 +334,7 @@ try {
           username: dbUsername,
           password: dbPassword, // Utiliser le vrai mot de passe (pas de log)
           database: dbName,
+          ssl: dbHost.includes('neon.tech'), // Activation automatique du SSL pour Neon Cloud
           entities: [__dirname + '/**/*.entity{.ts,.js}'],
           synchronize: false,
           migrationsRun: false,
