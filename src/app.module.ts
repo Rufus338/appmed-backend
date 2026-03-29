@@ -318,43 +318,40 @@ try {
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => {
-        const nodeEnv = configService.get('NODE_ENV');
-
-        // Récupération directe des variables d'environnement
-        const dbHost = configService.get('DATABASE_HOST', 'localhost');
-        const dbPort = configService.get('DATABASE_PORT', 5432);
-        const dbUsername = configService.get('DATABASE_USERNAME', 'postgres');
-        const dbPassword = configService.get('DATABASE_PASSWORD', '');
-        const dbName = configService.get('DATABASE_NAME', 'mediqora_db');
-
-        const config = {
-          type: 'postgres' as const,
-          host: dbHost,
-          port: dbPort,
-          username: dbUsername,
-          password: dbPassword, // Utiliser le vrai mot de passe (pas de log)
-          database: dbName,
-          ssl: dbHost.includes('neon.tech'), // Activation automatique du SSL pour Neon Cloud
-          entities: [__dirname + '/**/*.entity{.ts,.js}'],
+        const dbConfig = configService.get('database');
+        
+        const typeOrmOptions: any = {
+          type: 'postgres',
+          autoLoadEntities: true,
           synchronize: false,
           migrationsRun: false,
           migrations: [__dirname + '/migrations/*.{ts,js}'],
-          logging: false, // Désactivé pour la sécurité - ne pas exposer les requêtes SQL
-          autoLoadEntities: true,
-          // ✅ FIX CRITIQUE: Options pour éviter le blocage au démarrage
+          logging: false,
           extra: {
-            max: 10,
-            connectionTimeoutMillis: 5000, // Timeout de connexion (5 secondes)
+            max: dbConfig?.poolSize || 10,
+            connectionTimeoutMillis: 5000,
             idleTimeoutMillis: 30000,
-            // Ne pas bloquer si la connexion échoue
-            retryAttempts: 1,
-            retryDelay: 1000,
           },
-          // ✅ FIX: Ne pas attendre la connexion au démarrage - connexion lazy
-          // La connexion sera établie à la première requête
         };
 
-        return config;
+        if (dbConfig?.url) {
+          typeOrmOptions.url = dbConfig.url;
+        } else {
+          typeOrmOptions.host = dbConfig?.host || 'localhost';
+          typeOrmOptions.port = dbConfig?.port || 5432;
+          typeOrmOptions.username = dbConfig?.username || 'postgres';
+          typeOrmOptions.password = dbConfig?.password || '';
+          typeOrmOptions.database = dbConfig?.name || 'mediqora_db';
+        }
+
+        // Configuration SSL robuste
+        if (dbConfig?.ssl) {
+          typeOrmOptions.ssl = {
+            rejectUnauthorized: false, // Nécessaire pour Neon/Railway avec certificats autosignés
+          };
+        }
+
+        return typeOrmOptions;
       },
     }),
 
