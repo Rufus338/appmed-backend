@@ -97,20 +97,18 @@ async function bootstrap() {
       abortOnError: false, // Ne pas quitter immédiatement pour voir l'erreur
     });
 
-    const timeoutPromise = new Promise((_, reject) => {
-      setTimeout(() => {
-        reject(
-          new Error(
-            "Timeout: La création de l'application NestJS a pris plus de 30 secondes. Vérifiez la connexion à la base de données.",
-          ),
-        );
-      }, 30000); // 30 secondes de timeout
-    });
-
-    console.log('--- ⏳ Attente de NestFactory.create... ---');
+    console.log('--- ⏳ Attente de NestFactory.create (timeout 60s)... ---');
     const tempApp = (await Promise.race([
       createPromise,
-      timeoutPromise,
+      new Promise((_, reject) => {
+        setTimeout(() => {
+          reject(
+            new Error(
+              "Timeout: La création de l'application NestJS a pris plus de 60 secondes. Vérifiez la connexion à la base de données ou au cache Redis.",
+            ),
+          );
+        }, 60000); 
+      }),
     ])) as any;
     console.log('--- ✅ NestFactory.create TERMINÉ ---');
     const configService = tempApp.get(ConfigService) as ConfigService;
@@ -454,8 +452,23 @@ async function bootstrap() {
       SwaggerModule.setup('api/docs', app, document);
     }
 
+    // ✅ Health Check Endpoint de secours pour Railway (répond AVANT le préfixe si possible)
+    const server = app.getHttpAdapter().getInstance();
+    const startTimeStr = new Date().toISOString();
+    server.get('/api/health', (_req: any, res: any) => {
+      res.status(200).json({
+        status: 'ok',
+        timestamp: new Date().toISOString(),
+        node_env: nodeEnv,
+        uptime: process.uptime(),
+        startedAt: startTimeStr
+      });
+    });
+
     // Global prefix
-    app.setGlobalPrefix('api');
+    app.setGlobalPrefix('api', {
+      exclude: ['health', '/api/health'] // Exclure du préfixe global pour éviter les collisions
+    });
 
     // Prefer AppLogger as Nest logger and expose it globally for legacy code
     try {

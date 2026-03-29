@@ -1,10 +1,14 @@
 # ─── Stage 1: Build ───────────────────────────────
 FROM node:20-alpine AS builder
 
+# Install build tools for native modules (bcrypt, argon2, etc.)
+RUN apk add --no-cache python3 make g++
+
 WORKDIR /app
 
 COPY package*.json ./
-RUN npm ci --ignore-scripts --legacy-peer-deps
+# Remove --ignore-scripts to allow native module compilation
+RUN npm ci --legacy-peer-deps
 
 COPY . .
 RUN npm run build
@@ -19,15 +23,18 @@ RUN addgroup -g 1001 -S nestjs && \
     adduser -S nestjs -u 1001
 
 COPY package*.json ./
-RUN npm ci --omit=dev --ignore-scripts --legacy-peer-deps && npm cache clean --force
+# Install only production dependencies
+# Remove --ignore-scripts here too
+RUN npm ci --omit=dev --legacy-peer-deps && npm cache clean --force
 
 COPY --from=builder /app/dist ./dist
 
-# Create data directory for SQLite cache
-RUN mkdir -p data && chown -R nestjs:nestjs /app
+# Create necessary directories
+RUN mkdir -p data uploads && chown -R nestjs:nestjs /app
 
 USER nestjs
 
 ENV NODE_ENV=production
 
+# The main file is in dist/src/main.js based on the directory structure
 CMD ["node", "dist/src/main.js"]
