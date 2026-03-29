@@ -496,9 +496,9 @@ async function bootstrap() {
     const port = Number(configService.get('PORT')) || 3000;
     console.log(`🚀 Tentative d'écoute sur le port ${port}...`);
     try {
-      await app.listen(port);
-      console.log(`✅ Application démarrée sur http://localhost:${port}`);
-      console.log(`📚 Documentation API: http://localhost:${port}/api/docs`);
+      await app.listen(port, '0.0.0.0');
+      console.log(`✅ Application démarrée sur http://0.0.0.0:${port}`);
+      console.log(`📚 Documentation API: http://0.0.0.0:${port}/api/docs`);
     } catch (listenError) {
       if ((listenError as any).code === 'EADDRINUSE') {
         console.error(
