@@ -454,30 +454,8 @@ async function bootstrap() {
       SwaggerModule.setup('api/docs', app, document);
     }
 
-    // Health check endpoint
-    const server = app.getHttpAdapter().getInstance();
-    server.get('/api/health', (_req: any, res: any) => {
-      // ✅ SÉCURITÉ: Ne pas exposer les infos sensibles en production
-      const healthResponse: Record<string, any> = {
-        status: 'ok',
-        timestamp: new Date().toISOString(),
-      };
-
-      // Infos détaillées uniquement en développement
-      if (nodeEnv !== 'production') {
-        healthResponse.env = nodeEnv;
-        healthResponse.version = process.env.npm_package_version;
-        healthResponse.uptime = process.uptime();
-        healthResponse.memory = process.memoryUsage();
-      }
-
-      res.status(200).json(healthResponse);
-    });
-
     // Global prefix
-    app.setGlobalPrefix('api', {
-      exclude: ['/health', '/api/health'], // Exclure health check du préfixe pour éviter les warnings
-    });
+    app.setGlobalPrefix('api');
 
     // Prefer AppLogger as Nest logger and expose it globally for legacy code
     try {
@@ -493,8 +471,8 @@ async function bootstrap() {
     }
 
     // Start server
-    const port = Number(configService.get('PORT')) || 3000;
-    console.log(`🚀 Tentative d'écoute sur le port ${port}...`);
+    const port = Number(process.env.PORT) || Number(configService.get('PORT')) || 3000;
+    console.log(`🚀 Tentative d'écoute sur 0.0.0.0:${port}...`);
     try {
       await app.listen(port, '0.0.0.0');
       console.log(`✅ Application démarrée sur http://0.0.0.0:${port}`);

@@ -44,11 +44,7 @@ export class HealthController {
   @ApiOperation({ summary: 'Health check basique' })
   check() {
     return this.health.check([
-      () =>
-        this.http.pingCheck(
-          'api',
-          process.env.API_URL || 'http://localhost:3000',
-        ),
+      () => this.typeOrm.pingCheck('database'),
     ]);
   }
 
@@ -185,8 +181,6 @@ export class HealthController {
   @HealthCheck()
   @ApiOperation({ summary: 'Liveness probe pour Kubernetes' })
   liveness() {
-    return this.health.check([
-      () => this.http.pingCheck('self', 'http://localhost:3000'),
-    ]);
+    return { status: 'ok' };
   }
 }
