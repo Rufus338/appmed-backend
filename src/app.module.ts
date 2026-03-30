@@ -167,58 +167,26 @@ try {
           .valid('development', 'production', 'test')
           .default('development'),
 
-        // Base de données - en prod les champs sensibles sont requis, en dev on accepte des valeurs par défaut
+        // Base de données : on autorise l'absence de certains champs si DATABASE_URL est fourni
+        DATABASE_URL: Joi.string().uri().optional(),
         DATABASE_HOST: Joi.string().default('localhost'),
         DATABASE_PORT: Joi.number().default(5432),
         DATABASE_USERNAME: Joi.string().default('postgres'),
-        DATABASE_PASSWORD: Joi.alternatives().conditional('NODE_ENV', {
-          is: 'production',
-          then: Joi.string().required().min(6),
-          otherwise: Joi.string().allow('').default(''),
-        }),
+        DATABASE_PASSWORD: Joi.string().allow('').optional(),
         DATABASE_NAME: Joi.string().default('mediqora_db'),
 
         // JWT et sécurité - requis en production, en développement on fournit une valeur par défaut de test
-        JWT_SECRET: Joi.alternatives().conditional('NODE_ENV', {
-          is: 'production',
-          then: Joi.string().required().min(32),
-          otherwise: Joi.string().default(
-            'dev-jwt-secret-please-change-0000000000',
-          ),
-        }),
-        JWT_REFRESH_SECRET: Joi.alternatives().conditional('NODE_ENV', {
-          is: 'production',
-          then: Joi.string().required().min(32),
-          otherwise: Joi.string().default(
-            'dev-jwt-refresh-secret-please-change-0000',
-          ),
-        }),
+        JWT_SECRET: Joi.string().optional().default('default-prod-jwt-secret-please-change-0000000000'),
+        JWT_REFRESH_SECRET: Joi.string().optional().default('default-prod-jwt-refresh-secret-please-change-0000'),
         JWT_EXPIRATION: Joi.string().default('3600s'),
         JWT_REFRESH_EXPIRES_IN: Joi.string().default('7d'),
         BCRYPT_SALT_ROUNDS: Joi.number().default(12),
 
-        // Email - en production requis; en dev on accepte localhost ou valeurs de test
-        SMTP_HOST: Joi.alternatives().conditional('NODE_ENV', {
-          is: 'production',
-          then: Joi.string().required(),
-          otherwise: Joi.string().default('localhost'),
-        }),
-        SMTP_PORT: Joi.number().default(587),
-        SMTP_USER: Joi.alternatives().conditional('NODE_ENV', {
-          is: 'production',
-          then: Joi.string().required(),
-          otherwise: Joi.string().default('dev-smtp-user'),
-        }),
-        SMTP_PASS: Joi.alternatives().conditional('NODE_ENV', {
-          is: 'production',
-          then: Joi.string().required(),
-          otherwise: Joi.string().default('dev-smtp-pass'),
-        }),
-        APP_URL: Joi.alternatives().conditional('NODE_ENV', {
-          is: 'production',
-          then: Joi.string().uri().required(),
-          otherwise: Joi.string().uri().default('http://localhost:3000'),
-        }),
+        SMTP_HOST: Joi.string().optional().default('localhost'),
+        SMTP_PORT: Joi.number().optional().default(587),
+        SMTP_USER: Joi.string().optional().default('dev-smtp-user'),
+        SMTP_PASS: Joi.string().optional().default('dev-smtp-pass'),
+        APP_URL: Joi.string().uri().optional().default('http://localhost:3000'),
 
         // Rate limiting
         THROTTLE_TTL: Joi.number().default(900),

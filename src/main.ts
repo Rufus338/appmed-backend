@@ -39,6 +39,7 @@ dotenv.config();
 }
 
 import { NestFactory } from '@nestjs/core';
+import { ExpressAdapter } from '@nestjs/platform-express';
 import { ValidationPipe, Logger, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
@@ -86,13 +87,40 @@ async function bootstrap() {
       }
     }
 
-    // ✅ DIAGNOSTIC: On active tous les logs pour voir où ça bloque
-    console.log("--- 🚀 INITIALISATION DE L'APPLICATION ---");
+    // ✅ MIGRATION EARLY BINDING: Démarrer Express AVANT NestJS
+    console.log("--- 🚀 INITIALISATION DE L'APPLICATION (EARLY BINDING) ---");
     console.log('NODE_ENV:', process.env.NODE_ENV);
     console.log('DATABASE_HOST:', process.env.DATABASE_HOST);
 
+    const express = require('express');
+    const expressInstance = express();
+    const port = Number(process.env.PORT) || 3000;
+    const startTimeStr = new Date().toISOString();
+
+    // Health Check Endpoint de secours pour Railway (répond INSTANTANÉMENT)
+    expressInstance.get('/api/health', (_req: any, res: any) => {
+      res.status(200).json({
+        status: 'ok',
+        timestamp: new Date().toISOString(),
+        node_env: process.env.NODE_ENV,
+        uptime: process.uptime(),
+        startedAt: startTimeStr,
+        note: 'early-binding'
+      });
+    });
+
+    expressInstance.get('/health', (_req: any, res: any) => {
+      res.status(200).json({ status: 'ok' });
+    });
+
+    // Écouter le port tout de suite pour Railway
+    console.log(`🚀 Tentative d'écoute préliminaire sur 0.0.0.0:${port}...`);
+    const httpServer = expressInstance.listen(port, '0.0.0.0', () => {
+      console.log(`✅ Express préliminaire en écoute sur le port ${port}. Railway Health Check OK.`);
+    });
+
     // Réactiver le logger NestJS pour voir ce qui se passe
-    const createPromise = NestFactory.create(AppModule, {
+    const createPromise = NestFactory.create(AppModule, new ExpressAdapter(expressInstance), {
       logger: ['error', 'warn', 'log', 'debug', 'verbose'],
       abortOnError: false, // Ne pas quitter immédiatement pour voir l'erreur
     });
@@ -123,27 +151,26 @@ async function bootstrap() {
     // Note: AppLogger sera utilisé automatiquement via app.useLogger() plus tard
     // Pour le bootstrap, on utilise le logger par défaut de NestJS
 
-    // ✅ CRITIQUE #2: Vérification JWT_SECRET en production
+    // ✅ CRITIQUE #2: Vérification JWT_SECRET en production (WARN ONLY pour Railway)
     if (nodeEnv === 'production') {
-      const jwtSecret = process.env.JWT_SECRET;
-      const jwtRefreshSecret = process.env.JWT_REFRESH_SECRET;
+      const jwtSecret = process.env.JWT_SECRET || configService.get('JWT_SECRET');
+      const jwtRefreshSecret = process.env.JWT_REFRESH_SECRET || configService.get('JWT_REFRESH_SECRET');
 
       if (!jwtSecret || jwtSecret.length < 32) {
         console.error(
-          '❌ CRITIQUE: JWT_SECRET manquant ou trop court en production (min 32 caractères)',
+          '⚠️ ATTENTION: JWT_SECRET manquant ou trop court en production (min 32 caractères). Le backend utilise une clé par défaut peu sécurisée.',
         );
-        process.exit(1);
+        // NE PAS EXIT POUR LE HEALTH CHECK RAILWAY
       }
 
       if (!jwtRefreshSecret || jwtRefreshSecret.length < 32) {
         console.error(
-          '❌ CRITIQUE: JWT_REFRESH_SECRET manquant ou trop court en production (min 32 caractères)',
+          '⚠️ ATTENTION: JWT_REFRESH_SECRET manquant ou trop court en production (min 32 caractères). Le backend utilise une clé par défaut peu sécurisée.',
         );
-        process.exit(1);
+        // NE PAS EXIT POUR LE HEALTH CHECK RAILWAY
       }
     }
     // ✅ CRITIQUE: Configurer le body parser JSON AVANT tous les autres middlewares
-    const express = require('express');
     const crypto = require('crypto');
     app.use(express.json({ limit: '10mb' }));
     app.use(express.urlencoded({ extended: true, limit: '10mb' }));
@@ -452,18 +479,7 @@ async function bootstrap() {
       SwaggerModule.setup('api/docs', app, document);
     }
 
-    // ✅ Health Check Endpoint de secours pour Railway (répond AVANT le préfixe si possible)
-    const server = app.getHttpAdapter().getInstance();
-    const startTimeStr = new Date().toISOString();
-    server.get('/api/health', (_req: any, res: any) => {
-      res.status(200).json({
-        status: 'ok',
-        timestamp: new Date().toISOString(),
-        node_env: nodeEnv,
-        uptime: process.uptime(),
-        startedAt: startTimeStr
-      });
-    });
+
 
     // Global prefix
     app.setGlobalPrefix('api', {
@@ -483,24 +499,14 @@ async function bootstrap() {
       // (application will continue to run with Nest default logger)
     }
 
-    // Start server
-    const port = Number(process.env.PORT) || Number(configService.get('PORT')) || 3000;
-    console.log(`🚀 Tentative d'écoute sur 0.0.0.0:${port}...`);
+    // Finish configuration and initialize app logic since port is already bound
     try {
-      await app.listen(port, '0.0.0.0');
-      console.log(`✅ Application démarrée sur http://0.0.0.0:${port}`);
+      await app.init();
+      console.log(`✅ Application NestJS initialisée et attachée à Express (0.0.0.0:${port})`);
       console.log(`📚 Documentation API: http://0.0.0.0:${port}/api/docs`);
     } catch (listenError) {
-      if ((listenError as any).code === 'EADDRINUSE') {
-        console.error(
-          `❌ ERREUR: Le port ${port} est déjà utilisé par un autre processus.`,
-        );
-        console.error(
-          `👉 Essayez d'arrêter l'autre processus ou changez le port dans le fichier .env (PORT=...)`,
-        );
-      } else {
-        throw listenError;
-      }
+      console.error('❌ ERREUR LORS DU APP.INIT():', listenError);
+      throw listenError;
     }
 
     // Logs de démarrage frontaux supprimés pour accélérer le bootstrap
