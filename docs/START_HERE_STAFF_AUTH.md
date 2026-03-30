@@ -194,7 +194,7 @@ POST /auth/forgot-password-unified
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=your-email@gmail.com
-SMTP_PASS=***REMOVED***
+SMTP_PASS=your-app-password
 
 # App URL
 APP_URL=http://localhost:3000

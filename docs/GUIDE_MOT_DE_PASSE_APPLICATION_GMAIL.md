@@ -96,7 +96,7 @@ Maintenant, ajoutez ce mot de passe dans votre fichier `.env` :
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=votre-email@gmail.com          # ⬅️ Votre email Gmail complet
-SMTP_PASS=***REMOVED***
+SMTP_PASS=abcd efgh ijkl mnop            # ⬅️ Le mot de passe d'application (avec espaces)
 APP_URL=http://localhost:3000
 ```
 
@@ -170,7 +170,7 @@ Pour vérifier que tout fonctionne :
 2. **Aller dans** : Validation en deux étapes → Mots de passe des applications
 3. **Créer** : Autre (nom personnalisé) → `AppMed Backend` → Générer
 4. **Copier** : Le mot de passe (16 caractères)
-5. **Configurer** : Dans `.env` avec `SMTP_PASS=***REMOVED***
+5. **Configurer** : Dans `.env` avec `SMTP_PASS=xxxx xxxx xxxx xxxx`
 
 ---
 

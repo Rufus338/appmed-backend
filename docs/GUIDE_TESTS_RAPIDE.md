@@ -24,7 +24,7 @@ Ouvrez `.env` et vérifiez que ces lignes sont présentes:
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=votre-email@gmail.com
-SMTP_PASS=***REMOVED***
+SMTP_PASS=votre-mot-de-passe-application
 APP_URL=http://localhost:3000
 REQUIRE_EMAIL_VERIFICATION=true
 ```

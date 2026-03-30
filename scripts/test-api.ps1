@@ -26,7 +26,7 @@ try {
 Write-Host "🧪 Test 2: Signup..." -NoNewline
 $randomId = Get-Random
 $testEmail = "test$randomId@hopital.com"
-$testPassword = "***REMOVED***"
+$testPassword = "TestPassword@123456!"
 
 try {
     $signupData = @{

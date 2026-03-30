@@ -7,7 +7,7 @@ DB_HOST=${DATABASE_HOST:-localhost}
 DB_PORT=${DATABASE_PORT:-5432}
 DB_NAME=${DATABASE_NAME:-appmed_db}
 DB_USER=${DATABASE_USERNAME:-postgres}
-DB_PASSWORD=***REMOVED***
+DB_PASSWORD=${DATABASE_PASSWORD:-}
 
 # Export password for psql (non-interactive)
 export PGPASSWORD=$DB_PASSWORD

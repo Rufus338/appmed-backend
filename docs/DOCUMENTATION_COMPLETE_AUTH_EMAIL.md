@@ -929,7 +929,7 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=votre-email@gmail.com
-SMTP_PASS=***REMOVED***
+SMTP_PASS=mot-de-passe-application-gmail
 SMTP_FROM=noreply@appmed.com
 SMTP_FROM_NAME=AppMed
 ```
@@ -1342,7 +1342,7 @@ APP_URL=http://localhost:3000
 DB_HOST=localhost
 DB_PORT=5432
 DB_USERNAME=postgres
-DB_PASSWORD=***REMOVED***
+DB_PASSWORD=your_password
 DB_DATABASE=appmed_db
 
 # ========================================
@@ -1367,7 +1367,7 @@ JWT_REFRESH_EXPIRES_IN=7d
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=votre-email@gmail.com
-SMTP_PASS=***REMOVED***
+SMTP_PASS=mot-de-passe-application
 SMTP_FROM=noreply@appmed.com
 SMTP_FROM_NAME=AppMed
 

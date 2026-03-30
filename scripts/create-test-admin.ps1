@@ -4,7 +4,7 @@
 Write-Host "🔍 Vérification de l'existence de l'utilisateur..." -ForegroundColor Yellow
 
 # Charger les variables d'environnement
-$env:PGPASSWORD = (Get-Content .env | Select-String -Pattern "DATABASE_PASSWORD=***REMOVED***
+$env:PGPASSWORD = (Get-Content .env | Select-String -Pattern "DATABASE_PASSWORD=" | ForEach-Object { ($_.Line -split '=')[1] })
 $dbHost = (Get-Content .env | Select-String -Pattern "DATABASE_HOST=" | ForEach-Object { ($_.Line -split '=')[1] })
 $dbPort = (Get-Content .env | Select-String -Pattern "DATABASE_PORT=" | ForEach-Object { ($_.Line -split '=')[1] })
 $dbName = (Get-Content .env | Select-String -Pattern "DATABASE_NAME=" | ForEach-Object { ($_.Line -split '=')[1] })

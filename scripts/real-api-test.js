@@ -91,7 +91,7 @@ async function main() {
 
   // ✅ TEST 2: Signup
   const testEmail = `test${Math.random().toString(36).substring(7)}@hopital.com`;
-  const testPassword = '***REMOVED***';
+  const testPassword = 'TestPassword@123456!';
 
   await test('Signup new user', async () => {
     const res = await request('POST', '/auth/signup', {

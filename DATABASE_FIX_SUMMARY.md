@@ -101,7 +101,7 @@
 ```bash
 cd appmed-backend
 # Set password env variable (Windows PowerShell)
-$env:DATABASE_PASSWORD=***REMOVED***
+$env:DATABASE_PASSWORD='RufusM'
 npx ts-node scripts/fix-department-id-type.ts
 ```
 

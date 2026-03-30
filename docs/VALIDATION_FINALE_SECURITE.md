@@ -67,7 +67,7 @@ Ajouter dans `.env`:
 
 ```env
 # Sessions pour CSRF
-SESSION_SECRET=***REMOVED***
+SESSION_SECRET=your-super-secret-session-key-min-32-chars
 
 # Optionnel: JWT Rotation
 JWT_ROTATION_ENABLED=true
@@ -160,8 +160,8 @@ Le backend AppMed est maintenant **entièrement sécurisé et durci** avec :
 **📖 Guide rapide** : Voir `GUIDE_RAPIDE_SESSION_SECRET.md` pour les instructions détaillées.
 
 **Méthode rapide** :
-1. Générer un secret : `node -e "console.log('SESSION_SECRET=***REMOVED***
-2. Ajouter la ligne dans `.env` : `SESSION_SECRET=***REMOVED***
+1. Générer un secret : `node -e "console.log('SESSION_SECRET=' + require('crypto').randomBytes(32).toString('hex'))"`
+2. Ajouter la ligne dans `.env` : `SESSION_SECRET=votre_secret_genere`
 3. Redémarrer le serveur
 
 ---

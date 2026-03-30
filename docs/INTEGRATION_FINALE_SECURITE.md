@@ -168,7 +168,7 @@ Ajouter dans `.env`:
 
 ```env
 # Sessions pour CSRF
-SESSION_SECRET=***REMOVED***
+SESSION_SECRET=your-super-secret-session-key-min-32-chars
 
 # JWT Rotation (optionnel - généré automatiquement si absent)
 JWT_ROTATION_ENABLED=true

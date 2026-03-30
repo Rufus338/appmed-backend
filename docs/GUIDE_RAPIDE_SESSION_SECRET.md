@@ -7,12 +7,12 @@
 Exécutez cette commande dans PowerShell :
 
 ```powershell
-node -e "console.log('SESSION_SECRET=***REMOVED***
+node -e "console.log('SESSION_SECRET=' + require('crypto').randomBytes(32).toString('hex'))"
 ```
 
 **Résultat** (exemple) :
 ```
-SESSION_SECRET=***REMOVED***
+SESSION_SECRET=3f4cdb33e97ce6ae3e937310a9d71afec70728065b9491827f0afb621e99424f
 ```
 
 ---
@@ -23,7 +23,7 @@ SESSION_SECRET=***REMOVED***
 
 2. **Ajoutez cette ligne** (ou remplacez si elle existe déjà) :
    ```env
-   SESSION_SECRET=***REMOVED***
+   SESSION_SECRET=3f4cdb33e97ce6ae3e937310a9d71afec70728065b9491827f0afb621e99424f
    ```
 
    ⚠️ **Remplacez** `3f4cdb33e97ce6ae3e937310a9d71afec70728065b9491827f0afb621e99424f` par le secret généré à l'étape 1.
@@ -66,7 +66,7 @@ Set-Cookie: appmed.sid=...; Path=/; HttpOnly; SameSite=Strict
 # ... autres variables ...
 
 # Sessions pour CSRF
-SESSION_SECRET=***REMOVED***
+SESSION_SECRET=3f4cdb33e97ce6ae3e937310a9d71afec70728065b9491827f0afb621e99424f
 
 # ... autres variables ...
 ```

@@ -19,7 +19,7 @@ Vérifiez votre fichier `.env` :
 DATABASE_HOST=localhost
 DATABASE_PORT=5432
 DATABASE_USERNAME=postgres
-DATABASE_PASSWORD=***REMOVED***
+DATABASE_PASSWORD=RufusM
 DATABASE_NAME=appmed_db
 ```
 

@@ -11,7 +11,7 @@ L'application utilise maintenant **en priorité** votre base PostgreSQL locale.
 DATABASE_HOST=localhost
 DATABASE_PORT=5432
 DATABASE_USERNAME=postgres
-DATABASE_PASSWORD=***REMOVED***
+DATABASE_PASSWORD=RufusM
 DATABASE_NAME=appmed_db
 
 # Pas de SSL pour la connexion locale

@@ -10,7 +10,7 @@ import { createConnection } from 'typeorm';
  *
  * Or with environment variables:
  *   DATABASE_HOST=localhost DATABASE_PORT=5432 DATABASE_NAME=appmed_db \
- *   DATABASE_USERNAME=postgres DATABASE_PASSWORD=***REMOVED***
+ *   DATABASE_USERNAME=postgres DATABASE_PASSWORD=="" \
  *   pnpm ts-node scripts/fix-department-id-type.ts
  */
 

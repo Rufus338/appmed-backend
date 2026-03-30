@@ -187,7 +187,7 @@ curl -X POST http://localhost:3000/api/auth/signup \
   -H "Content-Type: application/json" \
   -d '{
     "email": "test@hopital.com",
-    "password": "***REMOVED***",
+    "password": "TestPassword@123456!",
     "username": "test_user",
     "role": "ADMIN_LOCAL"
   }'
@@ -199,7 +199,7 @@ curl -X POST http://localhost:3000/api/auth/login \
   -H "Content-Type: application/json" \
   -d '{
     "email": "test@hopital.com",
-    "password": "***REMOVED***"
+    "password": "TestPassword@123456!"
   }'
 ```
 

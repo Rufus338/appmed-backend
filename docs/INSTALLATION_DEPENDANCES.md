@@ -64,7 +64,7 @@ app.use(
 Ajouter dans `.env`:
 
 ```env
-SESSION_SECRET=***REMOVED***
+SESSION_SECRET=your-super-secret-session-key-min-32-chars-change-in-production
 ```
 
 **⚠️ IMPORTANT**: Générer un secret fort:

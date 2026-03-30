@@ -262,7 +262,7 @@ Ajouter dans `.env`:
 
 ```env
 # Sessions pour CSRF
-SESSION_SECRET=***REMOVED***
+SESSION_SECRET=your-super-secret-session-key-min-32-chars-change-in-production
 
 # JWT Rotation (optionnel)
 JWT_ROTATION_ENABLED=true
@@ -354,7 +354,7 @@ npm install express-session @types/express-session
 
 ### 2. Configurer SESSION_SECRET
 ```env
-SESSION_SECRET=***REMOVED***
+SESSION_SECRET=your-super-secret-session-key-min-32-chars
 ```
 
 ### 3. Intégrer IntrusionDetectionEnhancedService dans les Guards

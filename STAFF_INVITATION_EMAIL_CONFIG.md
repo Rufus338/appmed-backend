@@ -103,7 +103,7 @@ Les variables d'environnement suivantes doivent être configurées dans `.env`:
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=your-email@gmail.com
-SMTP_PASS=***REMOVED***
+SMTP_PASS=your-app-password
 SMTP_FROM=noreply@appmed.com
 
 # URLs Frontend (pour les liens dans les emails)

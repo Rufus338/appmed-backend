@@ -12,7 +12,7 @@ La fonctionnalité de réinitialisation de mot de passe permet aux utilisateurs 
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=your-email@gmail.com
-SMTP_PASS=***REMOVED***
+SMTP_PASS=your-app-password
 
 # URL de l'application (pour les liens de réinitialisation)
 APP_URL=http://localhost:3000

@@ -74,12 +74,12 @@ redis://default:AXxxxxxxxxxxxxxxxxxxxxx@appmed-redis-xxxxx.upstash.io:6379
 Ouvrez votre fichier `.env` et ajoutez :
 
 ```env
-REDIS_URL=***REMOVED***
+REDIS_URL=redis://default:VOTRE_PASSWORD@VOTRE_HOST.upstash.io:6380
 ```
 
 **Exemple réel** :
 ```env
-REDIS_URL=***REMOVED***
+REDIS_URL=redis://default:AXxxxxxxxxxxxxxxxxxxxxx@appmed-redis-12345.upstash.io:6380
 ```
 
 #### Option B : Utiliser les variables individuelles
@@ -163,7 +163,7 @@ Voici un exemple complet de fichier `.env` avec Upstash :
 DATABASE_URL=postgresql://neondb_owner:npg_qgLzWJxsD25P@ep-bold-butterfly-ag4124bz-pooler.c-2.eu-central-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require
 
 # Redis Upstash
-REDIS_URL=***REMOVED***
+REDIS_URL=redis://default:AXxxxxxxxxxxxxxxxxxxxxx@appmed-redis-12345.upstash.io:6380
 
 # Ou avec variables individuelles
 # REDIS_HOST=appmed-redis-12345.upstash.io

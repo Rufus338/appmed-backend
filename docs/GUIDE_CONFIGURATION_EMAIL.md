@@ -22,7 +22,7 @@
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=votre-email@gmail.com
-SMTP_PASS=***REMOVED***
+SMTP_PASS=xxxx xxxx xxxx xxxx  # Le mot de passe d'application créé
 
 # URL de l'application
 APP_URL=http://localhost:3000  # En développement
@@ -65,7 +65,7 @@ curl -X POST http://localhost:3000/email/send-verification \
 SMTP_HOST=smtp.sendgrid.net
 SMTP_PORT=587
 SMTP_USER=apikey
-SMTP_PASS=***REMOVED***
+SMTP_PASS=SG.xxxxxxxxxxxxxxxxxxxxxxxxxxxxx  # Votre API Key SendGrid
 
 # URL de l'application
 APP_URL=http://localhost:3000
@@ -82,7 +82,7 @@ Si vous avez un domaine avec un hébergeur email :
 SMTP_HOST=ssl0.ovh.net
 SMTP_PORT=587
 SMTP_USER=contact@votre-domaine.com
-SMTP_PASS=***REMOVED***
+SMTP_PASS=votre-mot-de-passe-email
 
 # URL de l'application
 APP_URL=http://localhost:3000

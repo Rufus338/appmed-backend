@@ -39,7 +39,7 @@ a1b2c3d4e5f6789012345678901234567890abcdef1234567890abcdef123456
 
 2. **Ajouter la ligne suivante** :
    ```env
-   SESSION_SECRET=***REMOVED***
+   SESSION_SECRET=a1b2c3d4e5f6789012345678901234567890abcdef1234567890abcdef123456
    ```
 
    **⚠️ IMPORTANT**: Remplacez `a1b2c3d4e5f6789012345678901234567890abcdef1234567890abcdef123456` par votre propre secret généré.
@@ -55,7 +55,7 @@ Votre fichier `.env` devrait ressembler à ceci :
 DATABASE_HOST=localhost
 DATABASE_PORT=5432
 DATABASE_USERNAME=postgres
-DATABASE_PASSWORD=***REMOVED***
+DATABASE_PASSWORD=votre_mot_de_passe
 DATABASE_NAME=appmed_db
 
 # JWT
@@ -64,7 +64,7 @@ JWT_REFRESH_SECRET=votre_jwt_refresh_secret_min_32_caracteres
 JWT_EXPIRES_IN=3600s
 
 # Sessions pour CSRF
-SESSION_SECRET=***REMOVED***
+SESSION_SECRET=a1b2c3d4e5f6789012345678901234567890abcdef1234567890abcdef123456
 
 # Environnement
 NODE_ENV=development
@@ -139,7 +139,7 @@ En production, utilisez un gestionnaire de secrets :
 
 **Option 1: Variables d'environnement du serveur**
 ```bash
-export SESSION_SECRET=***REMOVED***
+export SESSION_SECRET=votre_secret_production
 ```
 
 **Option 2: AWS Secrets Manager / HashiCorp Vault**
@@ -197,7 +197,7 @@ secrets:
 # ... autres variables ...
 
 # Sessions pour CSRF (généré le 24/11/2025)
-SESSION_SECRET=***REMOVED***
+SESSION_SECRET=7f3a9b2c4d5e6f78901234567890abcdef1234567890abcdef1234567890abcdef
 ```
 
 **Code dans `main.ts`** (déjà configuré) :

@@ -314,7 +314,7 @@ PASSWORD_RESET_TOKEN_EXPIRY=1
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=votre-email@gmail.com
-SMTP_PASS=***REMOVED***
+SMTP_PASS=votre-mot-de-passe-application-gmail
 SMTP_FROM=noreply@appmed.com
 SMTP_FROM_NAME=AppMed
 ```

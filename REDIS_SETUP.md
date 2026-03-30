@@ -87,7 +87,7 @@ Puis dans `.env` :
 
 ```env
 # Option 1: URL complète (recommandé pour cloud)
-REDIS_URL=***REMOVED***
+REDIS_URL=redis://default:password@host:port/0
 
 # Option 2: Variables individuelles (pour local)
 REDIS_HOST=localhost

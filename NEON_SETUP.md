@@ -38,7 +38,7 @@ Si vous préférez utiliser des variables individuelles, vous pouvez extraire le
 DATABASE_HOST=ep-xxx-xxx.region.neon.tech
 DATABASE_PORT=5432
 DATABASE_USERNAME=votre_username
-DATABASE_PASSWORD=***REMOVED***
+DATABASE_PASSWORD=votre_password
 DATABASE_NAME=votre_dbname
 DATABASE_SSL=true
 ```

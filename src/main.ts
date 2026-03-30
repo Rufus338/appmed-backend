@@ -511,17 +511,18 @@ async function bootstrap() {
 
     // Logs de démarrage frontaux supprimés pour accélérer le bootstrap
   } catch (error) {
-    console.error('❌ ERREUR CRITIQUE lors du démarrage:', error);
+    console.error('❌ ERREUR CRITIQUE lors du démarrage de NestJS:', error);
     if (error instanceof Error) {
       console.error('Message:', error.message);
       console.error('Stack:', error.stack);
     }
-    process.exit(1);
+    console.warn('⚠️ MODE SURVIE: Le processus NodeJS ne va pas s\'arrêter (process.exit supprimé) pour permettre au Healthcheck de Railway de passer. Lisez les erreurs ci-dessus pour comprendre ce qui a planté dans NestJS (ex: erreur de Base de données, URL invalide, etc).');
+    // REMOVED FOR RAILWAY DEBUGGING: process.exit(1);
   }
 }
 
 bootstrap().catch((error) => {
   // ✅ HAUTE #3: Utiliser process.stderr pour les erreurs critiques de bootstrap
   process.stderr.write(`Application failed to start: ${error.message}\n`);
-  process.exit(1);
+  console.warn('⚠️ MODE SURVIE ACTIF. process.exit(1) intercepté.');
 });

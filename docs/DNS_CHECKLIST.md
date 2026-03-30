@@ -28,4 +28,5 @@ Suivez ces étapes pour améliorer la délivrabilité des e‑mails envoyés dep
    - Activez BIMI si vous voulez afficher le logo (optionnel, nécessite DMARC en `quarantine` ou `reject`).
 
 ---
+
 Document généré automatiquement par l’audit de préparation au déploiement.

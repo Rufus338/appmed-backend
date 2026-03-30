@@ -23,7 +23,7 @@ Fichiers fournis
 
 Procédure recommandée (sécurisée)
 1. Sanitize (préparer un commit final propre)
-  - Dans la branche principale (`main` / `master`) : corrigez les fichiers actuels pour supprimer/masquer les secrets (ex. remplacer `GF_SECURITY_ADMIN_PASSWORD=***REMOVED***
+  - Dans la branche principale (`main` / `master`) : corrigez les fichiers actuels pour supprimer/masquer les secrets (ex. remplacer `GF_SECURITY_ADMIN_PASSWORD=appmed2024` par `GF_SECURITY_ADMIN_PASSWORD=***REMOVED***`) et `git commit` ces modifications.
    - Poussez ce commit normalement (`git push`) pour que la "tête" du dépôt soit propre.
 
 2. Créer un clone miroir local (exécution dans PowerShell) :

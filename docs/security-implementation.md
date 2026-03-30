@@ -302,8 +302,8 @@ npm run test:security:zap
 # CRITIQUE - Secrets obligatoires en production
 JWT_SECRET=your-32-char-min-secret-key-here
 JWT_REFRESH_SECRET=your-32-char-min-refresh-secret-here
-DATABASE_PASSWORD=***REMOVED***
-SMTP_PASS=***REMOVED***
+DATABASE_PASSWORD=your-secure-database-password
+SMTP_PASS=your-email-password
 
 # Base de données
 DATABASE_HOST=localhost

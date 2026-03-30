@@ -264,7 +264,7 @@ psql -d appmed -c "DELETE FROM migrations WHERE name='AddStaffEmailFields1734900
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=your-email@gmail.com
-SMTP_PASS=***REMOVED***
+SMTP_PASS=your-app-password
 APP_URL=http://localhost:3000
 
 # Vérifier les logs

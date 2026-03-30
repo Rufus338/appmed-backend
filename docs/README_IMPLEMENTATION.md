@@ -78,7 +78,7 @@ cp .env.example .env
 DATABASE_HOST=localhost
 DATABASE_PORT=5432
 DATABASE_USER=postgres
-DATABASE_PASSWORD=***REMOVED***
+DATABASE_PASSWORD=postgres
 DATABASE_NAME=appmed_dev
 
 # JWT

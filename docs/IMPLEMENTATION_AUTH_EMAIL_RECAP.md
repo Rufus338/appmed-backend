@@ -509,7 +509,7 @@ Content-Type: application/json
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=votre-email@gmail.com
-SMTP_PASS=***REMOVED***
+SMTP_PASS=votre-mot-de-passe-application-gmail
 APP_URL=http://localhost:3000
 
 # JWT (déjà existant)

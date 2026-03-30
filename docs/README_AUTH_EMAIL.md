@@ -246,7 +246,7 @@ JWT_REFRESH_SECRET=<générer avec: openssl rand -base64 32>
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=votre-email@gmail.com
-SMTP_PASS=***REMOVED***
+SMTP_PASS=votre-mot-de-passe-application
 
 # Sécurité
 REQUIRE_EMAIL_VERIFICATION=true

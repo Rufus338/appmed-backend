@@ -55,7 +55,7 @@ Failed to send staff invitation email: [erreur vague ou manquante]
   ```env
   SMTP_HOST=smtp.example.com
   SMTP_USER=ton_user_smtp
-  SMTP_PASS=***REMOVED***
+  SMTP_PASS=ton_mot_de_passe_smtp
   SMTP_PORT=587  # Manquait complètement!
   ```
 - ✅ Ces sont des **valeurs par défaut invalides** - aucun serveur SMTP réel
@@ -79,7 +79,7 @@ Failed to send staff invitation email: [erreur vague ou manquante]
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=your-email@gmail.com
-SMTP_PASS=***REMOVED***
+SMTP_PASS=your-app-password-16-chars
 ```
 
 #### ✅ Solution 2: Amélioration du Service d'Email ([src/email/email.service.ts](src/email/email.service.ts))
@@ -133,7 +133,7 @@ if (errorMessage.includes('SMTP') || errorMessage.includes('connect')) {
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=votre-email@gmail.com
-SMTP_PASS=***REMOVED***
+SMTP_PASS=xxxx xxxx xxxx xxxx
 ```
 
 ### Option 2: SendGrid (Professionnel)
@@ -142,7 +142,7 @@ SMTP_PASS=***REMOVED***
 SMTP_HOST=smtp.sendgrid.net
 SMTP_PORT=587
 SMTP_USER=apikey
-SMTP_PASS=***REMOVED***
+SMTP_PASS=SG.xxxxxxxxxxxxx
 ```
 
 ### Option 3: Votre Hébergeur

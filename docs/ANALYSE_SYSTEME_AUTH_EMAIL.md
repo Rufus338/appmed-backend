@@ -26,7 +26,7 @@
      SMTP_HOST=smtp.gmail.com
      SMTP_PORT=587
      SMTP_USER=votre-email@gmail.com
-     SMTP_PASS=***REMOVED***
+     SMTP_PASS=votre-mot-de-passe-application  # ⚠️ Pas votre mot de passe normal !
      ```
    - ⚠️ **Important** : Vous devez créer un "Mot de passe d'application" dans Gmail :
      - Allez dans : Gmail → Compte Google → Sécurité → Validation en deux étapes → Mots de passe des applications
@@ -39,7 +39,7 @@
    SMTP_HOST=smtp-mail.outlook.com
    SMTP_PORT=587
    SMTP_USER=votre-email@outlook.com
-   SMTP_PASS=***REMOVED***
+   SMTP_PASS=votre-mot-de-passe
    ```
 
 3. **SendGrid (GRATUIT - 100 emails/jour)**
@@ -51,7 +51,7 @@
      SMTP_HOST=smtp.sendgrid.net
      SMTP_PORT=587
      SMTP_USER=apikey
-     SMTP_PASS=***REMOVED***
+     SMTP_PASS=votre-api-key-sendgrid
      ```
 
 4. **Mailgun (GRATUIT - 1000 emails/mois)**
@@ -61,7 +61,7 @@
    SMTP_HOST=smtp.mailgun.org
    SMTP_PORT=587
    SMTP_USER=votre-nom@mg.votre-domaine.com
-   SMTP_PASS=***REMOVED***
+   SMTP_PASS=votre-password-mailgun
    ```
 
 5. **Amazon SES (PAYANT mais très bon marché)**
@@ -72,7 +72,7 @@
      SMTP_HOST=email-smtp.region.amazonaws.com
      SMTP_PORT=587
      SMTP_USER=votre-access-key
-     SMTP_PASS=***REMOVED***
+     SMTP_PASS=votre-secret-key
      ```
 
 6. **Hébergeur email professionnel (OVH, O2Switch, etc.)**
@@ -82,7 +82,7 @@
    SMTP_HOST=smtp.votre-hebergeur.com
    SMTP_PORT=587
    SMTP_USER=contact@votre-domaine.com
-   SMTP_PASS=***REMOVED***
+   SMTP_PASS=votre-mot-de-passe
    ```
 
 #### 🔧 Configuration actuelle dans AppMed
@@ -112,7 +112,7 @@ Dans votre fichier `.env` :
 SMTP_HOST=smtp.gmail.com          # Serveur SMTP
 SMTP_PORT=587                      # Port (587 pour TLS, 465 pour SSL)
 SMTP_USER=votre-email@gmail.com    # Votre adresse email
-SMTP_PASS=***REMOVED***
+SMTP_PASS=votre-mot-de-passe-app   # Mot de passe d'application
 
 # URL de l'application (pour les liens dans les emails)
 APP_URL=http://localhost:3000      # En développement
@@ -651,7 +651,7 @@ Avant toute implémentation, veuillez confirmer :
      SMTP_HOST=smtp.gmail.com
      SMTP_PORT=587
      SMTP_USER=votre-email@gmail.com
-     SMTP_PASS=***REMOVED***
+     SMTP_PASS=votre-mot-de-passe-application
      ```
    - ⚠️ **Créer mot de passe d'application** : Gmail → Compte Google → Sécurité → Validation en deux étapes → Mots de passe des applications
 
@@ -663,7 +663,7 @@ Avant toute implémentation, veuillez confirmer :
      SMTP_HOST=smtp.sendgrid.net
      SMTP_PORT=587
      SMTP_USER=apikey
-     SMTP_PASS=***REMOVED***
+     SMTP_PASS=votre-api-key-sendgrid
      ```
 
 3. **Votre hébergeur email (si vous avez un domaine)**
@@ -677,7 +677,7 @@ Dans votre fichier `.env` :
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=votre-email@gmail.com
-SMTP_PASS=***REMOVED***
+SMTP_PASS=votre-mot-de-passe-application
 APP_URL=http://localhost:3000
 ```
 
@@ -734,7 +734,7 @@ APP_URL=http://localhost:3000
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=votre-email@gmail.com
-SMTP_PASS=***REMOVED***
+SMTP_PASS=mot-de-passe-application-gmail
 APP_URL=http://localhost:3000
 ```
 
