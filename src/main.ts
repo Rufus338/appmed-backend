@@ -141,6 +141,24 @@ async function bootstrap() {
       process.env.NODE_ENV || 'development',
     );
 
+    // ✅ Configuration centralisée des origines
+    const corsOrigin = configService.get<string>('CORS_ORIGIN', '');
+    const allowedOrigins = [
+      ...corsOrigin.split(',').map((origin: string) => origin.trim()).filter((o: string) => Boolean(o)),
+      'https://app.mediqora.org',
+      'https://mediqora.org'
+    ];
+
+    const devOrigins = [
+      'http://localhost:3000',
+      'http://localhost:3001',
+      'http://localhost:5173',
+      'http://localhost:5174',
+      'http://localhost:8081',
+      'http://127.0.0.1:3000',
+      'http://127.0.0.1:5173',
+    ];
+
     // Réactiver uniquement les logs essentiels
     const app = tempApp;
 
@@ -266,15 +284,6 @@ async function bootstrap() {
       (req: any, res: any, next: any) => {
         // Ajouter les headers CORS pour les fichiers statiques
         const origin = req.headers.origin;
-        const devOrigins = [
-          'http://localhost:3000',
-          'http://localhost:3001',
-          'http://localhost:5173',
-          'http://localhost:5174',
-          'http://localhost:8081',
-          'http://127.0.0.1:3000',
-          'http://127.0.0.1:5173',
-        ];
 
         const isAllowed = nodeEnv === 'production' 
           ? allowedOrigins.includes(origin)
@@ -304,125 +313,14 @@ async function bootstrap() {
       next();
     });
 
-    // CORS configuration
-    const corsOrigin = configService.get<string>('CORS_ORIGIN', '');
-    const allowedOrigins = [
-      ...corsOrigin.split(',').map((origin: string) => origin.trim()).filter((o: string) => Boolean(o)),
-      'https://app.mediqora.org',
-      'https://mediqora.org'
-    ];
-
-    // ✅ CORS strict - Protection contre les attaques CSRF
-    const devOrigins = [
-      'http://localhost:3000',
-      'http://localhost:3001',
-      'http://localhost:5173',
-      'http://localhost:5174',
-      'http://localhost:8081',
-      'http://127.0.0.1:3000',
-      'http://127.0.0.1:5173',
-    ];
-
-    // ✅ CORS middleware personnalisé - Sécurisé contre les attaques CSRF
-    app.use((req: any, res: any, next: any) => {
-      // Exclure les routes de healthcheck des vérifications strictes d'origine
-      if (req.path === '/api/health' || req.path === '/health' || req.path.startsWith('/api/health/') || req.path.startsWith('/health/')) {
-        return next();
-      }
-      
-      const origin = req.headers.origin;
-
-      // Gérer les requêtes OPTIONS (preflight)
-      if (req.method === 'OPTIONS') {
-        // En production, refuser les requêtes sans origine
-        if (!origin && nodeEnv === 'production') {
-          res.status(403).send('Forbidden');
-          return;
-        }
-
-        // Vérifier l'origine
-        if (origin) {
-          const isAllowed =
-            nodeEnv === 'production'
-              ? allowedOrigins.includes(origin)
-              : devOrigins.includes(origin) ||
-                allowedOrigins.includes(origin) ||
-                isPrivateLanOrigin(origin);
-
-          if (isAllowed) {
-            res.header('Access-Control-Allow-Origin', origin);
-            res.header('Access-Control-Allow-Credentials', 'true');
-          } else {
-            res.status(403).send('Forbidden');
-            return;
-          }
-        } else if (nodeEnv !== 'production') {
-          // En dev uniquement, autoriser les requêtes sans origine
-          res.header('Access-Control-Allow-Origin', '*');
-        }
-
-        res.header(
-          'Access-Control-Allow-Methods',
-          'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-        );
-        res.header(
-          'Access-Control-Allow-Headers',
-          'Content-Type, Authorization, X-Requested-With, X-Device-Fingerprint, X-Session-ID, X-CSRF-Token, X-Audit-Action, X-Audit-Resource, X-Audit-Resource-Id',
-        );
-        res.header('Access-Control-Max-Age', '3600');
-        res.sendStatus(204);
-        return;
-      }
-
-      // Gérer les requêtes normales (POST, GET, etc.)
-      // En production, refuser les requêtes sans origine
-      if (!origin && nodeEnv === 'production') {
-        res.status(403).send('Forbidden');
-        return;
-      }
-
-      // Vérifier l'origine
-      if (origin) {
-        const isAllowed =
-          nodeEnv === 'production'
-            ? allowedOrigins.includes(origin)
-            : devOrigins.includes(origin) ||
-              allowedOrigins.includes(origin) ||
-              isPrivateLanOrigin(origin);
-
-        if (isAllowed) {
-          res.header('Access-Control-Allow-Origin', origin);
-          res.header('Access-Control-Allow-Credentials', 'true');
-        } else {
-          res.status(403).send('Forbidden');
-          return;
-        }
-      } else if (nodeEnv !== 'production') {
-        // En dev uniquement, autoriser les requêtes sans origine
-        res.header('Access-Control-Allow-Origin', '*');
-      }
-
-      res.header(
-        'Access-Control-Allow-Methods',
-        'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-      );
-      res.header(
-        'Access-Control-Allow-Headers',
-        'Content-Type, Authorization, X-Requested-With, X-CSRF-Token, X-Device-Fingerprint, X-Session-ID, X-Audit-Action, X-Audit-Resource, X-Audit-Resource-Id',
-      );
-      res.header('Access-Control-Expose-Headers', 'X-Total-Count');
-
-      // ✅ FAIBLE #13: Headers de sécurité supplémentaires
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('X-Frame-Options', 'DENY');
-      res.setHeader('X-XSS-Protection', '1; mode=block');
-      res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-      res.setHeader(
-        'Permissions-Policy',
-        'geolocation=(), microphone=(), camera=()',
-      );
-
-      next();
+    // ✅ CORS simplifié et robuste (remplace le middleware manuel)
+    app.enableCors({
+      origin: [...allowedOrigins, ...devOrigins],
+      methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
+      credentials: true,
+      allowedHeaders: 'Content-Type, Accept, Authorization, X-Device-Fingerprint, X-Session-ID, X-Requested-With, X-CSRF-Token, X-Audit-Action, X-Audit-Resource, X-Audit-Resource-Id',
+      exposedHeaders: 'X-Total-Count',
+      maxAge: 3600,
     });
 
     // Global pipes - Protection contre les injections
