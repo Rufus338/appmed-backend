@@ -1,0 +1,376 @@
+656af244a92ea097c9b3dab205cda8a9
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.AuthController = void 0;
+const common_1 = require("@nestjs/common");
+const swagger_1 = require("@nestjs/swagger");
+const auth_service_1 = require("./auth.service");
+const auth_service_enhanced_1 = require("./auth.service.enhanced");
+const create_user_dto_1 = require("../user/dto/create-user.dto");
+const login_dto_1 = require("./dto/login.dto");
+const refresh_token_dto_1 = require("./dto/refresh-token.dto");
+const jwt_auth_guard_1 = require("./guards/jwt-auth.guard");
+const refresh_token_guard_1 = require("./guards/refresh-token.guard");
+const throttler_1 = require("@nestjs/throttler");
+const login_2fa_dto_1 = require("./2fa/dto/login-2fa.dto");
+const forgot_password_dto_1 = require("./dto/forgot-password.dto");
+const reset_password_dto_1 = require("./dto/reset-password.dto");
+const common_2 = require("@nestjs/common");
+let AuthController = class AuthController {
+    auth;
+    enhancedAuth;
+    constructor(auth, enhancedAuth) {
+        this.auth = auth;
+        this.enhancedAuth = enhancedAuth;
+    }
+    // ✅ INSCRIPTION - Endpoint public
+    async signup(dto) {
+        return this.auth.signup(dto);
+    }
+    // ✅ CONNEXION STANDARD - Endpoint public avec limitation
+    async login(dto) {
+        return this.auth.login(dto);
+    }
+    // ✅ CONNEXION UNIFIÉE - Détection automatique User/Staff
+    async unifiedLogin(dto) {
+        return this.enhancedAuth.unifiedLogin(dto);
+    }
+    // ✅ RAFRAÎCHISSEMENT TOKEN - Avec guard spécifique
+    async refreshToken(dto) {
+        return this.auth.refresh(dto);
+    }
+    // ✅ CONNEXION 2FA - Authentification à deux facteurs
+    async login2fa(dto) {
+        return this.auth.loginWith2fa(dto.userId, dto.code);
+    }
+    // ✅ MOT DE PASSE OUBLIÉ - Demande de réinitialisation
+    async forgotPassword(dto) {
+        if (!dto.email) {
+            throw new common_2.BadRequestException('Email requis');
+        }
+        return this.auth.forgotPassword(dto.email);
+    }
+    // ✅ RÉINITIALISATION MOT DE PASSE - Avec token
+    async resetPassword(dto) {
+        return this.auth.resetPassword(dto.token, dto.newPassword);
+    }
+    // ✅ DÉCONNEXION - Avec authentification
+    async logout(req) {
+        const { sub: userId, jti } = req.user;
+        return this.auth.revoke(userId, jti);
+    }
+    // ✅ PROFIL UTILISATEUR - Avec authentification
+    getProfile(req) {
+        return req.user;
+    }
+    // ✅ UPGRADE TOKEN - Conversion User vers Staff (TODO: Implémenter)
+    async upgradeToken(req) {
+        // TODO: Implémenter cette méthode dans EnhancedAuthService
+        return { message: 'Fonctionnalité en cours de développement' };
+    }
+    // ✅ DÉTECTION TYPE TOKEN - Utilitaire (TODO: Implémenter)
+    async getTokenType(req) {
+        // TODO: Implémenter cette méthode dans EnhancedAuthService
+        return { message: 'Fonctionnalité en cours de développement' };
+    }
+};
+exports.AuthController = AuthController;
+__decorate([
+    (0, throttler_1.SkipThrottle)(),
+    (0, common_1.Post)('signup'),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Inscription',
+        description: 'Créer un nouveau compte utilisateur'
+    }),
+    (0, swagger_1.ApiBody)({ type: create_user_dto_1.CreateUserDto }),
+    (0, swagger_1.ApiResponse)({
+        status: 201,
+        description: 'Utilisateur créé avec succès',
+        schema: {
+            example: {
+                message: 'Utilisateur créé avec succès',
+                data: {
+                    id: 1,
+                    email: 'user@example.com',
+                    username: 'user123',
+                    role: 'USER'
+                }
+            }
+        }
+    }),
+    (0, swagger_1.ApiResponse)({ status: 400, description: 'Données invalides' }),
+    (0, swagger_1.ApiResponse)({ status: 409, description: 'Email déjà utilisé' }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [create_user_dto_1.CreateUserDto]),
+    __metadata("design:returntype", Promise)
+], AuthController.prototype, "signup", null);
+__decorate([
+    (0, throttler_1.Throttle)({ default: { limit: 5, ttl: 60000 } }),
+    (0, common_1.Post)('login'),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Connexion standard',
+        description: 'Connexion utilisateur avec email et mot de passe'
+    }),
+    (0, swagger_1.ApiBody)({ type: login_dto_1.LoginDto }),
+    (0, swagger_1.ApiResponse)({
+        status: 200,
+        description: 'Connexion réussie avec tokens',
+        schema: {
+            example: {
+                access_token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+                refresh_token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+                token_type: 'Bearer',
+                expires_in: 3600,
+                user: {
+                    id: 1,
+                    email: 'user@example.com',
+                    role: 'USER'
+                }
+            }
+        }
+    }),
+    (0, swagger_1.ApiResponse)({ status: 401, description: 'Identifiants invalides' }),
+    (0, swagger_1.ApiResponse)({ status: 429, description: 'Trop de tentatives' }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [login_dto_1.LoginDto]),
+    __metadata("design:returntype", Promise)
+], AuthController.prototype, "login", null);
+__decorate([
+    (0, common_1.Post)('unified-login'),
+    (0, common_1.HttpCode)(common_1.HttpStatus.OK),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Connexion unifiée (User ou Staff)',
+        description: 'Détecte automatiquement si l\'utilisateur est un User ou un Staff et génère le token approprié'
+    }),
+    (0, swagger_1.ApiBody)({ type: login_dto_1.LoginDto }),
+    (0, swagger_1.ApiResponse)({
+        status: 200,
+        description: 'Connexion réussie avec token approprié',
+        schema: {
+            type: 'object',
+            properties: {
+                access_token: { type: 'string', description: 'Token JWT' },
+                token_type: { type: 'string', example: 'Bearer' },
+                expires_in: { type: 'number', description: 'Durée de validité en secondes' },
+                user_type: { type: 'string', enum: ['user', 'staff'] },
+                user: {
+                    type: 'object',
+                    description: 'Informations utilisateur (si user_type = user)'
+                },
+                staff: {
+                    type: 'object',
+                    description: 'Informations staff (si user_type = staff)'
+                }
+            }
+        }
+    }),
+    (0, swagger_1.ApiResponse)({ status: 401, description: 'Identifiants invalides' }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [login_dto_1.LoginDto]),
+    __metadata("design:returntype", Promise)
+], AuthController.prototype, "unifiedLogin", null);
+__decorate([
+    (0, common_1.Post)('refresh'),
+    (0, common_1.UseGuards)(refresh_token_guard_1.RefreshTokenGuard),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Rafraîchir le token',
+        description: 'Génère un nouveau token d\'accès avec le refresh token'
+    }),
+    (0, swagger_1.ApiBody)({ type: refresh_token_dto_1.RefreshTokenDto }),
+    (0, swagger_1.ApiResponse)({
+        status: 200,
+        description: 'Token rafraîchi avec succès',
+        schema: {
+            example: {
+                access_token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+                refresh_token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+                expires_in: 3600
+            }
+        }
+    }),
+    (0, swagger_1.ApiResponse)({ status: 401, description: 'Refresh token invalide' }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [refresh_token_dto_1.RefreshTokenDto]),
+    __metadata("design:returntype", Promise)
+], AuthController.prototype, "refreshToken", null);
+__decorate([
+    (0, common_1.Post)('2fa/login'),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Connexion avec 2FA',
+        description: 'Connexion avec authentification à deux facteurs'
+    }),
+    (0, swagger_1.ApiBody)({ type: login_2fa_dto_1.Login2faDto }),
+    (0, swagger_1.ApiResponse)({
+        status: 200,
+        description: 'Connexion 2FA réussie',
+        schema: {
+            example: {
+                access_token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...',
+                user: {
+                    id: 1,
+                    email: 'user@example.com',
+                    twoFactorEnabled: true
+                }
+            }
+        }
+    }),
+    (0, swagger_1.ApiResponse)({ status: 401, description: 'Code 2FA invalide' }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [login_2fa_dto_1.Login2faDto]),
+    __metadata("design:returntype", Promise)
+], AuthController.prototype, "login2fa", null);
+__decorate([
+    (0, common_1.Post)('forgot-password'),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Demander la réinitialisation du mot de passe',
+        description: 'Envoie un email avec un lien de réinitialisation'
+    }),
+    (0, swagger_1.ApiBody)({ type: forgot_password_dto_1.ForgotPasswordDto }),
+    (0, swagger_1.ApiResponse)({
+        status: 200,
+        description: 'Email de réinitialisation envoyé',
+        schema: {
+            example: {
+                message: 'Si votre email existe, vous recevrez un lien de réinitialisation'
+            }
+        }
+    }),
+    (0, swagger_1.ApiResponse)({ status: 400, description: 'Email invalide' }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [forgot_password_dto_1.ForgotPasswordDto]),
+    __metadata("design:returntype", Promise)
+], AuthController.prototype, "forgotPassword", null);
+__decorate([
+    (0, common_1.Post)('reset-password'),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Réinitialiser le mot de passe',
+        description: 'Réinitialise le mot de passe avec le token reçu par email'
+    }),
+    (0, swagger_1.ApiBody)({ type: reset_password_dto_1.ResetPasswordDto }),
+    (0, swagger_1.ApiResponse)({
+        status: 200,
+        description: 'Mot de passe réinitialisé avec succès',
+        schema: {
+            example: {
+                message: 'Mot de passe réinitialisé avec succès'
+            }
+        }
+    }),
+    (0, swagger_1.ApiResponse)({ status: 400, description: 'Token invalide ou expiré' }),
+    __param(0, (0, common_1.Body)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [reset_password_dto_1.ResetPasswordDto]),
+    __metadata("design:returntype", Promise)
+], AuthController.prototype, "resetPassword", null);
+__decorate([
+    (0, common_1.Post)('logout'),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, swagger_1.ApiBearerAuth)('JWT'),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Déconnexion',
+        description: 'Déconnecte l\'utilisateur et révoque le token'
+    }),
+    (0, swagger_1.ApiResponse)({
+        status: 200,
+        description: 'Déconnexion réussie',
+        schema: {
+            example: {
+                message: 'Déconnexion réussie'
+            }
+        }
+    }),
+    (0, swagger_1.ApiResponse)({ status: 401, description: 'Token invalide' }),
+    __param(0, (0, common_1.Req)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", Promise)
+], AuthController.prototype, "logout", null);
+__decorate([
+    (0, common_1.Get)('profile'),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, swagger_1.ApiBearerAuth)('JWT'),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Obtenir le profil utilisateur',
+        description: 'Récupère les informations du profil de l\'utilisateur connecté'
+    }),
+    (0, swagger_1.ApiResponse)({
+        status: 200,
+        description: 'Profil utilisateur',
+        schema: {
+            example: {
+                id: 1,
+                email: 'user@example.com',
+                username: 'user123',
+                role: 'USER',
+                twoFactorEnabled: false,
+                createdAt: '2024-01-15T10:00:00Z'
+            }
+        }
+    }),
+    (0, swagger_1.ApiResponse)({ status: 401, description: 'Token invalide' }),
+    __param(0, (0, common_1.Req)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], AuthController.prototype, "getProfile", null);
+__decorate([
+    (0, common_1.Post)('upgrade-token'),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, swagger_1.ApiBearerAuth)('JWT'),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Upgrader un token User vers Staff',
+        description: 'Convertit un token utilisateur en token staff si un compte staff existe'
+    }),
+    (0, swagger_1.ApiResponse)({
+        status: 200,
+        description: 'Token upgradé avec succès',
+    }),
+    (0, swagger_1.ApiResponse)({ status: 404, description: 'Aucun compte staff trouvé' }),
+    __param(0, (0, common_1.Request)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", Promise)
+], AuthController.prototype, "upgradeToken", null);
+__decorate([
+    (0, common_1.Get)('token-type'),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, swagger_1.ApiBearerAuth)('JWT'),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Détecter le type de token',
+        description: 'Identifie si le token est de type user ou staff'
+    }),
+    (0, swagger_1.ApiResponse)({
+        status: 200,
+        description: 'Type de token détecté',
+    }),
+    __param(0, (0, common_1.Request)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", Promise)
+], AuthController.prototype, "getTokenType", null);
+exports.AuthController = AuthController = __decorate([
+    (0, swagger_1.ApiTags)('Auth'),
+    (0, common_1.Controller)('auth'),
+    (0, common_1.UseGuards)(throttler_1.ThrottlerGuard),
+    __metadata("design:paramtypes", [auth_service_1.AuthService,
+        auth_service_enhanced_1.EnhancedAuthService])
+], AuthController);
+//# sourceMappingURL=data:application/json;charset=utf-8;base64,eyJmaWxlIjoiQzpcXFVzZXJzXFxSdWZ1cyBNdXRvbWJvXFxhcHBtZWQtYmFja2VuZFxcc3JjXFxhdXRoXFxhdXRoLmNvbnRyb2xsZXIudHMiLCJtYXBwaW5ncyI6Ijs7Ozs7Ozs7Ozs7Ozs7O0FBQUEsMkNBQTRHO0FBQzVHLDZDQU15QjtBQUN6QixpREFBNkM7QUFDN0MsbUVBQThEO0FBQzlELGlFQUE0RDtBQUM1RCwrQ0FBMkM7QUFDM0MsK0RBQTBEO0FBQzFELDREQUF1RDtBQUN2RCxzRUFBaUU7QUFDakUsaURBQTJFO0FBQzNFLDJEQUFzRDtBQUN0RCxtRUFBOEQ7QUFDOUQsaUVBQTREO0FBQzVELDJDQUFxRDtBQUs5QyxJQUFNLGNBQWMsR0FBcEIsTUFBTSxjQUFjO0lBRU47SUFDQTtJQUZuQixZQUNtQixJQUFpQixFQUNqQixZQUFpQztRQURqQyxTQUFJLEdBQUosSUFBSSxDQUFhO1FBQ2pCLGlCQUFZLEdBQVosWUFBWSxDQUFxQjtJQUNqRCxDQUFDO0lBRUosa0NBQWtDO0lBeUI1QixBQUFOLEtBQUssQ0FBQyxNQUFNLENBQVMsR0FBa0I7UUFDckMsT0FBTyxJQUFJLENBQUMsSUFBSSxDQUFDLE1BQU0sQ0FBQyxHQUFHLENBQUMsQ0FBQztJQUMvQixDQUFDO0lBRUQseURBQXlEO0lBMkJuRCxBQUFOLEtBQUssQ0FBQyxLQUFLLENBQVMsR0FBYTtRQUMvQixPQUFPLElBQUksQ0FBQyxJQUFJLENBQUMsS0FBSyxDQUFDLEdBQUcsQ0FBQyxDQUFDO0lBQzlCLENBQUM7SUFFRCx5REFBeUQ7SUE4Qm5ELEFBQU4sS0FBSyxDQUFDLFlBQVksQ0FBUyxHQUFhO1FBQ3RDLE9BQU8sSUFBSSxDQUFDLFlBQVksQ0FBQyxZQUFZLENBQUMsR0FBRyxDQUFDLENBQUM7SUFDN0MsQ0FBQztJQUVELG1EQUFtRDtJQW9CN0MsQUFBTixLQUFLLENBQUMsWUFBWSxDQUFTLEdBQW9CO1FBQzdDLE9BQU8sSUFBSSxDQUFDLElBQUksQ0FBQyxPQUFPLENBQUMsR0FBRyxDQUFDLENBQUM7SUFDaEMsQ0FBQztJQUVELHFEQUFxRDtJQXNCL0MsQUFBTixLQUFLLENBQUMsUUFBUSxDQUFTLEdBQWdCO1FBQ3JDLE9BQU8sSUFBSSxDQUFDLElBQUksQ0FBQyxZQUFZLENBQUMsR0FBRyxDQUFDLE1BQU0sRUFBRSxHQUFHLENBQUMsSUFBSSxDQUFDLENBQUM7SUFDdEQsQ0FBQztJQUVELHNEQUFzRDtJQWlCaEQsQUFBTixLQUFLLENBQUMsY0FBYyxDQUFTLEdBQXNCO1FBQ2pELElBQUksQ0FBQyxHQUFHLENBQUMsS0FBSyxFQUFFLENBQUM7WUFDZixNQUFNLElBQUksNEJBQW1CLENBQUMsY0FBYyxDQUFDLENBQUM7UUFDaEQsQ0FBQztRQUNELE9BQU8sSUFBSSxDQUFDLElBQUksQ0FBQyxjQUFjLENBQUMsR0FBRyxDQUFDLEtBQUssQ0FBQyxDQUFDO0lBQzdDLENBQUM7SUFFRCwrQ0FBK0M7SUFpQnpDLEFBQU4sS0FBSyxDQUFDLGFBQWEsQ0FBUyxHQUFxQjtRQUMvQyxPQUFPLElBQUksQ0FBQyxJQUFJLENBQUMsYUFBYSxDQUFDLEdBQUcsQ0FBQyxLQUFLLEVBQUUsR0FBRyxDQUFDLFdBQVcsQ0FBQyxDQUFDO0lBQzdELENBQUM7SUFFRCx3Q0FBd0M7SUFrQmxDLEFBQU4sS0FBSyxDQUFDLE1BQU0sQ0FBUSxHQUFRO1FBQzFCLE1BQU0sRUFBRSxHQUFHLEVBQUUsTUFBTSxFQUFFLEdBQUcsRUFBRSxHQUFHLEdBQUcsQ0FBQyxJQUFJLENBQUM7UUFDdEMsT0FBTyxJQUFJLENBQUMsSUFBSSxDQUFDLE1BQU0sQ0FBQyxNQUFNLEVBQUUsR0FBRyxDQUFDLENBQUM7SUFDdkMsQ0FBQztJQUVELCtDQUErQztJQXVCL0MsVUFBVSxDQUFRLEdBQVE7UUFDeEIsT0FBTyxHQUFHLENBQUMsSUFBSSxDQUFDO0lBQ2xCLENBQUM7SUFFRCxtRUFBbUU7SUFhN0QsQUFBTixLQUFLLENBQUMsWUFBWSxDQUFZLEdBQVE7UUFDcEMsMkRBQTJEO1FBQzNELE9BQU8sRUFBRSxPQUFPLEVBQUUsMENBQTBDLEVBQUUsQ0FBQztJQUNqRSxDQUFDO0lBRUQsMERBQTBEO0lBWXBELEFBQU4sS0FBSyxDQUFDLFlBQVksQ0FBWSxHQUFRO1FBQ3BDLDJEQUEyRDtRQUMzRCxPQUFPLEVBQUUsT0FBTyxFQUFFLDBDQUEwQyxFQUFFLENBQUM7SUFDakUsQ0FBQztDQUNGLENBQUE7QUF2Ulksd0NBQWM7QUErQm5CO0lBeEJMLElBQUEsd0JBQVksR0FBRTtJQUNkLElBQUEsYUFBSSxFQUFDLFFBQVEsQ0FBQztJQUNkLElBQUEsc0JBQVksRUFBQztRQUNaLE9BQU8sRUFBRSxhQUFhO1FBQ3RCLFdBQVcsRUFBRSxxQ0FBcUM7S0FDbkQsQ0FBQztJQUNELElBQUEsaUJBQU8sRUFBQyxFQUFFLElBQUksRUFBRSwrQkFBYSxFQUFFLENBQUM7SUFDaEMsSUFBQSxxQkFBVyxFQUFDO1FBQ1gsTUFBTSxFQUFFLEdBQUc7UUFDWCxXQUFXLEVBQUUsOEJBQThCO1FBQzNDLE1BQU0sRUFBRTtZQUNOLE9BQU8sRUFBRTtnQkFDUCxPQUFPLEVBQUUsOEJBQThCO2dCQUN2QyxJQUFJLEVBQUU7b0JBQ0osRUFBRSxFQUFFLENBQUM7b0JBQ0wsS0FBSyxFQUFFLGtCQUFrQjtvQkFDekIsUUFBUSxFQUFFLFNBQVM7b0JBQ25CLElBQUksRUFBRSxNQUFNO2lCQUNiO2FBQ0Y7U0FDRjtLQUNGLENBQUM7SUFDRCxJQUFBLHFCQUFXLEVBQUMsRUFBRSxNQUFNLEVBQUUsR0FBRyxFQUFFLFdBQVcsRUFBRSxtQkFBbUIsRUFBRSxDQUFDO0lBQzlELElBQUEscUJBQVcsRUFBQyxFQUFFLE1BQU0sRUFBRSxHQUFHLEVBQUUsV0FBVyxFQUFFLG9CQUFvQixFQUFFLENBQUM7SUFDbEQsV0FBQSxJQUFBLGFBQUksR0FBRSxDQUFBOztxQ0FBTSwrQkFBYTs7NENBRXRDO0FBNkJLO0lBMUJMLElBQUEsb0JBQVEsRUFBQyxFQUFFLE9BQU8sRUFBRSxFQUFFLEtBQUssRUFBRSxDQUFDLEVBQUUsR0FBRyxFQUFFLEtBQUssRUFBRSxFQUFFLENBQUM7SUFDL0MsSUFBQSxhQUFJLEVBQUMsT0FBTyxDQUFDO0lBQ2IsSUFBQSxzQkFBWSxFQUFDO1FBQ1osT0FBTyxFQUFFLG9CQUFvQjtRQUM3QixXQUFXLEVBQUUsa0RBQWtEO0tBQ2hFLENBQUM7SUFDRCxJQUFBLGlCQUFPLEVBQUMsRUFBRSxJQUFJLEVBQUUsb0JBQVEsRUFBRSxDQUFDO0lBQzNCLElBQUEscUJBQVcsRUFBQztRQUNYLE1BQU0sRUFBRSxHQUFHO1FBQ1gsV0FBVyxFQUFFLCtCQUErQjtRQUM1QyxNQUFNLEVBQUU7WUFDTixPQUFPLEVBQUU7Z0JBQ1AsWUFBWSxFQUFFLHlDQUF5QztnQkFDdkQsYUFBYSxFQUFFLHlDQUF5QztnQkFDeEQsVUFBVSxFQUFFLFFBQVE7Z0JBQ3BCLFVBQVUsRUFBRSxJQUFJO2dCQUNoQixJQUFJLEVBQUU7b0JBQ0osRUFBRSxFQUFFLENBQUM7b0JBQ0wsS0FBSyxFQUFFLGtCQUFrQjtvQkFDekIsSUFBSSxFQUFFLE1BQU07aUJBQ2I7YUFDRjtTQUNGO0tBQ0YsQ0FBQztJQUNELElBQUEscUJBQVcsRUFBQyxFQUFFLE1BQU0sRUFBRSxHQUFHLEVBQUUsV0FBVyxFQUFFLHdCQUF3QixFQUFFLENBQUM7SUFDbkUsSUFBQSxxQkFBVyxFQUFDLEVBQUUsTUFBTSxFQUFFLEdBQUcsRUFBRSxXQUFXLEVBQUUsb0JBQW9CLEVBQUUsQ0FBQztJQUNuRCxXQUFBLElBQUEsYUFBSSxHQUFFLENBQUE7O3FDQUFNLG9CQUFROzsyQ0FFaEM7QUFnQ0s7SUE3QkwsSUFBQSxhQUFJLEVBQUMsZUFBZSxDQUFDO0lBQ3JCLElBQUEsaUJBQVEsRUFBQyxtQkFBVSxDQUFDLEVBQUUsQ0FBQztJQUN2QixJQUFBLHNCQUFZLEVBQUM7UUFDWixPQUFPLEVBQUUsbUNBQW1DO1FBQzVDLFdBQVcsRUFBRSxnR0FBZ0c7S0FDOUcsQ0FBQztJQUNELElBQUEsaUJBQU8sRUFBQyxFQUFFLElBQUksRUFBRSxvQkFBUSxFQUFFLENBQUM7SUFDM0IsSUFBQSxxQkFBVyxFQUFDO1FBQ1gsTUFBTSxFQUFFLEdBQUc7UUFDWCxXQUFXLEVBQUUsd0NBQXdDO1FBQ3JELE1BQU0sRUFBRTtZQUNOLElBQUksRUFBRSxRQUFRO1lBQ2QsVUFBVSxFQUFFO2dCQUNWLFlBQVksRUFBRSxFQUFFLElBQUksRUFBRSxRQUFRLEVBQUUsV0FBVyxFQUFFLFdBQVcsRUFBRTtnQkFDMUQsVUFBVSxFQUFFLEVBQUUsSUFBSSxFQUFFLFFBQVEsRUFBRSxPQUFPLEVBQUUsUUFBUSxFQUFFO2dCQUNqRCxVQUFVLEVBQUUsRUFBRSxJQUFJLEVBQUUsUUFBUSxFQUFFLFdBQVcsRUFBRSwrQkFBK0IsRUFBRTtnQkFDNUUsU0FBUyxFQUFFLEVBQUUsSUFBSSxFQUFFLFFBQVEsRUFBRSxJQUFJLEVBQUUsQ0FBQyxNQUFNLEVBQUUsT0FBTyxDQUFDLEVBQUU7Z0JBQ3RELElBQUksRUFBRTtvQkFDSixJQUFJLEVBQUUsUUFBUTtvQkFDZCxXQUFXLEVBQUUsZ0RBQWdEO2lCQUM5RDtnQkFDRCxLQUFLLEVBQUU7b0JBQ0wsSUFBSSxFQUFFLFFBQVE7b0JBQ2QsV0FBVyxFQUFFLDJDQUEyQztpQkFDekQ7YUFDRjtTQUNGO0tBQ0YsQ0FBQztJQUNELElBQUEscUJBQVcsRUFBQyxFQUFFLE1BQU0sRUFBRSxHQUFHLEVBQUUsV0FBVyxFQUFFLHdCQUF3QixFQUFFLENBQUM7SUFDaEQsV0FBQSxJQUFBLGFBQUksR0FBRSxDQUFBOztxQ0FBTSxvQkFBUTs7a0RBRXZDO0FBc0JLO0lBbkJMLElBQUEsYUFBSSxFQUFDLFNBQVMsQ0FBQztJQUNmLElBQUEsa0JBQVMsRUFBQyx1Q0FBaUIsQ0FBQztJQUM1QixJQUFBLHNCQUFZLEVBQUM7UUFDWixPQUFPLEVBQUUscUJBQXFCO1FBQzlCLFdBQVcsRUFBRSx3REFBd0Q7S0FDdEUsQ0FBQztJQUNELElBQUEsaUJBQU8sRUFBQyxFQUFFLElBQUksRUFBRSxtQ0FBZSxFQUFFLENBQUM7SUFDbEMsSUFBQSxxQkFBVyxFQUFDO1FBQ1gsTUFBTSxFQUFFLEdBQUc7UUFDWCxXQUFXLEVBQUUsNkJBQTZCO1FBQzFDLE1BQU0sRUFBRTtZQUNOLE9BQU8sRUFBRTtnQkFDUCxZQUFZLEVBQUUseUNBQXlDO2dCQUN2RCxhQUFhLEVBQUUseUNBQXlDO2dCQUN4RCxVQUFVLEVBQUUsSUFBSTthQUNqQjtTQUNGO0tBQ0YsQ0FBQztJQUNELElBQUEscUJBQVcsRUFBQyxFQUFFLE1BQU0sRUFBRSxHQUFHLEVBQUUsV0FBVyxFQUFFLHdCQUF3QixFQUFFLENBQUM7SUFDaEQsV0FBQSxJQUFBLGFBQUksR0FBRSxDQUFBOztxQ0FBTSxtQ0FBZTs7a0RBRTlDO0FBd0JLO0lBckJMLElBQUEsYUFBSSxFQUFDLFdBQVcsQ0FBQztJQUNqQixJQUFBLHNCQUFZLEVBQUM7UUFDWixPQUFPLEVBQUUsb0JBQW9CO1FBQzdCLFdBQVcsRUFBRSxpREFBaUQ7S0FDL0QsQ0FBQztJQUNELElBQUEsaUJBQU8sRUFBQyxFQUFFLElBQUksRUFBRSwyQkFBVyxFQUFFLENBQUM7SUFDOUIsSUFBQSxxQkFBVyxFQUFDO1FBQ1gsTUFBTSxFQUFFLEdBQUc7UUFDWCxXQUFXLEVBQUUsdUJBQXVCO1FBQ3BDLE1BQU0sRUFBRTtZQUNOLE9BQU8sRUFBRTtnQkFDUCxZQUFZLEVBQUUseUNBQXlDO2dCQUN2RCxJQUFJLEVBQUU7b0JBQ0osRUFBRSxFQUFFLENBQUM7b0JBQ0wsS0FBSyxFQUFFLGtCQUFrQjtvQkFDekIsZ0JBQWdCLEVBQUUsSUFBSTtpQkFDdkI7YUFDRjtTQUNGO0tBQ0YsQ0FBQztJQUNELElBQUEscUJBQVcsRUFBQyxFQUFFLE1BQU0sRUFBRSxHQUFHLEVBQUUsV0FBVyxFQUFFLG1CQUFtQixFQUFFLENBQUM7SUFDL0MsV0FBQSxJQUFBLGFBQUksR0FBRSxDQUFBOztxQ0FBTSwyQkFBVzs7OENBRXRDO0FBbUJLO0lBaEJMLElBQUEsYUFBSSxFQUFDLGlCQUFpQixDQUFDO0lBQ3ZCLElBQUEsc0JBQVksRUFBQztRQUNaLE9BQU8sRUFBRSw4Q0FBOEM7UUFDdkQsV0FBVyxFQUFFLGtEQUFrRDtLQUNoRSxDQUFDO0lBQ0QsSUFBQSxpQkFBTyxFQUFDLEVBQUUsSUFBSSxFQUFFLHVDQUFpQixFQUFFLENBQUM7SUFDcEMsSUFBQSxxQkFBVyxFQUFDO1FBQ1gsTUFBTSxFQUFFLEdBQUc7UUFDWCxXQUFXLEVBQUUsa0NBQWtDO1FBQy9DLE1BQU0sRUFBRTtZQUNOLE9BQU8sRUFBRTtnQkFDUCxPQUFPLEVBQUUsa0VBQWtFO2FBQzVFO1NBQ0Y7S0FDRixDQUFDO0lBQ0QsSUFBQSxxQkFBVyxFQUFDLEVBQUUsTUFBTSxFQUFFLEdBQUcsRUFBRSxXQUFXLEVBQUUsZ0JBQWdCLEVBQUUsQ0FBQztJQUN0QyxXQUFBLElBQUEsYUFBSSxHQUFFLENBQUE7O3FDQUFNLHVDQUFpQjs7b0RBS2xEO0FBbUJLO0lBaEJMLElBQUEsYUFBSSxFQUFDLGdCQUFnQixDQUFDO0lBQ3RCLElBQUEsc0JBQVksRUFBQztRQUNaLE9BQU8sRUFBRSwrQkFBK0I7UUFDeEMsV0FBVyxFQUFFLDJEQUEyRDtLQUN6RSxDQUFDO0lBQ0QsSUFBQSxpQkFBTyxFQUFDLEVBQUUsSUFBSSxFQUFFLHFDQUFnQixFQUFFLENBQUM7SUFDbkMsSUFBQSxxQkFBVyxFQUFDO1FBQ1gsTUFBTSxFQUFFLEdBQUc7UUFDWCxXQUFXLEVBQUUsdUNBQXVDO1FBQ3BELE1BQU0sRUFBRTtZQUNOLE9BQU8sRUFBRTtnQkFDUCxPQUFPLEVBQUUsdUNBQXVDO2FBQ2pEO1NBQ0Y7S0FDRixDQUFDO0lBQ0QsSUFBQSxxQkFBVyxFQUFDLEVBQUUsTUFBTSxFQUFFLEdBQUcsRUFBRSxXQUFXLEVBQUUsMEJBQTBCLEVBQUUsQ0FBQztJQUNqRCxXQUFBLElBQUEsYUFBSSxHQUFFLENBQUE7O3FDQUFNLHFDQUFnQjs7bURBRWhEO0FBb0JLO0lBakJMLElBQUEsYUFBSSxFQUFDLFFBQVEsQ0FBQztJQUNkLElBQUEsa0JBQVMsRUFBQyw2QkFBWSxDQUFDO0lBQ3ZCLElBQUEsdUJBQWEsRUFBQyxLQUFLLENBQUM7SUFDcEIsSUFBQSxzQkFBWSxFQUFDO1FBQ1osT0FBTyxFQUFFLGFBQWE7UUFDdEIsV0FBVyxFQUFFLCtDQUErQztLQUM3RCxDQUFDO0lBQ0QsSUFBQSxxQkFBVyxFQUFDO1FBQ1gsTUFBTSxFQUFFLEdBQUc7UUFDWCxXQUFXLEVBQUUscUJBQXFCO1FBQ2xDLE1BQU0sRUFBRTtZQUNOLE9BQU8sRUFBRTtnQkFDUCxPQUFPLEVBQUUscUJBQXFCO2FBQy9CO1NBQ0Y7S0FDRixDQUFDO0lBQ0QsSUFBQSxxQkFBVyxFQUFDLEVBQUUsTUFBTSxFQUFFLEdBQUcsRUFBRSxXQUFXLEVBQUUsZ0JBQWdCLEVBQUUsQ0FBQztJQUM5QyxXQUFBLElBQUEsWUFBRyxHQUFFLENBQUE7Ozs7NENBR2xCO0FBeUJEO0lBdEJDLElBQUEsWUFBRyxFQUFDLFNBQVMsQ0FBQztJQUNkLElBQUEsa0JBQVMsRUFBQyw2QkFBWSxDQUFDO0lBQ3ZCLElBQUEsdUJBQWEsRUFBQyxLQUFLLENBQUM7SUFDcEIsSUFBQSxzQkFBWSxFQUFDO1FBQ1osT0FBTyxFQUFFLCtCQUErQjtRQUN4QyxXQUFXLEVBQUUsZ0VBQWdFO0tBQzlFLENBQUM7SUFDRCxJQUFBLHFCQUFXLEVBQUM7UUFDWCxNQUFNLEVBQUUsR0FBRztRQUNYLFdBQVcsRUFBRSxvQkFBb0I7UUFDakMsTUFBTSxFQUFFO1lBQ04sT0FBTyxFQUFFO2dCQUNQLEVBQUUsRUFBRSxDQUFDO2dCQUNMLEtBQUssRUFBRSxrQkFBa0I7Z0JBQ3pCLFFBQVEsRUFBRSxTQUFTO2dCQUNuQixJQUFJLEVBQUUsTUFBTTtnQkFDWixnQkFBZ0IsRUFBRSxLQUFLO2dCQUN2QixTQUFTLEVBQUUsc0JBQXNCO2FBQ2xDO1NBQ0Y7S0FDRixDQUFDO0lBQ0QsSUFBQSxxQkFBVyxFQUFDLEVBQUUsTUFBTSxFQUFFLEdBQUcsRUFBRSxXQUFXLEVBQUUsZ0JBQWdCLEVBQUUsQ0FBQztJQUNoRCxXQUFBLElBQUEsWUFBRyxHQUFFLENBQUE7Ozs7Z0RBRWhCO0FBZUs7SUFaTCxJQUFBLGFBQUksRUFBQyxlQUFlLENBQUM7SUFDckIsSUFBQSxrQkFBUyxFQUFDLDZCQUFZLENBQUM7SUFDdkIsSUFBQSx1QkFBYSxFQUFDLEtBQUssQ0FBQztJQUNwQixJQUFBLHNCQUFZLEVBQUM7UUFDWixPQUFPLEVBQUUsbUNBQW1DO1FBQzVDLFdBQVcsRUFBRSx5RUFBeUU7S0FDdkYsQ0FBQztJQUNELElBQUEscUJBQVcsRUFBQztRQUNYLE1BQU0sRUFBRSxHQUFHO1FBQ1gsV0FBVyxFQUFFLDJCQUEyQjtLQUN6QyxDQUFDO0lBQ0QsSUFBQSxxQkFBVyxFQUFDLEVBQUUsTUFBTSxFQUFFLEdBQUcsRUFBRSxXQUFXLEVBQUUsMkJBQTJCLEVBQUUsQ0FBQztJQUNuRCxXQUFBLElBQUEsZ0JBQU8sR0FBRSxDQUFBOzs7O2tEQUc1QjtBQWNLO0lBWEwsSUFBQSxZQUFHLEVBQUMsWUFBWSxDQUFDO0lBQ2pCLElBQUEsa0JBQVMsRUFBQyw2QkFBWSxDQUFDO0lBQ3ZCLElBQUEsdUJBQWEsRUFBQyxLQUFLLENBQUM7SUFDcEIsSUFBQSxzQkFBWSxFQUFDO1FBQ1osT0FBTyxFQUFFLDJCQUEyQjtRQUNwQyxXQUFXLEVBQUUsaURBQWlEO0tBQy9ELENBQUM7SUFDRCxJQUFBLHFCQUFXLEVBQUM7UUFDWCxNQUFNLEVBQUUsR0FBRztRQUNYLFdBQVcsRUFBRSx1QkFBdUI7S0FDckMsQ0FBQztJQUNrQixXQUFBLElBQUEsZ0JBQU8sR0FBRSxDQUFBOzs7O2tEQUc1Qjt5QkF0UlUsY0FBYztJQUgxQixJQUFBLGlCQUFPLEVBQUMsTUFBTSxDQUFDO0lBQ2YsSUFBQSxtQkFBVSxFQUFDLE1BQU0sQ0FBQztJQUNsQixJQUFBLGtCQUFTLEVBQUMsMEJBQWMsQ0FBQztxQ0FHQywwQkFBVztRQUNILDJDQUFtQjtHQUh6QyxjQUFjLENBdVIxQiIsIm5hbWVzIjpbXSwic291cmNlcyI6WyJDOlxcVXNlcnNcXFJ1ZnVzIE11dG9tYm9cXGFwcG1lZC1iYWNrZW5kXFxzcmNcXGF1dGhcXGF1dGguY29udHJvbGxlci50cyJdLCJzb3VyY2VzQ29udGVudCI6WyJpbXBvcnQgeyBDb250cm9sbGVyLCBQb3N0LCBCb2R5LCBVc2VHdWFyZHMsIFJlcSwgR2V0LCBIdHRwQ29kZSwgSHR0cFN0YXR1cywgUmVxdWVzdCB9IGZyb20gJ0BuZXN0anMvY29tbW9uJztcbmltcG9ydCB7XG4gIEFwaVRhZ3MsXG4gIEFwaU9wZXJhdGlvbixcbiAgQXBpUmVzcG9uc2UsXG4gIEFwaUJlYXJlckF1dGgsXG4gIEFwaUJvZHksXG59IGZyb20gJ0BuZXN0anMvc3dhZ2dlcic7XG5pbXBvcnQgeyBBdXRoU2VydmljZSB9IGZyb20gJy4vYXV0aC5zZXJ2aWNlJztcbmltcG9ydCB7IEVuaGFuY2VkQXV0aFNlcnZpY2UgfSBmcm9tICcuL2F1dGguc2VydmljZS5lbmhhbmNlZCc7XG5pbXBvcnQgeyBDcmVhdGVVc2VyRHRvIH0gZnJvbSAnLi4vdXNlci9kdG8vY3JlYXRlLXVzZXIuZHRvJztcbmltcG9ydCB7IExvZ2luRHRvIH0gZnJvbSAnLi9kdG8vbG9naW4uZHRvJztcbmltcG9ydCB7IFJlZnJlc2hUb2tlbkR0byB9IGZyb20gJy4vZHRvL3JlZnJlc2gtdG9rZW4uZHRvJztcbmltcG9ydCB7IEp3dEF1dGhHdWFyZCB9IGZyb20gJy4vZ3VhcmRzL2p3dC1hdXRoLmd1YXJkJztcbmltcG9ydCB7IFJlZnJlc2hUb2tlbkd1YXJkIH0gZnJvbSAnLi9ndWFyZHMvcmVmcmVzaC10b2tlbi5ndWFyZCc7XG5pbXBvcnQgeyBUaHJvdHRsZXJHdWFyZCwgU2tpcFRocm90dGxlLCBUaHJvdHRsZSB9IGZyb20gJ0BuZXN0anMvdGhyb3R0bGVyJztcbmltcG9ydCB7IExvZ2luMmZhRHRvIH0gZnJvbSAnLi8yZmEvZHRvL2xvZ2luLTJmYS5kdG8nO1xuaW1wb3J0IHsgRm9yZ290UGFzc3dvcmREdG8gfSBmcm9tICcuL2R0by9mb3Jnb3QtcGFzc3dvcmQuZHRvJztcbmltcG9ydCB7IFJlc2V0UGFzc3dvcmREdG8gfSBmcm9tICcuL2R0by9yZXNldC1wYXNzd29yZC5kdG8nO1xuaW1wb3J0IHsgQmFkUmVxdWVzdEV4Y2VwdGlvbiB9IGZyb20gJ0BuZXN0anMvY29tbW9uJztcblxuQEFwaVRhZ3MoJ0F1dGgnKVxuQENvbnRyb2xsZXIoJ2F1dGgnKVxuQFVzZUd1YXJkcyhUaHJvdHRsZXJHdWFyZClcbmV4cG9ydCBjbGFzcyBBdXRoQ29udHJvbGxlciB7XG4gIGNvbnN0cnVjdG9yKFxuICAgIHByaXZhdGUgcmVhZG9ubHkgYXV0aDogQXV0aFNlcnZpY2UsXG4gICAgcHJpdmF0ZSByZWFkb25seSBlbmhhbmNlZEF1dGg6IEVuaGFuY2VkQXV0aFNlcnZpY2UsXG4gICkge31cblxuICAvLyDinIUgSU5TQ1JJUFRJT04gLSBFbmRwb2ludCBwdWJsaWNcbiAgQFNraXBUaHJvdHRsZSgpXG4gIEBQb3N0KCdzaWdudXAnKVxuICBAQXBpT3BlcmF0aW9uKHsgXG4gICAgc3VtbWFyeTogJ0luc2NyaXB0aW9uJyxcbiAgICBkZXNjcmlwdGlvbjogJ0Nyw6llciB1biBub3V2ZWF1IGNvbXB0ZSB1dGlsaXNhdGV1cidcbiAgfSlcbiAgQEFwaUJvZHkoeyB0eXBlOiBDcmVhdGVVc2VyRHRvIH0pXG4gIEBBcGlSZXNwb25zZSh7IFxuICAgIHN0YXR1czogMjAxLFxuICAgIGRlc2NyaXB0aW9uOiAnVXRpbGlzYXRldXIgY3LDqcOpIGF2ZWMgc3VjY8OocycsXG4gICAgc2NoZW1hOiB7XG4gICAgICBleGFtcGxlOiB7XG4gICAgICAgIG1lc3NhZ2U6ICdVdGlsaXNhdGV1ciBjcsOpw6kgYXZlYyBzdWNjw6hzJyxcbiAgICAgICAgZGF0YToge1xuICAgICAgICAgIGlkOiAxLFxuICAgICAgICAgIGVtYWlsOiAndXNlckBleGFtcGxlLmNvbScsXG4gICAgICAgICAgdXNlcm5hbWU6ICd1c2VyMTIzJyxcbiAgICAgICAgICByb2xlOiAnVVNFUidcbiAgICAgICAgfVxuICAgICAgfVxuICAgIH1cbiAgfSlcbiAgQEFwaVJlc3BvbnNlKHsgc3RhdHVzOiA0MDAsIGRlc2NyaXB0aW9uOiAnRG9ubsOpZXMgaW52YWxpZGVzJyB9KVxuICBAQXBpUmVzcG9uc2UoeyBzdGF0dXM6IDQwOSwgZGVzY3JpcHRpb246ICdFbWFpbCBkw6lqw6AgdXRpbGlzw6knIH0pXG4gIGFzeW5jIHNpZ251cChAQm9keSgpIGR0bzogQ3JlYXRlVXNlckR0bykge1xuICAgIHJldHVybiB0aGlzLmF1dGguc2lnbnVwKGR0byk7XG4gIH1cblxuICAvLyDinIUgQ09OTkVYSU9OIFNUQU5EQVJEIC0gRW5kcG9pbnQgcHVibGljIGF2ZWMgbGltaXRhdGlvblxuICBAVGhyb3R0bGUoeyBkZWZhdWx0OiB7IGxpbWl0OiA1LCB0dGw6IDYwMDAwIH0gfSlcbiAgQFBvc3QoJ2xvZ2luJylcbiAgQEFwaU9wZXJhdGlvbih7IFxuICAgIHN1bW1hcnk6ICdDb25uZXhpb24gc3RhbmRhcmQnLFxuICAgIGRlc2NyaXB0aW9uOiAnQ29ubmV4aW9uIHV0aWxpc2F0ZXVyIGF2ZWMgZW1haWwgZXQgbW90IGRlIHBhc3NlJ1xuICB9KVxuICBAQXBpQm9keSh7IHR5cGU6IExvZ2luRHRvIH0pXG4gIEBBcGlSZXNwb25zZSh7IFxuICAgIHN0YXR1czogMjAwLCBcbiAgICBkZXNjcmlwdGlvbjogJ0Nvbm5leGlvbiByw6l1c3NpZSBhdmVjIHRva2VucycsXG4gICAgc2NoZW1hOiB7XG4gICAgICBleGFtcGxlOiB7XG4gICAgICAgIGFjY2Vzc190b2tlbjogJ2V5SmhiR2NpT2lKSVV6STFOaUlzSW5SNWNDSTZJa3BYVkNKOS4uLicsXG4gICAgICAgIHJlZnJlc2hfdG9rZW46ICdleUpoYkdjaU9pSklVekkxTmlJc0luUjVjQ0k2SWtwWFZDSjkuLi4nLFxuICAgICAgICB0b2tlbl90eXBlOiAnQmVhcmVyJyxcbiAgICAgICAgZXhwaXJlc19pbjogMzYwMCxcbiAgICAgICAgdXNlcjoge1xuICAgICAgICAgIGlkOiAxLFxuICAgICAgICAgIGVtYWlsOiAndXNlckBleGFtcGxlLmNvbScsXG4gICAgICAgICAgcm9sZTogJ1VTRVInXG4gICAgICAgIH1cbiAgICAgIH1cbiAgICB9XG4gIH0pXG4gIEBBcGlSZXNwb25zZSh7IHN0YXR1czogNDAxLCBkZXNjcmlwdGlvbjogJ0lkZW50aWZpYW50cyBpbnZhbGlkZXMnIH0pXG4gIEBBcGlSZXNwb25zZSh7IHN0YXR1czogNDI5LCBkZXNjcmlwdGlvbjogJ1Ryb3AgZGUgdGVudGF0aXZlcycgfSlcbiAgYXN5bmMgbG9naW4oQEJvZHkoKSBkdG86IExvZ2luRHRvKSB7XG4gICAgcmV0dXJuIHRoaXMuYXV0aC5sb2dpbihkdG8pO1xuICB9XG5cbiAgLy8g4pyFIENPTk5FWElPTiBVTklGScOJRSAtIETDqXRlY3Rpb24gYXV0b21hdGlxdWUgVXNlci9TdGFmZlxuICBAUG9zdCgndW5pZmllZC1sb2dpbicpXG4gIEBIdHRwQ29kZShIdHRwU3RhdHVzLk9LKVxuICBAQXBpT3BlcmF0aW9uKHtcbiAgICBzdW1tYXJ5OiAnQ29ubmV4aW9uIHVuaWZpw6llIChVc2VyIG91IFN0YWZmKScsXG4gICAgZGVzY3JpcHRpb246ICdEw6l0ZWN0ZSBhdXRvbWF0aXF1ZW1lbnQgc2kgbFxcJ3V0aWxpc2F0ZXVyIGVzdCB1biBVc2VyIG91IHVuIFN0YWZmIGV0IGfDqW7DqHJlIGxlIHRva2VuIGFwcHJvcHJpw6knXG4gIH0pXG4gIEBBcGlCb2R5KHsgdHlwZTogTG9naW5EdG8gfSlcbiAgQEFwaVJlc3BvbnNlKHtcbiAgICBzdGF0dXM6IDIwMCxcbiAgICBkZXNjcmlwdGlvbjogJ0Nvbm5leGlvbiByw6l1c3NpZSBhdmVjIHRva2VuIGFwcHJvcHJpw6knLFxuICAgIHNjaGVtYToge1xuICAgICAgdHlwZTogJ29iamVjdCcsXG4gICAgICBwcm9wZXJ0aWVzOiB7XG4gICAgICAgIGFjY2Vzc190b2tlbjogeyB0eXBlOiAnc3RyaW5nJywgZGVzY3JpcHRpb246ICdUb2tlbiBKV1QnIH0sXG4gICAgICAgIHRva2VuX3R5cGU6IHsgdHlwZTogJ3N0cmluZycsIGV4YW1wbGU6ICdCZWFyZXInIH0sXG4gICAgICAgIGV4cGlyZXNfaW46IHsgdHlwZTogJ251bWJlcicsIGRlc2NyaXB0aW9uOiAnRHVyw6llIGRlIHZhbGlkaXTDqSBlbiBzZWNvbmRlcycgfSxcbiAgICAgICAgdXNlcl90eXBlOiB7IHR5cGU6ICdzdHJpbmcnLCBlbnVtOiBbJ3VzZXInLCAnc3RhZmYnXSB9LFxuICAgICAgICB1c2VyOiB7XG4gICAgICAgICAgdHlwZTogJ29iamVjdCcsXG4gICAgICAgICAgZGVzY3JpcHRpb246ICdJbmZvcm1hdGlvbnMgdXRpbGlzYXRldXIgKHNpIHVzZXJfdHlwZSA9IHVzZXIpJ1xuICAgICAgICB9LFxuICAgICAgICBzdGFmZjoge1xuICAgICAgICAgIHR5cGU6ICdvYmplY3QnLFxuICAgICAgICAgIGRlc2NyaXB0aW9uOiAnSW5mb3JtYXRpb25zIHN0YWZmIChzaSB1c2VyX3R5cGUgPSBzdGFmZiknXG4gICAgICAgIH1cbiAgICAgIH1cbiAgICB9XG4gIH0pXG4gIEBBcGlSZXNwb25zZSh7IHN0YXR1czogNDAxLCBkZXNjcmlwdGlvbjogJ0lkZW50aWZpYW50cyBpbnZhbGlkZXMnIH0pXG4gIGFzeW5jIHVuaWZpZWRMb2dpbihAQm9keSgpIGR0bzogTG9naW5EdG8pIHtcbiAgICByZXR1cm4gdGhpcy5lbmhhbmNlZEF1dGgudW5pZmllZExvZ2luKGR0byk7XG4gIH1cblxuICAvLyDinIUgUkFGUkHDjkNISVNTRU1FTlQgVE9LRU4gLSBBdmVjIGd1YXJkIHNww6ljaWZpcXVlXG4gIEBQb3N0KCdyZWZyZXNoJylcbiAgQFVzZUd1YXJkcyhSZWZyZXNoVG9rZW5HdWFyZClcbiAgQEFwaU9wZXJhdGlvbih7IFxuICAgIHN1bW1hcnk6ICdSYWZyYcOuY2hpciBsZSB0b2tlbicsXG4gICAgZGVzY3JpcHRpb246ICdHw6luw6hyZSB1biBub3V2ZWF1IHRva2VuIGRcXCdhY2PDqHMgYXZlYyBsZSByZWZyZXNoIHRva2VuJ1xuICB9KVxuICBAQXBpQm9keSh7IHR5cGU6IFJlZnJlc2hUb2tlbkR0byB9KVxuICBAQXBpUmVzcG9uc2UoeyBcbiAgICBzdGF0dXM6IDIwMCwgXG4gICAgZGVzY3JpcHRpb246ICdUb2tlbiByYWZyYcOuY2hpIGF2ZWMgc3VjY8OocycsXG4gICAgc2NoZW1hOiB7XG4gICAgICBleGFtcGxlOiB7XG4gICAgICAgIGFjY2Vzc190b2tlbjogJ2V5SmhiR2NpT2lKSVV6STFOaUlzSW5SNWNDSTZJa3BYVkNKOS4uLicsXG4gICAgICAgIHJlZnJlc2hfdG9rZW46ICdleUpoYkdjaU9pSklVekkxTmlJc0luUjVjQ0k2SWtwWFZDSjkuLi4nLFxuICAgICAgICBleHBpcmVzX2luOiAzNjAwXG4gICAgICB9XG4gICAgfVxuICB9KVxuICBAQXBpUmVzcG9uc2UoeyBzdGF0dXM6IDQwMSwgZGVzY3JpcHRpb246ICdSZWZyZXNoIHRva2VuIGludmFsaWRlJyB9KVxuICBhc3luYyByZWZyZXNoVG9rZW4oQEJvZHkoKSBkdG86IFJlZnJlc2hUb2tlbkR0bykge1xuICAgIHJldHVybiB0aGlzLmF1dGgucmVmcmVzaChkdG8pO1xuICB9XG5cbiAgLy8g4pyFIENPTk5FWElPTiAyRkEgLSBBdXRoZW50aWZpY2F0aW9uIMOgIGRldXggZmFjdGV1cnNcbiAgQFBvc3QoJzJmYS9sb2dpbicpXG4gIEBBcGlPcGVyYXRpb24oeyBcbiAgICBzdW1tYXJ5OiAnQ29ubmV4aW9uIGF2ZWMgMkZBJyxcbiAgICBkZXNjcmlwdGlvbjogJ0Nvbm5leGlvbiBhdmVjIGF1dGhlbnRpZmljYXRpb24gw6AgZGV1eCBmYWN0ZXVycydcbiAgfSlcbiAgQEFwaUJvZHkoeyB0eXBlOiBMb2dpbjJmYUR0byB9KVxuICBAQXBpUmVzcG9uc2UoeyBcbiAgICBzdGF0dXM6IDIwMCwgXG4gICAgZGVzY3JpcHRpb246ICdDb25uZXhpb24gMkZBIHLDqXVzc2llJyxcbiAgICBzY2hlbWE6IHtcbiAgICAgIGV4YW1wbGU6IHtcbiAgICAgICAgYWNjZXNzX3Rva2VuOiAnZXlKaGJHY2lPaUpJVXpJMU5pSXNJblI1Y0NJNklrcFhWQ0o5Li4uJyxcbiAgICAgICAgdXNlcjoge1xuICAgICAgICAgIGlkOiAxLFxuICAgICAgICAgIGVtYWlsOiAndXNlckBleGFtcGxlLmNvbScsXG4gICAgICAgICAgdHdvRmFjdG9yRW5hYmxlZDogdHJ1ZVxuICAgICAgICB9XG4gICAgICB9XG4gICAgfVxuICB9KVxuICBAQXBpUmVzcG9uc2UoeyBzdGF0dXM6IDQwMSwgZGVzY3JpcHRpb246ICdDb2RlIDJGQSBpbnZhbGlkZScgfSlcbiAgYXN5bmMgbG9naW4yZmEoQEJvZHkoKSBkdG86IExvZ2luMmZhRHRvKSB7XG4gICAgcmV0dXJuIHRoaXMuYXV0aC5sb2dpbldpdGgyZmEoZHRvLnVzZXJJZCwgZHRvLmNvZGUpO1xuICB9XG5cbiAgLy8g4pyFIE1PVCBERSBQQVNTRSBPVUJMScOJIC0gRGVtYW5kZSBkZSByw6lpbml0aWFsaXNhdGlvblxuICBAUG9zdCgnZm9yZ290LXBhc3N3b3JkJylcbiAgQEFwaU9wZXJhdGlvbih7IFxuICAgIHN1bW1hcnk6ICdEZW1hbmRlciBsYSByw6lpbml0aWFsaXNhdGlvbiBkdSBtb3QgZGUgcGFzc2UnLFxuICAgIGRlc2NyaXB0aW9uOiAnRW52b2llIHVuIGVtYWlsIGF2ZWMgdW4gbGllbiBkZSByw6lpbml0aWFsaXNhdGlvbidcbiAgfSlcbiAgQEFwaUJvZHkoeyB0eXBlOiBGb3Jnb3RQYXNzd29yZER0byB9KVxuICBAQXBpUmVzcG9uc2UoeyBcbiAgICBzdGF0dXM6IDIwMCwgXG4gICAgZGVzY3JpcHRpb246ICdFbWFpbCBkZSByw6lpbml0aWFsaXNhdGlvbiBlbnZvecOpJyxcbiAgICBzY2hlbWE6IHtcbiAgICAgIGV4YW1wbGU6IHtcbiAgICAgICAgbWVzc2FnZTogJ1NpIHZvdHJlIGVtYWlsIGV4aXN0ZSwgdm91cyByZWNldnJleiB1biBsaWVuIGRlIHLDqWluaXRpYWxpc2F0aW9uJ1xuICAgICAgfVxuICAgIH1cbiAgfSlcbiAgQEFwaVJlc3BvbnNlKHsgc3RhdHVzOiA0MDAsIGRlc2NyaXB0aW9uOiAnRW1haWwgaW52YWxpZGUnIH0pXG4gIGFzeW5jIGZvcmdvdFBhc3N3b3JkKEBCb2R5KCkgZHRvOiBGb3Jnb3RQYXNzd29yZER0bykge1xuICAgIGlmICghZHRvLmVtYWlsKSB7XG4gICAgICB0aHJvdyBuZXcgQmFkUmVxdWVzdEV4Y2VwdGlvbignRW1haWwgcmVxdWlzJyk7XG4gICAgfVxuICAgIHJldHVybiB0aGlzLmF1dGguZm9yZ290UGFzc3dvcmQoZHRvLmVtYWlsKTtcbiAgfVxuXG4gIC8vIOKchSBSw4lJTklUSUFMSVNBVElPTiBNT1QgREUgUEFTU0UgLSBBdmVjIHRva2VuXG4gIEBQb3N0KCdyZXNldC1wYXNzd29yZCcpXG4gIEBBcGlPcGVyYXRpb24oeyBcbiAgICBzdW1tYXJ5OiAnUsOpaW5pdGlhbGlzZXIgbGUgbW90IGRlIHBhc3NlJyxcbiAgICBkZXNjcmlwdGlvbjogJ1LDqWluaXRpYWxpc2UgbGUgbW90IGRlIHBhc3NlIGF2ZWMgbGUgdG9rZW4gcmXDp3UgcGFyIGVtYWlsJ1xuICB9KVxuICBAQXBpQm9keSh7IHR5cGU6IFJlc2V0UGFzc3dvcmREdG8gfSlcbiAgQEFwaVJlc3BvbnNlKHsgXG4gICAgc3RhdHVzOiAyMDAsIFxuICAgIGRlc2NyaXB0aW9uOiAnTW90IGRlIHBhc3NlIHLDqWluaXRpYWxpc8OpIGF2ZWMgc3VjY8OocycsXG4gICAgc2NoZW1hOiB7XG4gICAgICBleGFtcGxlOiB7XG4gICAgICAgIG1lc3NhZ2U6ICdNb3QgZGUgcGFzc2UgcsOpaW5pdGlhbGlzw6kgYXZlYyBzdWNjw6hzJ1xuICAgICAgfVxuICAgIH1cbiAgfSlcbiAgQEFwaVJlc3BvbnNlKHsgc3RhdHVzOiA0MDAsIGRlc2NyaXB0aW9uOiAnVG9rZW4gaW52YWxpZGUgb3UgZXhwaXLDqScgfSlcbiAgYXN5bmMgcmVzZXRQYXNzd29yZChAQm9keSgpIGR0bzogUmVzZXRQYXNzd29yZER0bykge1xuICAgIHJldHVybiB0aGlzLmF1dGgucmVzZXRQYXNzd29yZChkdG8udG9rZW4sIGR0by5uZXdQYXNzd29yZCk7XG4gIH1cblxuICAvLyDinIUgRMOJQ09OTkVYSU9OIC0gQXZlYyBhdXRoZW50aWZpY2F0aW9uXG4gIEBQb3N0KCdsb2dvdXQnKVxuICBAVXNlR3VhcmRzKEp3dEF1dGhHdWFyZClcbiAgQEFwaUJlYXJlckF1dGgoJ0pXVCcpXG4gIEBBcGlPcGVyYXRpb24oeyBcbiAgICBzdW1tYXJ5OiAnRMOpY29ubmV4aW9uJyxcbiAgICBkZXNjcmlwdGlvbjogJ0TDqWNvbm5lY3RlIGxcXCd1dGlsaXNhdGV1ciBldCByw6l2b3F1ZSBsZSB0b2tlbidcbiAgfSlcbiAgQEFwaVJlc3BvbnNlKHsgXG4gICAgc3RhdHVzOiAyMDAsIFxuICAgIGRlc2NyaXB0aW9uOiAnRMOpY29ubmV4aW9uIHLDqXVzc2llJyxcbiAgICBzY2hlbWE6IHtcbiAgICAgIGV4YW1wbGU6IHtcbiAgICAgICAgbWVzc2FnZTogJ0TDqWNvbm5leGlvbiByw6l1c3NpZSdcbiAgICAgIH1cbiAgICB9XG4gIH0pXG4gIEBBcGlSZXNwb25zZSh7IHN0YXR1czogNDAxLCBkZXNjcmlwdGlvbjogJ1Rva2VuIGludmFsaWRlJyB9KVxuICBhc3luYyBsb2dvdXQoQFJlcSgpIHJlcTogYW55KSB7XG4gICAgY29uc3QgeyBzdWI6IHVzZXJJZCwganRpIH0gPSByZXEudXNlcjtcbiAgICByZXR1cm4gdGhpcy5hdXRoLnJldm9rZSh1c2VySWQsIGp0aSk7XG4gIH1cblxuICAvLyDinIUgUFJPRklMIFVUSUxJU0FURVVSIC0gQXZlYyBhdXRoZW50aWZpY2F0aW9uXG4gIEBHZXQoJ3Byb2ZpbGUnKVxuICBAVXNlR3VhcmRzKEp3dEF1dGhHdWFyZClcbiAgQEFwaUJlYXJlckF1dGgoJ0pXVCcpXG4gIEBBcGlPcGVyYXRpb24oeyBcbiAgICBzdW1tYXJ5OiAnT2J0ZW5pciBsZSBwcm9maWwgdXRpbGlzYXRldXInLFxuICAgIGRlc2NyaXB0aW9uOiAnUsOpY3Vww6hyZSBsZXMgaW5mb3JtYXRpb25zIGR1IHByb2ZpbCBkZSBsXFwndXRpbGlzYXRldXIgY29ubmVjdMOpJ1xuICB9KVxuICBAQXBpUmVzcG9uc2UoeyBcbiAgICBzdGF0dXM6IDIwMCwgXG4gICAgZGVzY3JpcHRpb246ICdQcm9maWwgdXRpbGlzYXRldXInLFxuICAgIHNjaGVtYToge1xuICAgICAgZXhhbXBsZToge1xuICAgICAgICBpZDogMSxcbiAgICAgICAgZW1haWw6ICd1c2VyQGV4YW1wbGUuY29tJyxcbiAgICAgICAgdXNlcm5hbWU6ICd1c2VyMTIzJyxcbiAgICAgICAgcm9sZTogJ1VTRVInLFxuICAgICAgICB0d29GYWN0b3JFbmFibGVkOiBmYWxzZSxcbiAgICAgICAgY3JlYXRlZEF0OiAnMjAyNC0wMS0xNVQxMDowMDowMFonXG4gICAgICB9XG4gICAgfVxuICB9KVxuICBAQXBpUmVzcG9uc2UoeyBzdGF0dXM6IDQwMSwgZGVzY3JpcHRpb246ICdUb2tlbiBpbnZhbGlkZScgfSlcbiAgZ2V0UHJvZmlsZShAUmVxKCkgcmVxOiBhbnkpIHtcbiAgICByZXR1cm4gcmVxLnVzZXI7XG4gIH1cblxuICAvLyDinIUgVVBHUkFERSBUT0tFTiAtIENvbnZlcnNpb24gVXNlciB2ZXJzIFN0YWZmIChUT0RPOiBJbXBsw6ltZW50ZXIpXG4gIEBQb3N0KCd1cGdyYWRlLXRva2VuJylcbiAgQFVzZUd1YXJkcyhKd3RBdXRoR3VhcmQpXG4gIEBBcGlCZWFyZXJBdXRoKCdKV1QnKVxuICBAQXBpT3BlcmF0aW9uKHtcbiAgICBzdW1tYXJ5OiAnVXBncmFkZXIgdW4gdG9rZW4gVXNlciB2ZXJzIFN0YWZmJyxcbiAgICBkZXNjcmlwdGlvbjogJ0NvbnZlcnRpdCB1biB0b2tlbiB1dGlsaXNhdGV1ciBlbiB0b2tlbiBzdGFmZiBzaSB1biBjb21wdGUgc3RhZmYgZXhpc3RlJ1xuICB9KVxuICBAQXBpUmVzcG9uc2Uoe1xuICAgIHN0YXR1czogMjAwLFxuICAgIGRlc2NyaXB0aW9uOiAnVG9rZW4gdXBncmFkw6kgYXZlYyBzdWNjw6hzJyxcbiAgfSlcbiAgQEFwaVJlc3BvbnNlKHsgc3RhdHVzOiA0MDQsIGRlc2NyaXB0aW9uOiAnQXVjdW4gY29tcHRlIHN0YWZmIHRyb3V2w6knIH0pXG4gIGFzeW5jIHVwZ3JhZGVUb2tlbihAUmVxdWVzdCgpIHJlcTogYW55KSB7XG4gICAgLy8gVE9ETzogSW1wbMOpbWVudGVyIGNldHRlIG3DqXRob2RlIGRhbnMgRW5oYW5jZWRBdXRoU2VydmljZVxuICAgIHJldHVybiB7IG1lc3NhZ2U6ICdGb25jdGlvbm5hbGl0w6kgZW4gY291cnMgZGUgZMOpdmVsb3BwZW1lbnQnIH07XG4gIH1cblxuICAvLyDinIUgRMOJVEVDVElPTiBUWVBFIFRPS0VOIC0gVXRpbGl0YWlyZSAoVE9ETzogSW1wbMOpbWVudGVyKVxuICBAR2V0KCd0b2tlbi10eXBlJylcbiAgQFVzZUd1YXJkcyhKd3RBdXRoR3VhcmQpXG4gIEBBcGlCZWFyZXJBdXRoKCdKV1QnKVxuICBAQXBpT3BlcmF0aW9uKHtcbiAgICBzdW1tYXJ5OiAnRMOpdGVjdGVyIGxlIHR5cGUgZGUgdG9rZW4nLFxuICAgIGRlc2NyaXB0aW9uOiAnSWRlbnRpZmllIHNpIGxlIHRva2VuIGVzdCBkZSB0eXBlIHVzZXIgb3Ugc3RhZmYnXG4gIH0pXG4gIEBBcGlSZXNwb25zZSh7XG4gICAgc3RhdHVzOiAyMDAsXG4gICAgZGVzY3JpcHRpb246ICdUeXBlIGRlIHRva2VuIGTDqXRlY3TDqScsXG4gIH0pXG4gIGFzeW5jIGdldFRva2VuVHlwZShAUmVxdWVzdCgpIHJlcTogYW55KSB7XG4gICAgLy8gVE9ETzogSW1wbMOpbWVudGVyIGNldHRlIG3DqXRob2RlIGRhbnMgRW5oYW5jZWRBdXRoU2VydmljZVxuICAgIHJldHVybiB7IG1lc3NhZ2U6ICdGb25jdGlvbm5hbGl0w6kgZW4gY291cnMgZGUgZMOpdmVsb3BwZW1lbnQnIH07XG4gIH1cbn1cbiJdLCJ2ZXJzaW9uIjozfQ==

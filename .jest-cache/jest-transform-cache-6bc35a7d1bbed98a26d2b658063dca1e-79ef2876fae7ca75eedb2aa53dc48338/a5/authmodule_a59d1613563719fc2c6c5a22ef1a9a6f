@@ -1,0 +1,54 @@
+2845ac133950ce30378f926fa3f730fa
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.AuthModule = void 0;
+// ---------- src/auth/auth.module.ts ----------
+const common_1 = require("@nestjs/common");
+const config_1 = require("@nestjs/config");
+const typeorm_1 = require("@nestjs/typeorm");
+const jwt_1 = require("@nestjs/jwt");
+const passport_1 = require("@nestjs/passport");
+const auth_service_1 = require("./auth.service");
+const auth_controller_1 = require("./auth.controller");
+const jwt_strategy_1 = require("./strategies/jwt.strategy");
+const refresh_token_strategy_1 = require("./strategies/refresh-token.strategy");
+const token_revocation_guard_1 = require("../security/guards/token-revocation.guard");
+const user_entity_1 = require("../user/user.entity");
+const user_module_1 = require("../user/user.module");
+const security_module_1 = require("../security/security.module");
+const logger_module_1 = require("../common/logger/logger.module");
+const _2fa_module_1 = require("./2fa/2fa.module");
+const logger_service_1 = require("../common/logger/logger.service");
+let AuthModule = class AuthModule {
+};
+exports.AuthModule = AuthModule;
+exports.AuthModule = AuthModule = __decorate([
+    (0, common_1.Module)({
+        imports: [
+            passport_1.PassportModule.register({ defaultStrategy: 'jwt', session: false }),
+            jwt_1.JwtModule.registerAsync({
+                imports: [config_1.ConfigModule],
+                useFactory: (cs) => ({
+                    secret: cs.get('JWT_SECRET'),
+                    signOptions: { expiresIn: cs.get('JWT_EXPIRES_IN') },
+                }),
+                inject: [config_1.ConfigService],
+            }),
+            typeorm_1.TypeOrmModule.forFeature([user_entity_1.User]),
+            user_module_1.UserModule,
+            security_module_1.SecurityModule,
+            _2fa_module_1.TwoFactorAuthModule,
+            logger_module_1.LoggerModule, // <-- Ajoute ceci !// ensure repository available
+        ],
+        controllers: [auth_controller_1.AuthController],
+        providers: [auth_service_1.AuthService, jwt_strategy_1.JwtStrategy, refresh_token_strategy_1.RefreshStrategy, token_revocation_guard_1.TokenRevocationGuard, logger_service_1.AppLogger],
+        exports: [auth_service_1.AuthService],
+    })
+], AuthModule);
+//# sourceMappingURL=data:application/json;charset=utf-8;base64,eyJmaWxlIjoiQzpcXFVzZXJzXFxSdWZ1cyBNdXRvbWJvXFxhcHBtZWQtYmFja2VuZFxcc3JjXFxhdXRoXFxhdXRoLm1vZHVsZS50cyIsIm1hcHBpbmdzIjoiOzs7Ozs7Ozs7QUFBQSxnREFBZ0Q7QUFDaEQsMkNBQXdDO0FBQ3hDLDJDQUE2RDtBQUM3RCw2Q0FBZ0Q7QUFDaEQscUNBQXdDO0FBQ3hDLCtDQUFrRDtBQUNsRCxpREFBNkM7QUFDN0MsdURBQW1EO0FBQ25ELDREQUF3RDtBQUN4RCxnRkFBc0U7QUFDdEUsc0ZBQWlGO0FBQ2pGLHFEQUEyQztBQUMzQyxxREFBaUQ7QUFDakQsaUVBQTZEO0FBQzdELGtFQUE4RDtBQUM5RCxrREFBdUQ7QUFDdkQsb0VBQTREO0FBdUJyRCxJQUFNLFVBQVUsR0FBaEIsTUFBTSxVQUFVO0NBQUcsQ0FBQTtBQUFiLGdDQUFVO3FCQUFWLFVBQVU7SUFyQnRCLElBQUEsZUFBTSxFQUFDO1FBQ04sT0FBTyxFQUFFO1lBQ1AseUJBQWMsQ0FBQyxRQUFRLENBQUMsRUFBRSxlQUFlLEVBQUUsS0FBSyxFQUFFLE9BQU8sRUFBRSxLQUFLLEVBQUUsQ0FBQztZQUNuRSxlQUFTLENBQUMsYUFBYSxDQUFDO2dCQUN0QixPQUFPLEVBQUUsQ0FBQyxxQkFBWSxDQUFDO2dCQUN2QixVQUFVLEVBQUUsQ0FBQyxFQUFpQixFQUFFLEVBQUUsQ0FBQyxDQUFDO29CQUNsQyxNQUFNLEVBQUUsRUFBRSxDQUFDLEdBQUcsQ0FBUyxZQUFZLENBQUM7b0JBQ3BDLFdBQVcsRUFBRSxFQUFFLFNBQVMsRUFBRSxFQUFFLENBQUMsR0FBRyxDQUFTLGdCQUFnQixDQUFDLEVBQUU7aUJBQzdELENBQUM7Z0JBQ0YsTUFBTSxFQUFFLENBQUMsc0JBQWEsQ0FBQzthQUN4QixDQUFDO1lBQ0YsdUJBQWEsQ0FBQyxVQUFVLENBQUMsQ0FBQyxrQkFBSSxDQUFDLENBQUM7WUFDaEMsd0JBQVU7WUFDVixnQ0FBYztZQUNkLGlDQUFtQjtZQUNuQiw0QkFBWSxFQUFFLGtEQUFrRDtTQUNqRTtRQUNELFdBQVcsRUFBRSxDQUFDLGdDQUFjLENBQUM7UUFDN0IsU0FBUyxFQUFFLENBQUMsMEJBQVcsRUFBRSwwQkFBVyxFQUFFLHdDQUFlLEVBQUUsNkNBQW9CLEVBQUUsMEJBQVMsQ0FBQztRQUN2RixPQUFPLEVBQUUsQ0FBQywwQkFBVyxDQUFDO0tBQ3ZCLENBQUM7R0FDVyxVQUFVLENBQUciLCJuYW1lcyI6W10sInNvdXJjZXMiOlsiQzpcXFVzZXJzXFxSdWZ1cyBNdXRvbWJvXFxhcHBtZWQtYmFja2VuZFxcc3JjXFxhdXRoXFxhdXRoLm1vZHVsZS50cyJdLCJzb3VyY2VzQ29udGVudCI6WyIvLyAtLS0tLS0tLS0tIHNyYy9hdXRoL2F1dGgubW9kdWxlLnRzIC0tLS0tLS0tLS1cbmltcG9ydCB7IE1vZHVsZSB9IGZyb20gJ0BuZXN0anMvY29tbW9uJztcbmltcG9ydCB7IENvbmZpZ01vZHVsZSwgQ29uZmlnU2VydmljZSB9IGZyb20gJ0BuZXN0anMvY29uZmlnJztcbmltcG9ydCB7IFR5cGVPcm1Nb2R1bGUgfSBmcm9tICdAbmVzdGpzL3R5cGVvcm0nO1xuaW1wb3J0IHsgSnd0TW9kdWxlIH0gZnJvbSAnQG5lc3Rqcy9qd3QnO1xuaW1wb3J0IHsgUGFzc3BvcnRNb2R1bGUgfSBmcm9tICdAbmVzdGpzL3Bhc3Nwb3J0JztcbmltcG9ydCB7IEF1dGhTZXJ2aWNlIH0gZnJvbSAnLi9hdXRoLnNlcnZpY2UnO1xuaW1wb3J0IHsgQXV0aENvbnRyb2xsZXIgfSBmcm9tICcuL2F1dGguY29udHJvbGxlcic7XG5pbXBvcnQgeyBKd3RTdHJhdGVneSB9IGZyb20gJy4vc3RyYXRlZ2llcy9qd3Quc3RyYXRlZ3knO1xuaW1wb3J0IHsgUmVmcmVzaFN0cmF0ZWd5IH0gZnJvbSAnLi9zdHJhdGVnaWVzL3JlZnJlc2gtdG9rZW4uc3RyYXRlZ3knO1xuaW1wb3J0IHsgVG9rZW5SZXZvY2F0aW9uR3VhcmQgfSBmcm9tICcuLi9zZWN1cml0eS9ndWFyZHMvdG9rZW4tcmV2b2NhdGlvbi5ndWFyZCc7XG5pbXBvcnQgeyBVc2VyIH0gZnJvbSAnLi4vdXNlci91c2VyLmVudGl0eSc7XG5pbXBvcnQgeyBVc2VyTW9kdWxlIH0gZnJvbSAnLi4vdXNlci91c2VyLm1vZHVsZSc7XG5pbXBvcnQgeyBTZWN1cml0eU1vZHVsZSB9IGZyb20gJy4uL3NlY3VyaXR5L3NlY3VyaXR5Lm1vZHVsZSc7XG5pbXBvcnQgeyBMb2dnZXJNb2R1bGUgfSBmcm9tICcuLi9jb21tb24vbG9nZ2VyL2xvZ2dlci5tb2R1bGUnO1xuaW1wb3J0IHsgVHdvRmFjdG9yQXV0aE1vZHVsZSB9IGZyb20gJy4vMmZhLzJmYS5tb2R1bGUnO1xuaW1wb3J0IHsgQXBwTG9nZ2VyIH0gZnJvbSAnLi4vY29tbW9uL2xvZ2dlci9sb2dnZXIuc2VydmljZSc7XG5cbkBNb2R1bGUoe1xuICBpbXBvcnRzOiBbXG4gICAgUGFzc3BvcnRNb2R1bGUucmVnaXN0ZXIoeyBkZWZhdWx0U3RyYXRlZ3k6ICdqd3QnLCBzZXNzaW9uOiBmYWxzZSB9KSxcbiAgICBKd3RNb2R1bGUucmVnaXN0ZXJBc3luYyh7XG4gICAgICBpbXBvcnRzOiBbQ29uZmlnTW9kdWxlXSxcbiAgICAgIHVzZUZhY3Rvcnk6IChjczogQ29uZmlnU2VydmljZSkgPT4gKHtcbiAgICAgICAgc2VjcmV0OiBjcy5nZXQ8c3RyaW5nPignSldUX1NFQ1JFVCcpLFxuICAgICAgICBzaWduT3B0aW9uczogeyBleHBpcmVzSW46IGNzLmdldDxzdHJpbmc+KCdKV1RfRVhQSVJFU19JTicpIH0sXG4gICAgICB9KSxcbiAgICAgIGluamVjdDogW0NvbmZpZ1NlcnZpY2VdLFxuICAgIH0pLFxuICAgIFR5cGVPcm1Nb2R1bGUuZm9yRmVhdHVyZShbVXNlcl0pLFxuICAgIFVzZXJNb2R1bGUsXG4gICAgU2VjdXJpdHlNb2R1bGUsXG4gICAgVHdvRmFjdG9yQXV0aE1vZHVsZSxcbiAgICBMb2dnZXJNb2R1bGUsIC8vIDwtLSBBam91dGUgY2VjaSAhLy8gZW5zdXJlIHJlcG9zaXRvcnkgYXZhaWxhYmxlXG4gIF0sXG4gIGNvbnRyb2xsZXJzOiBbQXV0aENvbnRyb2xsZXJdLFxuICBwcm92aWRlcnM6IFtBdXRoU2VydmljZSwgSnd0U3RyYXRlZ3ksIFJlZnJlc2hTdHJhdGVneSwgVG9rZW5SZXZvY2F0aW9uR3VhcmQsIEFwcExvZ2dlcl0sXG4gIGV4cG9ydHM6IFtBdXRoU2VydmljZV0sXG59KVxuZXhwb3J0IGNsYXNzIEF1dGhNb2R1bGUge31cbiJdLCJ2ZXJzaW9uIjozfQ==

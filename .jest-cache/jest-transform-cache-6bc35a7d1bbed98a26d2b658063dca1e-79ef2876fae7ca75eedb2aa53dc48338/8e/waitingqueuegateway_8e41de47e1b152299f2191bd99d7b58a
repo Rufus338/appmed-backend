@@ -1,0 +1,93 @@
+6932c955f0fbcf07cf2e8327f7c8f4f3
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+var WaitingQueueGateway_1;
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.WaitingQueueGateway = void 0;
+const websockets_1 = require("@nestjs/websockets");
+const socket_io_1 = require("socket.io");
+const common_1 = require("@nestjs/common");
+const waiting_queue_service_1 = require("./waiting-queue.service");
+const jwt_1 = require("@nestjs/jwt");
+let WaitingQueueGateway = WaitingQueueGateway_1 = class WaitingQueueGateway {
+    constructor(waitingQueueService, jwtService) {
+        this.waitingQueueService = waitingQueueService;
+        this.jwtService = jwtService;
+        this.logger = new common_1.Logger(WaitingQueueGateway_1.name);
+    }
+    async handleConnection(client) {
+        this.logger.log(`Client connected: ${client.id}`);
+        try {
+            const token = client.handshake.auth.token;
+            if (!token) {
+                this.logger.warn(`Client ${client.id} has no token, disconnecting`);
+                client.disconnect();
+                return;
+            }
+            const payload = this.jwtService.verify(token);
+            client.data.user = payload;
+            this.logger.log(`Client ${client.id} authenticated as user ${payload.sub}`);
+        }
+        catch (error) {
+            this.logger.error(`Authentication error: ${error?.message || 'Unknown error'}`);
+            client.disconnect();
+        }
+    }
+    handleDisconnect(client) {
+        this.logger.log(`Client disconnected: ${client.id}`);
+    }
+    handleJoinRoom(client, room) {
+        client.join(room);
+        this.logger.log(`Client ${client.id} joined room ${room}`);
+        return { event: 'joinedRoom', data: room };
+    }
+    handleLeaveRoom(client, room) {
+        client.leave(room);
+        this.logger.log(`Client ${client.id} left room ${room}`);
+        return { event: 'leftRoom', data: room };
+    }
+    notifyQueueUpdate(departmentId, data) {
+        this.server.to(`department-${departmentId}`).emit('queueUpdate', data);
+        this.logger.log(`Queue update sent to department-${departmentId}`);
+    }
+};
+exports.WaitingQueueGateway = WaitingQueueGateway;
+__decorate([
+    (0, websockets_1.WebSocketServer)(),
+    __metadata("design:type", socket_io_1.Server)
+], WaitingQueueGateway.prototype, "server", void 0);
+__decorate([
+    (0, websockets_1.SubscribeMessage)('joinRoom'),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [socket_io_1.Socket, String]),
+    __metadata("design:returntype", void 0)
+], WaitingQueueGateway.prototype, "handleJoinRoom", null);
+__decorate([
+    (0, websockets_1.SubscribeMessage)('leaveRoom'),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [socket_io_1.Socket, String]),
+    __metadata("design:returntype", void 0)
+], WaitingQueueGateway.prototype, "handleLeaveRoom", null);
+exports.WaitingQueueGateway = WaitingQueueGateway = WaitingQueueGateway_1 = __decorate([
+    (0, websockets_1.WebSocketGateway)({
+        cors: {
+            origin: '*',
+        },
+        namespace: 'waiting-queue',
+    }),
+    __param(0, (0, common_1.Inject)((0, common_1.forwardRef)(() => waiting_queue_service_1.WaitingQueueService))),
+    __metadata("design:paramtypes", [waiting_queue_service_1.WaitingQueueService,
+        jwt_1.JwtService])
+], WaitingQueueGateway);
+//# sourceMappingURL=data:application/json;charset=utf-8;base64,eyJmaWxlIjoiQzpcXFVzZXJzXFxSdWZ1cyBNdXRvbWJvXFxhcHBtZWQtYmFja2VuZFxcc3JjXFx3YWl0aW5nLXF1ZXVlXFx3YWl0aW5nLXF1ZXVlLmdhdGV3YXkudHMiLCJtYXBwaW5ncyI6Ijs7Ozs7Ozs7Ozs7Ozs7OztBQUFBLG1EQU00QjtBQUM1Qix5Q0FBMkM7QUFDM0MsMkNBQTREO0FBQzVELG1FQUE4RDtBQUM5RCxxQ0FBeUM7QUFRbEMsSUFBTSxtQkFBbUIsMkJBQXpCLE1BQU0sbUJBQW1CO0lBUTlCLFlBRUUsbUJBQXlELEVBQ3hDLFVBQXNCO1FBRHRCLHdCQUFtQixHQUFuQixtQkFBbUIsQ0FBcUI7UUFDeEMsZUFBVSxHQUFWLFVBQVUsQ0FBWTtRQVJ4QixXQUFNLEdBQUcsSUFBSSxlQUFNLENBQUMscUJBQW1CLENBQUMsSUFBSSxDQUFDLENBQUM7SUFTNUQsQ0FBQztJQUVKLEtBQUssQ0FBQyxnQkFBZ0IsQ0FBQyxNQUFjO1FBQ25DLElBQUksQ0FBQyxNQUFNLENBQUMsR0FBRyxDQUFDLHFCQUFxQixNQUFNLENBQUMsRUFBRSxFQUFFLENBQUMsQ0FBQztRQUNsRCxJQUFJLENBQUM7WUFDSCxNQUFNLEtBQUssR0FBRyxNQUFNLENBQUMsU0FBUyxDQUFDLElBQUksQ0FBQyxLQUFLLENBQUM7WUFDMUMsSUFBSSxDQUFDLEtBQUssRUFBRSxDQUFDO2dCQUNYLElBQUksQ0FBQyxNQUFNLENBQUMsSUFBSSxDQUFDLFVBQVUsTUFBTSxDQUFDLEVBQUUsOEJBQThCLENBQUMsQ0FBQztnQkFDcEUsTUFBTSxDQUFDLFVBQVUsRUFBRSxDQUFDO2dCQUNwQixPQUFPO1lBQ1QsQ0FBQztZQUVELE1BQU0sT0FBTyxHQUFHLElBQUksQ0FBQyxVQUFVLENBQUMsTUFBTSxDQUFDLEtBQUssQ0FBQyxDQUFDO1lBQzlDLE1BQU0sQ0FBQyxJQUFJLENBQUMsSUFBSSxHQUFHLE9BQU8sQ0FBQztZQUMzQixJQUFJLENBQUMsTUFBTSxDQUFDLEdBQUcsQ0FBQyxVQUFVLE1BQU0sQ0FBQyxFQUFFLDBCQUEwQixPQUFPLENBQUMsR0FBRyxFQUFFLENBQUMsQ0FBQztRQUM5RSxDQUFDO1FBQUMsT0FBTyxLQUFVLEVBQUUsQ0FBQztZQUNwQixJQUFJLENBQUMsTUFBTSxDQUFDLEtBQUssQ0FBQyx5QkFBeUIsS0FBSyxFQUFFLE9BQU8sSUFBSSxlQUFlLEVBQUUsQ0FBQyxDQUFDO1lBQ2hGLE1BQU0sQ0FBQyxVQUFVLEVBQUUsQ0FBQztRQUN0QixDQUFDO0lBQ0gsQ0FBQztJQUVELGdCQUFnQixDQUFDLE1BQWM7UUFDN0IsSUFBSSxDQUFDLE1BQU0sQ0FBQyxHQUFHLENBQUMsd0JBQXdCLE1BQU0sQ0FBQyxFQUFFLEVBQUUsQ0FBQyxDQUFDO0lBQ3ZELENBQUM7SUFHRCxjQUFjLENBQUMsTUFBYyxFQUFFLElBQVk7UUFDekMsTUFBTSxDQUFDLElBQUksQ0FBQyxJQUFJLENBQUMsQ0FBQztRQUNsQixJQUFJLENBQUMsTUFBTSxDQUFDLEdBQUcsQ0FBQyxVQUFVLE1BQU0sQ0FBQyxFQUFFLGdCQUFnQixJQUFJLEVBQUUsQ0FBQyxDQUFDO1FBQzNELE9BQU8sRUFBRSxLQUFLLEVBQUUsWUFBWSxFQUFFLElBQUksRUFBRSxJQUFJLEVBQUUsQ0FBQztJQUM3QyxDQUFDO0lBR0QsZUFBZSxDQUFDLE1BQWMsRUFBRSxJQUFZO1FBQzFDLE1BQU0sQ0FBQyxLQUFLLENBQUMsSUFBSSxDQUFDLENBQUM7UUFDbkIsSUFBSSxDQUFDLE1BQU0sQ0FBQyxHQUFHLENBQUMsVUFBVSxNQUFNLENBQUMsRUFBRSxjQUFjLElBQUksRUFBRSxDQUFDLENBQUM7UUFDekQsT0FBTyxFQUFFLEtBQUssRUFBRSxVQUFVLEVBQUUsSUFBSSxFQUFFLElBQUksRUFBRSxDQUFDO0lBQzNDLENBQUM7SUFFRCxpQkFBaUIsQ0FBQyxZQUFvQixFQUFFLElBQVM7UUFDL0MsSUFBSSxDQUFDLE1BQU0sQ0FBQyxFQUFFLENBQUMsY0FBYyxZQUFZLEVBQUUsQ0FBQyxDQUFDLElBQUksQ0FBQyxhQUFhLEVBQUUsSUFBSSxDQUFDLENBQUM7UUFDdkUsSUFBSSxDQUFDLE1BQU0sQ0FBQyxHQUFHLENBQUMsbUNBQW1DLFlBQVksRUFBRSxDQUFDLENBQUM7SUFDckUsQ0FBQztDQUNGLENBQUE7QUF2RFksa0RBQW1CO0FBTTlCO0lBREMsSUFBQSw0QkFBZSxHQUFFOzhCQUNULGtCQUFNO21EQUFDO0FBZ0NoQjtJQURDLElBQUEsNkJBQWdCLEVBQUMsVUFBVSxDQUFDOztxQ0FDTixrQkFBTTs7eURBSTVCO0FBR0Q7SUFEQyxJQUFBLDZCQUFnQixFQUFDLFdBQVcsQ0FBQzs7cUNBQ04sa0JBQU07OzBEQUk3Qjs4QkFqRFUsbUJBQW1CO0lBTi9CLElBQUEsNkJBQWdCLEVBQUM7UUFDaEIsSUFBSSxFQUFFO1lBQ0osTUFBTSxFQUFFLEdBQUc7U0FDWjtRQUNELFNBQVMsRUFBRSxlQUFlO0tBQzNCLENBQUM7SUFVRyxXQUFBLElBQUEsZUFBTSxFQUFDLElBQUEsbUJBQVUsRUFBQyxHQUFHLEVBQUUsQ0FBQywyQ0FBbUIsQ0FBQyxDQUFDLENBQUE7cUNBQ1IsMkNBQW1CO1FBQzVCLGdCQUFVO0dBWDlCLG1CQUFtQixDQXVEL0IiLCJuYW1lcyI6W10sInNvdXJjZXMiOlsiQzpcXFVzZXJzXFxSdWZ1cyBNdXRvbWJvXFxhcHBtZWQtYmFja2VuZFxcc3JjXFx3YWl0aW5nLXF1ZXVlXFx3YWl0aW5nLXF1ZXVlLmdhdGV3YXkudHMiXSwic291cmNlc0NvbnRlbnQiOlsiaW1wb3J0IHtcbiAgV2ViU29ja2V0R2F0ZXdheSxcbiAgV2ViU29ja2V0U2VydmVyLFxuICBTdWJzY3JpYmVNZXNzYWdlLFxuICBPbkdhdGV3YXlDb25uZWN0aW9uLFxuICBPbkdhdGV3YXlEaXNjb25uZWN0LFxufSBmcm9tICdAbmVzdGpzL3dlYnNvY2tldHMnO1xuaW1wb3J0IHsgU2VydmVyLCBTb2NrZXQgfSBmcm9tICdzb2NrZXQuaW8nO1xuaW1wb3J0IHsgTG9nZ2VyLCBJbmplY3QsIGZvcndhcmRSZWYgfSBmcm9tICdAbmVzdGpzL2NvbW1vbic7XG5pbXBvcnQgeyBXYWl0aW5nUXVldWVTZXJ2aWNlIH0gZnJvbSAnLi93YWl0aW5nLXF1ZXVlLnNlcnZpY2UnO1xuaW1wb3J0IHsgSnd0U2VydmljZSB9IGZyb20gJ0BuZXN0anMvand0JztcblxuQFdlYlNvY2tldEdhdGV3YXkoe1xuICBjb3JzOiB7XG4gICAgb3JpZ2luOiAnKicsXG4gIH0sXG4gIG5hbWVzcGFjZTogJ3dhaXRpbmctcXVldWUnLFxufSlcbmV4cG9ydCBjbGFzcyBXYWl0aW5nUXVldWVHYXRld2F5XG4gIGltcGxlbWVudHMgT25HYXRld2F5Q29ubmVjdGlvbiwgT25HYXRld2F5RGlzY29ubmVjdFxue1xuICBwcml2YXRlIHJlYWRvbmx5IGxvZ2dlciA9IG5ldyBMb2dnZXIoV2FpdGluZ1F1ZXVlR2F0ZXdheS5uYW1lKTtcblxuICBAV2ViU29ja2V0U2VydmVyKClcbiAgc2VydmVyITogU2VydmVyO1xuXG4gIGNvbnN0cnVjdG9yKFxuICAgIEBJbmplY3QoZm9yd2FyZFJlZigoKSA9PiBXYWl0aW5nUXVldWVTZXJ2aWNlKSlcbiAgICBwcml2YXRlIHJlYWRvbmx5IHdhaXRpbmdRdWV1ZVNlcnZpY2U6IFdhaXRpbmdRdWV1ZVNlcnZpY2UsXG4gICAgcHJpdmF0ZSByZWFkb25seSBqd3RTZXJ2aWNlOiBKd3RTZXJ2aWNlLFxuICApIHt9XG5cbiAgYXN5bmMgaGFuZGxlQ29ubmVjdGlvbihjbGllbnQ6IFNvY2tldCkge1xuICAgIHRoaXMubG9nZ2VyLmxvZyhgQ2xpZW50IGNvbm5lY3RlZDogJHtjbGllbnQuaWR9YCk7XG4gICAgdHJ5IHtcbiAgICAgIGNvbnN0IHRva2VuID0gY2xpZW50LmhhbmRzaGFrZS5hdXRoLnRva2VuO1xuICAgICAgaWYgKCF0b2tlbikge1xuICAgICAgICB0aGlzLmxvZ2dlci53YXJuKGBDbGllbnQgJHtjbGllbnQuaWR9IGhhcyBubyB0b2tlbiwgZGlzY29ubmVjdGluZ2ApO1xuICAgICAgICBjbGllbnQuZGlzY29ubmVjdCgpO1xuICAgICAgICByZXR1cm47XG4gICAgICB9XG5cbiAgICAgIGNvbnN0IHBheWxvYWQgPSB0aGlzLmp3dFNlcnZpY2UudmVyaWZ5KHRva2VuKTtcbiAgICAgIGNsaWVudC5kYXRhLnVzZXIgPSBwYXlsb2FkO1xuICAgICAgdGhpcy5sb2dnZXIubG9nKGBDbGllbnQgJHtjbGllbnQuaWR9IGF1dGhlbnRpY2F0ZWQgYXMgdXNlciAke3BheWxvYWQuc3VifWApO1xuICAgIH0gY2F0Y2ggKGVycm9yOiBhbnkpIHtcbiAgICAgIHRoaXMubG9nZ2VyLmVycm9yKGBBdXRoZW50aWNhdGlvbiBlcnJvcjogJHtlcnJvcj8ubWVzc2FnZSB8fCAnVW5rbm93biBlcnJvcid9YCk7XG4gICAgICBjbGllbnQuZGlzY29ubmVjdCgpO1xuICAgIH1cbiAgfVxuXG4gIGhhbmRsZURpc2Nvbm5lY3QoY2xpZW50OiBTb2NrZXQpIHtcbiAgICB0aGlzLmxvZ2dlci5sb2coYENsaWVudCBkaXNjb25uZWN0ZWQ6ICR7Y2xpZW50LmlkfWApO1xuICB9XG5cbiAgQFN1YnNjcmliZU1lc3NhZ2UoJ2pvaW5Sb29tJylcbiAgaGFuZGxlSm9pblJvb20oY2xpZW50OiBTb2NrZXQsIHJvb206IHN0cmluZykge1xuICAgIGNsaWVudC5qb2luKHJvb20pO1xuICAgIHRoaXMubG9nZ2VyLmxvZyhgQ2xpZW50ICR7Y2xpZW50LmlkfSBqb2luZWQgcm9vbSAke3Jvb219YCk7XG4gICAgcmV0dXJuIHsgZXZlbnQ6ICdqb2luZWRSb29tJywgZGF0YTogcm9vbSB9O1xuICB9XG5cbiAgQFN1YnNjcmliZU1lc3NhZ2UoJ2xlYXZlUm9vbScpXG4gIGhhbmRsZUxlYXZlUm9vbShjbGllbnQ6IFNvY2tldCwgcm9vbTogc3RyaW5nKSB7XG4gICAgY2xpZW50LmxlYXZlKHJvb20pO1xuICAgIHRoaXMubG9nZ2VyLmxvZyhgQ2xpZW50ICR7Y2xpZW50LmlkfSBsZWZ0IHJvb20gJHtyb29tfWApO1xuICAgIHJldHVybiB7IGV2ZW50OiAnbGVmdFJvb20nLCBkYXRhOiByb29tIH07XG4gIH1cblxuICBub3RpZnlRdWV1ZVVwZGF0ZShkZXBhcnRtZW50SWQ6IG51bWJlciwgZGF0YTogYW55KSB7XG4gICAgdGhpcy5zZXJ2ZXIudG8oYGRlcGFydG1lbnQtJHtkZXBhcnRtZW50SWR9YCkuZW1pdCgncXVldWVVcGRhdGUnLCBkYXRhKTtcbiAgICB0aGlzLmxvZ2dlci5sb2coYFF1ZXVlIHVwZGF0ZSBzZW50IHRvIGRlcGFydG1lbnQtJHtkZXBhcnRtZW50SWR9YCk7XG4gIH1cbn0gIl0sInZlcnNpb24iOjN9

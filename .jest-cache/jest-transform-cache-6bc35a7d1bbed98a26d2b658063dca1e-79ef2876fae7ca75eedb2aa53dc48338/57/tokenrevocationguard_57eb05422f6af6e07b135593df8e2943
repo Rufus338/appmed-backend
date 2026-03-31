@@ -1,0 +1,52 @@
+d2a60c4852cc28b41edfcf8b07f91bec
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var TokenRevocationGuard_1;
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.TokenRevocationGuard = void 0;
+// src/security/token-revocation.guard.ts
+const common_1 = require("@nestjs/common");
+const core_1 = require("@nestjs/core");
+// Update the path below if user.service.ts is located elsewhere, for example:
+const user_service_1 = require("../../user/user.service");
+let TokenRevocationGuard = TokenRevocationGuard_1 = class TokenRevocationGuard {
+    constructor(reflector, userService) {
+        this.reflector = reflector;
+        this.userService = userService;
+        this.logger = new common_1.Logger(TokenRevocationGuard_1.name);
+    }
+    async canActivate(context) {
+        const req = context.switchToHttp().getRequest();
+        const user = req.user;
+        // Si pas d'utilisateur authentifié, on laisse passer (endpoints publics)
+        if (!user) {
+            return true;
+        }
+        // Si utilisateur authentifié mais token invalide
+        if (!user.sub || !user.jti) {
+            throw new common_1.UnauthorizedException('Token invalide');
+        }
+        // Vérifier si le token est révoqué
+        const isRevoked = await this.userService.isRefreshTokenRevoked(user.sub, user.jti);
+        if (isRevoked) {
+            this.logger.warn(`Rejet du JWT jti=${user.jti} pour user=${user.sub}`);
+            throw new common_1.UnauthorizedException('Token révoqué');
+        }
+        return true;
+    }
+};
+exports.TokenRevocationGuard = TokenRevocationGuard;
+exports.TokenRevocationGuard = TokenRevocationGuard = TokenRevocationGuard_1 = __decorate([
+    (0, common_1.Injectable)(),
+    __metadata("design:paramtypes", [core_1.Reflector,
+        user_service_1.UserService])
+], TokenRevocationGuard);
+//# sourceMappingURL=data:application/json;charset=utf-8;base64,eyJmaWxlIjoiQzpcXFVzZXJzXFxSdWZ1cyBNdXRvbWJvXFxhcHBtZWQtYmFja2VuZFxcc3JjXFxzZWN1cml0eVxcZ3VhcmRzXFx0b2tlbi1yZXZvY2F0aW9uLmd1YXJkLnRzIiwibWFwcGluZ3MiOiI7Ozs7Ozs7Ozs7Ozs7QUFBQSx5Q0FBeUM7QUFDekMsMkNBTXdCO0FBQ3hCLHVDQUF5QztBQUN6Qyw4RUFBOEU7QUFDOUUsMERBQXNEO0FBRy9DLElBQU0sb0JBQW9CLDRCQUExQixNQUFNLG9CQUFvQjtJQUcvQixZQUNtQixTQUFvQixFQUNwQixXQUF3QjtRQUR4QixjQUFTLEdBQVQsU0FBUyxDQUFXO1FBQ3BCLGdCQUFXLEdBQVgsV0FBVyxDQUFhO1FBSjFCLFdBQU0sR0FBRyxJQUFJLGVBQU0sQ0FBQyxzQkFBb0IsQ0FBQyxJQUFJLENBQUMsQ0FBQztJQUs3RCxDQUFDO0lBRUosS0FBSyxDQUFDLFdBQVcsQ0FBQyxPQUF5QjtRQUN6QyxNQUFNLEdBQUcsR0FBRyxPQUFPLENBQUMsWUFBWSxFQUFFLENBQUMsVUFBVSxFQUFrQixDQUFDO1FBQ2hFLE1BQU0sSUFBSSxHQUFHLEdBQUcsQ0FBQyxJQUFJLENBQUM7UUFFdEIseUVBQXlFO1FBQ3pFLElBQUksQ0FBQyxJQUFJLEVBQUUsQ0FBQztZQUNWLE9BQU8sSUFBSSxDQUFDO1FBQ2QsQ0FBQztRQUVELGlEQUFpRDtRQUNqRCxJQUFJLENBQUMsSUFBSSxDQUFDLEdBQUcsSUFBSSxDQUFDLElBQUksQ0FBQyxHQUFHLEVBQUUsQ0FBQztZQUMzQixNQUFNLElBQUksOEJBQXFCLENBQUMsZ0JBQWdCLENBQUMsQ0FBQztRQUNwRCxDQUFDO1FBRUQsbUNBQW1DO1FBQ25DLE1BQU0sU0FBUyxHQUFHLE1BQU0sSUFBSSxDQUFDLFdBQVcsQ0FBQyxxQkFBcUIsQ0FDNUQsSUFBSSxDQUFDLEdBQUcsRUFDUixJQUFJLENBQUMsR0FBRyxDQUNULENBQUM7UUFDRixJQUFJLFNBQVMsRUFBRSxDQUFDO1lBQ2QsSUFBSSxDQUFDLE1BQU0sQ0FBQyxJQUFJLENBQUMsb0JBQW9CLElBQUksQ0FBQyxHQUFHLGNBQWMsSUFBSSxDQUFDLEdBQUcsRUFBRSxDQUFDLENBQUM7WUFDdkUsTUFBTSxJQUFJLDhCQUFxQixDQUFDLGVBQWUsQ0FBQyxDQUFDO1FBQ25ELENBQUM7UUFDRCxPQUFPLElBQUksQ0FBQztJQUNkLENBQUM7Q0FDRixDQUFBO0FBakNZLG9EQUFvQjsrQkFBcEIsb0JBQW9CO0lBRGhDLElBQUEsbUJBQVUsR0FBRTtxQ0FLbUIsZ0JBQVM7UUFDUCwwQkFBVztHQUxoQyxvQkFBb0IsQ0FpQ2hDIiwibmFtZXMiOltdLCJzb3VyY2VzIjpbIkM6XFxVc2Vyc1xcUnVmdXMgTXV0b21ib1xcYXBwbWVkLWJhY2tlbmRcXHNyY1xcc2VjdXJpdHlcXGd1YXJkc1xcdG9rZW4tcmV2b2NhdGlvbi5ndWFyZC50cyJdLCJzb3VyY2VzQ29udGVudCI6WyIvLyBzcmMvc2VjdXJpdHkvdG9rZW4tcmV2b2NhdGlvbi5ndWFyZC50c1xuaW1wb3J0IHtcbiAgSW5qZWN0YWJsZSxcbiAgQ2FuQWN0aXZhdGUsXG4gIEV4ZWN1dGlvbkNvbnRleHQsXG4gIFVuYXV0aG9yaXplZEV4Y2VwdGlvbixcbiAgTG9nZ2VyLFxufSBmcm9tICdAbmVzdGpzL2NvbW1vbic7XG5pbXBvcnQgeyBSZWZsZWN0b3IgfSBmcm9tICdAbmVzdGpzL2NvcmUnO1xuLy8gVXBkYXRlIHRoZSBwYXRoIGJlbG93IGlmIHVzZXIuc2VydmljZS50cyBpcyBsb2NhdGVkIGVsc2V3aGVyZSwgZm9yIGV4YW1wbGU6XG5pbXBvcnQgeyBVc2VyU2VydmljZSB9IGZyb20gJy4uLy4uL3VzZXIvdXNlci5zZXJ2aWNlJztcblxuQEluamVjdGFibGUoKVxuZXhwb3J0IGNsYXNzIFRva2VuUmV2b2NhdGlvbkd1YXJkIGltcGxlbWVudHMgQ2FuQWN0aXZhdGUge1xuICBwcml2YXRlIHJlYWRvbmx5IGxvZ2dlciA9IG5ldyBMb2dnZXIoVG9rZW5SZXZvY2F0aW9uR3VhcmQubmFtZSk7XG5cbiAgY29uc3RydWN0b3IoXG4gICAgcHJpdmF0ZSByZWFkb25seSByZWZsZWN0b3I6IFJlZmxlY3RvcixcbiAgICBwcml2YXRlIHJlYWRvbmx5IHVzZXJTZXJ2aWNlOiBVc2VyU2VydmljZSxcbiAgKSB7fVxuXG4gIGFzeW5jIGNhbkFjdGl2YXRlKGNvbnRleHQ6IEV4ZWN1dGlvbkNvbnRleHQpOiBQcm9taXNlPGJvb2xlYW4+IHtcbiAgICBjb25zdCByZXEgPSBjb250ZXh0LnN3aXRjaFRvSHR0cCgpLmdldFJlcXVlc3Q8eyB1c2VyPzogYW55IH0+KCk7XG4gICAgY29uc3QgdXNlciA9IHJlcS51c2VyO1xuXG4gICAgLy8gU2kgcGFzIGQndXRpbGlzYXRldXIgYXV0aGVudGlmacOpLCBvbiBsYWlzc2UgcGFzc2VyIChlbmRwb2ludHMgcHVibGljcylcbiAgICBpZiAoIXVzZXIpIHtcbiAgICAgIHJldHVybiB0cnVlO1xuICAgIH1cblxuICAgIC8vIFNpIHV0aWxpc2F0ZXVyIGF1dGhlbnRpZmnDqSBtYWlzIHRva2VuIGludmFsaWRlXG4gICAgaWYgKCF1c2VyLnN1YiB8fCAhdXNlci5qdGkpIHtcbiAgICAgIHRocm93IG5ldyBVbmF1dGhvcml6ZWRFeGNlcHRpb24oJ1Rva2VuIGludmFsaWRlJyk7XG4gICAgfVxuXG4gICAgLy8gVsOpcmlmaWVyIHNpIGxlIHRva2VuIGVzdCByw6l2b3F1w6lcbiAgICBjb25zdCBpc1Jldm9rZWQgPSBhd2FpdCB0aGlzLnVzZXJTZXJ2aWNlLmlzUmVmcmVzaFRva2VuUmV2b2tlZChcbiAgICAgIHVzZXIuc3ViLFxuICAgICAgdXNlci5qdGksXG4gICAgKTtcbiAgICBpZiAoaXNSZXZva2VkKSB7XG4gICAgICB0aGlzLmxvZ2dlci53YXJuKGBSZWpldCBkdSBKV1QganRpPSR7dXNlci5qdGl9IHBvdXIgdXNlcj0ke3VzZXIuc3VifWApO1xuICAgICAgdGhyb3cgbmV3IFVuYXV0aG9yaXplZEV4Y2VwdGlvbignVG9rZW4gcsOpdm9xdcOpJyk7XG4gICAgfVxuICAgIHJldHVybiB0cnVlO1xuICB9XG59XG4iXSwidmVyc2lvbiI6M30=

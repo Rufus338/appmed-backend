@@ -1,0 +1,169 @@
+3ebcf06cc6d594de7177f580f42c2887
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.User = exports.UserRole = void 0;
+const typeorm_1 = require("typeorm");
+const password_history_entity_1 = require("./password-history.entity");
+const patient_entity_1 = require("../patient/patient.entity");
+const acte_chirurgical_entity_1 = require("../acte-chirurgical/acte-chirurgical.entity");
+const staff_entity_1 = require("../staff/staff.entity");
+const email_token_entity_1 = require("../email/email-token.entity");
+var UserRole;
+(function (UserRole) {
+    UserRole["ADMIN"] = "admin";
+    UserRole["USER"] = "user";
+})(UserRole || (exports.UserRole = UserRole = {}));
+let User = class User {
+    id;
+    username;
+    email;
+    name;
+    country;
+    city;
+    hashedPassword;
+    hashedRefreshToken;
+    role;
+    emailVerified;
+    currentRefreshTokenJti;
+    revokedRefreshTokenJtis;
+    twoFactorSecret;
+    isTwoFactorEnabled;
+    hashedTwoFactorBackupCodes;
+    passwordHistory;
+    patients;
+    actesChirurgicaux;
+    staff;
+    emailTokens;
+    createdAt;
+    updatedAt;
+    isActive;
+    isDeleted;
+};
+exports.User = User;
+__decorate([
+    (0, typeorm_1.PrimaryGeneratedColumn)(),
+    __metadata("design:type", Number)
+], User.prototype, "id", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ unique: true, length: 50 }),
+    __metadata("design:type", String)
+], User.prototype, "username", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ unique: true, length: 100 }),
+    __metadata("design:type", String)
+], User.prototype, "email", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ length: 100, nullable: true }),
+    __metadata("design:type", String)
+], User.prototype, "name", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ length: 50 }),
+    __metadata("design:type", String)
+], User.prototype, "country", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ length: 50 }),
+    __metadata("design:type", String)
+], User.prototype, "city", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ name: 'hashed_password', type: 'varchar', length: 60 }),
+    __metadata("design:type", String)
+], User.prototype, "hashedPassword", void 0);
+__decorate([
+    (0, typeorm_1.Column)({
+        name: 'hashed_refresh_token',
+        type: 'varchar',
+        length: 255,
+        nullable: true,
+    }),
+    __metadata("design:type", String)
+], User.prototype, "hashedRefreshToken", void 0);
+__decorate([
+    (0, typeorm_1.Column)({
+        type: 'varchar',
+        length: 10,
+        default: UserRole.USER,
+    }),
+    __metadata("design:type", String)
+], User.prototype, "role", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ name: 'email_verified', type: 'boolean', default: false }),
+    __metadata("design:type", Boolean)
+], User.prototype, "emailVerified", void 0);
+__decorate([
+    (0, typeorm_1.Column)({
+        name: 'current_refresh_token_jti',
+        type: 'varchar',
+        length: 36,
+        nullable: true,
+    }),
+    __metadata("design:type", String)
+], User.prototype, "currentRefreshTokenJti", void 0);
+__decorate([
+    (0, typeorm_1.Column)('text', {
+        name: 'revoked_refresh_token_jtis',
+        array: true,
+        default: () => 'ARRAY[]::text[]',
+    }),
+    __metadata("design:type", Array)
+], User.prototype, "revokedRefreshTokenJtis", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ type: 'varchar', nullable: true }),
+    __metadata("design:type", String)
+], User.prototype, "twoFactorSecret", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ type: 'boolean', default: false }),
+    __metadata("design:type", Boolean)
+], User.prototype, "isTwoFactorEnabled", void 0);
+__decorate([
+    (0, typeorm_1.Column)('simple-array', { name: 'hashed_2fa_backup_codes', nullable: true }),
+    __metadata("design:type", Array)
+], User.prototype, "hashedTwoFactorBackupCodes", void 0);
+__decorate([
+    (0, typeorm_1.OneToMany)(() => password_history_entity_1.PasswordHistory, (ph) => ph.user, { cascade: true }),
+    __metadata("design:type", Array)
+], User.prototype, "passwordHistory", void 0);
+__decorate([
+    (0, typeorm_1.OneToMany)(() => patient_entity_1.Patient, (p) => p.user),
+    __metadata("design:type", Array)
+], User.prototype, "patients", void 0);
+__decorate([
+    (0, typeorm_1.OneToMany)(() => acte_chirurgical_entity_1.ActeChirurgical, (a) => a.user),
+    __metadata("design:type", Array)
+], User.prototype, "actesChirurgicaux", void 0);
+__decorate([
+    (0, typeorm_1.OneToMany)(() => staff_entity_1.Staff, (s) => s.user),
+    __metadata("design:type", Array)
+], User.prototype, "staff", void 0);
+__decorate([
+    (0, typeorm_1.OneToMany)(() => email_token_entity_1.EmailToken, (et) => et.user, { cascade: true }),
+    __metadata("design:type", Array)
+], User.prototype, "emailTokens", void 0);
+__decorate([
+    (0, typeorm_1.CreateDateColumn)(),
+    __metadata("design:type", Date)
+], User.prototype, "createdAt", void 0);
+__decorate([
+    (0, typeorm_1.UpdateDateColumn)(),
+    __metadata("design:type", Date)
+], User.prototype, "updatedAt", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ type: 'boolean', default: true }),
+    __metadata("design:type", Boolean)
+], User.prototype, "isActive", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ type: 'boolean', default: false }),
+    __metadata("design:type", Boolean)
+], User.prototype, "isDeleted", void 0);
+exports.User = User = __decorate([
+    (0, typeorm_1.Entity)('user')
+], User);
+//# sourceMappingURL=data:application/json;charset=utf-8;base64,eyJmaWxlIjoiQzpcXFVzZXJzXFxSdWZ1cyBNdXRvbWJvXFxhcHBtZWQtYmFja2VuZFxcc3JjXFx1c2VyXFx1c2VyLmVudGl0eS50cyIsIm1hcHBpbmdzIjoiOzs7Ozs7Ozs7Ozs7QUFBQSxxQ0FPaUI7QUFDakIsdUVBQTREO0FBQzVELDhEQUFvRDtBQUNwRCx5RkFBOEU7QUFDOUUsd0RBQThDO0FBQzlDLG9FQUF5RDtBQUV6RCxJQUFZLFFBR1g7QUFIRCxXQUFZLFFBQVE7SUFDbEIsMkJBQWUsQ0FBQTtJQUNmLHlCQUFhLENBQUE7QUFDZixDQUFDLEVBSFcsUUFBUSx3QkFBUixRQUFRLFFBR25CO0FBR00sSUFBTSxJQUFJLEdBQVYsTUFBTSxJQUFJO0lBQ1csRUFBRSxDQUFVO0lBR3RDLFFBQVEsQ0FBVTtJQUdsQixLQUFLLENBQVU7SUFHZixJQUFJLENBQVU7SUFFVSxPQUFPLENBQVU7SUFDakIsSUFBSSxDQUFVO0lBR3RDLGNBQWMsQ0FBVTtJQVF4QixrQkFBa0IsQ0FBVTtJQU81QixJQUFJLENBQVk7SUFHaEIsYUFBYSxDQUFXO0lBUXhCLHNCQUFzQixDQUFVO0lBT2hDLHVCQUF1QixDQUFZO0lBR25DLGVBQWUsQ0FBVTtJQUd6QixrQkFBa0IsQ0FBVztJQUc3QiwwQkFBMEIsQ0FBWTtJQUd0QyxlQUFlLENBQXFCO0lBR3BDLFFBQVEsQ0FBYTtJQUdyQixpQkFBaUIsQ0FBcUI7SUFHdEMsS0FBSyxDQUFXO0lBR2hCLFdBQVcsQ0FBZ0I7SUFHM0IsU0FBUyxDQUFRO0lBR2pCLFNBQVMsQ0FBUTtJQUdqQixRQUFRLENBQVc7SUFHbkIsU0FBUyxDQUFXO0NBQ3JCLENBQUE7QUF0Rlksb0JBQUk7QUFDVztJQUF6QixJQUFBLGdDQUFzQixHQUFFOztnQ0FBYTtBQUd0QztJQURDLElBQUEsZ0JBQU0sRUFBQyxFQUFFLE1BQU0sRUFBRSxJQUFJLEVBQUUsTUFBTSxFQUFFLEVBQUUsRUFBRSxDQUFDOztzQ0FDbkI7QUFHbEI7SUFEQyxJQUFBLGdCQUFNLEVBQUMsRUFBRSxNQUFNLEVBQUUsSUFBSSxFQUFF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LElBQUksRUFBRSxDQUFDOzt5Q0FDckM7QUFHM0I7SUFEQyxJQUFBLDBCQUFnQixHQUFFOzhCQUNQLElBQUk7dUNBQUM7QUFHakI7SUFEQyxJQUFBLDBCQUFnQixHQUFFOzhCQUNQLElBQUk7dUNBQUM7QUFHakI7SUFEQyxJQUFBLGdCQUFNLEVBQUMsRUFBRSxJQUFJLEVBQUUsU0FBUyxFQUFFLE9BQU8sRUFBRSxJQUFJLEVBQUUsQ0FBQzs7c0NBQ3hCO0FBR25CO0lBREMsSUFBQSxnQkFBTSxFQUFDLEVBQUUsSUFBSSxFQUFFLFNBQVMsRUFBRSxPQUFPLEVBQUUsS0FBSyxFQUFFLENBQUM7O3VDQUN4QjtlQXJGVCxJQUFJO0lBRGhCLElBQUEsZ0JBQU0sRUFBQyxNQUFNLENBQUM7R0FDRixJQUFJLENBc0ZoQiIsIm5hbWVzIjpbXSwic291cmNlcyI6WyJDOlxcVXNlcnNcXFJ1ZnVzIE11dG9tYm9cXGFwcG1lZC1iYWNrZW5kXFxzcmNcXHVzZXJcXHVzZXIuZW50aXR5LnRzIl0sInNvdXJjZXNDb250ZW50IjpbImltcG9ydCB7XG4gIEVudGl0eSxcbiAgUHJpbWFyeUdlbmVyYXRlZENvbHVtbixcbiAgQ29sdW1uLFxuICBPbmVUb01hbnksXG4gIENyZWF0ZURhdGVDb2x1bW4sXG4gIFVwZGF0ZURhdGVDb2x1bW4sXG59IGZyb20gJ3R5cGVvcm0nO1xuaW1wb3J0IHsgUGFzc3dvcmRIaXN0b3J5IH0gZnJvbSAnLi9wYXNzd29yZC1oaXN0b3J5LmVudGl0eSc7XG5pbXBvcnQgeyBQYXRpZW50IH0gZnJvbSAnLi4vcGF0aWVudC9wYXRpZW50LmVudGl0eSc7XG5pbXBvcnQgeyBBY3RlQ2hpcnVyZ2ljYWwgfSBmcm9tICcuLi9hY3RlLWNoaXJ1cmdpY2FsL2FjdGUtY2hpcnVyZ2ljYWwuZW50aXR5JztcbmltcG9ydCB7IFN0YWZmIH0gZnJvbSAnLi4vc3RhZmYvc3RhZmYuZW50aXR5JztcbmltcG9ydCB7IEVtYWlsVG9rZW4gfSBmcm9tICcuLi9lbWFpbC9lbWFpbC10b2tlbi5lbnRpdHknO1xuXG5leHBvcnQgZW51bSBVc2VyUm9sZSB7XG4gIEFETUlOID0gJ2FkbWluJyxcbiAgVVNFUiA9ICd1c2VyJyxcbn1cblxuQEVudGl0eSgndXNlcicpXG5leHBvcnQgY2xhc3MgVXNlciB7XG4gIEBQcmltYXJ5R2VuZXJhdGVkQ29sdW1uKCkgaWQhOiBudW1iZXI7XG5cbiAgQENvbHVtbih7IHVuaXF1ZTogdHJ1ZSwgbGVuZ3RoOiA1MCB9KVxuICB1c2VybmFtZSE6IHN0cmluZztcblxuICBAQ29sdW1uKHsgdW5pcXVlOiB0cnVlLCBsZW5ndGg6IDEwMCB9KVxuICBlbWFpbCE6IHN0cmluZztcblxuICBAQ29sdW1uKHsgbGVuZ3RoOiAxMDAsIG51bGxhYmxlOiB0cnVlIH0pXG4gIG5hbWU/OiBzdHJpbmc7XG5cbiAgQENvbHVtbih7IGxlbmd0aDogNTAgfSkgY291bnRyeSE6IHN0cmluZztcbiAgQENvbHVtbih7IGxlbmd0aDogNTAgfSkgY2l0eSE6IHN0cmluZztcblxuICBAQ29sdW1uKHsgbmFtZTogJ2hhc2hlZF9wYXNzd29yZCcsIHR5cGU6ICd2YXJjaGFyJywgbGVuZ3RoOiA2MCB9KVxuICBoYXNoZWRQYXNzd29yZCE6IHN0cmluZztcblxuICBAQ29sdW1uKHtcbiAgICBuYW1lOiAnaGFzaGVkX3JlZnJlc2hfdG9rZW4nLFxuICAgIHR5cGU6ICd2YXJjaGFyJyxcbiAgICBsZW5ndGg6IDI1NSxcbiAgICBudWxsYWJsZTogdHJ1ZSxcbiAgfSlcbiAgaGFzaGVkUmVmcmVzaFRva2VuPzogc3RyaW5nO1xuXG4gIEBDb2x1bW4oe1xuICAgIHR5cGU6ICd2YXJjaGFyJyxcbiAgICBsZW5ndGg6IDEwLFxuICAgIGRlZmF1bHQ6IFVzZXJSb2xlLlVTRVIsXG4gIH0pXG4gIHJvbGUhOiBVc2VyUm9sZTtcblxuICBAQ29sdW1uKHsgbmFtZTogJ2VtYWlsX3ZlcmlmaWVkJywgdHlwZTogJ2Jvb2xlYW4nLCBkZWZhdWx0OiBmYWxzZSB9KVxuICBlbWFpbFZlcmlmaWVkITogYm9vbGVhbjtcblxuICBAQ29sdW1uKHtcbiAgICBuYW1lOiAnY3VycmVudF9yZWZyZXNoX3Rva2VuX2p0aScsXG4gICAgdHlwZTogJ3ZhcmNoYXInLFxuICAgIGxlbmd0aDogMzYsXG4gICAgbnVsbGFibGU6IHRydWUsXG4gIH0pXG4gIGN1cnJlbnRSZWZyZXNoVG9rZW5KdGk/OiBzdHJpbmc7XG5cbiAgQENvbHVtbigndGV4dCcsIHtcbiAgICBuYW1lOiAncmV2b2tlZF9yZWZyZXNoX3Rva2VuX2p0aXMnLFxuICAgIGFycmF5OiB0cnVlLFxuICAgIGRlZmF1bHQ6ICgpID0+ICdBUlJBWVtdOjp0ZXh0W10nLFxuICB9KVxuICByZXZva2VkUmVmcmVzaFRva2VuSnRpcyE6IHN0cmluZ1tdO1xuXG4gIEBDb2x1bW4oeyB0eXBlOiAndmFyY2hhcicsIG51bGxhYmxlOiB0cnVlIH0pXG4gIHR3b0ZhY3RvclNlY3JldD86IHN0cmluZztcblxuICBAQ29sdW1uKHsgdHlwZTogJ2Jvb2xlYW4nLCBkZWZhdWx0OiBmYWxzZSB9KVxuICBpc1R3b0ZhY3RvckVuYWJsZWQhOiBib29sZWFuO1xuXG4gIEBDb2x1bW4oJ3NpbXBsZS1hcnJheScsIHsgbmFtZTogJ2hhc2hlZF8yZmFfYmFja3VwX2NvZGVzJywgbnVsbGFibGU6IHRydWUgfSlcbiAgaGFzaGVkVHdvRmFjdG9yQmFja3VwQ29kZXM/OiBzdHJpbmdbXTtcblxuICBAT25lVG9NYW55KCgpID0+IFBhc3N3b3JkSGlzdG9yeSwgKHBoKSA9PiBwaC51c2VyLCB7IGNhc2NhZGU6IHRydWUgfSlcbiAgcGFzc3dvcmRIaXN0b3J5ITogUGFzc3dvcmRIaXN0b3J5W107XG5cbiAgQE9uZVRvTWFueSgoKSA9PiBQYXRpZW50LCAocCkgPT4gcC51c2VyKVxuICBwYXRpZW50cyE6IFBhdGllbnRbXTtcblxuICBAT25lVG9NYW55KCgpID0+IEFjdGVDaGlydXJnaWNhbCwgKGEpID0+IGEudXNlcilcbiAgYWN0ZXNDaGlydXJnaWNhdXghOiBBY3RlQ2hpcnVyZ2ljYWxbXTtcblxuICBAT25lVG9NYW55KCgpID0+IFN0YWZmLCAocykgPT4gcy51c2VyKVxuICBzdGFmZiE6IFN0YWZmW107XG5cbiAgQE9uZVRvTWFueSgoKSA9PiBFbWFpbFRva2VuLCAoZXQpID0+IGV0LnVzZXIsIHsgY2FzY2FkZTogdHJ1ZSB9KVxuICBlbWFpbFRva2VucyE6IEVtYWlsVG9rZW5bXTtcblxuICBAQ3JlYXRlRGF0ZUNvbHVtbigpXG4gIGNyZWF0ZWRBdCE6IERhdGU7XG5cbiAgQFVwZGF0ZURhdGVDb2x1bW4oKVxuICB1cGRhdGVkQXQhOiBEYXRlO1xuXG4gIEBDb2x1bW4oeyB0eXBlOiAnYm9vbGVhbicsIGRlZmF1bHQ6IHRydWUgfSlcbiAgaXNBY3RpdmUhOiBib29sZWFuO1xuXG4gIEBDb2x1bW4oeyB0eXBlOiAnYm9vbGVhbicsIGRlZmF1bHQ6IGZhbHNlIH0pXG4gIGlzRGVsZXRlZCE6IGJvb2xlYW47XG59XG4iXSwidmVyc2lvbiI6M30=

@@ -1,0 +1,535 @@
+bed1c7b21ac56ca6be27bb4859191924
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.CreateExamenDto = exports.InterpretationIADto = exports.DiagnosticSuggereDto = exports.AnomalieDto = exports.EvaluationCliniqueDto = exports.ResultatImagerieDto = exports.AspectImagerieDto = exports.MesureDto = exports.ResultatLaboDto = exports.ParametreLaboDto = exports.OrdonnanceValideeDto = exports.ExamenComplementaireValideDto = void 0;
+const class_validator_1 = require("class-validator");
+const class_transformer_1 = require("class-transformer");
+const swagger_1 = require("@nestjs/swagger");
+const examens_entity_1 = require("../examens.entity");
+class ExamenComplementaireValideDto {
+    titre;
+    type;
+    description;
+}
+exports.ExamenComplementaireValideDto = ExamenComplementaireValideDto;
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], ExamenComplementaireValideDto.prototype, "titre", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ enum: examens_entity_1.ExamenType }),
+    (0, class_validator_1.IsIn)(Object.values(examens_entity_1.ExamenType)),
+    __metadata("design:type", String)
+], ExamenComplementaireValideDto.prototype, "type", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], ExamenComplementaireValideDto.prototype, "description", void 0);
+class OrdonnanceValideeDto {
+    nom;
+    forme;
+    dose;
+    frequence;
+    duree;
+}
+exports.OrdonnanceValideeDto = OrdonnanceValideeDto;
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], OrdonnanceValideeDto.prototype, "nom", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], OrdonnanceValideeDto.prototype, "forme", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], OrdonnanceValideeDto.prototype, "dose", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], OrdonnanceValideeDto.prototype, "frequence", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], OrdonnanceValideeDto.prototype, "duree", void 0);
+/**
+ * DTOs pour les résultats structurés
+ */
+class ParametreLaboDto {
+    nom;
+    valeur;
+    unite;
+    valeurNormale;
+    statut;
+    commentaire;
+}
+exports.ParametreLaboDto = ParametreLaboDto;
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Nom du paramètre' }),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], ParametreLaboDto.prototype, "nom", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Valeur mesurée' }),
+    __metadata("design:type", Object)
+], ParametreLaboDto.prototype, "valeur", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Unité de mesure', required: false }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], ParametreLaboDto.prototype, "unite", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Valeur normale de référence' }),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], ParametreLaboDto.prototype, "valeurNormale", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({
+        description: 'Statut du paramètre',
+        enum: ['NORMAL', 'ELEVE', 'DIMINUE', 'CRITIQUE']
+    }),
+    (0, class_validator_1.IsEnum)(['NORMAL', 'ELEVE', 'DIMINUE', 'CRITIQUE']),
+    __metadata("design:type", String)
+], ParametreLaboDto.prototype, "statut", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Commentaire technique', required: false }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], ParametreLaboDto.prototype, "commentaire", void 0);
+class ResultatLaboDto {
+    parametres;
+    interpretationTechnique;
+    methodeAnalyse;
+    laboratoire;
+    datePrelevement;
+    jeun;
+}
+exports.ResultatLaboDto = ResultatLaboDto;
+__decorate([
+    (0, swagger_1.ApiProperty)({ type: [ParametreLaboDto] }),
+    (0, class_validator_1.IsArray)(),
+    (0, class_validator_1.ValidateNested)({ each: true }),
+    (0, class_transformer_1.Type)(() => ParametreLaboDto),
+    __metadata("design:type", Array)
+], ResultatLaboDto.prototype, "parametres", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ required: false }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], ResultatLaboDto.prototype, "interpretationTechnique", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ required: false }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], ResultatLaboDto.prototype, "methodeAnalyse", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ required: false }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], ResultatLaboDto.prototype, "laboratoire", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ required: false }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsDateString)(),
+    __metadata("design:type", Date)
+], ResultatLaboDto.prototype, "datePrelevement", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ required: false }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsBoolean)(),
+    __metadata("design:type", Boolean)
+], ResultatLaboDto.prototype, "jeun", void 0);
+class MesureDto {
+    nom;
+    valeur;
+    unite;
+}
+exports.MesureDto = MesureDto;
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], MesureDto.prototype, "nom", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsNumber)(),
+    __metadata("design:type", Number)
+], MesureDto.prototype, "valeur", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], MesureDto.prototype, "unite", void 0);
+class AspectImagerieDto {
+    structure;
+    description;
+    normale;
+    mesures;
+}
+exports.AspectImagerieDto = AspectImagerieDto;
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], AspectImagerieDto.prototype, "structure", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], AspectImagerieDto.prototype, "description", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsBoolean)(),
+    __metadata("design:type", Boolean)
+], AspectImagerieDto.prototype, "normale", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ type: [MesureDto], required: false }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsArray)(),
+    (0, class_validator_1.ValidateNested)({ each: true }),
+    (0, class_transformer_1.Type)(() => MesureDto),
+    __metadata("design:type", Array)
+], AspectImagerieDto.prototype, "mesures", void 0);
+class ResultatImagerieDto {
+    technique;
+    organeEtudie;
+    aspects;
+    conclusion;
+    qualiteImage;
+    produitContraste;
+    artefacts;
+}
+exports.ResultatImagerieDto = ResultatImagerieDto;
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], ResultatImagerieDto.prototype, "technique", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], ResultatImagerieDto.prototype, "organeEtudie", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ type: [AspectImagerieDto] }),
+    (0, class_validator_1.IsArray)(),
+    (0, class_validator_1.ValidateNested)({ each: true }),
+    (0, class_transformer_1.Type)(() => AspectImagerieDto),
+    __metadata("design:type", Array)
+], ResultatImagerieDto.prototype, "aspects", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], ResultatImagerieDto.prototype, "conclusion", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({
+        enum: ['EXCELLENTE', 'BONNE', 'MOYENNE', 'LIMITEE']
+    }),
+    (0, class_validator_1.IsEnum)(['EXCELLENTE', 'BONNE', 'MOYENNE', 'LIMITEE']),
+    __metadata("design:type", String)
+], ResultatImagerieDto.prototype, "qualiteImage", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ required: false }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsBoolean)(),
+    __metadata("design:type", Boolean)
+], ResultatImagerieDto.prototype, "produitContraste", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ type: [String], required: false }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsArray)(),
+    (0, class_validator_1.IsString)({ each: true }),
+    __metadata("design:type", Array)
+], ResultatImagerieDto.prototype, "artefacts", void 0);
+/**
+ * DTO pour l'interprétation IA enrichie
+ */
+class EvaluationCliniqueDto {
+    normalite;
+    urgence;
+    significanceClinicque;
+}
+exports.EvaluationCliniqueDto = EvaluationCliniqueDto;
+__decorate([
+    (0, swagger_1.ApiProperty)({ enum: ['NORMAL', 'ANORMAL', 'LIMITE', 'CRITIQUE'] }),
+    (0, class_validator_1.IsEnum)(['NORMAL', 'ANORMAL', 'LIMITE', 'CRITIQUE']),
+    __metadata("design:type", String)
+], EvaluationCliniqueDto.prototype, "normalite", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ enum: ['BASSE', 'MOYENNE', 'HAUTE', 'CRITIQUE'] }),
+    (0, class_validator_1.IsEnum)(['BASSE', 'MOYENNE', 'HAUTE', 'CRITIQUE']),
+    __metadata("design:type", String)
+], EvaluationCliniqueDto.prototype, "urgence", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ enum: ['FAIBLE', 'MODEREE', 'ELEVEE', 'CRITIQUE'] }),
+    (0, class_validator_1.IsEnum)(['FAIBLE', 'MODEREE', 'ELEVEE', 'CRITIQUE']),
+    __metadata("design:type", String)
+], EvaluationCliniqueDto.prototype, "significanceClinicque", void 0);
+class AnomalieDto {
+    type;
+    description;
+    severite;
+    localisations;
+}
+exports.AnomalieDto = AnomalieDto;
+__decorate([
+    (0, swagger_1.ApiProperty)({ enum: ['BIOLOGIQUE', 'MORPHOLOGIQUE', 'FONCTIONNELLE'] }),
+    (0, class_validator_1.IsEnum)(['BIOLOGIQUE', 'MORPHOLOGIQUE', 'FONCTIONNELLE']),
+    __metadata("design:type", String)
+], AnomalieDto.prototype, "type", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], AnomalieDto.prototype, "description", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ enum: ['LEGERE', 'MODEREE', 'SEVERE', 'CRITIQUE'] }),
+    (0, class_validator_1.IsEnum)(['LEGERE', 'MODEREE', 'SEVERE', 'CRITIQUE']),
+    __metadata("design:type", String)
+], AnomalieDto.prototype, "severite", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ type: [String], required: false }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsArray)(),
+    (0, class_validator_1.IsString)({ each: true }),
+    __metadata("design:type", Array)
+], AnomalieDto.prototype, "localisations", void 0);
+class DiagnosticSuggereDto {
+    diagnostic;
+    probabilite;
+    arguments;
+    codeICD10;
+}
+exports.DiagnosticSuggereDto = DiagnosticSuggereDto;
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], DiagnosticSuggereDto.prototype, "diagnostic", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ minimum: 0, maximum: 100 }),
+    (0, class_validator_1.IsNumber)(),
+    (0, class_validator_1.Min)(0),
+    (0, class_validator_1.Max)(100),
+    __metadata("design:type", Number)
+], DiagnosticSuggereDto.prototype, "probabilite", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ type: [String] }),
+    (0, class_validator_1.IsArray)(),
+    (0, class_validator_1.IsString)({ each: true }),
+    __metadata("design:type", Array)
+], DiagnosticSuggereDto.prototype, "arguments", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ required: false }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], DiagnosticSuggereDto.prototype, "codeICD10", void 0);
+class InterpretationIADto {
+    versionAlgorithme;
+    dateAnalyse;
+    scoreConfiance;
+    tempsAnalyse;
+    resume;
+    evaluation;
+    anomalies;
+    diagnosticsSuggeres;
+}
+exports.InterpretationIADto = InterpretationIADto;
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], InterpretationIADto.prototype, "versionAlgorithme", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsDateString)(),
+    __metadata("design:type", Date)
+], InterpretationIADto.prototype, "dateAnalyse", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ minimum: 0, maximum: 100 }),
+    (0, class_validator_1.IsNumber)(),
+    (0, class_validator_1.Min)(0),
+    (0, class_validator_1.Max)(100),
+    __metadata("design:type", Number)
+], InterpretationIADto.prototype, "scoreConfiance", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ required: false }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsNumber)(),
+    __metadata("design:type", Number)
+], InterpretationIADto.prototype, "tempsAnalyse", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], InterpretationIADto.prototype, "resume", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ type: EvaluationCliniqueDto }),
+    (0, class_validator_1.ValidateNested)(),
+    (0, class_transformer_1.Type)(() => EvaluationCliniqueDto),
+    __metadata("design:type", EvaluationCliniqueDto)
+], InterpretationIADto.prototype, "evaluation", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ type: [AnomalieDto], required: false }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsArray)(),
+    (0, class_validator_1.ValidateNested)({ each: true }),
+    (0, class_transformer_1.Type)(() => AnomalieDto),
+    __metadata("design:type", Array)
+], InterpretationIADto.prototype, "anomalies", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ type: [DiagnosticSuggereDto], required: false }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsArray)(),
+    (0, class_validator_1.ValidateNested)({ each: true }),
+    (0, class_transformer_1.Type)(() => DiagnosticSuggereDto),
+    __metadata("design:type", Array)
+], InterpretationIADto.prototype, "diagnosticsSuggeres", void 0);
+class CreateExamenDto {
+    consultationId;
+    type;
+    nature;
+    elementRecherche;
+    description;
+    resultatsStructures;
+    resultats;
+    fichier;
+    interpretationIA;
+    diagnosticsConfirmes;
+    priseEnChargeManuelle;
+    examensComplementairesValides;
+    ordonnanceValidee;
+}
+exports.CreateExamenDto = CreateExamenDto;
+__decorate([
+    (0, swagger_1.ApiProperty)({ example: 5, description: 'ID de la consultation concernée' }),
+    (0, class_transformer_1.Type)(() => Number),
+    (0, class_validator_1.IsInt)(),
+    __metadata("design:type", Number)
+], CreateExamenDto.prototype, "consultationId", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({
+        example: examens_entity_1.ExamenType.LABO,
+        enum: examens_entity_1.ExamenType,
+        description: 'Type global de l’examen',
+    }),
+    (0, class_validator_1.IsIn)(Object.values(examens_entity_1.ExamenType)),
+    __metadata("design:type", String)
+], CreateExamenDto.prototype, "type", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ example: 'Hématologie', description: 'Nature spécifique' }),
+    (0, class_validator_1.IsString)(),
+    (0, class_validator_1.MinLength)(2),
+    __metadata("design:type", String)
+], CreateExamenDto.prototype, "nature", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ example: 'CRP', description: 'Élément exact recherché' }),
+    (0, class_validator_1.IsString)(),
+    (0, class_validator_1.MinLength)(2),
+    __metadata("design:type", String)
+], CreateExamenDto.prototype, "elementRecherche", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ example: 'Analyse sanguine de routine', required: false }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], CreateExamenDto.prototype, "description", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({
+        required: false,
+        description: 'Résultats structurés selon le type d\'examen',
+        type: Object,
+    }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsObject)(),
+    __metadata("design:type", Object)
+], CreateExamenDto.prototype, "resultatsStructures", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ example: 'Résultat: CRP à 25mg/L', required: false }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], CreateExamenDto.prototype, "resultats", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ example: 'uploads/analyses/crp_26-04.pdf', required: false }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], CreateExamenDto.prototype, "fichier", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({
+        required: false,
+        description: 'Interprétation IA enrichie et structurée',
+        type: InterpretationIADto,
+    }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.ValidateNested)(),
+    (0, class_transformer_1.Type)(() => InterpretationIADto),
+    __metadata("design:type", InterpretationIADto)
+], CreateExamenDto.prototype, "interpretationIA", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({
+        required: false,
+        description: 'Diagnostics confirmés',
+        type: [String],
+    }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsArray)(),
+    (0, class_validator_1.IsString)({ each: true }),
+    __metadata("design:type", Array)
+], CreateExamenDto.prototype, "diagnosticsConfirmes", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ required: false, description: 'Prise en charge manuelle' }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], CreateExamenDto.prototype, "priseEnChargeManuelle", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({
+        required: false,
+        description: 'Examens complémentaires validés',
+        type: [ExamenComplementaireValideDto],
+    }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsArray)(),
+    (0, class_validator_1.ValidateNested)({ each: true }),
+    (0, class_transformer_1.Type)(() => ExamenComplementaireValideDto),
+    __metadata("design:type", Array)
+], CreateExamenDto.prototype, "examensComplementairesValides", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({
+        required: false,
+        description: 'Ordonnance validée',
+        type: [OrdonnanceValideeDto],
+    }),
+    (0, class_validator_1.IsOptional)(),
+    (0, class_validator_1.IsArray)(),
+    (0, class_validator_1.ValidateNested)({ each: true }),
+    (0, class_transformer_1.Type)(() => OrdonnanceValideeDto),
+    __metadata("design:type", Array)
+], CreateExamenDto.prototype, "ordonnanceValidee", void 0);
+//# sourceMappingURL=data:application/json;charset=utf-8;base64,eyJmaWxlIjoiQzpcXFVzZXJzXFxSdWZ1cyBNdXRvbWJvXFxhcHBtZWQtYmFja2VuZFxcc3JjXFxleGFtZW5zXFxkdG9cXGNyZWF0ZS1leGFtZW4uZHRvLnRzIiwibWFwcGluZ3MiOiI7Ozs7Ozs7Ozs7OztBQUFBLHFEQWV5QjtBQUN6Qix5REFBeUM7QUFDekMsNkNBQThDO0FBQzlDLHNEQUFvRjtBQUVwRixNQUFhLDZCQUE2QjtJQUNiLEtBQUssQ0FBVTtJQUcxQyxJQUFJLENBQWM7SUFDUyxXQUFXLENBQVU7Q0FDakQ7QUFORCxzRUFNQztBQUw0QjtJQUExQixJQUFBLHFCQUFXLEdBQUU7SUFBRSxJQUFBLDBCQUFRLEdBQUU7OzREQUFnQjtBQUcxQztJQUZDLElBQUEscUJBQVcsRUFBQyxFQUFFLElBQUksRUFBRSwyQkFBVSxFQUFFLENBQUM7SUFDakMsSUFBQSxzQkFBSSxFQUFDLE1BQU0sQ0FBQyxNQUFNLENBQUMsMkJBQVUsQ0FBQyxDQUFDOzsyREFDZDtBQUNTO0lBQTFCLElBQUEscUJBQVcsR0FBRTtJQUFFLElBQUEsMEJBQVEsR0FBRTs7a0VBQXNCO0FBR2xELE1BQWEsb0JBQW9CO0lBQ0osR0FBRyxDQUFVO0lBQ2IsS0FBSyxDQUFVO0lBQ2YsSUFBSSxDQUFVO0lBQ2QsU0FBUyxDQUFVO0lBQ25CLEtBQUssQ0FBVTtDQUMzQztBQU5ELG9EQU1DO0FBTDRCO0lBQTFCLElBQUEscUJBQVcsR0FBRTtJQUFFLElBQUEsMEJBQVEsR0FBRTs7aURBQWM7QUFDYjtJQUExQixJQUFBLHFCQUFXLEdBQUU7SUFBRSxJQUFBLDBCQUFRLEdBQUU7O21EQUFnQjtBQUNmO0lBQTFCLElBQUEscUJBQVcsR0FBRTtJQUFFLElBQUEsMEJBQVEsR0FBRTs7a0RBQWU7QUFDZDtJQUExQixJQUFBLHFCQUFXLEdBQUU7SUFBRSxJQUFBLDBCQUFRLEdBQUU7O3VEQUFvQjtBQUNuQjtJQUExQixJQUFBLHFCQUFXLEdBQUU7SUFBRSxJQUFBLDBCQUFRLEdBQUU7O21EQUFnQjtBQUc1Qzs7R0FFRztBQUNILE1BQWEsZ0JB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SSxFQUFDLEdBQUcsRUFBRSxDQUFDLG9CQUFvQixDQUFDOzswREFDVSIsIm5hbWVzIjpbXSwic291cmNlcyI6WyJDOlxcVXNlcnNcXFJ1ZnVzIE11dG9tYm9cXGFwcG1lZC1iYWNrZW5kXFxzcmNcXGV4YW1lbnNcXGR0b1xcY3JlYXRlLWV4YW1lbi5kdG8udHMiXSwic291cmNlc0NvbnRlbnQiOlsiaW1wb3J0IHtcbiAgSXNTdHJpbmcsXG4gIElzSW4sXG4gIElzT3B0aW9uYWwsXG4gIElzSW50LFxuICBNaW5MZW5ndGgsXG4gIFZhbGlkYXRlTmVzdGVkLFxuICBJc0FycmF5LFxuICBJc09iamVjdCxcbiAgSXNOdW1iZXIsXG4gIElzQm9vbGVhbixcbiAgSXNFbnVtLFxuICBJc0RhdGVTdHJpbmcsXG4gIE1pbixcbiAgTWF4LFxufSBmcm9tICdjbGFzcy12YWxpZGF0b3InO1xuaW1wb3J0IHsgVHlwZSB9IGZyb20gJ2NsYXNzLXRyYW5zZm9ybWVyJztcbmltcG9ydCB7IEFwaVByb3BlcnR5IH0gZnJvbSAnQG5lc3Rqcy9zd2FnZ2VyJztcbmltcG9ydCB7IEV4YW1lblR5cGUsIFJlc3VsdGF0U3RydWN0dXJlLCBJbnRlcnByZXRhdGlvbklBIH0gZnJvbSAnLi4vZXhhbWVucy5lbnRpdHknO1xuXG5leHBvcnQgY2xhc3MgRXhhbWVuQ29tcGxlbWVudGFpcmVWYWxpZGVEdG8ge1xuICBAQXBpUHJvcGVydHkoKSBASXNTdHJpbmcoKSB0aXRyZSE6IHN0cmluZztcbiAgQEFwaVByb3BlcnR5KHsgZW51bTogRXhhbWVuVHlwZSB9KVxuICBASXNJbihPYmplY3QudmFsdWVzKEV4YW1lblR5cGUpKVxuICB0eXBlITogRXhhbWVuVHlwZTtcbiAgQEFwaVByb3BlcnR5KCkgQElzU3RyaW5nKCkgZGVzY3JpcHRpb24hOiBzdHJpbmc7XG59XG5cbmV4cG9ydCBjbGFzcyBPcmRvbm5hbmNlVmFsaWRlZUR0byB7XG4gIEBBcGlQcm9wZXJ0eSgpIEBJc1N0cmluZygpIG5vbSE6IHN0cmluZztcbiAgQEFwaVByb3BlcnR5KCkgQElzU3RyaW5nKCkgZm9ybWUhOiBzdHJpbmc7XG4gIEBBcGlQcm9wZXJ0eSgpIEBJc1N0cmluZygpIGRvc2UhOiBzdHJpbmc7XG4gIEBBcGlQcm9wZXJ0eSgpIEBJc1N0cmluZygpIGZyZXF1ZW5jZSE6IHN0cmluZztcbiAgQEFwaVByb3BlcnR5KCkgQElzU3RyaW5nKCkgZHVyZWUhOiBzdHJpbmc7XG59XG5cbi8qKlxuICogRFRPcyBwb3VyIGxlcyByw6lzdWx0YXRzIHN0cnVjdHVyw6lzXG4gKi9cbmV4cG9ydCBjbGFzcyBQYXJhbWV0cmVMYWJvRHRvIHtcbiAgQEFwaVByb3BlcnR5KHsgZGVzY3JpcHRpb246ICdOb20gZHUgcGFyYW3DqHRyZScgfSlcbiAgQElzU3RyaW5nKClcbiAgbm9tITogc3RyaW5nO1xuXG4gIEBBcGlQcm9wZXJ0eSh7IGRlc2NyaXB0aW9uOiAnVmFsZXVyIG1lc3Vyw6llJyB9KVxuICB2YWxldXIhOiBzdHJpbmcgfCBudW1iZXI7XG5cbiAgQEFwaVByb3BlcnR5KHsgZGVzY3JpcHRpb246ICdVbml0w6kgZGUgbWVzdXJlJywgcmVxdWlyZWQ6IGZhbHNlIH0pXG4gIEBJc09wdGlvbmFsKClcbiAgQElzU3RyaW5nKClcbiAgdW5pdGU/OiBzdHJpbmc7XG5cbiAgQEFwaVByb3BlcnR5KHsgZGVzY3JpcHRpb246ICdWYWxldXIgbm9ybWFsZSBkZSByw6lmw6lyZW5jZScgfSlcbiAgQElzU3RyaW5nKClcbiAgdmFsZXVyTm9ybWFsZSE6IHN0cmluZztcblxuICBAQXBpUHJvcGVydHkoeyBcbiAgICBkZXNjcmlwdGlvbjogJ1N0YXR1dCBkdSBwYXJhbcOodHJlJyxcbiAgICBlbnVtOiBbJ05PUk1BTCcsICdFTEVWRScsICdESU1JTlVFJywgJ0NSSVRJUVVFJ11cbiAgfSlcbiAgQElzRW51bShbJ05PUk1BTCcsICdFTEVWRScsICdESU1JTlVFJywgJ0NSSVRJUVVFJ10pXG4gIHN0YXR1dCE6ICdOT1JNQUwnIHwgJ0VMRVZFJyB8ICdESU1JTlVFJyB8ICdDUklUSVFVRSc7XG5cbiAgQEFwaVByb3BlcnR5KHsgZGVzY3JpcHRpb246ICdDb21tZW50YWlyZSB0ZWNobmlxdWUnLCByZXF1aXJlZDogZmFsc2UgfSlcbiAgQElzT3B0aW9uYWwoKVxuICBASXNTdHJpbmcoKVxuICBjb21tZW50YWlyZT86IHN0cmluZztcbn1cblxuZXhwb3J0IGNsYXNzIFJlc3VsdGF0TGFib0R0byB7XG4gIEBBcGlQcm9wZXJ0eSh7IHR5cGU6IFtQYXJhbWV0cmVMYWJvRHRvXSB9KVxuICBASXNBcnJheSgpXG4gIEBWYWxpZGF0ZU5lc3RlZCh7IGVhY2g6IHRydWUgfSlcbiAgQFR5cGUoKCkgPT4gUGFyYW1ldHJlTGFib0R0bylcbiAgcGFyYW1ldHJlcyE6IFBhcmFtZXRyZUxhYm9EdG9bXTtcblxuICBAQXBpUHJvcGVydHkoeyByZXF1aXJlZDogZmFsc2UgfSlcbiAgQElzT3B0aW9uYWwoKVxuICBASXNTdHJpbmcoKVxuICBpbnRlcnByZXRhdGlvblRlY2huaXF1ZT86IHN0cmluZztcblxuICBAQXBpUHJvcGVydHkoeyByZXF1aXJlZDogZmFsc2UgfSlcbiAgQElzT3B0aW9uYWwoKVxuICBASXNTdHJpbmcoKVxuICBtZXRob2RlQW5hbHlzZT86IHN0cmluZztcblxuICBAQXBpUHJvcGVydHkoeyByZXF1aXJlZDogZmFsc2UgfSlcbiAgQElzT3B0aW9uYWwoKVxuICBASXNTdHJpbmcoKVxuICBsYWJvcmF0b2lyZT86IHN0cmluZztcblxuICBAQXBpUHJvcGVydHkoeyByZXF1aXJlZDogZmFsc2UgfSlcbiAgQElzT3B0aW9uYWwoKVxuICBASXNEYXRlU3RyaW5nKClcbiAgZGF0ZVByZWxldmVtZW50PzogRGF0ZTtcblxuICBAQXBpUHJvcGVydHkoeyByZXF1aXJlZDogZmFsc2UgfSlcbiAgQElzT3B0aW9uYWwoKVxuICBASXNCb29sZWFuKClcbiAgamV1bj86IGJvb2xlYW47XG59XG5cbmV4cG9ydCBjbGFzcyBNZXN1cmVEdG8ge1xuICBAQXBpUHJvcGVydHkoKVxuICBASXNTdHJpbmcoKVxuICBub20hOiBzdHJpbmc7XG5cbiAgQEFwaVByb3BlcnR5KClcbiAgQElzTnVtYmVyKClcbiAgdmFsZXVyITogbnVtYmVyO1xuXG4gIEBBcGlQcm9wZXJ0eSgpXG4gIEBJc1N0cmluZygpXG4gIHVuaXRlITogc3RyaW5nO1xufVxuXG5leHBvcnQgY2xhc3MgQXNwZWN0SW1hZ2VyaWVEdG8ge1xuICBAQXBpUHJvcGVydHkoKVxuICBASXNTdHJpbmcoKVxuICBzdHJ1Y3R1cmUhOiBzdHJpbmc7XG5cbiAgQEFwaVByb3BlcnR5KClcbiAgQElzU3RyaW5nKClcbiAgZGVzY3JpcHRpb24hOiBzdHJpbmc7XG5cbiAgQEFwaVByb3BlcnR5KClcbiAgQElzQm9vbGVhbigpXG4gIG5vcm1hbGUhOiBib29sZWFuO1xuXG4gIEBBcGlQcm9wZXJ0eSh7IHR5cGU6IFtNZXN1cmVEdG9dLCByZXF1aXJlZDogZmFsc2UgfSlcbiAgQElzT3B0aW9uYWwoKVxuICBASXNBcnJheSgpXG4gIEBWYWxpZGF0ZU5lc3RlZCh7IGVhY2g6IHRydWUgfSlcbiAgQFR5cGUoKCkgPT4gTWVzdXJlRHRvKVxuICBtZXN1cmVzPzogTWVzdXJlRHRvW107XG59XG5cbmV4cG9ydCBjbGFzcyBSZXN1bHRhdEltYWdlcmllRHRvIHtcbiAgQEFwaVByb3BlcnR5KClcbiAgQElzU3RyaW5nKClcbiAgdGVjaG5pcXVlITogc3RyaW5nO1xuXG4gIEBBcGlQcm9wZXJ0eSgpXG4gIEBJc1N0cmluZygpXG4gIG9yZ2FuZUV0dWRpZSE6IHN0cmluZztcblxuICBAQXBpUHJvcGVydHkoeyB0eXBlOiBbQXNwZWN0SW1hZ2VyaWVEdG9dIH0pXG4gIEBJc0FycmF5KClcbiAgQFZhbGlkYXRlTmVzdGVkKHsgZWFjaDogdHJ1ZSB9KVxuICBAVHlwZSgoKSA9PiBBc3BlY3RJbWFnZXJpZUR0bylcbiAgYXNwZWN0cyE6IEFzcGVjdEltYWdlcmllRHRvW107XG5cbiAgQEFwaVByb3BlcnR5KClcbiAgQElzU3RyaW5nKClcbiAgY29uY2x1c2lvbiE6IHN0cmluZztcblxuICBAQXBpUHJvcGVydHkoeyBcbiAgICBlbnVtOiBbJ0VYQ0VMTEVOVEUnLCAnQk9OTkUnLCAnTU9ZRU5ORScsICdMSU1JVEVFJ11cbiAgfSlcbiAgQElzRW51bShbJ0VYQ0VMTEVOVEUnLCAnQk9OTkUnLCAnTU9ZRU5ORScsICdMSU1JVEVFJ10pXG4gIHF1YWxpdGVJbWFnZSE6ICdFWENFTExFTlRFJyB8ICdCT05ORScgfCAnTU9ZRU5ORScgfCAnTElNSVRFRSc7XG5cbiAgQEFwaVByb3BlcnR5KHsgcmVxdWlyZWQ6IGZhbHNlIH0pXG4gIEBJc09wdGlvbmFsKClcbiAgQElzQm9vbGVhbigpXG4gIHByb2R1aXRDb250cmFzdGU/OiBib29sZWFuO1xuXG4gIEBBcGlQcm9wZXJ0eSh7IHR5cGU6IFtTdHJpbmddLCByZXF1aXJlZDogZmFsc2UgfSlcbiAgQElzT3B0aW9uYWwoKVxuICBASXNBcnJheSgpXG4gIEBJc1N0cmluZyh7IGVhY2g6IHRydWUgfSlcbiAgYXJ0ZWZhY3RzPzogc3RyaW5nW107XG59XG5cbi8qKlxuICogRFRPIHBvdXIgbCdpbnRlcnByw6l0YXRpb24gSUEgZW5yaWNoaWVcbiAqL1xuZXhwb3J0IGNsYXNzIEV2YWx1YXRpb25DbGluaXF1ZUR0byB7XG4gIEBBcGlQcm9wZXJ0eSh7IGVudW06IFsnTk9STUFMJywgJ0FOT1JNQUwnLCAnTElNSVRFJywgJ0NSSVRJUVVFJ10gfSlcbiAgQElzRW51bShbJ05PUk1BTCcsICdBTk9STUFMJywgJ0xJTUlURScsICdDUklUSVFVRSddKVxuICBub3JtYWxpdGUhOiAnTk9STUFMJyB8ICdBTk9STUFMJyB8ICdMSU1JVEUnIHwgJ0NSSVRJUVVFJztcblxuICBAQXBpUHJvcGVydHkoeyBlbnVtOiBbJ0JBU1NFJywgJ01PWUVOTkUnLCAnSEFVVEUnLCAnQ1JJVElRVUUnXSB9KVxuICBASXNFbnVtKFsnQkFTU0UnLCAnTU9ZRU5ORScsICdIQVVURScsICdDUklUSVFVRSddKVxuICB1cmdlbmNlITogJ0JBU1NFJyB8ICdNT1lFTk5FJyB8ICdIQVVURScgfCAnQ1JJVElRVUUnO1xuXG4gIEBBcGlQcm9wZXJ0eSh7IGVudW06IFsnRkFJQkxFJywgJ01PREVSRUUnLCAnRUxFVkVFJywgJ0NSSVRJUVVFJ10gfSlcbiAgQElzRW51bShbJ0ZBSUJMRScsICdNT0RFUkVFJywgJ0VMRVZFRScsICdDUklUSVFVRSddKVxuICBzaWduaWZpY2FuY2VDbGluaWNxdWUhOiAnRkFJQkxFJyB8ICdNT0RFUkVFJyB8ICdFTEVWRUUnIHwgJ0NSSVRJUVVFJztcbn1cblxuZXhwb3J0IGNsYXNzIEFub21hbGllRHRvIHtcbiAgQEFwaVByb3BlcnR5KHsgZW51bTogWydCSU9MT0dJUVVFJywgJ01PUlBIT0xPR0lRVUUnLCAnRk9OQ1RJT05ORUxMRSddIH0pXG4gIEBJc0VudW0oWydCSU9MT0dJUVVFJywgJ01PUlBIT0xPR0lRVUUnLCAnRk9OQ1RJT05ORUxMRSddKVxuICB0eXBlITogJ0JJT0xPR0lRVUUnIHwgJ01PUlBIT0xPR0lRVUUnIHwgJ0ZPTkNUSU9OTkVMTEUnO1xuXG4gIEBBcGlQcm9wZXJ0eSgpXG4gIEBJc1N0cmluZygpXG4gIGRlc2NyaXB0aW9uITogc3RyaW5nO1xuXG4gIEBBcGlQcm9wZXJ0eSh7IGVudW06IFsnTEVHRVJFJywgJ01PREVSRUUnLCAnU0VWRVJFJywgJ0NSSVRJUVVFJ10gfSlcbiAgQElzRW51bShbJ0xFR0VSRScsICdNT0RFUkVFJywgJ1NFVkVSRScsICdDUklUSVFVRSddKVxuICBzZXZlcml0ZSE6ICdMRUdFUkUnIHwgJ01PREVSRUUnIHwgJ1NFVkVSRScgfCAnQ1JJVElRVUUnO1xuXG4gIEBBcGlQcm9wZXJ0eSh7IHR5cGU6IFtTdHJpbmddLCByZXF1aXJlZDogZmFsc2UgfSlcbiAgQElzT3B0aW9uYWwoKVxuICBASXNBcnJheSgpXG4gIEBJc1N0cmluZyh7IGVhY2g6IHRydWUgfSlcbiAgbG9jYWxpc2F0aW9ucz86IHN0cmluZ1tdO1xufVxuXG5leHBvcnQgY2xhc3MgRGlhZ25vc3RpY1N1Z2dlcmVEdG8ge1xuICBAQXBpUHJvcGVydHkoKVxuICBASXNTdHJpbmcoKVxuICBkaWFnbm9zdGljITogc3RyaW5nO1xuXG4gIEBBcGlQcm9wZXJ0eSh7IG1pbmltdW06IDAsIG1heGltdW06IDEwMCB9KVxuICBASXNOdW1iZXIoKVxuICBATWluKDApXG4gIEBNYXgoMTAwKVxuICBwcm9iYWJpbGl0ZSE6IG51bWJlcjtcblxuICBAQXBpUHJvcGVydHkoeyB0eXBlOiBbU3RyaW5nXSB9KVxuICBASXNBcnJheSgpXG4gIEBJc1N0cmluZyh7IGVhY2g6IHRydWUgfSlcbiAgYXJndW1lbnRzITogc3RyaW5nW107XG5cbiAgQEFwaVByb3BlcnR5KHsgcmVxdWlyZWQ6IGZhbHNlIH0pXG4gIEBJc09wdGlvbmFsKClcbiAgQElzU3RyaW5nKClcbiAgY29kZUlDRDEwPzogc3RyaW5nO1xufVxuXG5leHBvcnQgY2xhc3MgSW50ZXJwcmV0YXRpb25JQUR0byB7XG4gIEBBcGlQcm9wZXJ0eSgpXG4gIEBJc1N0cmluZygpXG4gIHZlcnNpb25BbGdvcml0aG1lITogc3RyaW5nO1xuXG4gIEBBcGlQcm9wZXJ0eSgpXG4gIEBJc0RhdGVTdHJpbmcoKVxuICBkYXRlQW5hbHlzZSE6IERhdGU7XG5cbiAgQEFwaVByb3BlcnR5KHsgbWluaW11bTogMCwgbWF4aW11bTogMTAwIH0pXG4gIEBJc051bWJlcigpXG4gIEBNaW4oMClcbiAgQE1heCgxMDApXG4gIHNjb3JlQ29uZmlhbmNlITogbnVtYmVyO1xuXG4gIEBBcGlQcm9wZXJ0eSh7IHJlcXVpcmVkOiBmYWxzZSB9KVxuICBASXNPcHRpb25hbCgpXG4gIEBJc051bWJlcigpXG4gIHRlbXBzQW5hbHlzZT86IG51bWJlcjtcblxuICBAQXBpUHJvcGVydHkoKVxuICBASXNTdHJpbmcoKVxuICByZXN1bWUhOiBzdHJpbmc7XG5cbiAgQEFwaVByb3BlcnR5KHsgdHlwZTogRXZhbHVhdGlvbkNsaW5pcXVlRHRvIH0pXG4gIEBWYWxpZGF0ZU5lc3RlZCgpXG4gIEBUeXBlKCgpID0+IEV2YWx1YXRpb25DbGluaXF1ZUR0bylcbiAgZXZhbHVhdGlvbiE6IEV2YWx1YXRpb25DbGluaXF1ZUR0bztcblxuICBAQXBpUHJvcGVydHkoeyB0eXBlOiBbQW5vbWFsaWVEdG9dLCByZXF1aXJlZDogZmFsc2UgfSlcbiAgQElzT3B0aW9uYWwoKVxuICBASXNBcnJheSgpXG4gIEBWYWxpZGF0ZU5lc3RlZCh7IGVhY2g6IHRydWUgfSlcbiAgQFR5cGUoKCkgPT4gQW5vbWFsaWVEdG8pXG4gIGFub21hbGllcz86IEFub21hbGllRHRvW107XG5cbiAgQEFwaVByb3BlcnR5KHsgdHlwZTogW0RpYWdub3N0aWNTdWdnZXJlRHRvXSwgcmVxdWlyZWQ6IGZhbHNlIH0pXG4gIEBJc09wdGlvbmFsKClcbiAgQElzQXJyYXkoKVxuICBAVmFsaWRhdGVOZXN0ZWQoeyBlYWNoOiB0cnVlIH0pXG4gIEBUeXBlKCgpID0+IERpYWdub3N0aWNTdWdnZXJlRHRvKVxuICBkaWFnbm9zdGljc1N1Z2dlcmVzPzogRGlhZ25vc3RpY1N1Z2dlcmVEdG9bXTtcblxuICAvLyBBdXRyZXMgcHJvcHJpw6l0w6lzIHNlbG9uIGwnaW50ZXJmYWNlIEludGVycHJldGF0aW9uSUEuLi5cbn1cblxuZXhwb3J0IGNsYXNzIENyZWF0ZUV4YW1lbkR0byB7XG4gIEBBcGlQcm9wZXJ0eSh7IGV4YW1wbGU6IDUsIGRlc2NyaXB0aW9uOiAnSUQgZGUgbGEgY29uc3VsdGF0aW9uIGNvbmNlcm7DqWUnIH0pXG4gIEBUeXBlKCgpID0+IE51bWJlcilcbiAgQElzSW50KClcbiAgY29uc3VsdGF0aW9uSWQhOiBudW1iZXI7XG5cbiAgQEFwaVByb3BlcnR5KHtcbiAgICBleGFtcGxlOiBFeGFtZW5UeXBlLkxBQk8sXG4gICAgZW51bTogRXhhbWVuVHlwZSxcbiAgICBkZXNjcmlwdGlvbjogJ1R5cGUgZ2xvYmFsIGRlIGzigJlleGFtZW4nLFxuICB9KVxuICBASXNJbihPYmplY3QudmFsdWVzKEV4YW1lblR5cGUpKVxuICB0eXBlITogRXhhbWVuVHlwZTtcblxuICBAQXBpUHJvcGVydHkoeyBleGFtcGxlOiAnSMOpbWF0b2xvZ2llJywgZGVzY3JpcHRpb246ICdOYXR1cmUgc3DDqWNpZmlxdWUnIH0pXG4gIEBJc1N0cmluZygpXG4gIEBNaW5MZW5ndGgoMilcbiAgbmF0dXJlITogc3RyaW5nO1xuXG4gIEBBcGlQcm9wZXJ0eSh7IGV4YW1wbGU6ICdDUlAnLCBkZXNjcmlwdGlvbjogJ8OJbMOpbWVudCBleGFjdCByZWNoZXJjaMOpJyB9KVxuICBASXNTdHJpbmcoKVxuICBATWluTGVuZ3RoKDIpXG4gIGVsZW1lbnRSZWNoZXJjaGUhOiBzdHJpbmc7XG5cbiAgQEFwaVByb3BlcnR5KHsgZXhhbXBsZTogJ0FuYWx5c2Ugc2FuZ3VpbmUgZGUgcm91dGluZScsIHJlcXVpcmVkOiBmYWxzZSB9KVxuICBASXNPcHRpb25hbCgpXG4gIEBJc1N0cmluZygpXG4gIGRlc2NyaXB0aW9uPzogc3RyaW5nO1xuXG4gIEBBcGlQcm9wZXJ0eSh7XG4gICAgcmVxdWlyZWQ6IGZhbHNlLFxuICAgIGRlc2NyaXB0aW9uOiAnUsOpc3VsdGF0cyBzdHJ1Y3R1csOpcyBzZWxvbiBsZSB0eXBlIGRcXCdleGFtZW4nLFxuICAgIHR5cGU6IE9iamVjdCxcbiAgfSlcbiAgQElzT3B0aW9uYWwoKVxuICBASXNPYmplY3QoKVxuICByZXN1bHRhdHNTdHJ1Y3R1cmVzPzogUmVzdWx0YXRTdHJ1Y3R1cmU7XG5cbiAgQEFwaVByb3BlcnR5KHsgZXhhbXBsZTogJ1LDqXN1bHRhdDogQ1JQIMOgIDI1bWcvTCcsIHJlcXVpcmVkOiBmYWxzZSB9KVxuICBASXNPcHRpb25hbCgpXG4gIEBJc1N0cmluZygpXG4gIHJlc3VsdGF0cz86IHN0cmluZztcblxuICBAQXBpUHJvcGVydHkoeyBleGFtcGxlOiAndXBsb2Fkcy9hbmFseXNlcy9jcnBfMjYtMDQucGRmJywgcmVxdWlyZWQ6IGZhbHNlIH0pXG4gIEBJc09wdGlvbmFsKClcbiAgQElzU3RyaW5nKClcbiAgZmljaGllcj86IHN0cmluZztcblxuICBAQXBpUHJvcGVydHkoe1xuICAgIHJlcXVpcmVkOiBmYWxzZSxcbiAgICBkZXNjcmlwdGlvbjogJ0ludGVycHLDqXRhdGlvbiBJQSBlbnJpY2hpZSBldCBzdHJ1Y3R1csOpZScsXG4gICAgdHlwZTogSW50ZXJwcmV0YXRpb25JQUR0byxcbiAgfSlcbiAgQElzT3B0aW9uYWwoKVxuICBAVmFsaWRhdGVOZXN0ZWQoKVxuICBAVHlwZSgoKSA9PiBJbnRlcnByZXRhdGlvbklBRHRvKVxuICBpbnRlcnByZXRhdGlvbklBPzogSW50ZXJwcmV0YXRpb25JQUR0bztcblxuICBAQXBpUHJvcGVydHkoe1xuICAgIHJlcXVpcmVkOiBmYWxzZSxcbiAgICBkZXNjcmlwdGlvbjogJ0RpYWdub3N0aWNzIGNvbmZpcm3DqXMnLFxuICAgIHR5cGU6IFtTdHJpbmddLFxuICB9KVxuICBASXNPcHRpb25hbCgpXG4gIEBJc0FycmF5KClcbiAgQElzU3RyaW5nKHsgZWFjaDogdHJ1ZSB9KVxuICBkaWFnbm9zdGljc0NvbmZpcm1lcz86IHN0cmluZ1tdO1xuXG4gIEBBcGlQcm9wZXJ0eSh7IHJlcXVpcmVkOiBmYWxzZSwgZGVzY3JpcHRpb246ICdQcmlzZSBlbiBjaGFyZ2UgbWFudWVsbGUnIH0pXG4gIEBJc09wdGlvbmFsKClcbiAgQElzU3RyaW5nKClcbiAgcHJpc2VFbkNoYXJnZU1hbnVlbGxlPzogc3RyaW5nO1xuXG4gIEBBcGlQcm9wZXJ0eSh7XG4gICAgcmVxdWlyZWQ6IGZhbHNlLFxuICAgIGRlc2NyaXB0aW9uOiAnRXhhbWVucyBjb21wbMOpbWVudGFpcmVzIHZhbGlkw6lzJyxcbiAgICB0eXBlOiBbRXhhbWVuQ29tcGxlbWVudGFpcmVWYWxpZGVEdG9dLFxuICB9KVxuICBASXNPcHRpb25hbCgpXG4gIEBJc0FycmF5KClcbiAgQFZhbGlkYXRlTmVzdGVkKHsgZWFjaDogdHJ1ZSB9KVxuICBAVHlwZSgoKSA9PiBFeGFtZW5Db21wbGVtZW50YWlyZVZhbGlkZUR0bylcbiAgZXhhbWVuc0NvbXBsZW1lbnRhaXJlc1ZhbGlkZXM/OiBFeGFtZW5Db21wbGVtZW50YWlyZVZhbGlkZUR0b1tdO1xuXG4gIEBBcGlQcm9wZXJ0eSh7XG4gICAgcmVxdWlyZWQ6IGZhbHNlLFxuICAgIGRlc2NyaXB0aW9uOiAnT3Jkb25uYW5jZSB2YWxpZMOpZScsXG4gICAgdHlwZTogW09yZG9ubmFuY2VWYWxpZGVlRHRvXSxcbiAgfSlcbiAgQElzT3B0aW9uYWwoKVxuICBASXNBcnJheSgpXG4gIEBWYWxpZGF0ZU5lc3RlZCh7IGVhY2g6IHRydWUgfSlcbiAgQFR5cGUoKCkgPT4gT3Jkb25uYW5jZVZhbGlkZWVEdG8pXG4gIG9yZG9ubmFuY2VWYWxpZGVlPzogT3Jkb25uYW5jZVZhbGlkZWVEdG9bXTtcbn1cbiJdLCJ2ZXJzaW9uIjozfQ==

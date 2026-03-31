@@ -310,10 +310,11 @@ async function bootstrap() {
 
     // CORS configuration
     const corsOrigin = configService.get<string>('CORS_ORIGIN', '');
-    const allowedOrigins = corsOrigin
-      .split(',')
-      .map((origin: string) => origin.trim())
-      .filter((o: string) => Boolean(o));
+    const allowedOrigins = [
+      ...corsOrigin.split(',').map((origin: string) => origin.trim()).filter((o: string) => Boolean(o)),
+      'https://app.mediqora.org',
+      'https://mediqora.org'
+    ];
 
     // ✅ CORS strict - Protection contre les attaques CSRF
     const devOrigins = [

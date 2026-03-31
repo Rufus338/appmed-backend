@@ -1,0 +1,38 @@
+af5ae4980b4d21e2281b9ec07624c954
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.IsValidCityForCountry = IsValidCityForCountry;
+const class_validator_1 = require("class-validator");
+const country_state_city_1 = require("country-state-city");
+/**
+ * Valide que la ville appartient bien au pays (code ISO).
+ * @param countryProperty Nom de la propriété pays dans le DTO (ex: 'country')
+ */
+function IsValidCityForCountry(countryProperty, validationOptions) {
+    return function (object, propertyName) {
+        (0, class_validator_1.registerDecorator)({
+            name: 'IsValidCityForCountry',
+            target: object.constructor,
+            propertyName,
+            constraints: [countryProperty],
+            options: validationOptions || {},
+            validator: {
+                validate(city, args) {
+                    const [countryPropName] = args.constraints;
+                    const countryCode = args.object[countryPropName]; // code ISO: 'FR', 'CD', etc.
+                    if (!countryCode || !city || typeof city !== 'string')
+                        return false;
+                    const cities = country_state_city_1.City.getCitiesOfCountry(countryCode);
+                    return (Array.isArray(cities) &&
+                        cities.some((c) => c.name.toLowerCase() === city.toLowerCase()));
+                },
+                defaultMessage(args) {
+                    const [countryPropName] = args.constraints;
+                    const countryCode = args.object[countryPropName];
+                    return `La ville "${args.value}" n'est pas valide pour le pays "${countryCode}".`;
+                },
+            },
+        });
+    };
+}
+//# sourceMappingURL=data:application/json;charset=utf-8;base64,eyJmaWxlIjoiQzpcXFVzZXJzXFxSdWZ1cyBNdXRvbWJvXFxhcHBtZWQtYmFja2VuZFxcc3JjXFxjb21tb25cXGlzLXZhbGlkLWNpdHktZm9yLWNvdW50cnkuZGVjb3JhdG9yLnRzIiwibWFwcGluZ3MiOiI7O0FBV0Esc0RBOEJDO0FBekNELHFEQUl5QjtBQUN6QiwyREFBMEM7QUFFMUM7OztHQUdHO0FBQ0gsU0FBZ0IscUJBQXFCLENBQ25DLGVBQXVCLEVBQ3ZCLGlCQUFxQztJQUVyQyxPQUFPLFVBQVUsTUFBVyxFQUFFLFlBQW9CO1FBQ2hELElBQUEsbUNBQWlCLEVBQUM7WUFDaEIsSUFBSSxFQUFFLHVCQUF1QjtZQUM3QixNQUFNLEVBQUUsTUFBTSxDQUFDLFdBQVc7WUFDMUIsWUFBWTtZQUNaLFdBQVcsRUFBRSxDQUFDLGVBQWUsQ0FBQztZQUM5QixPQUFPLEVBQUUsaUJBQWlCLElBQUksRUFBRTtZQUNoQyxTQUFTLEVBQUU7Z0JBQ1QsUUFBUSxDQUFDLElBQVMsRUFBRSxJQUF5QjtvQkFDM0MsTUFBTSxDQUFDLGVBQWUsQ0FBQyxHQUFHLElBQUksQ0FBQyxXQUFXLENBQUM7b0JBQzNDLE1BQU0sV0FBVyxHQUFJLElBQUksQ0FBQyxNQUFjLENBQUMsZUFBZSxDQUFDLENBQUMsQ0FBQyw2QkFBNkI7b0JBQ3hGLElBQUksQ0FBQyxXQUFXLElBQUksQ0FBQyxJQUFJLElBQUksT0FBTyxJQUFJLEtBQUssUUFBUTt3QkFBRSxPQUFPLEtBQUssQ0FBQztvQkFDcEUsTUFBTSxNQUFNLEdBQUcseUJBQUksQ0FBQyxrQkFBa0IsQ0FBQyxXQUFXLENBQUMsQ0FBQztvQkFDcEQsT0FBTyxDQUNMLEtBQUssQ0FBQyxPQUFPLENBQUMsTUFBTSxDQUFDO3dCQUNyQixNQUFNLENBQUMsSUFBSSxDQUFDLENBQUMsQ0FBQyxFQUFFLEVBQUUsQ0FBQyxDQUFDLENBQUMsSUFBSSxDQUFDLFdBQVcsRUFBRSxLQUFLLElBQUksQ0FBQyxXQUFXLEVBQUUsQ0FBQyxDQUNoRSxDQUFDO2dCQUNKLENBQUM7Z0JBQ0QsY0FBYyxDQUFDLElBQXlCO29CQUN0QyxNQUFNLENBQUMsZUFBZSxDQUFDLEdBQUcsSUFBSSxDQUFDLFdBQVcsQ0FBQztvQkFDM0MsTUFBTSxXQUFXLEdBQUksSUFBSSxDQUFDLE1BQWMsQ0FBQyxlQUFlLENBQUMsQ0FBQztvQkFDMUQsT0FBTyxhQUFhLElBQUksQ0FBQyxLQUFLLG9DQUFvQyxXQUFXLElBQUksQ0FBQztnQkFDcEYsQ0FBQzthQUNGO1NBQ0YsQ0FBQyxDQUFDO0lBQ0wsQ0FBQyxDQUFDO0FBQ0osQ0FBQyIsIm5hbWVzIjpbXSwic291cmNlcyI6WyJDOlxcVXNlcnNcXFJ1ZnVzIE11dG9tYm9cXGFwcG1lZC1iYWNrZW5kXFxzcmNcXGNvbW1vblxcaXMtdmFsaWQtY2l0eS1mb3ItY291bnRyeS5kZWNvcmF0b3IudHMiXSwic291cmNlc0NvbnRlbnQiOlsiaW1wb3J0IHtcbiAgcmVnaXN0ZXJEZWNvcmF0b3IsXG4gIFZhbGlkYXRpb25PcHRpb25zLFxuICBWYWxpZGF0aW9uQXJndW1lbnRzLFxufSBmcm9tICdjbGFzcy12YWxpZGF0b3InO1xuaW1wb3J0IHsgQ2l0eSB9IGZyb20gJ2NvdW50cnktc3RhdGUtY2l0eSc7XG5cbi8qKlxuICogVmFsaWRlIHF1ZSBsYSB2aWxsZSBhcHBhcnRpZW50IGJpZW4gYXUgcGF5cyAoY29kZSBJU08pLlxuICogQHBhcmFtIGNvdW50cnlQcm9wZXJ0eSBOb20gZGUgbGEgcHJvcHJpw6l0w6kgcGF5cyBkYW5zIGxlIERUTyAoZXg6ICdjb3VudHJ5JylcbiAqL1xuZXhwb3J0IGZ1bmN0aW9uIElzVmFsaWRDaXR5Rm9yQ291bnRyeShcbiAgY291bnRyeVByb3BlcnR5OiBzdHJpbmcsXG4gIHZhbGlkYXRpb25PcHRpb25zPzogVmFsaWRhdGlvbk9wdGlvbnMsXG4pIHtcbiAgcmV0dXJuIGZ1bmN0aW9uIChvYmplY3Q6IGFueSwgcHJvcGVydHlOYW1lOiBzdHJpbmcpIHtcbiAgICByZWdpc3RlckRlY29yYXRvcih7XG4gICAgICBuYW1lOiAnSXNWYWxpZENpdHlGb3JDb3VudHJ5JyxcbiAgICAgIHRhcmdldDogb2JqZWN0LmNvbnN0cnVjdG9yLFxuICAgICAgcHJvcGVydHlOYW1lLFxuICAgICAgY29uc3RyYWludHM6IFtjb3VudHJ5UHJvcGVydHldLFxuICAgICAgb3B0aW9uczogdmFsaWRhdGlvbk9wdGlvbnMgfHwge30sXG4gICAgICB2YWxpZGF0b3I6IHtcbiAgICAgICAgdmFsaWRhdGUoY2l0eTogYW55LCBhcmdzOiBWYWxpZGF0aW9uQXJndW1lbnRzKSB7XG4gICAgICAgICAgY29uc3QgW2NvdW50cnlQcm9wTmFtZV0gPSBhcmdzLmNvbnN0cmFpbnRzO1xuICAgICAgICAgIGNvbnN0IGNvdW50cnlDb2RlID0gKGFyZ3Mub2JqZWN0IGFzIGFueSlbY291bnRyeVByb3BOYW1lXTsgLy8gY29kZSBJU086ICdGUicsICdDRCcsIGV0Yy5cbiAgICAgICAgICBpZiAoIWNvdW50cnlDb2RlIHx8ICFjaXR5IHx8IHR5cGVvZiBjaXR5ICE9PSAnc3RyaW5nJykgcmV0dXJuIGZhbHNlO1xuICAgICAgICAgIGNvbnN0IGNpdGllcyA9IENpdHkuZ2V0Q2l0aWVzT2ZDb3VudHJ5KGNvdW50cnlDb2RlKTtcbiAgICAgICAgICByZXR1cm4gKFxuICAgICAgICAgICAgQXJyYXkuaXNBcnJheShjaXRpZXMpICYmXG4gICAgICAgICAgICBjaXRpZXMuc29tZSgoYykgPT4gYy5uYW1lLnRvTG93ZXJDYXNlKCkgPT09IGNpdHkudG9Mb3dlckNhc2UoKSlcbiAgICAgICAgICApO1xuICAgICAgICB9LFxuICAgICAgICBkZWZhdWx0TWVzc2FnZShhcmdzOiBWYWxpZGF0aW9uQXJndW1lbnRzKSB7XG4gICAgICAgICAgY29uc3QgW2NvdW50cnlQcm9wTmFtZV0gPSBhcmdzLmNvbnN0cmFpbnRzO1xuICAgICAgICAgIGNvbnN0IGNvdW50cnlDb2RlID0gKGFyZ3Mub2JqZWN0IGFzIGFueSlbY291bnRyeVByb3BOYW1lXTtcbiAgICAgICAgICByZXR1cm4gYExhIHZpbGxlIFwiJHthcmdzLnZhbHVlfVwiIG4nZXN0IHBhcyB2YWxpZGUgcG91ciBsZSBwYXlzIFwiJHtjb3VudHJ5Q29kZX1cIi5gO1xuICAgICAgICB9LFxuICAgICAgfSxcbiAgICB9KTtcbiAgfTtcbn1cbiJdLCJ2ZXJzaW9uIjozfQ==

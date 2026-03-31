@@ -1,0 +1,193 @@
+e9fd77ebd0d6bc2f32edd0448e0f27ae
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.NurseAction = exports.NurseActionPriority = exports.NurseActionStatus = exports.NurseActionType = void 0;
+const typeorm_1 = require("typeorm");
+const patient_entity_1 = require("../patient/patient.entity");
+const staff_entity_1 = require("../staff/staff.entity");
+var NurseActionType;
+(function (NurseActionType) {
+    NurseActionType["CARE"] = "CARE";
+    NurseActionType["INJECTION"] = "INJECTION";
+    NurseActionType["VITAL_SIGNS"] = "VITAL_SIGNS";
+    NurseActionType["MEDICATION_ADMIN"] = "MEDICATION_ADMIN";
+    NurseActionType["OBSERVATION"] = "OBSERVATION";
+    NurseActionType["WOUND_CARE"] = "WOUND_CARE";
+    NurseActionType["MONITORING"] = "MONITORING";
+    NurseActionType["HYGIENE"] = "HYGIENE";
+    NurseActionType["POSITIONING"] = "POSITIONING";
+    NurseActionType["NUTRITION"] = "NUTRITION";
+    NurseActionType["MOBILITY"] = "MOBILITY";
+    NurseActionType["OTHER"] = "OTHER";
+})(NurseActionType || (exports.NurseActionType = NurseActionType = {}));
+var NurseActionStatus;
+(function (NurseActionStatus) {
+    NurseActionStatus["PENDING"] = "PENDING";
+    NurseActionStatus["IN_PROGRESS"] = "IN_PROGRESS";
+    NurseActionStatus["DONE"] = "DONE";
+    NurseActionStatus["REFUSED"] = "REFUSED";
+    NurseActionStatus["INCIDENT"] = "INCIDENT";
+    NurseActionStatus["CANCELLED"] = "CANCELLED";
+    NurseActionStatus["DELEGATED"] = "DELEGATED";
+})(NurseActionStatus || (exports.NurseActionStatus = NurseActionStatus = {}));
+var NurseActionPriority;
+(function (NurseActionPriority) {
+    NurseActionPriority["LOW"] = "LOW";
+    NurseActionPriority["NORMAL"] = "NORMAL";
+    NurseActionPriority["HIGH"] = "HIGH";
+    NurseActionPriority["URGENT"] = "URGENT";
+})(NurseActionPriority || (exports.NurseActionPriority = NurseActionPriority = {}));
+let NurseAction = class NurseAction {
+    id;
+    patient;
+    staff; // Infirmier qui effectue l'action
+    typeAction;
+    description;
+    dateTime;
+    statut;
+    priority;
+    remarques;
+    complications;
+    dureeMinutes; // Durée de l'action en minutes
+    heureDebut; // Heure de début effective
+    heureFin; // Heure de fin effective
+    materielUtilise; // Matériel utilisé pour l'action
+    lieu; // Lieu où l'action a été effectuée
+    protocoleReference; // Référence au protocole suivi
+    isUrgent; // Action urgente
+    needsFollowUp; // Nécessite un suivi
+    followUpDate; // Date de suivi prévue
+    staffIdModified; // ID du staff qui a modifié en dernier
+    createdAt;
+    updatedAt;
+};
+exports.NurseAction = NurseAction;
+__decorate([
+    (0, typeorm_1.PrimaryGeneratedColumn)(),
+    __metadata("design:type", Number)
+], NurseAction.prototype, "id", void 0);
+__decorate([
+    (0, typeorm_1.ManyToOne)(() => patient_entity_1.Patient, { onDelete: 'CASCADE', nullable: false }),
+    (0, typeorm_1.JoinColumn)({ name: 'patient_id' }),
+    __metadata("design:type", patient_entity_1.Patient)
+], NurseAction.prototype, "patient", void 0);
+__decorate([
+    (0, typeorm_1.ManyToOne)(() => staff_entity_1.Staff, { onDelete: 'CASCADE', nullable: false }),
+    (0, typeorm_1.JoinColumn)({ name: 'staff_id' }),
+    __metadata("design:type", staff_entity_1.Staff)
+], NurseAction.prototype, "staff", void 0);
+__decorate([
+    (0, typeorm_1.Column)({
+        type: 'varchar',
+        length: 50,
+        enum: NurseActionType,
+        default: NurseActionType.CARE,
+    }),
+    __metadata("design:type", String)
+], NurseAction.prototype, "typeAction", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ type: 'text' }),
+    __metadata("design:type", String)
+], NurseAction.prototype, "description", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ type: 'timestamp' }),
+    __metadata("design:type", Date)
+], NurseAction.prototype, "dateTime", void 0);
+__decorate([
+    (0, typeorm_1.Column)({
+        type: 'varchar',
+        length: 20,
+        enum: NurseActionStatus,
+        default: NurseActionStatus.PENDING,
+    }),
+    __metadata("design:type", String)
+], NurseAction.prototype, "statut", void 0);
+__decorate([
+    (0, typeorm_1.Column)({
+        type: 'varchar',
+        length: 20,
+        enum: NurseActionPriority,
+        default: NurseActionPriority.NORMAL,
+    }),
+    __metadata("design:type", String)
+], NurseAction.prototype, "priority", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ type: 'text', nullable: true }),
+    __metadata("design:type", String)
+], NurseAction.prototype, "remarques", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ type: 'text', nullable: true }),
+    __metadata("design:type", String)
+], NurseAction.prototype, "complications", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ type: 'int', nullable: true }),
+    __metadata("design:type", Number)
+], NurseAction.prototype, "dureeMinutes", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ type: 'timestamp', nullable: true }),
+    __metadata("design:type", Date)
+], NurseAction.prototype, "heureDebut", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ type: 'timestamp', nullable: true }),
+    __metadata("design:type", Date)
+], NurseAction.prototype, "heureFin", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ type: 'varchar', length: 255, nullable: true }),
+    __metadata("design:type", String)
+], NurseAction.prototype, "materielUtilise", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ type: 'varchar', length: 255, nullable: true }),
+    __metadata("design:type", String)
+], NurseAction.prototype, "lieu", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ type: 'text', nullable: true }),
+    __metadata("design:type", String)
+], NurseAction.prototype, "protocoleReference", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ type: 'boolean', default: false }),
+    __metadata("design:type", Boolean)
+], NurseAction.prototype, "isUrgent", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ type: 'boolean', default: false }),
+    __metadata("design:type", Boolean)
+], NurseAction.prototype, "needsFollowUp", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ type: 'timestamp', nullable: true }),
+    __metadata("design:type", Date)
+], NurseAction.prototype, "followUpDate", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ type: 'int', nullable: true }),
+    __metadata("design:type", Number)
+], NurseAction.prototype, "staffIdModified", void 0);
+__decorate([
+    (0, typeorm_1.CreateDateColumn)(),
+    __metadata("design:type", Date)
+], NurseAction.prototype, "createdAt", void 0);
+__decorate([
+    (0, typeorm_1.UpdateDateColumn)(),
+    __metadata("design:type", Date)
+], NurseAction.prototype, "updatedAt", void 0);
+exports.NurseAction = NurseAction = __decorate([
+    (0, typeorm_1.Entity)('nurse_actions'),
+    (0, typeorm_1.Index)('IDX_NURSE_ACTION_PATIENT', ['patient']),
+    (0, typeorm_1.Index)('IDX_NURSE_ACTION_STAFF', ['staff']),
+    (0, typeorm_1.Index)('IDX_NURSE_ACTION_TYPE', ['typeAction']),
+    (0, typeorm_1.Index)('IDX_NURSE_ACTION_STATUS', ['statut']),
+    (0, typeorm_1.Index)('IDX_NURSE_ACTION_PRIORITY', ['priority']),
+    (0, typeorm_1.Index)('IDX_NURSE_ACTION_DATE_TIME', ['dateTime']),
+    (0, typeorm_1.Index)('IDX_NURSE_ACTION_CREATED_AT', ['createdAt']),
+    (0, typeorm_1.Index)('IDX_NURSE_ACTION_PATIENT_DATE', ['patient', 'dateTime']),
+    (0, typeorm_1.Index)('IDX_NURSE_ACTION_STAFF_DATE', ['staff', 'dateTime']),
+    (0, typeorm_1.Check)('CHK_NURSE_ACTION_DURATION', '"dureeMinutes" IS NULL OR "dureeMinutes" > 0'),
+    (0, typeorm_1.Check)('CHK_NURSE_ACTION_DATETIME', '"dateTime" >= CURRENT_DATE - INTERVAL \'1 year\'')
+], NurseAction);
+//# sourceMappingURL=data:application/json;charset=utf-8;base64,eyJmaWxlIjoiQzpcXFVzZXJzXFxSdWZ1cyBNdXRvbWJvXFxhcHBtZWQtYmFja2VuZFxcc3JjXFxudXJzZVxcbnVyc2UtYWN0aW9uLmVudGl0eS50cyIsIm1hcHBpbmdzIjoiOzs7Ozs7Ozs7Ozs7QUFBQSxxQ0FVaUI7QUFDakIsOERBQW9EO0FBQ3BELHdEQUE4QztBQUU5QyxJQUFZLGVBYVg7QUFiRCxXQUFZLGVBQWU7SUFDekIsZ0NBQWEsQ0FBQTtJQUNiLDBDQUF1QixDQUFBO0lBQ3ZCLDhDQUEyQixDQUFBO0lBQzNCLHdEQUFxQyxDQUFBO0lBQ3JDLDhDQUEyQixDQUFBO0lBQzNCLDRDQUF5QixDQUFBO0lBQ3pCLDRDQUF5QixDQUFBO0lBQ3pCLHNDQUFtQixDQUFBO0lBQ25CLDhDQUEyQixDQUFBO0lBQzNCLDBDQUF1QixDQUFBO0lBQ3ZCLHdDQUFxQixDQUFBO0lBQ3JCLGtDQUFlLENBQUE7QUFDakIsQ0FBQyxFQWJXLGVBQWUsK0JBQWYsZUFBZSxRQWExQjtBQUVELElBQVksaUJBUVg7QUFSRCxXQUFZLGlCQUFpQjtJQUMzQix3Q0FBbUIsQ0FBQTtJQUNuQixnREFBMkIsQ0FBQTtJQUMzQixrQ0FBYSxDQUFBO0lBQ2Isd0NBQW1CLENBQUE7SUFDbkIsMENBQXFCLENBQUE7SUFDckIsNENBQXVCLENBQUE7SUFDdkIsNENBQXVCLENBQUE7QUFDekIsQ0FBQyxFQVJXLGlCQUFpQixpQ0FBakIsaUJBQWlCLFFBUTVCO0FBRUQsSUFBWSxtQkFLWDtBQUxELFdBQVksbUJBQW1CO0lBQzdCLGtDQUFXLENBQUE7SUFDWCx3Q0FBaUIsQ0FBQTtJQUNqQixvQ0FBYSxDQUFBO0lBQ2Isd0NBQWlCLENBQUE7QUFDbkIsQ0FBQyxFQUxXLG1CQUFtQixtQ0FBbkIsbUJBQW1CLFFBSzlCO0FBb0JNLElBQU0sV0FBVyxHQUFqQixNQUFNLFdBQVc7SUFFdEIsRUFBRSxDQUFVO0lBSVosT0FBTyxDQUFXO0lBSWxCLEtBQUssQ0FBUyxDQUFDLGtDQUFrQztJQVFqRCxVQUFVLENBQW1CO0lBRzdCLFdBQVcsQ0FBVTtJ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LEVBQUMsdUJBQXVCLEVBQUUsQ0FBQyxZQUFZLENBQUMsQ0FBQztJQUM5QyxJQUFBLGVBQUssRUFBQyx5QkFBeUIsRUFBRSxDQUFDLFFBQVEsQ0FBQyxDQUFDO0lBQzVDLElBQUEsZUFBSyxFQUFDLDJCQUEyQixFQUFFLENBQUMsVUFBVSxDQUFDLENBQUM7SUFDaEQsSUFBQSxlQUFLLEVBQUMsNEJBQTRCLEVBQUUsQ0FBQyxVQUFVLENBQUMsQ0FBQztJQUNqRCxJQUFBLGVBQUssRUFBQyw2QkFBNkIsRUFBRSxDQUFDLFdBQVcsQ0FBQyxDQUFDO0lBQ25ELElBQUEsZUFBSyxFQUFDLCtCQUErQixFQUFFLENBQUMsU0FBUyxFQUFFLFVBQVUsQ0FBQyxDQUFDO0lBQy9ELElBQUEsZUFBSyxFQUFDLDZCQUE2QixFQUFFLENBQUMsT0FBTyxFQUFFLFVBQVUsQ0FBQyxDQUFDO0lBQzNELElBQUEsZUFBSyxFQUNKLDJCQUEyQixFQUMzQiw4Q0FBOEMsQ0FDL0M7SUFDQSxJQUFBLGVBQUssRUFDSiwyQkFBMkIsRUFDM0Isa0RBQWtELENBQ25EO0dBQ1ksV0FBVyxDQW1GdkIiLCJuYW1lcyI6W10sInNvdXJjZXMiOlsiQzpcXFVzZXJzXFxSdWZ1cyBNdXRvbWJvXFxhcHBtZWQtYmFja2VuZFxcc3JjXFxudXJzZVxcbnVyc2UtYWN0aW9uLmVudGl0eS50cyJdLCJzb3VyY2VzQ29udGVudCI6WyJpbXBvcnQge1xuICBFbnRpdHksXG4gIFByaW1hcnlHZW5lcmF0ZWRDb2x1bW4sXG4gIENvbHVtbixcbiAgTWFueVRvT25lLFxuICBDcmVhdGVEYXRlQ29sdW1uLFxuICBVcGRhdGVEYXRlQ29sdW1uLFxuICBJbmRleCxcbiAgQ2hlY2ssXG4gIEpvaW5Db2x1bW4sXG59IGZyb20gJ3R5cGVvcm0nO1xuaW1wb3J0IHsgUGF0aWVudCB9IGZyb20gJy4uL3BhdGllbnQvcGF0aWVudC5lbnRpdHknO1xuaW1wb3J0IHsgU3RhZmYgfSBmcm9tICcuLi9zdGFmZi9zdGFmZi5lbnRpdHknO1xuXG5leHBvcnQgZW51bSBOdXJzZUFjdGlvblR5cGUge1xuICBDQVJFID0gJ0NBUkUnLCAvLyBTb2lucyAodG9pbGV0dGUsIHBhbnNlbWVudHMsIGV0Yy4pXG4gIElOSkVDVElPTiA9ICdJTkpFQ1RJT04nLCAvLyBJbmplY3Rpb25zXG4gIFZJVEFMX1NJR05TID0gJ1ZJVEFMX1NJR05TJywgLy8gUHJpc2VzIGRlIGNvbnN0YW50ZXMgdml0YWxlc1xuICBNRURJQ0FUSU9OX0FETUlOID0gJ01FRElDQVRJT05fQURNSU4nLCAvLyBBZG1pbmlzdHJhdGlvbiBkZSBtw6lkaWNhbWVudHNcbiAgT0JTRVJWQVRJT04gPSAnT0JTRVJWQVRJT04nLCAvLyBPYnNlcnZhdGlvbnMgY2xpbmlxdWVzXG4gIFdPVU5EX0NBUkUgPSAnV09VTkRfQ0FSRScsIC8vIFNvaW5zIGRlIHBsYWllc1xuICBNT05JVE9SSU5HID0gJ01PTklUT1JJTkcnLCAvLyBTdXJ2ZWlsbGFuY2VcbiAgSFlHSUVORSA9ICdIWUdJRU5FJywgLy8gSHlnacOobmUgY29ycG9yZWxsZVxuICBQT1NJVElPTklORyA9ICdQT1NJVElPTklORycsIC8vIFBvc2l0aW9ubmVtZW50IGR1IHBhdGllbnRcbiAgTlVUUklUSU9OID0gJ05VVFJJVElPTicsIC8vIEFpZGUgw6AgbCdhbGltZW50YXRpb25cbiAgTU9CSUxJVFkgPSAnTU9CSUxJVFknLCAvLyBBaWRlIMOgIGxhIG1vYmlsaXTDqVxuICBPVEhFUiA9ICdPVEhFUicsIC8vIEF1dHJlcyBhY3Rpb25zXG59XG5cbmV4cG9ydCBlbnVtIE51cnNlQWN0aW9uU3RhdHVzIHtcbiAgUEVORElORyA9ICdQRU5ESU5HJywgLy8gRW4gYXR0ZW50ZVxuICBJTl9QUk9HUkVTUyA9ICdJTl9QUk9HUkVTUycsIC8vIEVuIGNvdXJzXG4gIERPTkUgPSAnRE9ORScsIC8vIFRlcm1pbsOpXG4gIFJFRlVTRUQgPSAnUkVGVVNFRCcsIC8vIFJlZnVzw6kgcGFyIGxlIHBhdGllbnRcbiAgSU5DSURFTlQgPSAnSU5DSURFTlQnLCAvLyBJbmNpZGVudCBsb3JzIGRlIGwnYWN0aW9uXG4gIENBTkNFTExFRCA9ICdDQU5DRUxMRUQnLCAvLyBBbm51bMOpXG4gIERFTEVHQVRFRCA9ICdERUxFR0FURUQnLCAvLyBEw6lsw6lndcOpIMOgIHVuIGF1dHJlIHNvaWduYW50XG59XG5cbmV4cG9ydCBlbnVtIE51cnNlQWN0aW9uUHJpb3JpdHkge1xuICBMT1cgPSAnTE9XJywgLy8gRmFpYmxlXG4gIE5PUk1BTCA9ICdOT1JNQUwnLCAvLyBOb3JtYWxcbiAgSElHSCA9ICdISUdIJywgLy8gw4lsZXbDqVxuICBVUkdFTlQgPSAnVVJHRU5UJywgLy8gVXJnZW50XG59XG5cbkBFbnRpdHkoJ251cnNlX2FjdGlvbnMnKVxuQEluZGV4KCdJRFhfTlVSU0VfQUNUSU9OX1BBVElFTlQnLCBbJ3BhdGllbnQnXSlcbkBJbmRleCgnSURYX05VUlNFX0FDVElPTl9TVEFGRicsIFsnc3RhZmYnXSlcbkBJbmRleCgnSURYX05VUlNFX0FDVElPTl9UWVBFJywgWyd0eXBlQWN0aW9uJ10pXG5ASW5kZXgoJ0lEWF9OVVJTRV9BQ1RJT05fU1RBVFVTJywgWydzdGF0dXQnXSlcbkBJbmRleCgnSURYX05VUlNFX0FDVElPTl9QUklPUklUWScsIFsncHJpb3JpdHknXSlcbkBJbmRleCgnSURYX05VUlNFX0FDVElPTl9EQVRFX1RJTUUnLCBbJ2RhdGVUaW1lJ10pXG5ASW5kZXgoJ0lEWF9OVVJTRV9BQ1RJT05fQ1JFQVRFRF9BVCcsIFsnY3JlYXRlZEF0J10pXG5ASW5kZXgoJ0lEWF9OVVJTRV9BQ1RJT05fUEFUSUVOVF9EQVRFJywgWydwYXRpZW50JywgJ2RhdGVUaW1lJ10pXG5ASW5kZXgoJ0lEWF9OVVJTRV9BQ1RJT05fU1RBRkZfREFURScsIFsnc3RhZmYnLCAnZGF0ZVRpbWUnXSlcbkBDaGVjayhcbiAgJ0NIS19OVVJTRV9BQ1RJT05fRFVSQVRJT04nLFxuICAnXCJkdXJlZU1pbnV0ZXNcIiBJUyBOVUxMIE9SIFwiZHVyZWVNaW51dGVzXCIgPiAwJyxcbilcbkBDaGVjayhcbiAgJ0NIS19OVVJTRV9BQ1RJT05fREFURVRJTUUnLFxuICAnXCJkYXRlVGltZVwiID49IENVUlJFTlRfREFURSAtIElOVEVSVkFMIFxcJzEgeWVhclxcJycsXG4pXG5leHBvcnQgY2xhc3MgTnVyc2VBY3Rpb24ge1xuICBAUHJpbWFyeUdlbmVyYXRlZENvbHVtbigpXG4gIGlkITogbnVtYmVyO1xuXG4gIEBNYW55VG9PbmUoKCkgPT4gUGF0aWVudCwgeyBvbkRlbGV0ZTogJ0NBU0NBREUnLCBudWxsYWJsZTogZmFsc2UgfSlcbiAgQEpvaW5Db2x1bW4oeyBuYW1lOiAncGF0aWVudF9pZCcgfSlcbiAgcGF0aWVudCE6IFBhdGllbnQ7XG5cbiAgQE1hbnlUb09uZSgoKSA9PiBTdGFmZiwgeyBvbkRlbGV0ZTogJ0NBU0NBREUnLCBudWxsYWJsZTogZmFsc2UgfSlcbiAgQEpvaW5Db2x1bW4oeyBuYW1lOiAnc3RhZmZfaWQnIH0pXG4gIHN0YWZmITogU3RhZmY7IC8vIEluZmlybWllciBxdWkgZWZmZWN0dWUgbCdhY3Rpb25cblxuICBAQ29sdW1uKHtcbiAgICB0eXBlOiAndmFyY2hhcicsXG4gICAgbGVuZ3RoOiA1MCxcbiAgICBlbnVtOiBOdXJzZUFjdGlvblR5cGUsXG4gICAgZGVmYXVsdDogTnVyc2VBY3Rpb25UeXBlLkNBUkUsXG4gIH0pXG4gIHR5cGVBY3Rpb24hOiBOdXJzZUFjdGlvblR5cGU7XG5cbiAgQENvbHVtbih7IHR5cGU6ICd0ZXh0JyB9KVxuICBkZXNjcmlwdGlvbiE6IHN0cmluZztcblxuICBAQ29sdW1uKHsgdHlwZTogJ3RpbWVzdGFtcCcgfSlcbiAgZGF0ZVRpbWUhOiBEYXRlO1xuXG4gIEBDb2x1bW4oe1xuICAgIHR5cGU6ICd2YXJjaGFyJyxcbiAgICBsZW5ndGg6IDIwLFxuICAgIGVudW06IE51cnNlQWN0aW9uU3RhdHVzLFxuICAgIGRlZmF1bHQ6IE51cnNlQWN0aW9uU3RhdHVzLlBFTkRJTkcsXG4gIH0pXG4gIHN0YXR1dCE6IE51cnNlQWN0aW9uU3RhdHVzO1xuXG4gIEBDb2x1bW4oe1xuICAgIHR5cGU6ICd2YXJjaGFyJyxcbiAgICBsZW5ndGg6IDIwLFxuICAgIGVudW06IE51cnNlQWN0aW9uUHJpb3JpdHksXG4gICAgZGVmYXVsdDogTnVyc2VBY3Rpb25Qcmlvcml0eS5OT1JNQUwsXG4gIH0pXG4gIHByaW9yaXR5ITogTnVyc2VBY3Rpb25Qcmlvcml0eTtcblxuICBAQ29sdW1uKHsgdHlwZTogJ3RleHQnLCBudWxsYWJsZTogdHJ1ZSB9KVxuICByZW1hcnF1ZXM/OiBzdHJpbmc7XG5cbiAgQENvbHVtbih7IHR5cGU6ICd0ZXh0JywgbnVsbGFibGU6IHRydWUgfSlcbiAgY29tcGxpY2F0aW9ucz86IHN0cmluZztcblxuICBAQ29sdW1uKHsgdHlwZTogJ2ludCcsIG51bGxhYmxlOiB0cnVlIH0pXG4gIGR1cmVlTWludXRlcz86IG51bWJlcjsgLy8gRHVyw6llIGRlIGwnYWN0aW9uIGVuIG1pbnV0ZXNcblxuICBAQ29sdW1uKHsgdHlwZTogJ3RpbWVzdGFtcCcsIG51bGxhYmxlOiB0cnVlIH0pXG4gIGhldXJlRGVidXQ/OiBEYXRlOyAvLyBIZXVyZSBkZSBkw6lidXQgZWZmZWN0aXZlXG5cbiAgQENvbHVtbih7IHR5cGU6ICd0aW1lc3RhbXAnLCBudWxsYWJsZTogdHJ1ZSB9KVxuICBoZXVyZUZpbj86IERhdGU7IC8vIEhldXJlIGRlIGZpbiBlZmZlY3RpdmVcblxuICBAQ29sdW1uKHsgdHlwZTogJ3ZhcmNoYXInLCBsZW5ndGg6IDI1NSwgbnVsbGFibGU6IHRydWUgfSlcbiAgbWF0ZXJpZWxVdGlsaXNlPzogc3RyaW5nOyAvLyBNYXTDqXJpZWwgdXRpbGlzw6kgcG91ciBsJ2FjdGlvblxuXG4gIEBDb2x1bW4oeyB0eXBlOiAndmFyY2hhcicsIGxlbmd0aDogMjU1LCBudWxsYWJsZTogdHJ1ZSB9KVxuICBsaWV1Pzogc3RyaW5nOyAvLyBMaWV1IG/DuSBsJ2FjdGlvbiBhIMOpdMOpIGVmZmVjdHXDqWVcblxuICBAQ29sdW1uKHsgdHlwZTogJ3RleHQnLCBudWxsYWJsZTogdHJ1ZSB9KVxuICBwcm90b2NvbGVSZWZlcmVuY2U/OiBzdHJpbmc7IC8vIFLDqWbDqXJlbmNlIGF1IHByb3RvY29sZSBzdWl2aVxuXG4gIEBDb2x1bW4oeyB0eXBlOiAnYm9vbGVhbicsIGRlZmF1bHQ6IGZhbHNlIH0pXG4gIGlzVXJnZW50ITogYm9vbGVhbjsgLy8gQWN0aW9uIHVyZ2VudGVcblxuICBAQ29sdW1uKHsgdHlwZTogJ2Jvb2xlYW4nLCBkZWZhdWx0OiBmYWxzZSB9KVxuICBuZWVkc0ZvbGxvd1VwITogYm9vbGVhbjsgLy8gTsOpY2Vzc2l0ZSB1biBzdWl2aVxuXG4gIEBDb2x1bW4oeyB0eXBlOiAndGltZXN0YW1wJywgbnVsbGFibGU6IHRydWUgfSlcbiAgZm9sbG93VXBEYXRlPzogRGF0ZTsgLy8gRGF0ZSBkZSBzdWl2aSBwcsOpdnVlXG5cbiAgQENvbHVtbih7IHR5cGU6ICdpbnQnLCBudWxsYWJsZTogdHJ1ZSB9KVxuICBzdGFmZklkTW9kaWZpZWQ/OiBudW1iZXI7IC8vIElEIGR1IHN0YWZmIHF1aSBhIG1vZGlmacOpIGVuIGRlcm5pZXJcblxuICBAQ3JlYXRlRGF0ZUNvbHVtbigpXG4gIGNyZWF0ZWRBdCE6IERhdGU7XG5cbiAgQFVwZGF0ZURhdGVDb2x1bW4oKVxuICB1cGRhdGVkQXQhOiBEYXRlO1xufVxuIl0sInZlcnNpb24iOjN9

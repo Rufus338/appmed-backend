@@ -1,0 +1,70 @@
+e784cb6b7cb6512b9bdffa0fbb0f965d
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.CreateUserDto = void 0;
+const class_validator_1 = require("class-validator");
+const swagger_1 = require("@nestjs/swagger");
+const valid_countries_1 = require("../../common/valid-countries");
+const is_valid_city_for_country_decorator_1 = require("../../common/is-valid-city-for-country.decorator");
+class CreateUserDto {
+    username;
+    email;
+    password;
+    country;
+    city;
+}
+exports.CreateUserDto = CreateUserDto;
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Nom d\'utilisateur unique' }),
+    (0, class_validator_1.IsNotEmpty)(),
+    (0, class_validator_1.IsString)(),
+    __metadata("design:type", String)
+], CreateUserDto.prototype, "username", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Adresse e-mail' }),
+    (0, class_validator_1.IsNotEmpty)(),
+    (0, class_validator_1.IsEmail)(),
+    __metadata("design:type", String)
+], CreateUserDto.prototype, "email", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Mot de passe (6–20 caractères)' }),
+    (0, class_validator_1.IsNotEmpty)(),
+    (0, class_validator_1.IsString)(),
+    (0, class_validator_1.MinLength)(8),
+    (0, class_validator_1.MaxLength)(128),
+    (0, class_validator_1.Matches)(/(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*\W)/, {
+        message: 'Password too weak',
+    }),
+    __metadata("design:type", String)
+], CreateUserDto.prototype, "password", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({
+        description: 'Pays (code ISO 3166-1 alpha-2, ex: CD, FR, BE, SN)',
+        enum: valid_countries_1.VALID_COUNTRY_CODES,
+    }),
+    (0, class_validator_1.IsNotEmpty)(),
+    (0, class_validator_1.IsString)(),
+    (0, class_validator_1.IsIn)(valid_countries_1.VALID_COUNTRY_CODES, {
+        message: 'Pays non valide. Utilisez un code ISO (ex: CD, FR, BE)',
+    }),
+    __metadata("design:type", String)
+], CreateUserDto.prototype, "country", void 0);
+__decorate([
+    (0, swagger_1.ApiProperty)({ description: 'Ville (doit exister dans le pays sélectionné)' }),
+    (0, class_validator_1.IsNotEmpty)(),
+    (0, class_validator_1.IsString)(),
+    (0, is_valid_city_for_country_decorator_1.IsValidCityForCountry)('country', {
+        message: 'Ville non valide pour ce pays',
+    }),
+    __metadata("design:type", String)
+], CreateUserDto.prototype, "city", void 0);
+//# sourceMappingURL=data:application/json;charset=utf-8;base64,eyJmaWxlIjoiQzpcXFVzZXJzXFxSdWZ1cyBNdXRvbWJvXFxhcHBtZWQtYmFja2VuZFxcc3JjXFx1c2VyXFxkdG9cXGNyZWF0ZS11c2VyLmR0by50cyIsIm1hcHBpbmdzIjoiOzs7Ozs7Ozs7Ozs7QUFBQSxxREFTeUI7QUFDekIsNkNBQThDO0FBQzlDLGtFQUFtRTtBQUNuRSwwR0FBeUY7QUFFekYsTUFBYSxhQUFhO0lBSWYsUUFBUSxDQUFVO0lBS2xCLEtBQUssQ0FBVTtJQVVmLFFBQVEsQ0FBVTtJQVdsQixPQUFPLENBQVU7SUFRakIsSUFBSSxDQUFVO0NBQ3hCO0FBdkNELHNDQXVDQztBQW5DVTtJQUhSLElBQUEscUJBQVcsRUFBQyxFQUFFLFdBQVcsRUFBRSwyQkFBMkIsRUFBRSxDQUFDO0lBQ3pELElBQUEsNEJBQVUsR0FBRTtJQUNaLElBQUEsMEJBQVEsR0FBRTs7K0NBQ2dCO0FBS2xCO0lBSFIsSUFBQSxxQkFBVyxFQUFDLEVBQUUsV0FBVyxFQUFFLGdCQUFnQixFQUFFLENBQUM7SUFDOUMsSUFBQSw0QkFBVSxHQUFFO0lBQ1osSUFBQSx5QkFBTyxHQUFFOzs0Q0FDYztBQVVmO0lBUlIsSUFBQSxxQkFBVyxFQUFDLEVBQUUsV0FBVyxFQUFFLGdDQUFnQyxFQUFFLENBQUM7SUFDOUQsSUFBQSw0QkFBVSxHQUFFO0lBQ1osSUFBQSwwQkFBUSxHQUFFO0lBQ1YsSUFBQSwyQkFBUyxFQUFDLENBQUMsQ0FBQztJQUNaLElBQUEsMkJBQVMsRUFBQyxHQUFHLENBQUM7SUFDZCxJQUFBLHlCQUFPLEVBQUMsd0NBQXdDLEVBQUU7UUFDakQsT0FBTyxFQUFFLG1CQUFtQjtLQUM3QixDQUFDOzsrQ0FDeUI7QUFXbEI7SUFUUixJQUFBLHFCQUFXLEVBQUM7UUFDWCxXQUFXLEVBQUUsb0RBQW9EO1FBQ2pFLElBQUksRUFBRSxxQ0FBbUI7S0FDMUIsQ0FBQztJQUNELElBQUEsNEJBQVUsR0FBRTtJQUNaLElBQUEsMEJBQVEsR0FBRTtJQUNWLElBQUEsc0JBQUksRUFBQyxxQ0FBbUIsRUFBRTtRQUN6QixPQUFPLEVBQUUsd0RBQXdEO0tBQ2xFLENBQUM7OzhDQUN3QjtBQVFqQjtJQU5SLElBQUEscUJBQVcsRUFBQyxFQUFFLFdBQVcsRUFBRSwrQ0FBK0MsRUFBRSxDQUFDO0lBQzdFLElBQUEsNEJBQVUsR0FBRTtJQUNaLElBQUEsMEJBQVEsR0FBRTtJQUNWLElBQUEsMkRBQXFCLEVBQUMsU0FBUyxFQUFFO1FBQ2hDLE9BQU8sRUFBRSwrQkFBK0I7S0FDekMsQ0FBQzs7MkNBQ3FCIiwibmFtZXMiOltdLCJzb3VyY2VzIjpbIkM6XFxVc2Vyc1xcUnVmdXMgTXV0b21ib1xcYXBwbWVkLWJhY2tlbmRcXHNyY1xcdXNlclxcZHRvXFxjcmVhdGUtdXNlci5kdG8udHMiXSwic291cmNlc0NvbnRlbnQiOlsiaW1wb3J0IHtcbiAgSXNFbWFpbCxcbiAgSXNTdHJpbmcsXG4gIExlbmd0aCxcbiAgSXNJbixcbiAgTWluTGVuZ3RoLFxuICBNYXRjaGVzLFxuICBNYXhMZW5ndGgsXG4gIElzTm90RW1wdHksXG59IGZyb20gJ2NsYXNzLXZhbGlkYXRvcic7XG5pbXBvcnQgeyBBcGlQcm9wZXJ0eSB9IGZyb20gJ0BuZXN0anMvc3dhZ2dlcic7XG5pbXBvcnQgeyBWQUxJRF9DT1VOVFJZX0NPREVTIH0gZnJvbSAnLi4vLi4vY29tbW9uL3ZhbGlkLWNvdW50cmllcyc7XG5pbXBvcnQgeyBJc1ZhbGlkQ2l0eUZvckNvdW50cnkgfSBmcm9tICcuLi8uLi9jb21tb24vaXMtdmFsaWQtY2l0eS1mb3ItY291bnRyeS5kZWNvcmF0b3InO1xuXG5leHBvcnQgY2xhc3MgQ3JlYXRlVXNlckR0byB7XG4gIEBBcGlQcm9wZXJ0eSh7IGRlc2NyaXB0aW9uOiAnTm9tIGRcXCd1dGlsaXNhdGV1ciB1bmlxdWUnIH0pXG4gIEBJc05vdEVtcHR5KClcbiAgQElzU3RyaW5nKClcbiAgcmVhZG9ubHkgdXNlcm5hbWUhOiBzdHJpbmc7XG5cbiAgQEFwaVByb3BlcnR5KHsgZGVzY3JpcHRpb246ICdBZHJlc3NlIGUtbWFpbCcgfSlcbiAgQElzTm90RW1wdHkoKVxuICBASXNFbWFpbCgpXG4gIHJlYWRvbmx5IGVtYWlsITogc3RyaW5nO1xuXG4gIEBBcGlQcm9wZXJ0eSh7IGRlc2NyaXB0aW9uOiAnTW90IGRlIHBhc3NlICg24oCTMjAgY2FyYWN0w6hyZXMpJyB9KVxuICBASXNOb3RFbXB0eSgpXG4gIEBJc1N0cmluZygpXG4gIEBNaW5MZW5ndGgoOClcbiAgQE1heExlbmd0aCgxMjgpXG4gIEBNYXRjaGVzKC8oPz0uKlthLXpdKSg/PS4qW0EtWl0pKD89LipcXGQpKD89LipcXFcpLywge1xuICAgIG1lc3NhZ2U6ICdQYXNzd29yZCB0b28gd2VhaycsXG4gIH0pXG4gIHJlYWRvbmx5IHBhc3N3b3JkITogc3RyaW5nO1xuXG4gIEBBcGlQcm9wZXJ0eSh7XG4gICAgZGVzY3JpcHRpb246ICdQYXlzIChjb2RlIElTTyAzMTY2LTEgYWxwaGEtMiwgZXg6IENELCBGUiwgQkUsIFNOKScsXG4gICAgZW51bTogVkFMSURfQ09VTlRSWV9DT0RFUyxcbiAgfSlcbiAgQElzTm90RW1wdHkoKVxuICBASXNTdHJpbmcoKVxuICBASXNJbihWQUxJRF9DT1VOVFJZX0NPREVTLCB7XG4gICAgbWVzc2FnZTogJ1BheXMgbm9uIHZhbGlkZS4gVXRpbGlzZXogdW4gY29kZSBJU08gKGV4OiBDRCwgRlIsIEJFKScsXG4gIH0pXG4gIHJlYWRvbmx5IGNvdW50cnkhOiBzdHJpbmc7XG5cbiAgQEFwaVByb3BlcnR5KHsgZGVzY3JpcHRpb246ICdWaWxsZSAoZG9pdCBleGlzdGVyIGRhbnMgbGUgcGF5cyBzw6lsZWN0aW9ubsOpKScgfSlcbiAgQElzTm90RW1wdHkoKVxuICBASXNTdHJpbmcoKVxuICBASXNWYWxpZENpdHlGb3JDb3VudHJ5KCdjb3VudHJ5Jywge1xuICAgIG1lc3NhZ2U6ICdWaWxsZSBub24gdmFsaWRlIHBvdXIgY2UgcGF5cycsXG4gIH0pXG4gIHJlYWRvbmx5IGNpdHkhOiBzdHJpbmc7XG59XG4iXSwidmVyc2lvbiI6M30=

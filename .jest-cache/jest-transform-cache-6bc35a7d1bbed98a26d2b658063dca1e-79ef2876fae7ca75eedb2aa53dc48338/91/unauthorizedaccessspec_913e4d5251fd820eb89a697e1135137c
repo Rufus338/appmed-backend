@@ -1,0 +1,78 @@
+a8b155c9a381f1cd72496c1e9c210283
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+const testing_1 = require("@nestjs/testing");
+const supertest_1 = __importDefault(require("supertest"));
+const logger_service_1 = require("../common/logger/logger.service");
+const common_1 = require("@nestjs/common");
+const passport_1 = require("@nestjs/passport");
+let TestController = class TestController {
+    getProtectedResource() {
+        return 'success';
+    }
+};
+__decorate([
+    (0, common_1.Get)('protected'),
+    (0, common_1.UseGuards)((0, passport_1.AuthGuard)('jwt')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", []),
+    __metadata("design:returntype", void 0)
+], TestController.prototype, "getProtectedResource", null);
+TestController = __decorate([
+    (0, common_1.Controller)()
+], TestController);
+describe('Unauthorized Access Simulation', () => {
+    let app;
+    const mockLogger = {
+        warn: jest.fn(),
+        log: jest.fn(),
+        error: jest.fn(),
+        debug: jest.fn(),
+    };
+    beforeAll(async () => {
+        const moduleFixture = await testing_1.Test.createTestingModule({
+            controllers: [TestController],
+            providers: [
+                {
+                    provide: logger_service_1.AppLogger,
+                    useValue: mockLogger,
+                },
+            ],
+        })
+            .overrideGuard((0, passport_1.AuthGuard)('jwt'))
+            .useValue({
+            canActivate: (context) => {
+                const request = context.switchToHttp().getRequest();
+                mockLogger.warn(`Access denied. IP: ${request.ip}`);
+                throw new common_1.UnauthorizedException();
+            },
+        })
+            .compile();
+        app = moduleFixture.createNestApplication();
+        app.useLogger(mockLogger);
+        await app.init();
+    });
+    afterAll(async () => {
+        await app.close();
+    });
+    it('should log unauthorized access attempt', async () => {
+        await (0, supertest_1.default)(app.getHttpServer())
+            .get('/protected')
+            .set('Authorization', 'Bearer invalid.token')
+            .expect(401);
+        expect(mockLogger.warn).toHaveBeenCalledWith(expect.stringContaining('Access denied. IP:'));
+    });
+});
+//# sourceMappingURL=data:application/json;charset=utf-8;base64,eyJmaWxlIjoiQzpcXFVzZXJzXFxSdWZ1cyBNdXRvbWJvXFxhcHBtZWQtYmFja2VuZFxcc3JjXFxhdXRoXFx1bmF1dGhvcml6ZWQtYWNjZXNzLnNwZWMudHMiLCJtYXBwaW5ncyI6Ijs7Ozs7Ozs7Ozs7Ozs7QUFBQSw2Q0FBc0Q7QUFFdEQsMERBQWdDO0FBQ2hDLG9FQUE0RDtBQUM1RCwyQ0FLd0I7QUFDeEIsK0NBQTZDO0FBRzdDLElBQU0sY0FBYyxHQUFwQixNQUFNLGNBQWM7SUFHbEIsb0JBQW9CO1FBQ2xCLE9BQU8sU0FBUyxDQUFDO0lBQ25CLENBQUM7Q0FDRixDQUFBO0FBSEM7SUFGQyxJQUFBLFlBQUcsRUFBQyxXQUFXLENBQUM7SUFDaEIsSUFBQSxrQkFBUyxFQUFDLElBQUEsb0JBQVMsRUFBQyxLQUFLLENBQUMsQ0FBQzs7OzswREFHM0I7QUFMRyxjQUFjO0lBRG5CLElBQUEsbUJBQVUsR0FBRTtHQUNQLGNBQWMsQ0FNbkI7QUFFRCxRQUFRLENBQUMsZ0NBQWdDLEVBQUUsR0FBRyxFQUFFO0lBQzlDLElBQUksR0FBcUIsQ0FBQztJQUMxQixNQUFNLFVBQVUsR0FBRztRQUNqQixJQUFJLEVBQUUsSUFBSSxDQUFDLEVBQUUsRUFBRTtRQUNmLEdBQUcsRUFBRSxJQUFJLENBQUMsRUFBRSxFQUFFO1FBQ2QsS0FBSyxFQUFFLElBQUksQ0FBQyxFQUFFLEVBQUU7UUFDaEIsS0FBSyxFQUFFLElBQUksQ0FBQyxFQUFFLEVBQUU7S0FDakIsQ0FBQztJQUVGLFNBQVMsQ0FBQyxLQUFLLElBQUksRUFBRTtRQUNuQixNQUFNLGFBQWEsR0FBa0IsTUFBTSxjQUFJLENBQUMsbUJBQW1CLENBQUM7WUFDbEUsV0FBVyxFQUFFLENBQUMsY0FBYyxDQUFDO1lBQzdCLFNBQVMsRUFBRTtnQkFDVDtvQkFDRSxPQUFPLEVBQUUsMEJBQVM7b0JBQ2xCLFFBQVEsRUFBRSxVQUFVO2lCQUNyQjthQUNGO1NBQ0YsQ0FBQzthQUNDLGFBQWEsQ0FBQyxJQUFBLG9CQUFTLEVBQUMsS0FBSyxDQUFDLENBQUM7YUFDL0IsUUFBUSxDQUFDO1lBQ1IsV0FBVyxFQUFFLENBQUMsT0FBWSxFQUFFLEVBQUU7Z0JBQzVCLE1BQU0sT0FBTyxHQUFHLE9BQU8sQ0FBQyxZQUFZLEVBQUUsQ0FBQyxVQUFVLEVBQUUsQ0FBQztnQkFDcEQsVUFBVSxDQUFDLElBQUksQ0FBQyxzQkFBc0IsT0FBTyxDQUFDLEVBQUUsRUFBRSxDQUFDLENBQUM7Z0JBQ3BELE1BQU0sSUFBSSw4QkFBcUIsRUFBRSxDQUFDO1lBQ3BDLENBQUM7U0FDRixDQUFDO2FBQ0QsT0FBTyxFQUFFLENBQUM7UUFFYixHQUFHLEdBQUcsYUFBYSxDQUFDLHFCQUFxQixFQUFFLENBQUM7UUFDNUMsR0FBRyxDQUFDLFNBQVMsQ0FBQyxVQUFVLENBQUMsQ0FBQztRQUMxQixNQUFNLEdBQUcsQ0FBQyxJQUFJLEVBQUUsQ0FBQztJQUNuQixDQUFDLENBQUMsQ0FBQztJQUVILFFBQVEsQ0FBQyxLQUFLLElBQUksRUFBRTtRQUNsQixNQUFNLEdBQUcsQ0FBQyxLQUFLLEVBQUUsQ0FBQztJQUNwQixDQUFDLENBQUMsQ0FBQztJQUVILEVBQUUsQ0FBQyx3Q0FBd0MsRUFBRSxLQUFLLElBQUksRUFBRTtRQUN0RCxNQUFNLElBQUEsbUJBQU8sRUFBQyxHQUFHLENBQUMsYUFBYSxFQUFFLENBQUM7YUFDL0IsR0FBRyxDQUFDLFlBQVksQ0FBQzthQUNqQixHQUFHLENBQUMsZUFBZSxFQUFFLHNCQUFzQixDQUFDO2FBQzVDLE1BQU0sQ0FBQyxHQUFHLENBQUMsQ0FBQztRQUVmLE1BQU0sQ0FBQyxVQUFVLENBQUMsSUFBSSxDQUFDLENBQUMsb0JBQW9CLENBQzFDLE1BQU0sQ0FBQyxnQkFBZ0IsQ0FBQyxvQkFBb0IsQ0FBQyxDQUM5QyxDQUFDO0lBQ0osQ0FBQyxDQUFDLENBQUM7QUFDTCxDQUFDLENBQUMsQ0FBQyIsIm5hbWVzIjpbXSwic291cmNlcyI6WyJDOlxcVXNlcnNcXFJ1ZnVzIE11dG9tYm9cXGFwcG1lZC1iYWNrZW5kXFxzcmNcXGF1dGhcXHVuYXV0aG9yaXplZC1hY2Nlc3Muc3BlYy50cyJdLCJzb3VyY2VzQ29udGVudCI6WyJpbXBvcnQgeyBUZXN0LCBUZXN0aW5nTW9kdWxlIH0gZnJvbSAnQG5lc3Rqcy90ZXN0aW5nJztcbmltcG9ydCB7IElOZXN0QXBwbGljYXRpb24gfSBmcm9tICdAbmVzdGpzL2NvbW1vbic7XG5pbXBvcnQgcmVxdWVzdCBmcm9tICdzdXBlcnRlc3QnO1xuaW1wb3J0IHsgQXBwTG9nZ2VyIH0gZnJvbSAnLi4vY29tbW9uL2xvZ2dlci9sb2dnZXIuc2VydmljZSc7XG5pbXBvcnQge1xuICBDb250cm9sbGVyLFxuICBHZXQsXG4gIFVzZUd1YXJkcyxcbiAgVW5hdXRob3JpemVkRXhjZXB0aW9uLFxufSBmcm9tICdAbmVzdGpzL2NvbW1vbic7XG5pbXBvcnQgeyBBdXRoR3VhcmQgfSBmcm9tICdAbmVzdGpzL3Bhc3Nwb3J0JztcblxuQENvbnRyb2xsZXIoKVxuY2xhc3MgVGVzdENvbnRyb2xsZXIge1xuICBAR2V0KCdwcm90ZWN0ZWQnKVxuICBAVXNlR3VhcmRzKEF1dGhHdWFyZCgnand0JykpXG4gIGdldFByb3RlY3RlZFJlc291cmNlKCkge1xuICAgIHJldHVybiAnc3VjY2Vzcyc7XG4gIH1cbn1cblxuZGVzY3JpYmUoJ1VuYXV0aG9yaXplZCBBY2Nlc3MgU2ltdWxhdGlvbicsICgpID0+IHtcbiAgbGV0IGFwcDogSU5lc3RBcHBsaWNhdGlvbjtcbiAgY29uc3QgbW9ja0xvZ2dlciA9IHtcbiAgICB3YXJuOiBqZXN0LmZuKCksXG4gICAgbG9nOiBqZXN0LmZuKCksXG4gICAgZXJyb3I6IGplc3QuZm4oKSxcbiAgICBkZWJ1ZzogamVzdC5mbigpLFxuICB9O1xuXG4gIGJlZm9yZUFsbChhc3luYyAoKSA9PiB7XG4gICAgY29uc3QgbW9kdWxlRml4dHVyZTogVGVzdGluZ01vZHVsZSA9IGF3YWl0IFRlc3QuY3JlYXRlVGVzdGluZ01vZHVsZSh7XG4gICAgICBjb250cm9sbGVyczogW1Rlc3RDb250cm9sbGVyXSxcbiAgICAgIHByb3ZpZGVyczogW1xuICAgICAgICB7XG4gICAgICAgICAgcHJvdmlkZTogQXBwTG9nZ2VyLFxuICAgICAgICAgIHVzZVZhbHVlOiBtb2NrTG9nZ2VyLFxuICAgICAgICB9LFxuICAgICAgXSxcbiAgICB9KVxuICAgICAgLm92ZXJyaWRlR3VhcmQoQXV0aEd1YXJkKCdqd3QnKSlcbiAgICAgIC51c2VWYWx1ZSh7XG4gICAgICAgIGNhbkFjdGl2YXRlOiAoY29udGV4dDogYW55KSA9PiB7XG4gICAgICAgICAgY29uc3QgcmVxdWVzdCA9IGNvbnRleHQuc3dpdGNoVG9IdHRwKCkuZ2V0UmVxdWVzdCgpO1xuICAgICAgICAgIG1vY2tMb2dnZXIud2FybihgQWNjZXNzIGRlbmllZC4gSVA6ICR7cmVxdWVzdC5pcH1gKTtcbiAgICAgICAgICB0aHJvdyBuZXcgVW5hdXRob3JpemVkRXhjZXB0aW9uKCk7XG4gICAgICAgIH0sXG4gICAgICB9KVxuICAgICAgLmNvbXBpbGUoKTtcblxuICAgIGFwcCA9IG1vZHVsZUZpeHR1cmUuY3JlYXRlTmVzdEFwcGxpY2F0aW9uKCk7XG4gICAgYXBwLnVzZUxvZ2dlcihtb2NrTG9nZ2VyKTtcbiAgICBhd2FpdCBhcHAuaW5pdCgpO1xuICB9KTtcblxuICBhZnRlckFsbChhc3luYyAoKSA9PiB7XG4gICAgYXdhaXQgYXBwLmNsb3NlKCk7XG4gIH0pO1xuXG4gIGl0KCdzaG91bGQgbG9nIHVuYXV0aG9yaXplZCBhY2Nlc3MgYXR0ZW1wdCcsIGFzeW5jICgpID0+IHtcbiAgICBhd2FpdCByZXF1ZXN0KGFwcC5nZXRIdHRwU2VydmVyKCkpXG4gICAgICAuZ2V0KCcvcHJvdGVjdGVkJylcbiAgICAgIC5zZXQoJ0F1dGhvcml6YXRpb24nLCAnQmVhcmVyIGludmFsaWQudG9rZW4nKVxuICAgICAgLmV4cGVjdCg0MDEpO1xuXG4gICAgZXhwZWN0KG1vY2tMb2dnZXIud2FybikudG9IYXZlQmVlbkNhbGxlZFdpdGgoXG4gICAgICBleHBlY3Quc3RyaW5nQ29udGFpbmluZygnQWNjZXNzIGRlbmllZC4gSVA6JyksXG4gICAgKTtcbiAgfSk7XG59KTtcbiJdLCJ2ZXJzaW9uIjozfQ==

@@ -1,0 +1,46 @@
+e074774d088275743e7ad73c689e532a
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.ConsultationPolicy = void 0;
+// src/common/policies/consultation.policy.ts
+const common_1 = require("@nestjs/common");
+const typeorm_1 = require("@nestjs/typeorm");
+const typeorm_2 = require("typeorm");
+const consultation_entity_1 = require("../../consultation/consultation.entity");
+let ConsultationPolicy = class ConsultationPolicy {
+    consultationRepo;
+    constructor(consultationRepo) {
+        this.consultationRepo = consultationRepo;
+    }
+    /**
+     * Vérifie que l'utilisateur peut accéder à la consultation
+     * @throws NotFoundException si aucune consultation trouvée pour cet utilisateur
+     */
+    async ensureUserCanAccess(userId, consultationId) {
+        const count = await this.consultationRepo.count({
+            where: { id: consultationId, patient: { user: { id: userId } } },
+        });
+        if (!count) {
+            throw new common_1.NotFoundException('Consultation non trouvée ou accès interdit');
+        }
+    }
+};
+exports.ConsultationPolicy = ConsultationPolicy;
+exports.ConsultationPolicy = ConsultationPolicy = __decorate([
+    (0, common_1.Injectable)(),
+    __param(0, (0, typeorm_1.InjectRepository)(consultation_entity_1.Consultation)),
+    __metadata("design:paramtypes", [typeorm_2.Repository])
+], ConsultationPolicy);
+//# sourceMappingURL=data:application/json;charset=utf-8;base64,eyJmaWxlIjoiQzpcXFVzZXJzXFxSdWZ1cyBNdXRvbWJvXFxhcHBtZWQtYmFja2VuZFxcc3JjXFxjb21tb25cXHBvbGljaWVzXFxjb25zdWx0YXRpb24ucG9saWN5LnRzIiwibWFwcGluZ3MiOiI7Ozs7Ozs7Ozs7Ozs7OztBQUFBLDZDQUE2QztBQUM3QywyQ0FBK0Q7QUFDL0QsNkNBQW1EO0FBQ25ELHFDQUFxQztBQUNyQyxnRkFBc0U7QUFHL0QsSUFBTSxrQkFBa0IsR0FBeEIsTUFBTSxrQkFBa0I7SUFHVjtJQUZuQixZQUVtQixnQkFBMEM7UUFBMUMscUJBQWdCLEdBQWhCLGdCQUFnQixDQUEwQjtJQUMxRCxDQUFDO0lBRUo7OztPQUdHO0lBQ0gsS0FBSyxDQUFDLG1CQUFtQixDQUN2QixNQUFjLEVBQ2QsY0FBc0I7UUFFdEIsTUFBTSxLQUFLLEdBQUcsTUFBTSxJQUFJLENBQUMsZ0JBQWdCLENBQUMsS0FBSyxDQUFDO1lBQzlDLEtBQUssRUFBRSxFQUFFLEVBQUUsRUFBRSxjQUFjLEVBQUUsT0FBTyxFQUFFLEVBQUUsSUFBSSxFQUFFLEVBQUUsRUFBRSxFQUFFLE1BQU0sRUFBRSxFQUFFLEVBQUU7U0FDakUsQ0FBQyxDQUFDO1FBQ0gsSUFBSSxDQUFDLEtBQUssRUFBRSxDQUFDO1lBQ1gsTUFBTSxJQUFJLDBCQUFpQixDQUFDLDRDQUE0QyxDQUFDLENBQUM7UUFDNUUsQ0FBQztJQUNILENBQUM7Q0FDRixDQUFBO0FBckJZLGdEQUFrQjs2QkFBbEIsa0JBQWtCO0lBRDlCLElBQUEsbUJBQVUsR0FBRTtJQUdSLFdBQUEsSUFBQSwwQkFBZ0IsRUFBQyxrQ0FBWSxDQUFDLENBQUE7cUNBQ0ksb0JBQVU7R0FIcEMsa0JBQWtCLENBcUI5QiIsIm5hbWVzIjpbXSwic291cmNlcyI6WyJDOlxcVXNlcnNcXFJ1ZnVzIE11dG9tYm9cXGFwcG1lZC1iYWNrZW5kXFxzcmNcXGNvbW1vblxccG9saWNpZXNcXGNvbnN1bHRhdGlvbi5wb2xpY3kudHMiXSwic291cmNlc0NvbnRlbnQiOlsiLy8gc3JjL2NvbW1vbi9wb2xpY2llcy9jb25zdWx0YXRpb24ucG9saWN5LnRzXG5pbXBvcnQgeyBJbmplY3RhYmxlLCBOb3RGb3VuZEV4Y2VwdGlvbiB9IGZyb20gJ0BuZXN0anMvY29tbW9uJztcbmltcG9ydCB7IEluamVjdFJlcG9zaXRvcnkgfSBmcm9tICdAbmVzdGpzL3R5cGVvcm0nO1xuaW1wb3J0IHsgUmVwb3NpdG9yeSB9IGZyb20gJ3R5cGVvcm0nO1xuaW1wb3J0IHsgQ29uc3VsdGF0aW9uIH0gZnJvbSAnLi4vLi4vY29uc3VsdGF0aW9uL2NvbnN1bHRhdGlvbi5lbnRpdHknO1xuXG5ASW5qZWN0YWJsZSgpXG5leHBvcnQgY2xhc3MgQ29uc3VsdGF0aW9uUG9saWN5IHtcbiAgY29uc3RydWN0b3IoXG4gICAgQEluamVjdFJlcG9zaXRvcnkoQ29uc3VsdGF0aW9uKVxuICAgIHByaXZhdGUgcmVhZG9ubHkgY29uc3VsdGF0aW9uUmVwbzogUmVwb3NpdG9yeTxDb25zdWx0YXRpb24+LFxuICApIHt9XG5cbiAgLyoqXG4gICAqIFbDqXJpZmllIHF1ZSBsJ3V0aWxpc2F0ZXVyIHBldXQgYWNjw6lkZXIgw6AgbGEgY29uc3VsdGF0aW9uXG4gICAqIEB0aHJvd3MgTm90Rm91bmRFeGNlcHRpb24gc2kgYXVjdW5lIGNvbnN1bHRhdGlvbiB0cm91dsOpZSBwb3VyIGNldCB1dGlsaXNhdGV1clxuICAgKi9cbiAgYXN5bmMgZW5zdXJlVXNlckNhbkFjY2VzcyhcbiAgICB1c2VySWQ6IG51bWJlcixcbiAgICBjb25zdWx0YXRpb25JZDogbnVtYmVyLFxuICApOiBQcm9taXNlPHZvaWQ+IHtcbiAgICBjb25zdCBjb3VudCA9IGF3YWl0IHRoaXMuY29uc3VsdGF0aW9uUmVwby5jb3VudCh7XG4gICAgICB3aGVyZTogeyBpZDogY29uc3VsdGF0aW9uSWQsIHBhdGllbnQ6IHsgdXNlcjogeyBpZDogdXNlcklkIH0gfSB9LFxuICAgIH0pO1xuICAgIGlmICghY291bnQpIHtcbiAgICAgIHRocm93IG5ldyBOb3RGb3VuZEV4Y2VwdGlvbignQ29uc3VsdGF0aW9uIG5vbiB0cm91dsOpZSBvdSBhY2PDqHMgaW50ZXJkaXQnKTtcbiAgICB9XG4gIH1cbn1cbiJdLCJ2ZXJzaW9uIjozfQ==

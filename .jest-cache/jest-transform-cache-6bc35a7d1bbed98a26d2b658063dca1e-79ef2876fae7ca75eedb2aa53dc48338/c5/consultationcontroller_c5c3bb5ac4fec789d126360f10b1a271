@@ -1,0 +1,189 @@
+9344048a7070cd012d7f9b43ce6cadfa
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.ConsultationController = void 0;
+// src/consultation/consultation.controller.ts
+const common_1 = require("@nestjs/common");
+const swagger_1 = require("@nestjs/swagger");
+const class_transformer_1 = require("class-transformer");
+const consultation_service_1 = require("./consultation.service");
+const ia_service_1 = require("../ia/ia.service");
+const create_consultation_dto_1 = require("./dto/create-consultation.dto");
+const get_consultations_dto_1 = require("./dto/get-consultations.dto");
+const ordonnance_response_dto_1 = require("../ordonnance/dto/ordonnance-response.dto");
+const staff_guard_1 = require("../staff/staff.guard");
+const roles_internes_decorator_1 = require("../staff/decorators/roles-internes.decorator");
+const get_staff_decorator_1 = require("../staff/decorators/get-staff.decorator");
+const staff_entity_1 = require("../staff/staff.entity");
+const get_user_decorator_1 = require("../staff/decorators/get-user.decorator");
+let ConsultationController = class ConsultationController {
+    consultationService;
+    iaService;
+    constructor(consultationService, iaService) {
+        this.consultationService = consultationService;
+        this.iaService = iaService;
+    }
+    async createConsultation(patientId, createDto, userId) {
+        return this.consultationService.createWithHistory(createDto, userId);
+    }
+    async getMyConsultations(userId, query) {
+        return this.consultationService.findByUserPaginated(userId, query);
+    }
+    async exportCsv(userId, query, res) {
+        const csvBuffer = await this.consultationService.exportCsv(userId, query.search, query.startDate, query.endDate);
+        res
+            .type('text/csv')
+            .set('Content-Disposition', 'attachment; filename="consultations.csv"')
+            .send(csvBuffer);
+    }
+    async exportConsultationPdf(id, userId, res) {
+        const pdfBuffer = await this.consultationService.exportPdf(id, userId);
+        res
+            .type('application/pdf')
+            .set('Content-Disposition', `attachment; filename="consultation_${id}.pdf"`)
+            .send(pdfBuffer);
+    }
+    async getExamensByConsultation(id, userId) {
+        return this.consultationService.getExamensByConsultationId(id, userId);
+    }
+    async getOrdonnancesByConsultation(id, userId) {
+        const { message, data } = await this.consultationService.getOrdonnancesByConsultationId(id, userId);
+        return {
+            message,
+            data: (0, class_transformer_1.plainToInstance)(ordonnance_response_dto_1.OrdonnanceResponseDto, data, {
+                excludeExtraneousValues: true,
+            }),
+        };
+    }
+    async validerConsultation(id, userId) {
+        return this.consultationService.validerConsultation(id, userId);
+    }
+    async analyseConsultationIA(id, userId) {
+        return this.iaService.analyseConsultationComplete(id, userId);
+    }
+    async create(dto, userId) {
+        return this.consultationService.createWithHistory(dto, userId);
+    }
+};
+exports.ConsultationController = ConsultationController;
+__decorate([
+    (0, common_1.Post)(':patientId'),
+    (0, roles_internes_decorator_1.RolesInternes)(staff_entity_1.StaffRole.MEDECIN),
+    (0, swagger_1.ApiOperation)({ summary: 'Créer une consultation' }),
+    __param(0, (0, common_1.Param)('patientId', common_1.ParseIntPipe)),
+    __param(1, (0, common_1.Body)()),
+    __param(2, (0, get_staff_decorator_1.GetStaff)('userId')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Number, create_consultation_dto_1.CreateConsultationDto, Number]),
+    __metadata("design:returntype", Promise)
+], ConsultationController.prototype, "createConsultation", null);
+__decorate([
+    (0, common_1.Get)(),
+    (0, roles_internes_decorator_1.RolesInternes)(staff_entity_1.StaffRole.MEDECIN, staff_entity_1.StaffRole.INFIRMIER, staff_entity_1.StaffRole.ADMIN_LOCAL),
+    (0, swagger_1.ApiOperation)({
+        summary: 'Lister mes consultations (pagination, recherche, filtres)',
+    }),
+    __param(0, (0, get_staff_decorator_1.GetStaff)('userId')),
+    __param(1, (0, common_1.Query)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Number, get_consultations_dto_1.GetConsultationsDto]),
+    __metadata("design:returntype", Promise)
+], ConsultationController.prototype, "getMyConsultations", null);
+__decorate([
+    (0, common_1.Get)('export.csv'),
+    (0, roles_internes_decorator_1.RolesInternes)(staff_entity_1.StaffRole.MEDECIN, staff_entity_1.StaffRole.INFIRMIER, staff_entity_1.StaffRole.ADMIN_LOCAL),
+    (0, swagger_1.ApiOperation)({ summary: 'Exporter les consultations au format CSV' }),
+    (0, swagger_1.ApiQuery)({
+        name: 'search',
+        required: false,
+        description: 'Terme de recherche',
+    }),
+    (0, swagger_1.ApiQuery)({ name: 'startDate', required: false, description: 'YYYY-MM-DD' }),
+    (0, swagger_1.ApiQuery)({ name: 'endDate', required: false, description: 'YYYY-MM-DD' }),
+    __param(0, (0, get_staff_decorator_1.GetStaff)('userId')),
+    __param(1, (0, common_1.Query)()),
+    __param(2, (0, common_1.Res)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Number, get_consultations_dto_1.GetConsultationsDto, Object]),
+    __metadata("design:returntype", Promise)
+], ConsultationController.prototype, "exportCsv", null);
+__decorate([
+    (0, common_1.Get)(':id/pdf'),
+    (0, roles_internes_decorator_1.RolesInternes)(staff_entity_1.StaffRole.MEDECIN, staff_entity_1.StaffRole.INFIRMIER, staff_entity_1.StaffRole.ADMIN_LOCAL),
+    (0, swagger_1.ApiOperation)({ summary: 'Exporter une consultation en PDF' }),
+    __param(0, (0, common_1.Param)('id', common_1.ParseIntPipe)),
+    __param(1, (0, get_staff_decorator_1.GetStaff)('userId')),
+    __param(2, (0, common_1.Res)()),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Number, Number, Object]),
+    __metadata("design:returntype", Promise)
+], ConsultationController.prototype, "exportConsultationPdf", null);
+__decorate([
+    (0, common_1.Get)(':id/examens'),
+    (0, swagger_1.ApiOperation)({ summary: "Lister les examens d'une consultation" }),
+    __param(0, (0, common_1.Param)('id', common_1.ParseIntPipe)),
+    __param(1, (0, get_staff_decorator_1.GetStaff)('userId')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Number, Number]),
+    __metadata("design:returntype", Promise)
+], ConsultationController.prototype, "getExamensByConsultation", null);
+__decorate([
+    (0, common_1.Get)(':id/ordonnances'),
+    (0, swagger_1.ApiOperation)({ summary: "Lister les ordonnances d'une consultation" }),
+    __param(0, (0, common_1.Param)('id', common_1.ParseIntPipe)),
+    __param(1, (0, get_staff_decorator_1.GetStaff)('userId')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Number, Number]),
+    __metadata("design:returntype", Promise)
+], ConsultationController.prototype, "getOrdonnancesByConsultation", null);
+__decorate([
+    (0, common_1.Patch)(':id/valider'),
+    (0, roles_internes_decorator_1.RolesInternes)(staff_entity_1.StaffRole.MEDECIN),
+    (0, swagger_1.ApiOperation)({ summary: 'Valider une consultation' }),
+    __param(0, (0, common_1.Param)('id', common_1.ParseIntPipe)),
+    __param(1, (0, get_user_decorator_1.GetUser)('id')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Number, Number]),
+    __metadata("design:returntype", Promise)
+], ConsultationController.prototype, "validerConsultation", null);
+__decorate([
+    (0, common_1.Post)(':id/ia'),
+    (0, roles_internes_decorator_1.RolesInternes)(staff_entity_1.StaffRole.MEDECIN),
+    (0, swagger_1.ApiOperation)({ summary: 'Analyser une consultation avec IA' }),
+    __param(0, (0, common_1.Param)('id', common_1.ParseIntPipe)),
+    __param(1, (0, get_staff_decorator_1.GetStaff)('userId')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Number, Number]),
+    __metadata("design:returntype", Promise)
+], ConsultationController.prototype, "analyseConsultationIA", null);
+__decorate([
+    (0, common_1.Post)(),
+    (0, roles_internes_decorator_1.RolesInternes)(staff_entity_1.StaffRole.MEDECIN),
+    (0, swagger_1.ApiOperation)({ summary: 'Créer une consultation (route alternative)' }),
+    __param(0, (0, common_1.Body)()),
+    __param(1, (0, get_staff_decorator_1.GetStaff)('userId')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [create_consultation_dto_1.CreateConsultationDto, Number]),
+    __metadata("design:returntype", Promise)
+], ConsultationController.prototype, "create", null);
+exports.ConsultationController = ConsultationController = __decorate([
+    (0, swagger_1.ApiTags)('Consultations'),
+    (0, swagger_1.ApiBearerAuth)('JWT'),
+    (0, common_1.UseGuards)(staff_guard_1.StaffGuard),
+    (0, common_1.Controller)('consultations'),
+    __metadata("design:paramtypes", [consultation_service_1.ConsultationService,
+        ia_service_1.IAService])
+], ConsultationController);
+//# sourceMappingURL=data:application/json;charset=utf-8;base64,eyJmaWxlIjoiQzpcXFVzZXJzXFxSdWZ1cyBNdXRvbWJvXFxhcHBtZWQtYmFja2VuZFxcc3JjXFxjb25zdWx0YXRpb25cXGNvbnN1bHRhdGlvbi5jb250cm9sbGVyLnRzIiwibWFwcGluZ3MiOiI7Ozs7Ozs7Ozs7Ozs7OztBQUFBLDhDQUE4QztBQUM5QywyQ0FXd0I7QUFFeEIsNkNBS3lCO0FBQ3pCLHlEQUFvRDtBQUVwRCxpRUFBNkQ7QUFDN0QsaURBQTZDO0FBQzdDLDJFQUFzRTtBQUV0RSx1RUFBa0U7QUFDbEUsdUZBQWtGO0FBRWxGLHNEQUFrRDtBQUNsRCwyRkFBNkU7QUFDN0UsaUZBQW1FO0FBQ25FLHdEQUFrRDtBQUNsRCwrRUFBaUU7QUFNMUQsSUFBTSxzQkFBc0IsR0FBNUIsTUFBTSxzQkFBc0I7SUFFZDtJQUNBO0lBRm5CLFlBQ21CLG1CQUF3QyxFQUN4QyxTQUFvQjtRQURwQix3QkFBbUIsR0FBbkIsbUJBQW1CLENBQXFCO1FBQ3hDLGNBQVMsR0FBVCxTQUFTLENBQVc7SUFDcEMsQ0FBQztJQUtFLEFBQU4sS0FBSyxDQUFDLGtCQUFrQixDQUNZLFNBQWlCLEVBQzNDLFNBQWdDLEVBQ3BCLE1BQWM7UUFFbEMsT0FBTyxJQUFJLENBQUMsbUJBQW1CLENBQUMsaUJBQWlCLENBQUMsU0FBUyxFQUFFLE1BQU0sQ0FBQyxDQUFDO0lBQ3ZFLENBQUM7SUFPSyxBQUFOLEtBQUssQ0FBQyxrQkFBa0IsQ0FDRixNQUFjLEVBQ3pCLEtBQTBCO1FBRW5DLE9BQU8sSUFBSSxDQUFDLG1CQUFtQixDQUFDLG1CQUFtQixDQUFDLE1BQU0sRUFBRSxLQUFLLENBQUMsQ0FBQztJQUNyRSxDQUFDO0lBWUssQUFBTixLQUFLLENBQUMsU0FBUyxDQUNPLE1BQWMsRUFDekIsS0FBMEIsRUFDNUIsR0FBYTtRQUVwQixNQUFNLFNBQVMsR0FBRyxNQUFNLElBQUksQ0FBQyxtQkFBbUIsQ0FBQyxTQUFTLENBQ3hELE1BQU0sRUFDTixLQUFLLENBQUMsTUFBTSxFQUNaLEtBQUssQ0FBQyxTQUFTLEVBQ2YsS0FBSyxDQUFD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TyxFQUFFLDRDQUE0QyxFQUFFLENBQUM7SUFFckUsV0FBQSxJQUFBLGFBQUksR0FBRSxDQUFBO0lBQ04sV0FBQSxJQUFBLDhCQUFRLEVBQUMsUUFBUSxDQUFDLENBQUE7O3FDQUROLCtDQUFxQjs7b0RBSW5DO2lDQS9IVSxzQkFBc0I7SUFKbEMsSUFBQSxpQkFBTyxFQUFDLGVBQWUsQ0FBQztJQUN4QixJQUFBLHVCQUFhLEVBQUMsS0FBSyxDQUFDO0lBQ3BCLElBQUEsa0JBQVMsRUFBQyx3QkFBVSxDQUFDO0lBQ3JCLElBQUEsbUJBQVUsRUFBQyxlQUFlLENBQUM7cUNBR2MsMENBQW1CO1FBQzdCLHNCQUFTO0dBSDVCLHNCQUFzQixDQWdJbEMiLCJuYW1lcyI6W10sInNvdXJjZXMiOlsiQzpcXFVzZXJzXFxSdWZ1cyBNdXRvbWJvXFxhcHBtZWQtYmFja2VuZFxcc3JjXFxjb25zdWx0YXRpb25cXGNvbnN1bHRhdGlvbi5jb250cm9sbGVyLnRzIl0sInNvdXJjZXNDb250ZW50IjpbIi8vIHNyYy9jb25zdWx0YXRpb24vY29uc3VsdGF0aW9uLmNvbnRyb2xsZXIudHNcbmltcG9ydCB7XG4gIENvbnRyb2xsZXIsXG4gIFBvc3QsXG4gIEdldCxcbiAgUGFyYW0sXG4gIEJvZHksXG4gIFF1ZXJ5LFxuICBSZXMsXG4gIFBhcnNlSW50UGlwZSxcbiAgVXNlR3VhcmRzLFxuICBQYXRjaCxcbn0gZnJvbSAnQG5lc3Rqcy9jb21tb24nO1xuaW1wb3J0IHsgUmVzcG9uc2UgfSBmcm9tICdleHByZXNzJztcbmltcG9ydCB7XG4gIEFwaUJlYXJlckF1dGgsXG4gIEFwaVRhZ3MsXG4gIEFwaU9wZXJhdGlvbixcbiAgQXBpUXVlcnksXG59IGZyb20gJ0BuZXN0anMvc3dhZ2dlcic7XG5pbXBvcnQgeyBwbGFpblRvSW5zdGFuY2UgfSBmcm9tICdjbGFzcy10cmFuc2Zvcm1lcic7XG5cbmltcG9ydCB7IENvbnN1bHRhdGlvblNlcnZpY2UgfSBmcm9tICcuL2NvbnN1bHRhdGlvbi5zZXJ2aWNlJztcbmltcG9ydCB7IElBU2VydmljZSB9IGZyb20gJy4uL2lhL2lhLnNlcnZpY2UnO1xuaW1wb3J0IHsgQ3JlYXRlQ29uc3VsdGF0aW9uRHRvIH0gZnJvbSAnLi9kdG8vY3JlYXRlLWNvbnN1bHRhdGlvbi5kdG8nO1xuaW1wb3J0IHsgVmFsaWRlckNvbnN1bHRhdGlvbkR0byB9IGZyb20gJy4vZHRvL3ZhbGlkZXItY29uc3VsdGF0aW9uLmR0byc7XG5pbXBvcnQgeyBHZXRDb25zdWx0YXRpb25zRHRvIH0gZnJvbSAnLi9kdG8vZ2V0LWNvbnN1bHRhdGlvbnMuZHRvJztcbmltcG9ydCB7IE9yZG9ubmFuY2VSZXNwb25zZUR0byB9IGZyb20gJy4uL29yZG9ubmFuY2UvZHRvL29yZG9ubmFuY2UtcmVzcG9uc2UuZHRvJztcblxuaW1wb3J0IHsgU3RhZmZHdWFyZCB9IGZyb20gJy4uL3N0YWZmL3N0YWZmLmd1YXJkJztcbmltcG9ydCB7IFJvbGVzSW50ZXJuZXMgfSBmcm9tICcuLi9zdGFmZi9kZWNvcmF0b3JzL3JvbGVzLWludGVybmVzLmRlY29yYXRvcic7XG5pbXBvcnQgeyBHZXRTdGFmZiB9IGZyb20gJy4uL3N0YWZmL2RlY29yYXRvcnMvZ2V0LXN0YWZmLmRlY29yYXRvcic7XG5pbXBvcnQgeyBTdGFmZlJvbGUgfSBmcm9tICcuLi9zdGFmZi9zdGFmZi5lbnRpdHknO1xuaW1wb3J0IHsgR2V0VXNlciB9IGZyb20gJy4uL3N0YWZmL2RlY29yYXRvcnMvZ2V0LXVzZXIuZGVjb3JhdG9yJztcblxuQEFwaVRhZ3MoJ0NvbnN1bHRhdGlvbnMnKVxuQEFwaUJlYXJlckF1dGgoJ0pXVCcpXG5AVXNlR3VhcmRzKFN0YWZmR3VhcmQpXG5AQ29udHJvbGxlcignY29uc3VsdGF0aW9ucycpXG5leHBvcnQgY2xhc3MgQ29uc3VsdGF0aW9uQ29udHJvbGxlciB7XG4gIGNvbnN0cnVjdG9yKFxuICAgIHByaXZhdGUgcmVhZG9ubHkgY29uc3VsdGF0aW9uU2VydmljZTogQ29uc3VsdGF0aW9uU2VydmljZSxcbiAgICBwcml2YXRlIHJlYWRvbmx5IGlhU2VydmljZTogSUFTZXJ2aWNlLFxuICApIHt9XG5cbiAgQFBvc3QoJzpwYXRpZW50SWQnKVxuICBAUm9sZXNJbnRlcm5lcyhTdGFmZlJvbGUuTUVERUNJTilcbiAgQEFwaU9wZXJhdGlvbih7IHN1bW1hcnk6ICdDcsOpZXIgdW5lIGNvbnN1bHRhdGlvbicgfSlcbiAgYXN5bmMgY3JlYXRlQ29uc3VsdGF0aW9uKFxuICAgIEBQYXJhbSgncGF0aWVudElkJywgUGFyc2VJbnRQaXBlKSBwYXRpZW50SWQ6IG51bWJlcixcbiAgICBAQm9keSgpIGNyZWF0ZUR0bzogQ3JlYXRlQ29uc3VsdGF0aW9uRHRvLFxuICAgIEBHZXRTdGFmZigndXNlcklkJykgdXNlcklkOiBudW1iZXIsXG4gICkge1xuICAgIHJldHVybiB0aGlzLmNvbnN1bHRhdGlvblNlcnZpY2UuY3JlYXRlV2l0aEhpc3RvcnkoY3JlYXRlRHRvLCB1c2VySWQpO1xuICB9XG5cbiAgQEdldCgpXG4gIEBSb2xlc0ludGVybmVzKFN0YWZmUm9sZS5NRURFQ0lOLCBTdGFmZlJvbGUuSU5GSVJNSUVSLCBTdGFmZlJvbGUuQURNSU5fTE9DQUwpXG4gIEBBcGlPcGVyYXRpb24oe1xuICAgIHN1bW1hcnk6ICdMaXN0ZXIgbWVzIGNvbnN1bHRhdGlvbnMgKHBhZ2luYXRpb24sIHJlY2hlcmNoZSwgZmlsdHJlcyknLFxuICB9KVxuICBhc3luYyBnZXRNeUNvbnN1bHRhdGlvbnMoXG4gICAgQEdldFN0YWZmKCd1c2VySWQnKSB1c2VySWQ6IG51bWJlcixcbiAgICBAUXVlcnkoKSBxdWVyeTogR2V0Q29uc3VsdGF0aW9uc0R0byxcbiAgKSB7XG4gICAgcmV0dXJuIHRoaXMuY29uc3VsdGF0aW9uU2VydmljZS5maW5kQnlVc2VyUGFnaW5hdGVkKHVzZXJJZCwgcXVlcnkpO1xuICB9XG5cbiAgQEdldCgnZXhwb3J0LmNzdicpXG4gIEBSb2xlc0ludGVybmVzKFN0YWZmUm9sZS5NRURFQ0lOLCBTdGFmZlJvbGUuSU5GSVJNSUVSLCBTdGFmZlJvbGUuQURNSU5fTE9DQUwpXG4gIEBBcGlPcGVyYXRpb24oeyBzdW1tYXJ5OiAnRXhwb3J0ZXIgbGVzIGNvbnN1bHRhdGlvbnMgYXUgZm9ybWF0IENTVicgfSlcbiAgQEFwaVF1ZXJ5KHtcbiAgICBuYW1lOiAnc2VhcmNoJyxcbiAgICByZXF1aXJlZDogZmFsc2UsXG4gICAgZGVzY3JpcHRpb246ICdUZXJtZSBkZSByZWNoZXJjaGUnLFxuICB9KVxuICBAQXBpUXVlcnkoeyBuYW1lOiAnc3RhcnREYXRlJywgcmVxdWlyZWQ6IGZhbHNlLCBkZXNjcmlwdGlvbjogJ1lZWVktTU0tREQnIH0pXG4gIEBBcGlRdWVyeSh7IG5hbWU6ICdlbmREYXRlJywgcmVxdWlyZWQ6IGZhbHNlLCBkZXNjcmlwdGlvbjogJ1lZWVktTU0tREQnIH0pXG4gIGFzeW5jIGV4cG9ydENzdihcbiAgICBAR2V0U3RhZmYoJ3VzZXJJZCcpIHVzZXJJZDogbnVtYmVyLFxuICAgIEBRdWVyeSgpIHF1ZXJ5OiBHZXRDb25zdWx0YXRpb25zRHRvLFxuICAgIEBSZXMoKSByZXM6IFJlc3BvbnNlLFxuICApIHtcbiAgICBjb25zdCBjc3ZCdWZmZXIgPSBhd2FpdCB0aGlzLmNvbnN1bHRhdGlvblNlcnZpY2UuZXhwb3J0Q3N2KFxuICAgICAgdXNlcklkLFxuICAgICAgcXVlcnkuc2VhcmNoLFxuICAgICAgcXVlcnkuc3RhcnREYXRlLFxuICAgICAgcXVlcnkuZW5kRGF0ZSxcbiAgICApO1xuICAgIHJlc1xuICAgICAgLnR5cGUoJ3RleHQvY3N2JylcbiAgICAgIC5zZXQoJ0NvbnRlbnQtRGlzcG9zaXRpb24nLCAnYXR0YWNobWVudDsgZmlsZW5hbWU9XCJjb25zdWx0YXRpb25zLmNzdlwiJylcbiAgICAgIC5zZW5kKGNzdkJ1ZmZlcik7XG4gIH1cblxuICBAR2V0KCc6aWQvcGRmJylcbiAgQFJvbGVzSW50ZXJuZXMoU3RhZmZSb2xlLk1FREVDSU4sIFN0YWZmUm9sZS5JTkZJUk1JRVIsIFN0YWZmUm9sZS5BRE1JTl9MT0NBTClcbiAgQEFwaU9wZXJhdGlvbih7IHN1bW1hcnk6ICdFeHBvcnRlciB1bmUgY29uc3VsdGF0aW9uIGVuIFBERicgfSlcbiAgYXN5bmMgZXhwb3J0Q29uc3VsdGF0aW9uUGRmKFxuICAgIEBQYXJhbSgnaWQnLCBQYXJzZUludFBpcGUpIGlkOiBudW1iZXIsXG4gICAgQEdldFN0YWZmKCd1c2VySWQnKSB1c2VySWQ6IG51bWJlcixcbiAgICBAUmVzKCkgcmVzOiBSZXNwb25zZSxcbiAgKSB7XG4gICAgY29uc3QgcGRmQnVmZmVyID0gYXdhaXQgdGhpcy5jb25zdWx0YXRpb25TZXJ2aWNlLmV4cG9ydFBkZihpZCwgdXNlcklkKTtcbiAgICByZXNcbiAgICAgIC50eXBlKCdhcHBsaWNhdGlvbi9wZGYnKVxuICAgICAgLnNldChcbiAgICAgICAgJ0NvbnRlbnQtRGlzcG9zaXRpb24nLFxuICAgICAgICBgYXR0YWNobWVudDsgZmlsZW5hbWU9XCJjb25zdWx0YXRpb25fJHtpZH0ucGRmXCJgLFxuICAgICAgKVxuICAgICAgLnNlbmQocGRmQnVmZmVyKTtcbiAgfVxuXG4gIEBHZXQoJzppZC9leGFtZW5zJylcbiAgQEFwaU9wZXJhdGlvbih7IHN1bW1hcnk6IFwiTGlzdGVyIGxlcyBleGFtZW5zIGQndW5lIGNvbnN1bHRhdGlvblwiIH0pXG4gIGFzeW5jIGdldEV4YW1lbnNCeUNvbnN1bHRhdGlvbihcbiAgICBAUGFyYW0oJ2lkJywgUGFyc2VJbnRQaXBlKSBpZDogbnVtYmVyLFxuICAgIEBHZXRTdGFmZigndXNlcklkJykgdXNlcklkOiBudW1iZXIsXG4gICkge1xuICAgIHJldHVybiB0aGlzLmNvbnN1bHRhdGlvblNlcnZpY2UuZ2V0RXhhbWVuc0J5Q29uc3VsdGF0aW9uSWQoaWQsIHVzZXJJZCk7XG4gIH1cblxuICBAR2V0KCc6aWQvb3Jkb25uYW5jZXMnKVxuICBAQXBpT3BlcmF0aW9uKHsgc3VtbWFyeTogXCJMaXN0ZXIgbGVzIG9yZG9ubmFuY2VzIGQndW5lIGNvbnN1bHRhdGlvblwiIH0pXG4gIGFzeW5jIGdldE9yZG9ubmFuY2VzQnlDb25zdWx0YXRpb24oXG4gICAgQFBhcmFtKCdpZCcsIFBhcnNlSW50UGlwZSkgaWQ6IG51bWJlcixcbiAgICBAR2V0U3RhZmYoJ3VzZXJJZCcpIHVzZXJJZDogbnVtYmVyLFxuICApOiBQcm9taXNlPHsgbWVzc2FnZTogc3RyaW5nOyBkYXRhOiBPcmRvbm5hbmNlUmVzcG9uc2VEdG9bXSB9PiB7XG4gICAgY29uc3QgeyBtZXNzYWdlLCBkYXRhIH0gPVxuICAgICAgYXdhaXQgdGhpcy5jb25zdWx0YXRpb25TZXJ2aWNlLmdldE9yZG9ubmFuY2VzQnlDb25zdWx0YXRpb25JZChpZCwgdXNlcklkKTtcbiAgICByZXR1cm4ge1xuICAgICAgbWVzc2FnZSxcbiAgICAgIGRhdGE6IHBsYWluVG9JbnN0YW5jZShPcmRvbm5hbmNlUmVzcG9uc2VEdG8sIGRhdGEsIHtcbiAgICAgICAgZXhjbHVkZUV4dHJhbmVvdXNWYWx1ZXM6IHRydWUsXG4gICAgICB9KSxcbiAgICB9O1xuICB9XG5cbiAgQFBhdGNoKCc6aWQvdmFsaWRlcicpXG4gIEBSb2xlc0ludGVybmVzKFN0YWZmUm9sZS5NRURFQ0lOKVxuICBAQXBpT3BlcmF0aW9uKHsgc3VtbWFyeTogJ1ZhbGlkZXIgdW5lIGNvbnN1bHRhdGlvbicgfSlcbiAgYXN5bmMgdmFsaWRlckNvbnN1bHRhdGlvbihcbiAgICBAUGFyYW0oJ2lkJywgUGFyc2VJbnRQaXBlKSBpZDogbnVtYmVyLFxuICAgIEBHZXRVc2VyKCdpZCcpIHVzZXJJZDogbnVtYmVyLFxuICApIHtcbiAgICByZXR1cm4gdGhpcy5jb25zdWx0YXRpb25TZXJ2aWNlLnZhbGlkZXJDb25zdWx0YXRpb24oaWQsIHVzZXJJZCk7XG4gIH1cblxuICBAUG9zdCgnOmlkL2lhJylcbiAgQFJvbGVzSW50ZXJuZXMoU3RhZmZSb2xlLk1FREVDSU4pXG4gIEBBcGlPcGVyYXRpb24oeyBzdW1tYXJ5OiAnQW5hbHlzZXIgdW5lIGNvbnN1bHRhdGlvbiBhdmVjIElBJyB9KVxuICBhc3luYyBhbmFseXNlQ29uc3VsdGF0aW9uSUEoXG4gICAgQFBhcmFtKCdpZCcsIFBhcnNlSW50UGlwZSkgaWQ6IG51bWJlcixcbiAgICBAR2V0U3RhZmYoJ3VzZXJJZCcpIHVzZXJJZDogbnVtYmVyLFxuICApIHtcbiAgICByZXR1cm4gdGhpcy5pYVNlcnZpY2UuYW5hbHlzZUNvbnN1bHRhdGlvbkNvbXBsZXRlKGlkLCB1c2VySWQpO1xuICB9XG5cbiAgQFBvc3QoKVxuICBAUm9sZXNJbnRlcm5lcyhTdGFmZlJvbGUuTUVERUNJTilcbiAgQEFwaU9wZXJhdGlvbih7IHN1bW1hcnk6ICdDcsOpZXIgdW5lIGNvbnN1bHRhdGlvbiAocm91dGUgYWx0ZXJuYXRpdmUpJyB9KVxuICBhc3luYyBjcmVhdGUoXG4gICAgQEJvZHkoKSBkdG86IENyZWF0ZUNvbnN1bHRhdGlvbkR0byxcbiAgICBAR2V0U3RhZmYoJ3VzZXJJZCcpIHVzZXJJZDogbnVtYmVyLFxuICApIHtcbiAgICByZXR1cm4gdGhpcy5jb25zdWx0YXRpb25TZXJ2aWNlLmNyZWF0ZVdpdGhIaXN0b3J5KGR0bywgdXNlcklkKTtcbiAgfVxufVxuIl0sInZlcnNpb24iOjN9
