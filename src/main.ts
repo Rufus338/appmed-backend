@@ -119,25 +119,21 @@ async function bootstrap() {
       console.log(`✅ Express préliminaire en écoute sur le port ${port}. Railway Health Check OK.`);
     });
 
-    // Réactiver le logger NestJS pour voir ce qui se passe
+    console.log('--- ⏳ Lancement de NestFactory.create... ---');
     const createPromise = NestFactory.create(AppModule, new ExpressAdapter(expressInstance), {
       logger: ['error', 'warn', 'log', 'debug', 'verbose'],
-      abortOnError: false, // Ne pas quitter immédiatement pour voir l'erreur
+      abortOnError: false, 
     });
 
-    console.log('--- ⏳ Attente de NestFactory.create (timeout 60s)... ---');
     const tempApp = (await Promise.race([
       createPromise,
       new Promise((_, reject) => {
         setTimeout(() => {
-          reject(
-            new Error(
-              "Timeout: La création de l'application NestJS a pris plus de 60 secondes. Vérifiez la connexion à la base de données ou au cache Redis.",
-            ),
-          );
-        }, 60000); 
+          reject(new Error("Timeout NestJS Bootstrap (90s)"));
+        }, 90000); 
       }),
     ])) as any;
+
     console.log('--- ✅ NestFactory.create TERMINÉ ---');
     const configService = tempApp.get(ConfigService) as ConfigService;
     const nodeEnv = configService.get<string>(
