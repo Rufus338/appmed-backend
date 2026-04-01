@@ -13,10 +13,12 @@ import { ConfigService } from '@nestjs/config';
 @Injectable()
 @WebSocketGateway({
   cors: {
-    origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+    origin: process.env.FRONTEND_URL || 'https://app.mediqora.org',
     credentials: true,
   },
   namespace: 'notifications',
+  path: '/api/socket.io', // ✅ CRITIQUE: Forcer le chemin avec le préfixe pour Railway/Frontend
+  transports: ['websocket', 'polling'], // ✅ SÉCURITÉ: Priorité au websocket
 })
 export class NotificationGateway
   implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect

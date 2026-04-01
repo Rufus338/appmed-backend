@@ -114,9 +114,13 @@ export class RedisCacheService implements OnModuleDestroy {
       await this.getRedisClient().setex(fullKey, ttl, dataToStore);
       this.logger.debug(`Cache SET: ${fullKey} (TTL: ${ttl}s)`);
     } catch (error) {
-      // ✅ Ne pas bloquer l'application si Redis est indisponible
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      this.logger.warn(`⚠️ Redis indisponible pour SET cache: ${key} - ${errorMessage}`);
+      // ✅ Throttling des warnings
+      const now = Date.now();
+      if (this.enabled && (now - this.lastErrorLogTime > 15 * 60 * 1000)) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        this.logger.warn(`⚠️ Redis indisponible pour SET cache: ${key} - ${errorMessage}`);
+        this.lastErrorLogTime = now;
+      }
       // Ne pas throw pour permettre à l'application de continuer
     }
   }
@@ -146,9 +150,13 @@ export class RedisCacheService implements OnModuleDestroy {
       this.logger.debug(`Cache HIT: ${fullKey}`);
       return serialize ? JSON.parse(value) : (value as T);
     } catch (error) {
-      // ✅ Ne pas bloquer l'application si Redis est indisponible
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      this.logger.warn(`⚠️ Redis indisponible pour GET cache: ${key} - ${errorMessage}`);
+       // ✅ Throttling des warnings
+      const now = Date.now();
+      if (this.enabled && (now - this.lastErrorLogTime > 15 * 60 * 1000)) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        this.logger.warn(`⚠️ Redis indisponible pour GET cache: ${key} - ${errorMessage}`);
+        this.lastErrorLogTime = now;
+      }
       return null;
     }
   }
