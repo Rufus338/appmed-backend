@@ -134,7 +134,10 @@ export class EmailService {
    * Charge tous les templates email Handlebars
    */
   private loadTemplates(): void {
-    const templatesDir = path.join(__dirname, 'templates');
+    // ✅ Plus robuste: cherche dans src (dev) ou dist (prod) selon l'endroit où on se trouve
+    const templatesDir = fs.existsSync(path.join(process.cwd(), 'dist', 'src', 'email', 'templates'))
+      ? path.join(process.cwd(), 'dist', 'src', 'email', 'templates')
+      : path.join(process.cwd(), 'src', 'email', 'templates');
 
     try {
       const templateFiles = [

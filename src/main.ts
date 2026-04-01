@@ -290,7 +290,7 @@ async function bootstrap() {
 
     // ✅ Servir les fichiers statiques (photos de profil) avec headers CORS
     app.use(
-      '/uploads',
+      '/uploads/*path', // ✅ Version moderne pour path-to-regexp
       (req: any, res: any, next: any) => {
         // Ajouter les headers CORS pour les fichiers statiques
         const origin = req.headers.origin;
