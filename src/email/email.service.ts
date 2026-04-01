@@ -852,13 +852,17 @@ export class EmailService {
         `🧪 Testing SMTP connection and sending test email to ${testEmail}...`,
       );
 
+      if (!this.transporter) {
+        throw new Error('Email service not initialized: transporter is missing.');
+      }
+
       // Vérifier d'abord la connexion
       await this.transporter.verify();
       this.logger.log('✅ SMTP connection verified successfully');
 
       // Envoyer un email de test
       const result = await this.transporter.sendMail({
-        from: this.smtpFrom,
+        from: this.smtpFrom || '',
         to: testEmail,
         subject: '🧪 Test Email - MediQora SMTP Configuration',
         html: `
