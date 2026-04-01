@@ -118,12 +118,14 @@ export class EmailService {
       auth: { user: normalizedUser, pass: normalizedPass },
       // ✅ SÉCURITÉ: Forcer IPv4 pour éviter l'erreur ENETUNREACH de Railway
       family: 4,
+      connectionTimeout: 15000,
+      greetingTimeout: 10000,
       tls: {
+        // Essential for Hostinger to accept the SSL/TLS handshake
+        servername: normalizedHost,
         minVersion: 'TLSv1.2',
         rejectUnauthorized: false,
       },
-      connectionTimeout: 15000,
-      greetingTimeout: 10000,
     } as any);
 
     const smtpVerifyEnv = this.config.get<any>('SMTP_VERIFY');
