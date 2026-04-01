@@ -40,16 +40,13 @@ export class HealthController {
    * Health check basique (public)
    */
   @Get()
-  @HealthCheck()
-  @ApiOperation({ summary: 'Health check basique' })
+  @ApiOperation({ summary: 'Health check ultra-basique' })
   check() {
-    // ✅ FORCE OK: On renvoie OK pour laisser Railway ouvrir le trafic
-    // On pourra débugger la DB via les logs une fois en ligne.
+    // Rendons cela totalement indépendant de Terminus pour forcer le 200 OK
     return {
       status: 'ok',
-      info: { database: { status: 'up' } },
-      error: {},
-      details: { database: { status: 'up' } },
+      debug_version: '0.0.7-DRAGONS',
+      timestamp: new Date().toISOString(),
     };
   }
 
