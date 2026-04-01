@@ -1,5 +1,7 @@
 // Load environment variables as early as possible so modules reading process.env at import time work correctly
 import * as dotenv from 'dotenv';
+import * as path from 'path';
+import * as fs from 'fs';
 dotenv.config();
 
 // Suppress noisy debug console output coming from legacy console.log calls
@@ -142,8 +144,6 @@ async function bootstrap() {
     );
 
     // ✅ SÉCURITÉ : S'assurer que le dossier d'uploads existe pour les photos
-    const fs = require('fs');
-    const path = require('path');
     const uploadsDir = path.join(process.cwd(), 'uploads');
     const staffPhotosDir = path.join(uploadsDir, 'staff-photos');
     
@@ -289,7 +289,6 @@ async function bootstrap() {
     );
 
     // ✅ Servir les fichiers statiques (photos de profil) avec headers CORS
-    const path = require('path');
     app.use(
       '/uploads',
       (req: any, res: any, next: any) => {
