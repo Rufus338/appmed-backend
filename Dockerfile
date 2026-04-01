@@ -1,4 +1,5 @@
-# ─── Stage 1: Build ───────────────────────────────
+# ─── Stage 1: Build (Cache Bust: 2026-04-01-19h) ─────
+# Sync with version 0.1.0 (DRAGONS)
 FROM node:20-alpine AS builder
 
 # Install build tools for native modules (bcrypt, argon2, etc.)
