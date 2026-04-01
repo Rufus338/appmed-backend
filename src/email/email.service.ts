@@ -34,9 +34,9 @@ interface EmailOptions {
 @Injectable()
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
-  private transporter: nodemailer.Transporter;
+  private transporter?: nodemailer.Transporter;
   private templates: Map<string, handlebars.TemplateDelegate> = new Map();
-  private readonly smtpFrom: string;
+  private readonly smtpFrom?: string;
 
   constructor(
     @InjectRepository(EmailToken)
@@ -131,7 +131,7 @@ export class EmailService {
       (smtpVerifyEnv && String(smtpVerifyEnv).toLowerCase() === 'true') ||
       process.env.NODE_ENV !== 'production';
 
-    if (shouldVerify) {
+    if (shouldVerify && this.transporter) {
       this.transporter
         .verify()
         .then(() => {
@@ -146,6 +146,8 @@ export class EmailService {
             `❌ SMTP verification failed: ${verifyMessage}. Vérifiez SMTP_USER / SMTP_PASS (mot de passe d'application).`,
           );
         });
+    } else if (shouldVerify && !this.transporter) {
+      this.logger.warn('ℹ️ SMTP verification skipped (Transporter not initialized).');
     } else {
       this.logger.log('ℹ️ SMTP verification skipped (production or SMTP_VERIFY not true).');
     }
@@ -264,8 +266,13 @@ export class EmailService {
         });
       }
 
+      if (!this.transporter) {
+        this.logger.warn('⚠️ Envoi d\'email ignoré (Service non configuré)');
+        return;
+      }
+
       await this.transporter.sendMail({
-        from: this.smtpFrom,
+        from: this.smtpFrom || '',
         to: options.to,
         subject: options.subject,
         html: content,
@@ -315,8 +322,13 @@ export class EmailService {
     });
 
     try {
+      if (!this.transporter) {
+        this.logger.warn(`⚠️ Impossible d'envoyer l'e-mail de vérification à ${user.email} (SMTP non configuré)`);
+        return;
+      }
+
       await this.transporter.sendMail({
-        from: this.smtpFrom,
+        from: this.smtpFrom || '',
         to: user.email,
         subject: 'Vérifiez votre compte MediQora',
         html: htmlContent,
@@ -409,8 +421,10 @@ export class EmailService {
         appUrl: frontendUrl,
       });
 
+      if (!this.transporter) return;
+
       await this.transporter.sendMail({
-        from: this.smtpFrom,
+        from: this.smtpFrom || '',
         to: userEmail,
         subject: 'Bienvenue sur MediQora !',
         html: welcomeHtml,
@@ -464,8 +478,13 @@ export class EmailService {
     });
 
     try {
+      if (!this.transporter) {
+        this.logger.error(`⚠️ Impossible d'envoyer l'email reset à ${email} (SMTP non configuré)`);
+        return;
+      }
+
       await this.transporter.sendMail({
-        from: this.smtpFrom,
+        from: this.smtpFrom || '',
         to: email,
         subject: 'Réinitialisation de votre mot de passe - MediQora',
         html: htmlContent,
@@ -543,8 +562,10 @@ export class EmailService {
     });
 
     try {
+      if (!this.transporter) return;
+
       await this.transporter.sendMail({
-        from: this.smtpFrom,
+        from: this.smtpFrom || '',
         to: staff.email,
         subject: `Bienvenue dans l'équipe de ${staff.user?.legalName || 'MediQora'}`,
         html: htmlContent,
@@ -606,8 +627,10 @@ export class EmailService {
     });
 
     try {
+      if (!this.transporter) return;
+
       await this.transporter.sendMail({
-        from: this.smtpFrom,
+        from: this.smtpFrom || '',
         to: email,
         subject: 'Réinitialisation de votre mot de passe - MediQora Staff',
         html: htmlContent,
@@ -654,8 +677,10 @@ export class EmailService {
     });
 
     try {
+      if (!this.transporter) return;
+
       await this.transporter.sendMail({
-        from: this.smtpFrom,
+        from: this.smtpFrom || '',
         to: staff.email,
         subject: 'Votre mot de passe a été modifié - MediQora',
         html: htmlContent,
@@ -685,8 +710,10 @@ export class EmailService {
     });
 
     try {
+      if (!this.transporter) return;
+
       await this.transporter.sendMail({
-        from: this.smtpFrom,
+        from: this.smtpFrom || '',
         to: staff.email,
         subject: 'Votre compte a été suspendu - MediQora',
         html: htmlContent,
@@ -767,8 +794,12 @@ export class EmailService {
     });
 
     try {
+      if (!this.transporter) {
+        throw new Error('Email service unconfigured: missing transporter.');
+      }
+
       await this.transporter.sendMail({
-        from: this.smtpFrom,
+        from: this.smtpFrom || '',
         to: email,
         subject: "📧 Invitation - Rejoins l'équipe MediQora",
         html: htmlContent,
