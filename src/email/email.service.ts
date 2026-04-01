@@ -50,7 +50,10 @@ export class EmailService {
     @Inject(forwardRef(() => require('../staff/staff.service').StaffService))
     private readonly staffService?: any, // ✅ NOUVEAU : Pour emails staff (any pour éviter import circulaire)
   ) {
-    const host = this.config.get<string>('SMTP_HOST');
+    // ✅ SÉCURITÉ: Utiliser l'IP directe de smtp.hostinger.com pour éviter erreurs DNS/IPv6
+    const host = this.config.get<string>('SMTP_HOST') === 'smtp.hostinger.com' 
+      ? '145.239.38.31' 
+      : this.config.get<string>('SMTP_HOST');
     const port = this.config.get<number>('SMTP_PORT');
     const user = this.config.get<string>('SMTP_USER');
     const pass = this.config.get<string>('SMTP_PASS');

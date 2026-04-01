@@ -136,6 +136,7 @@ async function bootstrap() {
       }),
     ])) as any;
 
+    console.log('🚀🚀🚀 [MEDIQORA-API] VERSION 2.0 (STABLE) - INITIALISATION 🚀🚀🚀');
     console.log('--- ✅ NestFactory.create TERMINÉ ---');
     const configService = tempApp.get(ConfigService) as ConfigService;
     const nodeEnv = configService.get<string>(
