@@ -141,6 +141,17 @@ async function bootstrap() {
       process.env.NODE_ENV || 'development',
     );
 
+    // ✅ SÉCURITÉ : S'assurer que le dossier d'uploads existe pour les photos
+    const fs = require('fs');
+    const path = require('path');
+    const uploadsDir = path.join(process.cwd(), 'uploads');
+    const staffPhotosDir = path.join(uploadsDir, 'staff-photos');
+    
+    if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+    if (!fs.existsSync(staffPhotosDir)) fs.mkdirSync(staffPhotosDir, { recursive: true });
+    
+    console.log('📁 Dossiers d\'uploads vérifiés/créés.');
+
     // ✅ Configuration centralisée des origines
     const corsOrigin = configService.get<string>('CORS_ORIGIN', '');
     const allowedOrigins = [

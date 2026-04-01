@@ -15,6 +15,7 @@ export class RedisCacheService implements OnModuleDestroy {
   private readonly enabled: boolean = false;
   private readonly defaultTTL = 300; // 5 minutes
   private readonly defaultPrefix = 'appmed:';
+  private lastErrorLogTime = 0; // ✅ Pour éviter le spam de logs
 
   constructor(private readonly configService: ConfigService) {
     // ✅ DÉSACTIVATION COMPLÈTE DE REDIS - Utilisation uniquement de la base de données locale
@@ -73,9 +74,11 @@ export class RedisCacheService implements OnModuleDestroy {
     });
 
     this.redis.on('error', (error) => {
-      // ✅ Ne logger que si Redis est activé, sinon ignorer silencieusement
-      if (this.enabled) {
-        this.logger.error('❌ Erreur Redis:', error);
+      // ✅ Ne logger qu'une fois toutes les 15 minutes pour éviter le spam
+      const now = Date.now();
+      if (this.enabled && (now - this.lastErrorLogTime > 15 * 60 * 1000)) {
+        this.logger.error('❌ Erreur de connexion Redis (Connexion limitée/instable):', error.message);
+        this.lastErrorLogTime = now;
       }
     });
 
