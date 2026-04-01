@@ -15,7 +15,8 @@ export default registerAs('redis', () => {
         password: url.password || undefined,
         db: parseInt(url.pathname.slice(1) || '0', 10),
         ttl: parseInt(process.env.REDIS_TTL || '600', 10),
-        max: parseInt(process.env.REDIS_MAX || '100', 10),
+        // ✅ CRITIQUE : Support SSL pour Upstash / Cloud
+        tls: (url.protocol === 'rediss:' || process.env.NODE_ENV === 'production') ? {} : undefined,
       };
     } catch (error) {
       console.warn('⚠️ Erreur lors du parsing de REDIS_URL, utilisation des variables individuelles');

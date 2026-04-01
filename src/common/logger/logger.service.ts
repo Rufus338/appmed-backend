@@ -331,10 +331,11 @@ export class AppLogger implements LoggerService {
   /**
    * Create a hash of sensitive data for correlation without exposure
    */
-  private hashSensitiveData(data: string): string {
+  private hashSensitiveData(data: any): string {
+    const stringData = typeof data === 'string' ? data : JSON.stringify(data) || String(data);
     return crypto
       .createHash('sha256')
-      .update(data)
+      .update(stringData)
       .digest('hex')
       .substring(0, 8);
   }
