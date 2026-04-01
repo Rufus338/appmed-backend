@@ -93,15 +93,17 @@ export class EmailService {
     this.transporter = nodemailer.createTransport({
       host: normalizedHost,
       port: smtpPort,
-      secure: smtpPort === 465,
+      secure: smtpPort === 465, // SSL pour le port 465
       auth: { user: normalizedUser, pass: normalizedPass },
+      // ✅ SÉCURITÉ: Forcer IPv4 pour éviter l'erreur ENETUNREACH de Railway
+      family: 4,
       tls: {
         minVersion: 'TLSv1.2',
-        rejectUnauthorized: false, // ✅ RELAXÉ: Pour éviter les erreurs de certificat sur Hostinger/Railway
+        rejectUnauthorized: false,
       },
-      connectionTimeout: 15000, // 15 secondes max
+      connectionTimeout: 15000,
       greetingTimeout: 10000,
-    });
+    } as any);
 
     this.transporter
       .verify()
