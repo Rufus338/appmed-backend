@@ -50,23 +50,41 @@ export class EmailService {
     @Inject(forwardRef(() => require('../staff/staff.service').StaffService))
     private readonly staffService?: any, // ✅ NOUVEAU : Pour emails staff (any pour éviter import circulaire)
   ) {
-    // ✅ SÉCURITÉ: Utiliser l'IP directe de smtp.hostinger.com pour éviter erreurs DNS/IPv6
-    const host = this.config.get<string>('SMTP_HOST') === 'smtp.hostinger.com' 
-      ? '145.239.38.31' 
-      : this.config.get<string>('SMTP_HOST');
-    const port = this.config.get<number>('SMTP_PORT');
-    const user = this.config.get<string>('SMTP_USER');
-    const pass = this.config.get<string>('SMTP_PASS');
+    // ✅ SANITIZE: Railway sometimes stores values with surrounding quotes ("value").
+    // Strip matching outer quotes and trim values to avoid authentication issues.
+    const stripOuterQuotes = (v?: any): string | undefined => {
+      if (v === undefined || v === null) return undefined;
+      let s = String(v).trim();
+      if (s.length >= 2) {
+        const first = s.charAt(0);
+        const last = s.charAt(s.length - 1);
+        if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+          s = s.slice(1, -1);
+        }
+      }
+      return s.trim();
+    };
 
-    if (!host || !port || !user || !pass) {
+    const rawHost = stripOuterQuotes(this.config.get<any>('SMTP_HOST')) || '';
+    const rawPort = stripOuterQuotes(this.config.get<any>('SMTP_PORT')) || '';
+    const rawUser = stripOuterQuotes(this.config.get<any>('SMTP_USER')) || '';
+    const rawPass = stripOuterQuotes(this.config.get<any>('SMTP_PASS')) || '';
+    const rawFrom = stripOuterQuotes(this.config.get<any>('SMTP_FROM')) || '';
+
+    // ✅ SÉCURITÉ: Utiliser l'IP directe de smtp.hostinger.com pour éviter erreurs DNS/IPv6
+    const host = rawHost === 'smtp.hostinger.com' ? '145.239.38.31' : rawHost;
+    const smtpPort = Number(rawPort || 0);
+    const user = rawUser;
+    const pass = rawPass;
+
+    if (!host || !smtpPort || !user || !pass) {
       const missingVars = [];
       if (!host) missingVars.push('SMTP_HOST');
-      if (!port) missingVars.push('SMTP_PORT');
+      if (!smtpPort) missingVars.push('SMTP_PORT');
       if (!user) missingVars.push('SMTP_USER');
       if (!pass) missingVars.push('SMTP_PASS');
 
-      const errorMsg = `Missing required SMTP configuration variables: ${missingVars.join(', ')}. 
-      Please configure these in your .env file. See docs/GUIDE_CONFIGURATION_EMAIL.md for detailed instructions.`;
+      const errorMsg = `Missing required SMTP configuration variables: ${missingVars.join(', ')}.\nPlease configure these in your environment variables.`;
       this.logger.error(errorMsg);
       throw new Error(errorMsg);
     }
@@ -77,26 +95,21 @@ export class EmailService {
       user.includes('ton_user') ||
       pass.includes('mot_de_passe')
     ) {
-      const errorMsg = `SMTP Configuration contains placeholder values. Please update your .env file with real SMTP credentials.
-      Current SMTP_HOST: ${host}
-      See docs/GUIDE_CONFIGURATION_EMAIL.md for setup instructions (Gmail, SendGrid, etc.).`;
+      const errorMsg = `SMTP Configuration contains placeholder values. Please update your environment variables with real SMTP credentials. Current SMTP_HOST: ${host}`;
       this.logger.error(errorMsg);
       throw new Error(errorMsg);
     }
 
     const normalizedHost = host.trim();
     const normalizedUser = user.trim();
-    const normalizedPass = normalizedHost.includes('gmail.com')
-      ? pass.replace(/\s+/g, '')
-      : pass.trim();
-    const smtpPort = Number(port);
+    const normalizedPass = pass.trim();
 
     // ✅ SÉCURITÉ: Debug Hostinger fallback
     if (normalizedHost === 'smtp.hostinger.com' && smtpPort === 465) {
       this.logger.log('ℹ️ Configuration Hostinger 465 détectée - Optimisation SSL active');
     }
 
-    this.smtpFrom = this.config.get<string>('SMTP_FROM') || normalizedUser;
+    this.smtpFrom = rawFrom || normalizedUser;
 
     this.transporter = nodemailer.createTransport({
       host: normalizedHost,
