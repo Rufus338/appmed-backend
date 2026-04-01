@@ -122,7 +122,7 @@ async function bootstrap() {
     console.log('--- ⏳ Lancement de NestFactory.create... ---');
     const createPromise = NestFactory.create(AppModule, new ExpressAdapter(expressInstance), {
       logger: ['error', 'warn', 'log', 'debug', 'verbose'],
-      abortOnError: false, 
+      abortOnError: true, // ✅ CRITIQUE: On veut voir l'erreur si un module (Auth) plante !
     });
 
     const tempApp = (await Promise.race([
