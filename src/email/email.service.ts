@@ -88,6 +88,11 @@ export class EmailService {
       : pass.trim();
     const smtpPort = Number(port);
 
+    // ✅ SÉCURITÉ: Debug Hostinger fallback
+    if (normalizedHost === 'smtp.hostinger.com' && smtpPort === 465) {
+      this.logger.log('ℹ️ Configuration Hostinger 465 détectée - Optimisation SSL active');
+    }
+
     this.smtpFrom = this.config.get<string>('SMTP_FROM') || normalizedUser;
 
     this.transporter = nodemailer.createTransport({
