@@ -28,6 +28,8 @@ COPY package*.json ./
 RUN npm ci --omit=dev --legacy-peer-deps && npm cache clean --force
 
 COPY --from=builder /app/dist ./dist
+# Copy helper scripts (test utilities) from builder so one-off commands can run them in production image
+COPY --from=builder /app/scripts ./scripts
 
 # Create necessary directories
 RUN mkdir -p data uploads && chown -R nestjs:nestjs /app
