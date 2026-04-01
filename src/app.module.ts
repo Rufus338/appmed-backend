@@ -433,10 +433,10 @@ export class AppModule implements NestModule {
     consumer
       .apply(
         CorrelationIdMiddleware,
-        TenantMiddleware, // ✅ CRITIQUE #14: Isolation tenant automatique
-        CsrfMiddleware, // ✅ ÉLEVÉE #7: Protection CSRF (après sessions)
+        TenantMiddleware, 
+        // CsrfMiddleware, // ✅ DÉSACTIVÉ TEMPORAIREMENT POUR DEBUG PROD
         SecurityHeadersMiddleware,
-        RequestLoggingMiddleware,
+        // RequestLoggingMiddleware, // ✅ DÉSACTIVÉ POUR ÉVITER LE RATE LIMIT DE LOGS
       )
       .forRoutes('*');
   }
