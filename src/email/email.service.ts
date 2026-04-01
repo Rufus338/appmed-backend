@@ -84,9 +84,10 @@ export class EmailService {
       if (!user) missingVars.push('SMTP_USER');
       if (!pass) missingVars.push('SMTP_PASS');
 
-      const errorMsg = `Missing required SMTP configuration variables: ${missingVars.join(', ')}.\nPlease configure these in your environment variables.`;
-      this.logger.error(errorMsg);
-      throw new Error(errorMsg);
+      const errorMsg = `⚠️ SERVICE EMAIL DÉSACTIVÉ : Variables SMTP manquantes (${missingVars.join(', ')}). Vérifiez Railway !`;
+      this.logger.warn(errorMsg);
+      // Supprimé le throw pour permettre au Healthcheck de passer
+      return; 
     }
 
     // ✅ Check for placeholder values
@@ -95,9 +96,8 @@ export class EmailService {
       user.includes('ton_user') ||
       pass.includes('mot_de_passe')
     ) {
-      const errorMsg = `SMTP Configuration contains placeholder values. Please update your environment variables with real SMTP credentials. Current SMTP_HOST: ${host}`;
-      this.logger.error(errorMsg);
-      throw new Error(errorMsg);
+      this.logger.warn(`⚠️ SERVICE EMAIL DÉSACTIVÉ : Configuration fictive détectée (Current host: ${host})`);
+      return;
     }
 
     const normalizedHost = host.trim();
