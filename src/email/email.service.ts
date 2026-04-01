@@ -126,22 +126,29 @@ export class EmailService {
       greetingTimeout: 10000,
     } as any);
 
-    this.transporter
-      .verify()
-      .then(() => {
-        this.logger.log(
-          `✅ SMTP connection verified (${normalizedHost}:${smtpPort})`,
-        );
-      })
-      .catch((verifyError) => {
-        const verifyMessage =
-          verifyError instanceof Error
-            ? verifyError.message
-            : String(verifyError);
-        this.logger.error(
-          `❌ SMTP verification failed: ${verifyMessage}. Vérifiez SMTP_USER / SMTP_PASS (mot de passe d'application).`,
-        );
-      });
+    const smtpVerifyEnv = this.config.get<any>('SMTP_VERIFY');
+    const shouldVerify =
+      (smtpVerifyEnv && String(smtpVerifyEnv).toLowerCase() === 'true') ||
+      process.env.NODE_ENV !== 'production';
+
+    if (shouldVerify) {
+      this.transporter
+        .verify()
+        .then(() => {
+          this.logger.log(
+            `✅ SMTP connection verified (${normalizedHost}:${smtpPort})`,
+          );
+        })
+        .catch((verifyError) => {
+          const verifyMessage =
+            verifyError instanceof Error ? verifyError.message : String(verifyError);
+          this.logger.error(
+            `❌ SMTP verification failed: ${verifyMessage}. Vérifiez SMTP_USER / SMTP_PASS (mot de passe d'application).`,
+          );
+        });
+    } else {
+      this.logger.log('ℹ️ SMTP verification skipped (production or SMTP_VERIFY not true).');
+    }
 
     this.logger.log(
       `✅ Email service initialized with SMTP_HOST: ${normalizedHost}:${smtpPort}`,
