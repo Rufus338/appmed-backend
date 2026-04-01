@@ -313,9 +313,9 @@ async function bootstrap() {
       next();
     });
 
-    // ✅ CORS TOTALEMENT PERMISSIF (DEBUG PROD) - Impossible de bloquer
+    // ✅ CORS robuste et sécurisé (restreint aux domaines officiels)
     app.enableCors({
-      origin: true,
+      origin: [...allowedOrigins, ...devOrigins],
       methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
       credentials: true,
       allowedHeaders: 'Content-Type, Accept, Authorization, X-Device-Fingerprint, X-Session-ID, X-Requested-With, X-CSRF-Token, X-Audit-Action, X-Audit-Resource, X-Audit-Resource-Id',
