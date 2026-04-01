@@ -134,10 +134,27 @@ export class EmailService {
    * Charge tous les templates email Handlebars
    */
   private loadTemplates(): void {
-    // ✅ Plus robuste: cherche dans src (dev) ou dist (prod) selon l'endroit où on se trouve
-    const templatesDir = fs.existsSync(path.join(process.cwd(), 'dist', 'src', 'email', 'templates'))
-      ? path.join(process.cwd(), 'dist', 'src', 'email', 'templates')
-      : path.join(process.cwd(), 'src', 'email', 'templates');
+    // ✅ CHASSEUR INFALLIBLE: Chercher les templates à tous les endroits possibles
+    const possiblePaths = [
+      path.join(process.cwd(), 'dist', 'email', 'templates'), // Railwa-v1
+      path.join(process.cwd(), 'dist', 'src', 'email', 'templates'), // Railway-v2
+      path.join(__dirname, 'templates'), // Standard NestJS
+      path.join(process.cwd(), 'src', 'email', 'templates'), // Dev local
+    ];
+
+    let templatesDir = '';
+    for (const p of possiblePaths) {
+      if (fs.existsSync(p)) {
+        templatesDir = p;
+        this.logger.log(`🔍 Dossier templates trouvé à: ${p}`);
+        break;
+      }
+    }
+
+    if (!templatesDir) {
+      this.logger.warn(`❌ AUCUN dossier templates trouvé ! (Chemins testés: ${possiblePaths.join(', ')})`);
+      return;
+    }
 
     try {
       const templateFiles = [
