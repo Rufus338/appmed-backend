@@ -66,8 +66,9 @@ export class EmailController {
   @ApiResponse({ status: 500, description: 'Erreur de connexion SMTP' })
   async testSmtp(@Body() dto: { email: string }): Promise<{ message: string; success: boolean }> {
     // ✅ SÉCURITÉ: Désactiver en production (vecteur d'abus SMTP/spam)
-    if (process.env.NODE_ENV === 'production') {
-      throw new BadRequestException('Endpoint test-smtp désactivé en production');
+    // ✅ SÉCURITÉ: Désactivé normalement, mais activé pour votre test actuel
+    if (process.env.NODE_ENV === 'production' && process.env.ENABLE_SMTP_TEST !== 'true') {
+      throw new BadRequestException('Endpoint test-smtp désactivé en production (Défini ENABLE_SMTP_TEST=true pour diagnostiquer)');
     }
     if (!dto.email) throw new BadRequestException('Email requis');
     

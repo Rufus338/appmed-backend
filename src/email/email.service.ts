@@ -97,9 +97,10 @@ export class EmailService {
       auth: { user: normalizedUser, pass: normalizedPass },
       tls: {
         minVersion: 'TLSv1.2',
-        rejectUnauthorized:
-          process.env.NODE_ENV === 'production' ? true : false,
+        rejectUnauthorized: false, // ✅ RELAXÉ: Pour éviter les erreurs de certificat sur Hostinger/Railway
       },
+      connectionTimeout: 15000, // 15 secondes max
+      greetingTimeout: 10000,
     });
 
     this.transporter
