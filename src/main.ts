@@ -388,9 +388,7 @@ async function bootstrap() {
 
 
     // Global prefix
-    app.setGlobalPrefix('api', {
-      exclude: ['health', '/api/health'] // Exclure du préfixe global pour éviter les collisions
-    });
+    app.setGlobalPrefix('api'); // ✅ Railway cherche /api/health, donc on laisse le préfixe s'appliquer.
 
     // Prefer AppLogger as Nest logger and expose it globally for legacy code
     try {
