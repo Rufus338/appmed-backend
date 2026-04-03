@@ -40,4 +40,5 @@ USER nestjs
 ENV NODE_ENV=production
 
 # The main file is in dist/src/main.js based on the directory structure
-CMD ["node", "dist/src/main.js"]
+# Diagnostic & Start
+CMD ["sh", "-c", "echo '🔍 [DIAGNOSTIC] File check:' && ls -R dist/src && echo '🚀 [BOOTING] v0.1.5-SHERLOCK' && node dist/src/main.js"]
