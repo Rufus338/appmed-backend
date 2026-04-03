@@ -1,20 +1,22 @@
-# ─── Stage 1: Build (Cache Bust: 2026-04-01-19h) ─────
-# Sync with version 0.1.0 (DRAGONS)
+# ─── Stage 1: Build ─────────────────────────────────
 FROM node:20-alpine AS builder
 
-# Install build tools for native modules (bcrypt, argon2, etc.)
+# Install build tools for native modules (bcrypt, argon2, sharp, etc.)
 RUN apk add --no-cache python3 make g++
 
 WORKDIR /app
 
 COPY package*.json ./
-# Remove --ignore-scripts to allow native module compilation
 RUN npm ci --legacy-peer-deps
 
 COPY . .
 RUN npm run build
 
-# ─── Stage 2: Production ─────────────────────────
+# Prune dev dependencies IN the builder (where build tools exist)
+# so native production modules are already compiled correctly
+RUN npm prune --production --legacy-peer-deps
+
+# ─── Stage 2: Production ────────────────────────────
 FROM node:20-alpine AS production
 
 WORKDIR /app
@@ -23,13 +25,14 @@ WORKDIR /app
 RUN addgroup -g 1001 -S nestjs && \
     adduser -S nestjs -u 1001
 
-COPY package*.json ./
-# Install only production dependencies
-# Remove --ignore-scripts here too
-RUN npm ci --omit=dev --legacy-peer-deps && npm cache clean --force
+# Copy already-compiled node_modules from builder (native binaries intact)
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/package*.json ./
 
+# Copy built application
 COPY --from=builder /app/dist ./dist
-# Copy helper scripts (test utilities) from builder so one-off commands can run them in production image
+
+# Copy helper scripts
 COPY --from=builder /app/scripts ./scripts
 
 # Create necessary directories
@@ -40,7 +43,5 @@ USER nestjs
 ENV NODE_ENV=production
 ENV LOG_LEVEL=info
 
-
-
-# Start application with minimal delay
+# Start application
 CMD ["node", "dist/src/main.js"]
