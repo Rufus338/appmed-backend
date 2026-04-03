@@ -38,7 +38,11 @@ RUN mkdir -p data uploads && chown -R nestjs:nestjs /app
 USER nestjs
 
 ENV NODE_ENV=production
+ENV LOG_LEVEL=info
 
-# The main file is in dist/src/main.js based on the directory structure
-# Diagnostic & Start
-CMD ["sh", "-c", "echo '🔍 [DIAGNOSTIC] File check:' && ls -R dist/src && echo '🚀 [BOOTING] v0.1.5-SHERLOCK' && node dist/src/main.js"]
+# Health check that doesn't block container startup
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
+  CMD node -e "require('http').get('http://localhost:3000/health', (r) => {if (r.statusCode !== 200) throw new Error(r.statusCode)})"
+
+# Start application with minimal delay
+CMD ["node", "dist/src/main.js"]

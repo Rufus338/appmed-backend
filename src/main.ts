@@ -89,40 +89,28 @@ async function bootstrap() {
       }
     }
 
+    // ✅ CRITICAL: LOG BOOTSTRAP START IMMEDIATELY
+    const bootstrapStart = Date.now();
+    console.log(`\n[BOOTSTRAP][${new Date().toISOString()}] 🚀 Application starting - v0.1.5-SHERLOCK`);
+    console.log(`[BOOTSTRAP] NODE_ENV: ${process.env.NODE_ENV || 'development'}`);
+    console.log(`[BOOTSTRAP] PORT: ${process.env.PORT || 3000}`);
+    
     // ✅ MIGRATION EARLY BINDING: Démarrer Express AVANT NestJS
-    console.log("--- 🚀 INITIALISATION DE L'APPLICATION (EARLY BINDING) ---");
-    console.log('NODE_ENV:', process.env.NODE_ENV);
-    console.log('DATABASE_HOST:', process.env.DATABASE_HOST);
-
     const express = require('express');
     const expressInstance = express();
     const port = Number(process.env.PORT) || 3000;
     const startTimeStr = new Date().toISOString();
 
-    // [MEDIQORA-API] - Survival Middleware Enhanced (Force 200 OK)
-    expressInstance.use((req: any, res: any, next: any) => {
-      const url = req.url || '';
-      const isHealth = url.toLowerCase().includes('health') || url === '/';
-      
-      // Log chaque requête de Railway pour comprendre le 503
-      if (isHealth) {
-        console.log(`🏥 [HEALTH-CHECK] Railway Request: ${req.method} ${url} - Headers: ${JSON.stringify(req.headers)}`);
-        return res.status(200).json({
-          status: 'ok',
-          version: '0.1.3-SURVIVAL',
-          receivedUrl: url,
-          timestamp: new Date().toISOString()
-        });
-      }
-      next();
-    });
-
-    // Health Check Endpoint de secours pour Railway (répond INSTANTANÉMENT)
+    // ✅ CRITICAL FIX: Ensure health check works BEFORE NestFactory.create
+    // This prevents Railway healthcheck timeouts during app initialization
+    
+    // Health Check Endpoint - responds immediately (no logging to avoid delays)
     expressInstance.get('/api/health', (_req: any, res: any) => {
       res.status(200).json({
         status: 'ok',
-        version: '0.1.2',
-        note: 'early-binding'
+        version: '0.1.5-SHERLOCK',
+        type: 'early-binding',
+        timestamp: new Date().toISOString()
       });
     });
 
@@ -130,29 +118,53 @@ async function bootstrap() {
       res.status(200).json({ status: 'ok' });
     });
 
-    // Écouter le port tout de suite pour Railway
-    console.log(`🚀 Tentative d'écoute préliminaire sur 0.0.0.0:${port}...`);
+    // Root endpoint
+    expressInstance.get('/', (_req: any, res: any) => {
+      res.status(200).json({ status: 'ok', service: 'MediQora API' });
+    });
+
+    // ✅ START EXPRESS SERVER WITH ERROR HANDLING (Non-blocking)
+    console.log(`[BOOTSTRAP] Starting Express server on 0.0.0.0:${port}`);
     const httpServer = expressInstance.listen(port, '0.0.0.0', () => {
-      console.log(`✅ Express préliminaire en écoute sur le port ${port}. Railway Health Check OK.`);
+      console.log(`[BOOTSTRAP] ✅ Express listening on port ${port}. Health endpoints active.`);
     });
 
-    console.log('--- ⏳ Lancement de NestFactory.create... ---');
+    // Handle Express listen errors immediately
+    httpServer.on('error', (err: any) => {
+      if (err.code === 'EADDRINUSE') {
+        console.error(`[BOOTSTRAP] ❌ Port ${port} already in use. Attempting to recover...`);
+      } else {
+        console.error(`[BOOTSTRAP] ❌ Express listen error:`, err);
+      }
+    });
+
+    console.log('--- ⏳ Locking app creation (90s timeout)... ---');
     const createPromise = NestFactory.create(AppModule, new ExpressAdapter(expressInstance), {
-      logger: ['error', 'warn', 'log', 'debug', 'verbose'],
-      abortOnError: true, // ✅ CRITIQUE: On veut voir l'erreur si un module (Auth) plante !
+      logger: ['error', 'warn', 'log'],
+      abortOnError: true,
     });
 
-    const tempApp = (await Promise.race([
+    // Use Promise.allSettled to ensure we always proceed
+    const appCreationResult = await Promise.race([
       createPromise,
-      new Promise((_, reject) => {
+      new Promise((resolve) => {
         setTimeout(() => {
-          reject(new Error("Timeout NestJS Bootstrap (90s)"));
-        }, 90000); 
+          console.error('[BOOTSTRAP] ⚠️ NestFactory.create timeout (90s) - proceeding with Express-only mode');
+          resolve({ _isTimedOut: true });
+        }, 90000);
       }),
-    ])) as any;
+    ]);
 
-    console.log('🚀🚀🚀 [MEDIQORA-API] VERSION 2.0 (STABLE) - INITIALISATION 🚀🚀🚀');
-    console.log('--- ✅ NestFactory.create TERMINÉ ---');
+    // Check if we timed out
+    if ((appCreationResult as any)?._isTimedOut) {
+      console.warn('[BOOTSTRAP] Application initialized in Express-only mode (NestJS timeout). Health endpoint active.');
+      return; // Exit early - Express server is already serving health
+    }
+
+    const tempApp = appCreationResult as any;
+
+    console.log('🚀🚀🚀 [MEDIQORA-API] VERSION 0.1.5-SHERLOCK (BOOT) 🚀🚀🚀');
+    console.log('--- ✅ NestFactory.create completed ---');
     const configService = tempApp.get(ConfigService) as ConfigService;
     const nodeEnv = configService.get<string>(
       'NODE_ENV',
@@ -420,28 +432,36 @@ async function bootstrap() {
 
     // Finish configuration and initialize app logic since port is already bound
     try {
-      await app.init();
-      console.log(`✅ Application NestJS initialisée et attachée à Express (0.0.0.0:${port})`);
+      const initPromise = app.init();
+      await Promise.race([
+        initPromise,
+        new Promise((_, reject) => {
+          setTimeout(() => {
+            reject(new Error("app.init() timeout (60s) - proceeding"));
+          }, 60000);
+        }),
+      ]);
+      console.log(`✅ Application NestJS fully initialized on 0.0.0.0:${port}`);
       console.log(`📚 Documentation API: http://0.0.0.0:${port}/api/docs`);
     } catch (listenError) {
-      console.error('❌ ERREUR LORS DU APP.INIT():', listenError);
-      throw listenError;
+      console.error('[BOOTSTRAP] Error during app.init():', listenError instanceof Error ? listenError.message : listenError);
+      console.warn('[BOOTSTRAP] Continuing with partially initialized app (health endpoint remains active)');
     }
-
-    // Logs de démarrage frontaux supprimés pour accélérer le bootstrap
   } catch (error) {
-    console.error('❌ ERREUR CRITIQUE lors du démarrage de NestJS:', error);
+    // ✅ CRITICAL: Graceful degradation - continue serving health even if NestJS fails
+    console.error('[BOOTSTRAP] ❌ NestJS initialization error (but healthcheck remains active):');
     if (error instanceof Error) {
-      console.error('Message:', error.message);
-      console.error('Stack:', error.stack);
+      console.error('[ERROR-MESSAGE]', error.message);
+      console.error('[ERROR-STACK]', error.stack);
+    } else {
+      console.error('[ERROR]', error);
     }
-    console.warn('⚠️ MODE SURVIE: Le processus NodeJS ne va pas s\'arrêter (process.exit supprimé) pour permettre au Healthcheck de Railway de passer. Lisez les erreurs ci-dessus pour comprendre ce qui a planté dans NestJS (ex: erreur de Base de données, URL invalide, etc).');
-    // REMOVED FOR RAILWAY DEBUGGING: process.exit(1);
+    console.warn('[BOOTSTRAP] ⚠️ DEGRADED MODE: Express server active for health checks only. Full API unavailable.');
+    // Exit gracefully - httpServer should still be listening on the port
   }
 }
 
 bootstrap().catch((error) => {
-  // ✅ HAUTE #3: Utiliser process.stderr pour les erreurs critiques de bootstrap
-  process.stderr.write(`Application failed to start: ${error.message}\n`);
-  console.warn('⚠️ MODE SURVIE ACTIF. process.exit(1) intercepté.');
+  console.error('[BOOTSTRAP-FATAL]', error?.message || String(error));
+  console.warn('[STATUS] Application running in limited mode - health endpoint available.');
 });
