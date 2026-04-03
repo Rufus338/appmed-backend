@@ -89,57 +89,87 @@ async function bootstrap() {
       }
     }
 
-    // ✅ CRITICAL: LOG BOOTSTRAP START IMMEDIATELY
-    const bootstrapStart = Date.now();
+    // ✅ ULTRA-CRITICAL: Start health server IMMEDIATELY with zero deps
     console.log(`\n[BOOTSTRAP][${new Date().toISOString()}] 🚀 Application starting - v0.1.5-SHERLOCK`);
-    console.log(`[BOOTSTRAP] NODE_ENV: ${process.env.NODE_ENV || 'development'}`);
-    console.log(`[BOOTSTRAP] PORT: ${process.env.PORT || 3000}`);
-    
-    // ✅ MIGRATION EARLY BINDING: Démarrer Express AVANT NestJS
-    const express = require('express');
-    const expressInstance = express();
     const port = Number(process.env.PORT) || 3000;
-    const startTimeStr = new Date().toISOString();
-
-    // ✅ CRITICAL FIX: Ensure health check works BEFORE NestFactory.create
-    // This prevents Railway healthcheck timeouts during app initialization
     
-    // Health Check Endpoint - responds immediately (no logging to avoid delays)
-    expressInstance.get('/api/health', (_req: any, res: any) => {
-      res.status(200).json({
-        status: 'ok',
-        version: '0.1.5-SHERLOCK',
-        type: 'early-binding',
-        timestamp: new Date().toISOString()
-      });
-    });
-
-    expressInstance.get('/health', (_req: any, res: any) => {
-      res.status(200).json({ status: 'ok' });
-    });
-
-    // Root endpoint
-    expressInstance.get('/', (_req: any, res: any) => {
-      res.status(200).json({ status: 'ok', service: 'MediQora API' });
-    });
-
-    // ✅ START EXPRESS SERVER WITH ERROR HANDLING (Non-blocking)
-    console.log(`[BOOTSTRAP] Starting Express server on 0.0.0.0:${port}`);
-    const httpServer = expressInstance.listen(port, '0.0.0.0', () => {
-      console.log(`[BOOTSTRAP] ✅ Express listening on port ${port}. Health endpoints active.`);
-    });
-
-    // Handle Express listen errors immediately
-    httpServer.on('error', (err: any) => {
-      if (err.code === 'EADDRINUSE') {
-        console.error(`[BOOTSTRAP] ❌ Port ${port} already in use. Attempting to recover...`);
+    // Use native Node http module for health server (no dependencies)
+    const http = require('http');
+    const healthServer = http.createServer((req: any, res: any) => {
+      if (req.url === '/api/health' || req.url === '/health' || req.url === '/') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ status: 'ok', version: '0.1.5-SHERLOCK' }));
       } else {
-        console.error(`[BOOTSTRAP] ❌ Express listen error:`, err);
+        res.writeHead(404);
+        res.end();
       }
     });
 
-    console.log('--- ⏳ Locking app creation (90s timeout)... ---');
-    const createPromise = NestFactory.create(AppModule, new ExpressAdapter(expressInstance), {
+    // Critical: Start listening SYNCHRONOUSLY before any async operations
+    healthServer.listen(port, '0.0.0.0', () => {
+      console.log(`[BOOTSTRAP] ✅ Health server started on 0.0.0.0:${port}`);
+    });
+
+    healthServer.on('error', (err: any) => {
+      console.error(`[BOOTSTRAP-HEALTH-ERROR] ${err.code}: ${err.message}`);
+      if (err.code !== 'EADDRINUSE') {
+        process.exit(1);
+      }
+    });
+
+    // Set TCP_NODELAY to avoid buffering delays
+    healthServer.on('connection', (socket: any) => {
+      socket.setNoDelay(true);
+    });
+
+    console.log(`[BOOTSTRAP] NODE_ENV: ${process.env.NODE_ENV || 'development'}`);
+    console.log(`[BOOTSTRAP] PORT: ${port}`);
+
+    // ✅ ULTRA-CRITICAL: Start health server IMMEDIATELY with zero deps
+    console.log(`\n[BOOTSTRAP][${new Date().toISOString()}] 🚀 Application starting - v0.1.5-SHERLOCK`);
+    const port = Number(process.env.PORT) || 3000;
+    
+    console.log(`[BOOTSTRAP] NODE_ENV: ${process.env.NODE_ENV || 'development'}`);
+    console.log(`[BOOTSTRAP] PORT: ${port}`);
+    
+    // Create Express app for routing
+    const express = require('express');
+    const expressApp = express();
+    
+    // ✅ Register health endpoints BEFORE anything else
+    expressApp.get('/api/health', (_req: any, res: any) => {
+      res.status(200).json({ status: 'ok', version: '0.1.5-SHERLOCK', mode: 'early-binding' });
+    });
+    
+    expressApp.get('/health', (_req: any, res: any) => {
+      res.status(200).json({ status: 'ok' });
+    });
+    
+    expressApp.get('/', (_req: any, res: any) => {
+      res.status(200).json({ status: 'ok', service: 'MediQora API' });
+    });
+    
+    // ✅ START LISTENING IMMEDIATELY (before NestFactory)
+    console.log(`[BOOTSTRAP] Starting Express on 0.0.0.0:${port}`);
+    const httpServer = expressApp.listen(port, '0.0.0.0', () => {
+      console.log(`[BOOTSTRAP] ✅ Health server active: GET /api/health, /health, /`);
+    });
+
+    httpServer.on('error', (err: any) => {
+      console.error(`[BOOTSTRAP-SERVER-ERROR] ${err.code}: ${err.message}`);
+      if (err.code !== 'EADDRINUSE') {
+        process.exit(1);
+      }
+    });
+
+    // Set TCP_NODELAY to avoid buffering delays
+    httpServer.on('connection', (socket: any) => {
+      socket.setNoDelay(true);
+    });
+    
+    // Now start the full NestJS app initialization in background
+    console.log('--- ⏳ Loading NestJS application (health check active during init)... ---');
+    const createPromise = NestFactory.create(AppModule, new ExpressAdapter(expressApp), {
       logger: ['error', 'warn', 'log'],
       abortOnError: true,
     });
