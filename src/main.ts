@@ -1,12 +1,21 @@
+// ✅ ULTRA-CRITICAL: Ensure we can see errors immediately
+console.error(`\n[STARTUP] ${new Date().toISOString()} - Node.js process starting...`);
+
 // Load environment variables as early as possible so modules reading process.env at import time work correctly
 import * as dotenv from 'dotenv';
 import * as path from 'path';
 import * as fs from 'fs';
-dotenv.config();
+
+try {
+  dotenv.config();
+  console.error(`[STARTUP] Environment variables loaded`);
+} catch (e) {
+  console.error(`[STARTUP-ERROR] Failed to load dotenv:`, e instanceof Error ? e.message : e);
+}
 
 // Suppress noisy debug console output coming from legacy console.log calls
 // Keep debug output only when LOG_LEVEL or CONSOLE_LOG_LEVEL is set to 'debug'
-{
+try {
   const _origConsoleLog = console.log.bind(console);
   const _origConsoleDebug =
     (console.debug && console.debug.bind(console)) || _origConsoleLog;
@@ -38,6 +47,9 @@ dotenv.config();
     // restore original debug if debug requested
     console.debug = _origConsoleDebug;
   }
+  console.error(`[STARTUP] Console suppression configured`);
+} catch (e) {
+  console.error(`[STARTUP-WARNING] Failed to configure console suppression:`, e instanceof Error ? e.message : e);
 }
 
 import { NestFactory } from '@nestjs/core';
@@ -47,6 +59,8 @@ import { ConfigService } from '@nestjs/config';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import helmet from 'helmet';
 import compression from 'compression';
+import express from 'express';
+import crypto from 'crypto';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { AppLogger } from './common/logger/logger.service';
@@ -90,15 +104,15 @@ async function bootstrap() {
     }
 
     // ✅ ULTRA-CRITICAL: Start health server IMMEDIATELY with zero deps
-    console.log(`\n[BOOTSTRAP][${new Date().toISOString()}] 🚀 Application starting - v0.1.5-SHERLOCK`);
+    console.error(`\n[BOOTSTRAP][${new Date().toISOString()}] 🚀 Application starting - v0.1.5-SHERLOCK`);
     const port = Number(process.env.PORT) || 3000;
     
-    console.log(`[BOOTSTRAP] NODE_ENV: ${process.env.NODE_ENV || 'development'}`);
-    console.log(`[BOOTSTRAP] PORT: ${port}`);
+    console.error(`[BOOTSTRAP] NODE_ENV: ${process.env.NODE_ENV || 'development'}`);
+    console.error(`[BOOTSTRAP] PORT: ${port}`);
     
-    // Create Express app for routing
-    const express = require('express');
+    // Create Express app for routing (using imported express module)
     const expressApp = express();
+    console.error(`[BOOTSTRAP] Express instance created`);
     
     // ✅ Register health endpoints BEFORE anything else
     expressApp.get('/api/health', (_req: any, res: any) => {
@@ -112,11 +126,12 @@ async function bootstrap() {
     expressApp.get('/', (_req: any, res: any) => {
       res.status(200).json({ status: 'ok', service: 'MediQora API' });
     });
+    console.error(`[BOOTSTRAP] Health endpoints registered`);
     
     // ✅ START LISTENING IMMEDIATELY (before NestFactory)
-    console.log(`[BOOTSTRAP] Starting Express on 0.0.0.0:${port}`);
+    console.error(`[BOOTSTRAP] Starting Express on 0.0.0.0:${port}`);
     const httpServer = expressApp.listen(port, '0.0.0.0', () => {
-      console.log(`[BOOTSTRAP] ✅ Health server active: GET /api/health, /health, /`);
+      console.error(`[BOOTSTRAP] ✅ Health server active: GET /api/health, /health, /`);
     });
 
     httpServer.on('error', (err: any) => {
@@ -132,7 +147,7 @@ async function bootstrap() {
     });
     
     // Now start the full NestJS app initialization in background
-    console.log('--- ⏳ Loading NestJS application (health check active during init)... ---');
+    console.error('--- ⏳ Loading NestJS application (health check active during init)... ---');
     const createPromise = NestFactory.create(AppModule, new ExpressAdapter(expressApp), {
       logger: ['error', 'warn', 'log'],
       abortOnError: true,
@@ -217,8 +232,8 @@ async function bootstrap() {
         // NE PAS EXIT POUR LE HEALTH CHECK RAILWAY
       }
     }
-    // ✅ CRITIQUE: Configurer le body parser JSON AVANT tous les autres middlewares
-    const crypto = require('crypto');
+    // ✅ CRITICAL: Configure the body parser JSON BEFORE all other middlewares
+    // (crypto already imported at top)
     app.use(express.json({ limit: '10mb' }));
     app.use(express.urlencoded({ extended: true, limit: '10mb' }));
     // ✅ ÉLEVÉE #7: Configuration des sessions pour CSRF (AVANT les middlewares CSRF)
@@ -456,6 +471,13 @@ async function bootstrap() {
 }
 
 bootstrap().catch((error) => {
-  console.error('[BOOTSTRAP-FATAL]', error?.message || String(error));
-  console.warn('[STATUS] Application running in limited mode - health endpoint available.');
+  console.error('[BOOTSTRAP-FATAL] Caught fatal error in bootstrap:');
+  if (error instanceof Error) {
+    console.error('[BOOTSTRAP-FATAL-MESSAGE]', error.message);
+    console.error('[BOOTSTRAP-FATAL-STACK]', error.stack);
+  } else {
+    console.error('[BOOTSTRAP-FATAL-ERROR]', error);
+  }
+  console.error('[BOOTSTRAP-FATAL] Application running in limited mode - health endpoint should still be available.');
+  process.exit(1);
 });
