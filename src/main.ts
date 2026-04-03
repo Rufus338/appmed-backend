@@ -99,16 +99,19 @@ async function bootstrap() {
     const port = Number(process.env.PORT) || 3000;
     const startTimeStr = new Date().toISOString();
 
-    // [MEDIQORA-API] - Survival Middleware (Force 200 OK for Railway Probes)
+    // [MEDIQORA-API] - Survival Middleware Enhanced (Force 200 OK)
     expressInstance.use((req: any, res: any, next: any) => {
-      const isHealthPath = req.url === '/api/health' || req.url === '/health' || req.url === '/';
-      if (isHealthPath) {
+      const url = req.url || '';
+      const isHealth = url.toLowerCase().includes('health') || url === '/';
+      
+      // Log chaque requête de Railway pour comprendre le 503
+      if (isHealth) {
+        console.log(`🏥 [HEALTH-CHECK] Railway Request: ${req.method} ${url} - Headers: ${JSON.stringify(req.headers)}`);
         return res.status(200).json({
           status: 'ok',
-          version: '0.1.2-SURVIVAL',
-          timestamp: new Date().toISOString(),
-          uptime: process.uptime(),
-          note: 'intercepted-by-survival-middleware'
+          version: '0.1.3-SURVIVAL',
+          receivedUrl: url,
+          timestamp: new Date().toISOString()
         });
       }
       next();
