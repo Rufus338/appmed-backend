@@ -93,42 +93,6 @@ async function bootstrap() {
     console.log(`\n[BOOTSTRAP][${new Date().toISOString()}] 🚀 Application starting - v0.1.5-SHERLOCK`);
     const port = Number(process.env.PORT) || 3000;
     
-    // Use native Node http module for health server (no dependencies)
-    const http = require('http');
-    const healthServer = http.createServer((req: any, res: any) => {
-      if (req.url === '/api/health' || req.url === '/health' || req.url === '/') {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ status: 'ok', version: '0.1.5-SHERLOCK' }));
-      } else {
-        res.writeHead(404);
-        res.end();
-      }
-    });
-
-    // Critical: Start listening SYNCHRONOUSLY before any async operations
-    healthServer.listen(port, '0.0.0.0', () => {
-      console.log(`[BOOTSTRAP] ✅ Health server started on 0.0.0.0:${port}`);
-    });
-
-    healthServer.on('error', (err: any) => {
-      console.error(`[BOOTSTRAP-HEALTH-ERROR] ${err.code}: ${err.message}`);
-      if (err.code !== 'EADDRINUSE') {
-        process.exit(1);
-      }
-    });
-
-    // Set TCP_NODELAY to avoid buffering delays
-    healthServer.on('connection', (socket: any) => {
-      socket.setNoDelay(true);
-    });
-
-    console.log(`[BOOTSTRAP] NODE_ENV: ${process.env.NODE_ENV || 'development'}`);
-    console.log(`[BOOTSTRAP] PORT: ${port}`);
-
-    // ✅ ULTRA-CRITICAL: Start health server IMMEDIATELY with zero deps
-    console.log(`\n[BOOTSTRAP][${new Date().toISOString()}] 🚀 Application starting - v0.1.5-SHERLOCK`);
-    const port = Number(process.env.PORT) || 3000;
-    
     console.log(`[BOOTSTRAP] NODE_ENV: ${process.env.NODE_ENV || 'development'}`);
     console.log(`[BOOTSTRAP] PORT: ${port}`);
     
