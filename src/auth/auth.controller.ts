@@ -822,11 +822,13 @@ export class AuthController {
       throw new BadRequestException('Email requis');
     }
 
-    // USER legacy/classique
-    await this.auth.forgotPassword(email);
+    // ✅ SÉCURITÉ: Tenter d'abord la nouvelle architecture (Identity/Staff unifié)
+    const secureResult = await this.authSecure.initiatePasswordReset(email);
 
-    // Identity/AuthAccount (staff membership unifié)
-    await this.authSecure.initiatePasswordReset(email);
+    // ✅ Si NON trouvé dans le nouveau système, tenter le système legacy (Propriétaires/Hospitals)
+    if (!secureResult.found) {
+      await this.auth.forgotPassword(email);
+    }
 
     // Message générique pour ne pas révéler le type de compte
     return {

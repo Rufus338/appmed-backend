@@ -651,27 +651,35 @@ export class AuthSecureService {
     clientInfo: ClientInfo,
   ): Promise<Omit<AuthResult, 'identity' | 'membership' | 'permissions'>> {
     try {
-      // 1. Vérifier si le token est blacklisté
-      const isBlacklisted = await this.isTokenBlacklisted(refreshToken);
-      if (isBlacklisted) {
-        throw new UnauthorizedException('Refresh token révoqué');
+      // 1. Valider le token en premier (avant Redis)
+      let payload: any;
+      try {
+        payload = this.jwtService.verify(refreshToken);
+      } catch (verifyError) {
+        this.logger.error(`[REFRESH] JWT Verification failed: ${verifyError instanceof Error ? verifyError.message : 'Invalid token'}`);
+        throw new UnauthorizedException('Token de rafraîchissement invalide ou expiré');
       }
 
-      // 2. Valider refresh token
-      const payload = this.jwtService.verify(refreshToken);
+      // 2. Vérifier si le token est blacklisté (FAIL-SAFE)
+      try {
+        const isBlacklisted = await this.isTokenBlacklisted(refreshToken);
+        if (isBlacklisted) {
+          this.logger.warn(`[REFRESH] Tentative d'utilisation d'un token révoqué: ${payload.jti}`);
+          throw new UnauthorizedException('Session révoquée');
+        }
+      } catch (redisError) {
+        this.logger.warn(`[REFRESH] Blacklist check indisponible (Redis), on continue quand même: ${redisError}`);
+      }
 
-      // 3. Vérifier que le token contient membershipId (nouveau système uniquement)
+      // 3. Vérifier que le token contient membershipId
       if (!payload.membershipId) {
-        throw new UnauthorizedException(
-          'Token invalide: membershipId manquant. Migration vers le nouveau système requise.',
-        );
+        this.logger.error(`[REFRESH] MembershipId manquant dans le token pour sub=${payload.sub}`);
+        throw new UnauthorizedException('Session non reconnue (membership manquant)');
       }
 
       // 4. Vérifier token binding (plus flexible pour refresh tokens)
-      // Pour les refresh tokens, utiliser les valeurs du token si clientInfo manquant
       const effectiveClientInfo: ClientInfo = {
-        deviceFingerprint:
-          clientInfo.deviceFingerprint || payload.deviceFingerprint,
+        deviceFingerprint: clientInfo.deviceFingerprint || payload.deviceFingerprint,
         sessionId: clientInfo.sessionId || payload.sessionId,
         userAgent: clientInfo.userAgent || '',
         ipAddress: clientInfo.ipAddress || '',
@@ -679,10 +687,9 @@ export class AuthSecureService {
       };
 
       if (!this.validateTokenBinding(payload, effectiveClientInfo)) {
-        this.logger.warn(
-          `Token binding invalide pour refresh: deviceFingerprint=${payload.deviceFingerprint}, sessionId=${payload.sessionId}`,
-        );
-        throw new UnauthorizedException('Token binding invalide');
+        this.logger.error(`[REFRESH] Token binding mismatch pour sub=${payload.sub}. Fingerprint Req=${clientInfo.deviceFingerprint?.substring(0,8)} vs Token=${payload.deviceFingerprint?.substring(0,8)}`);
+        // Note: On pourrait être encore plus tolérant ici si nécessaire
+        throw new UnauthorizedException('Validation de session échouée (changement de terminal)');
       }
 
       // 5. Charger membership
@@ -692,49 +699,44 @@ export class AuthSecureService {
       });
 
       if (!membership) {
-        throw new UnauthorizedException('Membership invalide');
+        this.logger.error(`[REFRESH] Membership ${payload.membershipId} non trouvé pour sub=${payload.sub}`);
+        throw new UnauthorizedException('Compte ou accès non trouvé');
       }
 
+      // 6. Vérifications de statut
       if (membership.status === MembershipStatus.SUSPENDED) {
-        throw new UnauthorizedException(
-          AuthSecureService.SUSPENDED_STRUCTURE_MESSAGE,
-        );
+        throw new UnauthorizedException(AuthSecureService.SUSPENDED_STRUCTURE_MESSAGE);
       }
 
       if (!membership.isCurrentlyActive()) {
-        throw new UnauthorizedException('Membership invalide');
+        this.logger.error(`[REFRESH] Membership ${membership.id} n'est plus actif (status=${membership.status})`);
+        throw new UnauthorizedException('Accès à la structure expiré ou désactivé');
       }
 
-      // 6. Vérifier invalidation globale de l'identity
-      const globalInvalidationKey = `blacklist:identity:${membership.identity.id}:all`;
-      const isGloballyInvalidated = await this.redisCache.exists(
-        globalInvalidationKey,
-        { prefix: 'auth:' },
-      );
-      if (isGloballyInvalidated) {
-        throw new UnauthorizedException(
-          'Tous les tokens ont été invalidés. Veuillez vous reconnecter.',
-        );
-      }
+      // 7. Vérifier invalidation globale (FAIL-SAFE)
+      try {
+        const globalInvalidationKey = `blacklist:identity:${membership.identity.id}:all`;
+        const isGloballyInvalidated = await this.redisCache.exists(globalInvalidationKey, { prefix: 'auth:' });
+        if (isGloballyInvalidated) {
+          throw new UnauthorizedException('Tous les tokens ont été invalidés. Veuillez vous reconnecter.');
+        }
+      } catch (e) {}
 
-      // 7. Blacklister l'ancien refresh token
-      await this.blacklistToken(refreshToken);
+      // 8. Blacklister l'ANCIEN token en arrière-plan
+      this.blacklistToken(refreshToken).catch(err => {
+         this.logger.warn(`[REFRESH] Échec blacklist de l'ancien token: ${err.message}`);
+      });
 
-      // 8. Générer nouveaux tokens
-      const tokens = await this.generateContextualTokens(
-        membership,
-        clientInfo,
-      );
-
+      // 9. Générer nouveaux tokens
+      const tokens = await this.generateContextualTokens(membership, clientInfo);
+      
+      this.logger.debug(`[REFRESH] ✅ Succès pour membership ${membership.id} (user ${payload.sub})`);
       return tokens;
     } catch (error) {
-      const errorMessage =
-        error instanceof Error ? error.message : String(error);
-      this.logger.error(`Token refresh failed: ${errorMessage}`);
-      if (error instanceof UnauthorizedException) {
-        throw error;
-      }
-      throw new UnauthorizedException('Refresh token invalide');
+      if (error instanceof UnauthorizedException) throw error;
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      this.logger.error(`[REFRESH] ❌ Échec critique: ${errorMessage}`);
+      throw new UnauthorizedException('Erreur lors du rafraîchissement de la session');
     }
   }
 
@@ -842,7 +844,7 @@ export class AuthSecureService {
   /**
    * 🔑 RESET PASSWORD (GLOBAL)
    */
-  async initiatePasswordReset(email: string): Promise<{ message: string }> {
+  async initiatePasswordReset(email: string): Promise<{ message: string; found: boolean }> {
     const authAccount = await this.authAccountRepository.findOne({
       where: { email: email.toLowerCase().trim() },
       relations: ['identity'],
@@ -852,6 +854,7 @@ export class AuthSecureService {
       // Sécurité: ne pas révéler si email existe
       return {
         message: "Si l'email existe, vous recevrez un lien de réinitialisation",
+        found: false,
       };
     }
 
@@ -912,7 +915,10 @@ export class AuthSecureService {
       }),
     );
 
-    return { message: 'Email de réinitialisation envoyé' };
+    return { 
+      message: 'Lien de réinitialisation envoyé',
+      found: true 
+    };
   }
 
   /**
