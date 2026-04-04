@@ -54,6 +54,7 @@ export class RedisCacheService implements OnModuleDestroy {
       keepAlive: 30000,
       connectTimeout: 10000,
       commandTimeout: 5000,
+      family: 4, // ✅ FIX: Force IPv4 for Railway Redis connection stability
     };
 
     // Activer TLS si le port est 6380 (port TLS standard pour Upstash)

@@ -5,6 +5,10 @@ console.error(`\n[STARTUP] ${new Date().toISOString()} - Node.js process startin
 import * as dotenv from 'dotenv';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as dns from 'dns';
+
+// ✅ FIX: Force Node.js to prefer IPv4 for all DNS resolution to avoid Railway ENETUNREACH IPv6 errors when sending emails
+dns.setDefaultResultOrder('ipv4first');
 
 try {
   dotenv.config();
