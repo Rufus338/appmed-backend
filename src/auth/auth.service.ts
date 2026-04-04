@@ -280,9 +280,10 @@ export class AuthService {
     const token = await this.userService.generatePasswordResetToken(email);
     
     if (token) {
-      // Envoyer l'email avec le token
-      await this.emailService.sendPasswordResetEmail(email, token);
-      this.logger.log(`Email de réinitialisation envoyé à ${email}`);
+      // Envoyer l'email avec le token (en arrière-plan)
+      this.emailService.sendPasswordResetEmail(email, token)
+        .then(() => this.logger.log(`Email de réinitialisation envoyé à ${email}`))
+        .catch((error) => this.logger.error(`Erreur envoi email (arrière-plan): ${error}`));
     } else {
       // Ne pas révéler si l'email existe ou non
       this.logger.warn(`Tentative de réinitialisation pour email inexistant: ${email}`);

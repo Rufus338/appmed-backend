@@ -862,14 +862,15 @@ export class AuthSecureService {
 
     await this.authAccountRepository.save(authAccount);
 
-    // Envoyer email de réinitialisation pour Identity/AuthAccount
+    // Envoyer email de réinitialisation pour Identity/AuthAccount (en arrière-plan pour ne pas bloquer l'API)
     try {
       const frontendUrl =
         this.configService.get<string>('FRONTEND_URL') ||
         'http://localhost:5173';
       const resetUrl = `${frontendUrl}/reset-password?token=${resetToken}`;
 
-      await this.emailService.sendEmail({
+      // 🔥 FIRE AND FORGET: On n'attend pas la résolution pour répondre rapidement au client
+      this.emailService.sendEmail({
         to: authAccount.email,
         subject: 'Réinitialisation de votre mot de passe - MediQora',
         html: `
@@ -886,18 +887,18 @@ export class AuthSecureService {
             <p>Si vous n'êtes pas à l'origine de cette demande, ignorez cet email.</p>
           </div>
         `,
+      }).then(() => {
+        this.logger.log(`[PASSWORD-RESET] Email de réinitialisation envoyé à ${authAccount.email}`);
+      }).catch((emailError) => {
+        this.logger.error(
+          `[PASSWORD-RESET] Échec envoi email reset (arrière-plan) pour ${authAccount.email}: ${
+            emailError instanceof Error ? emailError.message : String(emailError)
+          }`,
+        );
       });
-
-      this.logger.log(
-        `[PASSWORD-RESET] Email de réinitialisation envoyé à ${authAccount.email}`,
-      );
-    } catch (emailError) {
-      this.logger.error(
-        `[PASSWORD-RESET] Échec envoi email reset pour ${authAccount.email}: ${
-          emailError instanceof Error ? emailError.message : String(emailError)
-        }`,
-      );
-      // On ne révèle pas d'information sensible côté API
+      
+    } catch (error) {
+      this.logger.error(`[PASSWORD-RESET] Erreur préparation email: ${error}`);
     }
 
     // Audit demande reset
