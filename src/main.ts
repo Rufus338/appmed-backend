@@ -162,9 +162,9 @@ async function bootstrap() {
       createPromise,
       new Promise((resolve) => {
         setTimeout(() => {
-          console.error('[BOOTSTRAP] ⚠️ NestFactory.create timeout (90s) - proceeding with Express-only mode');
+          console.error('[BOOTSTRAP] ⚠️ NestFactory.create timeout (150s) - proceeding with Express-only mode');
           resolve({ _isTimedOut: true });
-        }, 90000);
+        }, 150000); // 150 secondes timeout (proche des 180s de Railway)
       }),
     ]);
 
