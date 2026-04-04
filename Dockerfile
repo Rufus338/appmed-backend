@@ -14,7 +14,7 @@ RUN npm run build
 
 # Prune dev dependencies IN the builder (where build tools exist)
 # so native production modules are already compiled correctly
-RUN npm prune --production --legacy-peer-deps
+RUN npm prune --omit=dev --legacy-peer-deps
 
 # ─── Stage 2: Production ────────────────────────────
 FROM node:20-alpine AS production
@@ -35,7 +35,7 @@ COPY --from=builder /app/dist ./dist
 # Copy helper scripts
 COPY --from=builder /app/scripts ./scripts
 
-# Create necessary directories
+# Create necessary directories and fix permissions
 RUN mkdir -p data uploads && chown -R nestjs:nestjs /app
 
 USER nestjs
@@ -43,5 +43,19 @@ USER nestjs
 ENV NODE_ENV=production
 ENV LOG_LEVEL=info
 
-# Start application
-CMD ["node", "dist/src/main.js"]
+# Expose port hint for Railway (it also uses $PORT env var)
+EXPOSE ${PORT:-3000}
+
+# Diagnostic startup: shell wrapper prints diagnostics BEFORE node starts
+# This lets us see if the container runs at all, what PORT is set to, etc.
+CMD sh -c '\
+  echo "[CONTAINER-DIAG] ===== CONTAINER STARTING =====" >&2 && \
+  echo "[CONTAINER-DIAG] Date: $(date -u)" >&2 && \
+  echo "[CONTAINER-DIAG] PORT=${PORT:-NOT_SET}" >&2 && \
+  echo "[CONTAINER-DIAG] NODE_ENV=${NODE_ENV:-NOT_SET}" >&2 && \
+  echo "[CONTAINER-DIAG] Checking dist/src/main.js:" >&2 && \
+  ls -la dist/src/main.js >&2 2>&1 && \
+  echo "[CONTAINER-DIAG] Node version: $(node --version)" >&2 && \
+  echo "[CONTAINER-DIAG] Starting node process..." >&2 && \
+  exec node dist/src/main.js \
+'
