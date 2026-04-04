@@ -257,9 +257,8 @@ export class EmailService {
     try {
       let content = options.html || options.text || '';
 
-      // Si un template est spécifié et qu'on a du contexte, on peut faire du remplacement simple
+      // Simple template replacement
       if (options.template && options.context) {
-        // Simple template replacement - dans un vrai projet, utilisez un moteur de template comme Handlebars
         Object.keys(options.context).forEach((key) => {
           const value = options.context![key];
           content = content.replace(
@@ -269,18 +268,76 @@ export class EmailService {
         });
       }
 
-      if (!this.transporter) {
-        this.logger.warn('⚠️ Envoi d\'email ignoré (Service non configuré)');
+      // ✅ SOLUTION ANTI-BLOCAGE RAILWAY (Port 465/587 bloqué)
+      // On utilise les API HTTP natives sur le port 443 qui ne sont jamais bloquées
+
+      // 1. Priorité: RESEND (Très populaire, Node-native)
+      if (process.env.RESEND_API_KEY) {
+        this.logger.debug(`Envoi via API Resend (HTTP) à ${options.to}`);
+        const res = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${process.env.RESEND_API_KEY}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            from: process.env.SMTP_FROM || 'MediQora <onboarding@resend.dev>',
+            to: [options.to],
+            subject: options.subject,
+            html: content
+          })
+        });
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          this.logger.error(`Resend API Error: ${JSON.stringify(errData)}`);
+          throw new Error('Resend rejected the request');
+        }
         return;
       }
 
+      // 2. Alternative: BREVO (Très utilisé en Europe, ex-Sendinblue)
+      if (process.env.BREVO_API_KEY) {
+        this.logger.debug(`Envoi via API Brevo (HTTP) à ${options.to}`);
+        const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+          method: 'POST',
+          headers: {
+            'api-key': process.env.BREVO_API_KEY,
+            'Content-Type': 'application/json',
+            'Accept': 'application/json'
+          },
+          body: JSON.stringify({
+            sender: { name: 'MediQora', email: process.env.SMTP_FROM || 'noreply@mediqora.com' },
+            to: [{ email: options.to }],
+            subject: options.subject,
+            htmlContent: content
+          })
+        });
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          this.logger.error(`Brevo API Error: ${JSON.stringify(errData)}`);
+          throw new Error('Brevo rejected the request');
+        }
+        return;
+      }
+
+      // 3. Fallback: SMTP Legacy (Nodemailer - Risque d'être bloqué par Railway)
+      if (!this.transporter) {
+        this.logger.warn('⚠️ Envoi d\'email ignoré (Aucune API ni SMTP configuré)');
+        return;
+      }
+
+      this.logger.debug(`Envoi via SMTP Legacy (Risque de timeout) à ${options.to}`);
       await this.transporter.sendMail({
         from: this.smtpFrom || '',
         to: options.to,
         subject: options.subject,
         html: content,
       });
+
     } catch (err) {
+      this.logger.error(`Failed to send email: ${err}`);
       throw new InternalServerErrorException("Échec de l'envoi de l'e-mail");
     }
   }
