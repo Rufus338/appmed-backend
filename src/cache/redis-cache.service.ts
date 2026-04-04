@@ -44,47 +44,61 @@ export class RedisCacheService implements OnModuleDestroy {
 
     this.enabled = true;
 
+    // ✅ FIX: Prioriser REDIS_URL (plus stable sur Railway)
+    const redisUrl = this.configService.get<string>('REDIS_URL');
     const redisPort = redisConfig?.port || this.configService.get<number>('REDIS_PORT', 6379);
-    const ioredisConfig: any = {
-      host: redisHost,
-      port: redisPort,
-      db: redisConfig?.db || this.configService.get<number>('REDIS_DB', 0),
-      maxRetriesPerRequest: 3,
+    
+    let ioredisConfig: any = {
+      maxRetriesPerRequest: 1, // ✅ FAIL FAST: ne pas accumuler les tentatives
       lazyConnect: true,
-      keepAlive: 30000,
-      connectTimeout: 10000,
-      commandTimeout: 5000,
-      family: 4, // ✅ FIX: Force IPv4 for Railway Redis connection stability
+      keepAlive: 10000,
+      connectTimeout: 3000, // ✅ FAIL FAST
+      commandTimeout: 3000, // ✅ FAIL FAST
+      family: 4,
+      retryStrategy: (times: number) => {
+        if (times > 3) return null; // Arrêter après 3 tentatives d'auto-retry
+        return Math.min(times * 100, 2000);
+      }
     };
 
-    // Activer TLS si le port est 6380 (port TLS standard pour Upstash)
-    if (redisPort === 6380 || redisHost.includes('upstash.io')) {
-      ioredisConfig.tls = {
-        rejectUnauthorized: false, // Upstash utilise des certificats valides
+    if (redisUrl) {
+      this.logger.log('ℹ️ Connexion Redis via REDIS_URL...');
+      this.redis = new Redis(redisUrl, ioredisConfig);
+    } else {
+      this.logger.log(`ℹ️ Connexion Redis via HOST=${redisHost}:${redisPort}...`);
+      ioredisConfig = {
+        ...ioredisConfig,
+        host: redisHost,
+        port: redisPort,
+        db: redisConfig?.db || this.configService.get<number>('REDIS_DB', 0),
       };
-    }
 
-    if (redisConfig?.password || this.configService.get<string>('REDIS_PASSWORD')) {
-      ioredisConfig.password = redisConfig?.password || this.configService.get<string>('REDIS_PASSWORD');
+      if (redisConfig?.password || this.configService.get<string>('REDIS_PASSWORD')) {
+        ioredisConfig.password = redisConfig?.password || this.configService.get<string>('REDIS_PASSWORD');
+      }
+      
+      // Activer TLS si le port est 6380 (port TLS standard pour Upstash)
+      if (redisPort === 6380 || redisHost.includes('upstash.io')) {
+        ioredisConfig.tls = { rejectUnauthorized: false };
+      }
+      
+      this.redis = new Redis(ioredisConfig);
     }
-
-    this.redis = new Redis(ioredisConfig);
 
     this.redis.on('connect', () => {
-      this.logger.log('✅ Redis connecté avec succès');
+      this.logger.log('✅ Redis connecté');
     });
 
     this.redis.on('error', (error) => {
-      // ✅ Ne logger qu'une fois toutes les 15 minutes pour éviter le spam
       const now = Date.now();
-      if (this.enabled && (now - this.lastErrorLogTime > 15 * 60 * 1000)) {
-        this.logger.error('❌ Erreur de connexion Redis (Connexion limitée/instable):', error.message);
+      if (now - this.lastErrorLogTime > 5 * 60 * 1000) {
+        this.logger.error('❌ Redis Error (Fail-over enabled):', error.message);
         this.lastErrorLogTime = now;
       }
     });
 
     this.redis.on('ready', () => {
-      this.logger.log('🚀 Redis prêt à recevoir des commandes');
+      this.logger.log('🚀 Redis prêt');
     });
   }
 
