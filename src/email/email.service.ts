@@ -71,8 +71,8 @@ export class EmailService {
     const rawPass = stripOuterQuotes(this.config.get<any>('SMTP_PASS')) || '';
     const rawFrom = stripOuterQuotes(this.config.get<any>('SMTP_FROM')) || '';
 
-    // ✅ SÉCURITÉ: Utiliser l'IP directe de smtp.hostinger.com pour éviter erreurs DNS/IPv6
-    const host = rawHost === 'smtp.hostinger.com' ? '145.239.38.31' : rawHost;
+    // Utiliser le hostname tel quel (Railway résout le DNS correctement)
+    const host = rawHost;
     const smtpPort = Number(rawPort || 0);
     const user = rawUser;
     const pass = rawPass;
@@ -104,9 +104,8 @@ export class EmailService {
     const normalizedUser = user.trim();
     const normalizedPass = pass.trim();
 
-    // ✅ SÉCURITÉ: Debug Hostinger fallback
-    if (normalizedHost === 'smtp.hostinger.com' && smtpPort === 465) {
-      this.logger.log('ℹ️ Configuration Hostinger 465 détectée - Optimisation SSL active');
+    if (normalizedHost && smtpPort === 465) {
+      this.logger.log(`ℹ️ Configuration ${normalizedHost}:465 détectée - SSL actif`);
     }
 
     this.smtpFrom = rawFrom || normalizedUser;
@@ -129,8 +128,10 @@ export class EmailService {
     } as any);
 
     const smtpVerifyEnv = this.config.get<any>('SMTP_VERIFY');
+    // ✅ CRITIQUE: NE JAMAIS vérifier SMTP au démarrage en production
+    // Le verify() timeout après 2min et bloque le healthcheck Railway
     const shouldVerify =
-      (smtpVerifyEnv && String(smtpVerifyEnv).toLowerCase() === 'true') ||
+      smtpVerifyEnv && String(smtpVerifyEnv).toLowerCase() === 'true' &&
       process.env.NODE_ENV !== 'production';
 
     if (shouldVerify && this.transporter) {
