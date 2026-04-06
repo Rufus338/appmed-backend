@@ -654,7 +654,16 @@ export class AuthSecureService {
       // 1. Valider le token en premier (avant Redis)
       let payload: any;
       try {
-        payload = this.jwtService.verify(refreshToken);
+        const refreshSecret = this.configService.get<string>('JWT_REFRESH_SECRET');
+
+        if (!refreshSecret) {
+          this.logger.error('[REFRESH] JWT_REFRESH_SECRET manquant dans la configuration');
+          throw new UnauthorizedException('Configuration serveur invalide');
+        }
+
+        payload = this.jwtService.verify(refreshToken, {
+          secret: refreshSecret,
+        });
       } catch (verifyError) {
         this.logger.error(`[REFRESH] JWT Verification failed: ${verifyError instanceof Error ? verifyError.message : 'Invalid token'}`);
         throw new UnauthorizedException('Token de rafraîchissement invalide ou expiré');
@@ -1080,6 +1089,13 @@ export class AuthSecureService {
       );
     }
 
+    const refreshSecret = this.configService.get<string>('JWT_REFRESH_SECRET');
+
+    if (!refreshSecret) {
+      this.logger.error('[AUTH] JWT_REFRESH_SECRET manquant lors de la génération du refresh token');
+      throw new UnauthorizedException('Configuration serveur invalide');
+    }
+
     const payload = {
       sub: membership.identity.id, // ✅ UUID pour affichage/identification
       type: 'staff', // ✅ Identifier comme token Staff
@@ -1104,6 +1120,7 @@ export class AuthSecureService {
       tokenType: 'refresh', // ✅ Ajouter tokenType sans écraser type: 'staff'
     };
     const refreshToken = this.jwtService.sign(refreshPayload, {
+      secret: refreshSecret,
       expiresIn: '7d',
       jwtid: refreshTokenJti,
     });
