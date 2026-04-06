@@ -116,6 +116,9 @@ async function bootstrap() {
     
     // Create Express app for routing (using imported express module)
     const expressApp = express();
+    // ✅ CRITICAL: Trust Cloudflare/Railway proxy so req.ip returns real client IP
+    // This ensures the ThrottlerGuard tracks rate limits per actual user, not per proxy IP
+    expressApp.set('trust proxy', 1);
     console.error(`[BOOTSTRAP] Express instance created`);
     
     // ✅ Register health endpoints BEFORE anything else
