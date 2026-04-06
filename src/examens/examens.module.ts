@@ -22,6 +22,7 @@ import { PaginationModule } from '../common/pagination/pagination.module'; // �
 import { DashboardModule } from '../dashboard/dashboard.module';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { CloudflareR2Module } from '../cloudflare-r2/cloudflare-r2.module';
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
       Identity,
       StaffMembership,
     ]),
+    CloudflareR2Module,
     DossierMedicalModule,
     forwardRef(() => StaffModule),
     forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard

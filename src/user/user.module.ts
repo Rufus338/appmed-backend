@@ -13,6 +13,7 @@ import { NotificationModule } from '../notification/notification.module';
 import { AdminLocalStructureGuard } from './guards/admin-local-structure.guard';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { CloudflareR2Module } from '../cloudflare-r2/cloudflare-r2.module';
 
 @Module({
   imports: [
@@ -41,6 +42,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
         } as any;
       },
     }),
+    CloudflareR2Module,
     forwardRef(() => SecurityModule),
     AuditModule,
     forwardRef(() => NotificationModule), // Pour NotificationService
