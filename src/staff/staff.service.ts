@@ -39,6 +39,7 @@ import { InvitationService } from './services/invitation.service'; // ✅ NOUVEA
 import { StaffMembership } from './entities/staff-membership.entity'; // ✅ NOUVEAU
 import { Identity } from '../auth/entities/identity.entity'; // ✅ NOUVEAU
 import { EmailService } from '../email/email.service'; // ✅ CORRIGÉ : Import direct pour injection correcte
+import { CloudflareR2Service } from '../cloudflare-r2/cloudflare-r2.service';
 
 @Injectable()
 export class StaffService {
@@ -67,6 +68,7 @@ export class StaffService {
     private readonly emailService?: EmailService, // ✅ CORRIGÉ : Injection correcte du EmailService
     @Optional()
     private readonly invitationService?: InvitationService, // ✅ NOUVEAU SIH
+    private readonly r2Service?: CloudflareR2Service,
   ) {}
 
   /**
@@ -1573,6 +1575,54 @@ export class StaffService {
       message: 'Photo de profil uploadée avec succès',
       photoUrl,
     };
+  }
+
+  /**
+   * 🔐 UPLOAD PHOTO TO R2 - Upload photo de profil vers Cloudflare R2
+   * Utilisé par POST /staff/me/photo
+   */
+  async uploadMyPhotoToR2(identityId: string, file: Express.Multer.File): Promise<string> {
+    // Vérifier que l'Identity existe
+    const identity = await this.identityRepo.findOne({
+      where: { id: identityId },
+    });
+    if (!identity) {
+      throw new NotFoundException('Identity non trouvée');
+    }
+
+    // Supprimer l'ancienne photo si elle existe
+    if (identity.photoUrl && identity.photoUrl.includes('r2.cloudflarestorage.com') && this.r2Service) {
+      await this.r2Service.deleteFile(identity.photoUrl);
+    }
+
+    // Uploader la nouvelle photo vers R2
+    if (!this.r2Service) {
+      throw new BadRequestException('Service de stockage non disponible');
+    }
+    const photoUrl = await this.r2Service.uploadFile(file, 'staff-photos');
+
+    // Sauvegarder l'ancienne valeur pour l'audit
+    const oldPhotoUrl = identity.photoUrl;
+
+    // Mettre à jour photoUrl
+    identity.photoUrl = photoUrl;
+    await this.identityRepo.save(identity);
+
+    // Enregistrer l'audit
+    if (this.auditService) {
+      await this.auditService.logAsync({
+        action: AuditAction.UPDATE,
+        resourceType: AuditResourceType.STAFF,
+        resourceId: identityId,
+        identityId: identityId,
+        endpoint: `/api/staff/me/photo`,
+        httpMethod: 'POST',
+        oldValues: { photoUrl: oldPhotoUrl },
+        newValues: { photoUrl },
+      });
+    }
+
+    return photoUrl;
   }
 
   /**

@@ -16,7 +16,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
+import { memoryStorage } from 'multer';
 import {
   ApiTags,
   ApiBearerAuth,
@@ -27,6 +27,7 @@ import {
 } from '@nestjs/swagger';
 import * as path from 'path';
 import { UserService } from './user.service';
+import { UploadService } from '../upload/upload.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UserResponseDto } from './dto/user-response.dto';
 import { UpdateStructureDto } from './dto/update-structure.dto';
@@ -48,7 +49,10 @@ import { validateFileMagicBytes } from '../common/utils/file-validation.util';
 export class UserController {
   private readonly logger = new Logger(UserController.name);
 
-  constructor(private readonly userService: UserService) {}
+  constructor(
+    private readonly userService: UserService,
+    private readonly uploadService: UploadService,
+  ) {}
 
   @Post()
   @RequiredRoles(...USER_MANAGEMENT_ROLES)
@@ -192,15 +196,7 @@ export class UserController {
   @UseGuards(AdminLocalStructureGuard)
   @UseInterceptors(
     FileInterceptor('photo', {
-      storage: diskStorage({
-        destination: './uploads/profile-photos',
-        filename: (req, file, cb) => {
-          const uniqueSuffix =
-            Date.now() + '-' + Math.round(Math.random() * 1e9);
-          const ext = path.extname(file.originalname);
-          cb(null, `profile-${uniqueSuffix}${ext}`);
-        },
-      }),
+      storage: memoryStorage(), // Utiliser memory storage pour R2
       limits: {
         fileSize: 5 * 1024 * 1024, // 5 MB
       },
@@ -229,14 +225,6 @@ export class UserController {
         if (!allowedExtensions.includes(ext)) {
           return cb(
             new BadRequestException('Extension de fichier non autorisée'),
-            false,
-          );
-        }
-
-        // Vérifier la taille (déjà dans limits, mais double vérification)
-        if (file.size > 5 * 1024 * 1024) {
-          return cb(
-            new BadRequestException('Fichier trop volumineux (max 5 MB)'),
             false,
           );
         }
@@ -290,8 +278,8 @@ export class UserController {
       validateFileMagicBytes(file.buffer, file.mimetype);
     }
 
-    // Construire l'URL de la photo
-    const photoUrl = `/uploads/profile-photos/${file.filename}`;
+    // Uploader vers Cloudflare R2
+    const photoUrl = await this.uploadService.uploadProfilePhoto(file);
 
     // Mettre à jour la base de données
     return await this.userService.updateProfilePhoto(id, photoUrl);

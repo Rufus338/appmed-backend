@@ -1,27 +1,14 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import * as fs from 'fs';
+import { CloudflareR2Service } from '../cloudflare-r2/cloudflare-r2.service';
 import * as path from 'path';
 
 @Injectable()
 export class UploadService {
-  private readonly uploadPath: string;
-  private readonly baseUrl: string;
-
-  constructor(private configService: ConfigService) {
-    // Chemin de stockage des fichiers
-    this.uploadPath = path.join(process.cwd(), 'uploads', 'profile-photos');
-    
-    // URL de base pour accéder aux fichiers
-    const port = this.configService.get<number>('PORT', 3000);
-    this.baseUrl = `http://localhost:${port}/uploads/profile-photos`;
-
-    // Créer le dossier s'il n'existe pas
-    if (!fs.existsSync(this.uploadPath)) {
-      fs.mkdirSync(this.uploadPath, { recursive: true });
-      console.log('📁 Dossier uploads/profile-photos créé');
-    }
-  }
+  constructor(
+    private configService: ConfigService,
+    private r2Service: CloudflareR2Service,
+  ) {}
 
   /**
    * Valider le fichier uploadé
@@ -41,34 +28,33 @@ export class UploadService {
   }
 
   /**
-   * Obtenir l'URL complète d'une photo
+   * Uploader une photo de profil vers R2
    */
-  getPhotoUrl(filename: string): string {
-    return `${this.baseUrl}/${filename}`;
+  async uploadProfilePhoto(file: Express.Multer.File): Promise<string> {
+    this.validateFile(file);
+    return await this.r2Service.uploadFile(file, 'profile-photos');
   }
 
   /**
-   * Supprimer une photo de profil
+   * Obtenir l'URL complète d'une photo (maintenant depuis R2)
+   * Cette méthode est gardée pour compatibilité mais retourne directement l'URL stockée
    */
-  deletePhoto(photoUrl: string): void {
-    try {
-      // Extraire le nom du fichier de l'URL
-      const filename = path.basename(photoUrl);
-      const filePath = path.join(this.uploadPath, filename);
+  getPhotoUrl(filename: string): string {
+    // L'URL est maintenant stockée directement en base, cette méthode est dépréciée
+    return filename; // filename contient déjà l'URL complète R2
+  }
 
-      // Supprimer le fichier s'il existe
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
-        console.log(`🗑️  Photo supprimée: ${filename}`);
-      }
-    } catch (error) {
-      console.error('Erreur lors de la suppression de la photo:', error);
-      // Ne pas lancer d'erreur, car la suppression peut échouer silencieusement
+  /**
+   * Supprimer une photo de profil de R2
+   */
+  async deletePhoto(photoUrl: string): Promise<void> {
+    if (photoUrl && photoUrl.includes('r2.cloudflarestorage.com')) {
+      await this.r2Service.deleteFile(photoUrl);
     }
   }
 
   /**
-   * Générer un nom de fichier unique
+   * Générer un nom de fichier unique (maintenant géré par R2Service)
    */
   generateFilename(originalName: string): string {
     const timestamp = Date.now();

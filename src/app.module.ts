@@ -74,6 +74,7 @@ import { VersioningModule } from './common/versioning/versioning.module';
 import { AdvancedMetricsModule } from './observability/metrics/advanced-metrics.module';
 import { StructuredLoggerModule } from './common/logger/structured-logger.module';
 import { RedisCacheModule } from './cache/redis-cache.module';
+import { CloudflareR2Module } from './cloudflare-r2/cloudflare-r2.module';
 
 // Modules communs et services
 import { AppLogger } from './common/logger/logger.service';
@@ -359,6 +360,7 @@ try {
     // ========================================
     AdvancedMetricsModule,
     StructuredLoggerModule,
+    CloudflareR2Module,
 
     // ========================================
     // 9. MODULES MÉTIER - CORE

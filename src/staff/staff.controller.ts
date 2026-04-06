@@ -18,7 +18,7 @@ import {
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
+import { memoryStorage } from 'multer';
 import * as path from 'path';
 import { StaffService } from './staff.service';
 import { InvitationService } from './services/invitation.service';
@@ -811,15 +811,7 @@ export class StaffController {
   @Post('members/:id/photo')
   @UseInterceptors(
     FileInterceptor('photo', {
-      storage: diskStorage({
-        destination: './uploads/staff-photos',
-        filename: (req, file, cb) => {
-          const uniqueSuffix =
-            Date.now() + '-' + Math.round(Math.random() * 1e9);
-          const ext = path.extname(file.originalname);
-          cb(null, `staff-${uniqueSuffix}${ext}`);
-        },
-      }),
+      storage: memoryStorage(),
       limits: {
         fileSize: 5 * 1024 * 1024, // 5 MB
       },
@@ -1113,15 +1105,7 @@ export class StaffController {
   @Post('me/photo')
   @UseInterceptors(
     FileInterceptor('photo', {
-      storage: diskStorage({
-        destination: './uploads/staff-photos',
-        filename: (req, file, cb) => {
-          const uniqueSuffix =
-            Date.now() + '-' + Math.round(Math.random() * 1e9);
-          const ext = path.extname(file.originalname);
-          cb(null, `staff-${uniqueSuffix}${ext}`);
-        },
-      }),
+      storage: memoryStorage(), // Utiliser memory storage pour R2
       limits: {
         fileSize: 5 * 1024 * 1024, // 5 MB
       },
@@ -1190,11 +1174,13 @@ export class StaffController {
       validateFileMagicBytes(file.buffer, file.mimetype);
     }
 
-    // Construire l'URL de la photo
-    const photoUrl = `/uploads/staff-photos/${file.filename}`;
+    // Uploader vers Cloudflare R2
+    const photoUrl = await this.staffService.uploadMyPhotoToR2(identity.id, file);
 
-    // Mettre à jour via le service (avec Identity)
-    return await this.staffService.updateMyPhoto(identity.id, photoUrl);
+    return {
+      message: 'Photo de profil uploadée avec succès',
+      photoUrl,
+    };
   }
 
   /**

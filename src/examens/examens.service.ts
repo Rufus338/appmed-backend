@@ -55,6 +55,7 @@ import {
   assertDepartmentAccess,
   getDepartmentScopeCacheKey,
 } from '../staff/utils/department-access.util';
+import { CloudflareR2Service } from '../cloudflare-r2/cloudflare-r2.service';
 
 @Injectable()
 export class ExamenService {
@@ -80,6 +81,7 @@ export class ExamenService {
     @Optional()
     @Inject(forwardRef(() => NotificationService))
     private readonly notificationService?: NotificationService,
+    private readonly r2Service?: CloudflareR2Service,
   ) {
     // Créer le dossier d'upload s'il n'existe pas
     if (!fs.existsSync(this.uploadDir)) {
@@ -461,7 +463,7 @@ export class ExamenService {
   }
 
   /**
-   * Uploader un fichier de résultat
+   * Uploader un fichier de résultat vers R2
    */
   async uploadFichierResultat(
     examenId: number,
@@ -491,19 +493,16 @@ export class ExamenService {
       throw new BadRequestException('Fichier trop volumineux. Maximum 10MB.');
     }
 
-    // Générer un nom de fichier unique
-    const timestamp = Date.now();
-    const extension = path.extname(file.originalname);
-    const fileName = `${examenId}_${timestamp}${extension}`;
-    const filePath = path.join(this.uploadDir, fileName);
+    // Uploader vers R2
+    if (!this.r2Service) {
+      throw new BadRequestException('Service de stockage non disponible');
+    }
+    const fileUrl = await this.r2Service.uploadFile(file, 'examens');
 
-    // Sauvegarder le fichier
-    fs.writeFileSync(filePath, file.buffer);
-
-    // Créer l'objet fichier
+    // Créer l'objet fichier avec l'URL R2
     const fichierResultat: FichierResultat = {
       nom: file.originalname,
-      chemin: filePath,
+      chemin: fileUrl, // Maintenant c'est une URL complète R2
       type: file.mimetype === 'application/pdf' ? 'PDF' : 'IMAGE',
       taille: file.size,
       dateUpload: new Date(),
@@ -593,9 +592,9 @@ export class ExamenService {
       throw new NotFoundException('Fichier non trouvé.');
     }
 
-    // Supprimer le fichier physique
-    if (fs.existsSync(fichier.chemin)) {
-      fs.unlinkSync(fichier.chemin);
+    // Supprimer le fichier de R2
+    if (fichier.chemin && fichier.chemin.includes('r2.cloudflarestorage.com') && this.r2Service) {
+      await this.r2Service.deleteFile(fichier.chemin);
     }
 
     // Supprimer de la liste
