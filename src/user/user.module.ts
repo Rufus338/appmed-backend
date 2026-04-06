@@ -14,6 +14,7 @@ import { AdminLocalStructureGuard } from './guards/admin-local-structure.guard';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { CloudflareR2Module } from '../cloudflare-r2/cloudflare-r2.module';
+import { UploadModule } from '../upload/upload.module';
 
 @Module({
   imports: [
@@ -43,6 +44,7 @@ import { CloudflareR2Module } from '../cloudflare-r2/cloudflare-r2.module';
       },
     }),
     CloudflareR2Module,
+    UploadModule,
     forwardRef(() => SecurityModule),
     AuditModule,
     forwardRef(() => NotificationModule), // Pour NotificationService
