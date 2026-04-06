@@ -21,7 +21,16 @@ export class CloudflareR2Service {
     }
 
     this.bucketName = this.configService.get<string>('CLOUDFLARE_R2_BUCKET_NAME', 'mediqora-files');
-    this.publicUrl = `https://${accountId}.r2.cloudflarestorage.com/${this.bucketName}`;
+    
+    // Utiliser l'URL personnalisée si disponible, sinon URL par défaut (accès privé)
+    const customPublicUrl = this.configService.get<string>('CLOUDFLARE_R2_PUBLIC_URL');
+    if (customPublicUrl) {
+      this.publicUrl = customPublicUrl;
+      console.log(`✅ Utilisation de l'URL personnalisée Cloudflare R2: ${customPublicUrl}`);
+    } else {
+      this.publicUrl = `https://${accountId}.r2.cloudflarestorage.com/${this.bucketName}`;
+      console.warn(`⚠️ Attention: Aucune URL personnalisée configurée. Les fichiers ne seront pas publiquement accessibles.`);
+    }
 
     this.s3Client = new S3Client({
       region: 'auto', // Cloudflare R2 utilise 'auto'
