@@ -5,9 +5,11 @@ class AppMedClient {
   final String apiKey;
   final String baseUrl;
 
-  AppMedClient({required this.apiKey, this.baseUrl = 'https://api.appmed.example.com/api'});
+  AppMedClient(
+      {required this.apiKey, this.baseUrl = 'https://api.mediqora.org/api'});
 
-  Future<dynamic> _request(String method, String path, {Map<String, dynamic>? payload}) async {
+  Future<dynamic> _request(String method, String path,
+      {Map<String, dynamic>? payload}) async {
     final uri = Uri.parse('$baseUrl$path');
     final headers = {
       'Authorization': 'Bearer $apiKey',
@@ -16,7 +18,8 @@ class AppMedClient {
 
     http.Response response;
     if (method == 'POST') {
-      response = await http.post(uri, headers: headers, body: jsonEncode(payload ?? {}));
+      response = await http.post(uri,
+          headers: headers, body: jsonEncode(payload ?? {}));
     } else {
       response = await http.get(uri, headers: headers);
     }

@@ -1,5 +1,7 @@
 // ✅ ULTRA-CRITICAL: Ensure we can see errors immediately
-console.error(`\n[STARTUP] ${new Date().toISOString()} - Node.js process starting...`);
+console.error(
+  `\n[STARTUP] ${new Date().toISOString()} - Node.js process starting...`,
+);
 
 // Load environment variables as early as possible so modules reading process.env at import time work correctly
 import * as dotenv from 'dotenv';
@@ -14,7 +16,10 @@ try {
   dotenv.config();
   console.error(`[STARTUP] Environment variables loaded`);
 } catch (e) {
-  console.error(`[STARTUP-ERROR] Failed to load dotenv:`, e instanceof Error ? e.message : e);
+  console.error(
+    `[STARTUP-ERROR] Failed to load dotenv:`,
+    e instanceof Error ? e.message : e,
+  );
 }
 
 // Suppress noisy debug console output coming from legacy console.log calls
@@ -53,7 +58,10 @@ try {
   }
   console.error(`[STARTUP] Console suppression configured`);
 } catch (e) {
-  console.error(`[STARTUP-WARNING] Failed to configure console suppression:`, e instanceof Error ? e.message : e);
+  console.error(
+    `[STARTUP-WARNING] Failed to configure console suppression:`,
+    e instanceof Error ? e.message : e,
+  );
 }
 
 import { NestFactory } from '@nestjs/core';
@@ -71,74 +79,54 @@ import { AppLogger } from './common/logger/logger.service';
 import { ResponseTransformInterceptor } from './common/interceptors/response-transform.interceptor';
 import { TrimPipe } from './common/pipes/trim.pipe'; // ✅ MOYEN #18
 import { LowercaseEmailPipe } from './common/pipes/lowercase-email.pipe'; // ✅ MOYEN #18
+import { isAllowedCorsOrigin } from './config/cors.util';
 
 async function bootstrap() {
   try {
-    function isPrivateLanOrigin(origin: string): boolean {
-      try {
-        const url = new URL(origin);
-        if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-          return false;
-        }
-
-        const host = url.hostname.toLowerCase();
-
-        if (host === 'localhost' || host === '127.0.0.1' || host === '::1') {
-          return true;
-        }
-
-        if (/^10\./.test(host)) {
-          return true;
-        }
-
-        if (/^192\.168\./.test(host)) {
-          return true;
-        }
-
-        const match172 = host.match(/^172\.(\d{1,3})\./);
-        if (match172) {
-          const secondOctet = Number(match172[1]);
-          return secondOctet >= 16 && secondOctet <= 31;
-        }
-
-        return false;
-      } catch {
-        return false;
-      }
-    }
-
     // ✅ ULTRA-CRITICAL: Start health server IMMEDIATELY with zero deps
-    console.error(`\n[BOOTSTRAP][${new Date().toISOString()}] 🚀 Application starting - v0.1.5-SHERLOCK`);
+    console.error(
+      `\n[BOOTSTRAP][${new Date().toISOString()}] 🚀 Application starting - v0.1.5-SHERLOCK`,
+    );
     const port = Number(process.env.PORT) || 3000;
-    
-    console.error(`[BOOTSTRAP] NODE_ENV: ${process.env.NODE_ENV || 'development'}`);
+
+    console.error(
+      `[BOOTSTRAP] NODE_ENV: ${process.env.NODE_ENV || 'development'}`,
+    );
     console.error(`[BOOTSTRAP] PORT: ${port}`);
-    
+
     // Create Express app for routing (using imported express module)
     const expressApp = express();
     // ✅ CRITICAL: Trust Cloudflare/Railway proxy so req.ip returns real client IP
     // This ensures the ThrottlerGuard tracks rate limits per actual user, not per proxy IP
     expressApp.set('trust proxy', 1);
     console.error(`[BOOTSTRAP] Express instance created`);
-    
+
     // ✅ Register health endpoints BEFORE anything else
     expressApp.get('/api/health', (_req: any, res: any) => {
-      res.status(200).json({ status: 'ok', version: '0.1.5-SHERLOCK', mode: 'early-binding' });
+      res
+        .status(200)
+        .json({
+          status: 'ok',
+          version: '0.1.5-SHERLOCK',
+          mode: 'early-binding',
+        });
     });
-    
+
     expressApp.get('/health', (_req: any, res: any) => {
       res.status(200).json({ status: 'ok' });
     });
-    
+
     expressApp.get('/', (_req: any, res: any) => {
       res.status(200).json({ status: 'ok', service: 'MediQora API' });
     });
     console.error(`[BOOTSTRAP] Health endpoints registered`);
-    
+
     // ✅ START LISTENING IMMEDIATELY (before NestFactory)
     console.error(`[BOOTSTRAP] Starting Express on 0.0.0.0:${port}`);
     const httpServer = expressApp.listen(port, '0.0.0.0', () => {
-      console.error(`[BOOTSTRAP] ✅ Health server active: GET /api/health, /health, /`);
+      console.error(
+        `[BOOTSTRAP] ✅ Health server active: GET /api/health, /health, /`,
+      );
     });
 
     httpServer.on('error', (err: any) => {
@@ -152,20 +140,28 @@ async function bootstrap() {
     httpServer.on('connection', (socket: any) => {
       socket.setNoDelay(true);
     });
-    
+
     // Now start the full NestJS app initialization in background
-    console.error('--- ⏳ Loading NestJS application (health check active during init)... ---');
-    const createPromise = NestFactory.create(AppModule, new ExpressAdapter(expressApp), {
-      logger: ['error', 'warn', 'log'],
-      abortOnError: true,
-    });
+    console.error(
+      '--- ⏳ Loading NestJS application (health check active during init)... ---',
+    );
+    const createPromise = NestFactory.create(
+      AppModule,
+      new ExpressAdapter(expressApp),
+      {
+        logger: ['error', 'warn', 'log'],
+        abortOnError: false, // ✅ Démarre NestJS même si TypeORM échoue temporairement
+      },
+    );
 
     // Use Promise.allSettled to ensure we always proceed
     const appCreationResult = await Promise.race([
       createPromise,
       new Promise((resolve) => {
         setTimeout(() => {
-          console.error('[BOOTSTRAP] ⚠️ NestFactory.create timeout (150s) - proceeding with Express-only mode');
+          console.error(
+            '[BOOTSTRAP] ⚠️ NestFactory.create timeout (150s) - proceeding with Express-only mode',
+          );
           resolve({ _isTimedOut: true });
         }, 150000); // 150 secondes timeout (proche des 180s de Railway)
       }),
@@ -173,7 +169,9 @@ async function bootstrap() {
 
     // Check if we timed out
     if ((appCreationResult as any)?._isTimedOut) {
-      console.warn('[BOOTSTRAP] Application initialized in Express-only mode (NestJS timeout). Health endpoint active.');
+      console.warn(
+        '[BOOTSTRAP] Application initialized in Express-only mode (NestJS timeout). Health endpoint active.',
+      );
       return; // Exit early - Express server is already serving health
     }
 
@@ -190,18 +188,23 @@ async function bootstrap() {
     // ✅ SÉCURITÉ : S'assurer que le dossier d'uploads existe pour les photos
     const uploadsDir = path.join(process.cwd(), 'uploads');
     const staffPhotosDir = path.join(uploadsDir, 'staff-photos');
-    
-    if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
-    if (!fs.existsSync(staffPhotosDir)) fs.mkdirSync(staffPhotosDir, { recursive: true });
-    
-    console.log('📁 Dossiers d\'uploads vérifiés/créés.');
+
+    if (!fs.existsSync(uploadsDir))
+      fs.mkdirSync(uploadsDir, { recursive: true });
+    if (!fs.existsSync(staffPhotosDir))
+      fs.mkdirSync(staffPhotosDir, { recursive: true });
+
+    console.log("📁 Dossiers d'uploads vérifiés/créés.");
 
     // ✅ Configuration centralisée des origines
     const corsOrigin = configService.get<string>('CORS_ORIGIN', '');
     const allowedOrigins = [
-      ...corsOrigin.split(',').map((origin: string) => origin.trim()).filter((o: string) => Boolean(o)),
+      ...corsOrigin
+        .split(',')
+        .map((origin: string) => origin.trim())
+        .filter((o: string) => Boolean(o)),
       'https://app.mediqora.org',
-      'https://mediqora.org'
+      'https://mediqora.org',
     ];
 
     const devOrigins = [
@@ -222,8 +225,11 @@ async function bootstrap() {
 
     // ✅ CRITIQUE #2: Vérification JWT_SECRET en production (WARN ONLY pour Railway)
     if (nodeEnv === 'production') {
-      const jwtSecret = process.env.JWT_SECRET || configService.get('JWT_SECRET');
-      const jwtRefreshSecret = process.env.JWT_REFRESH_SECRET || configService.get('JWT_REFRESH_SECRET');
+      const jwtSecret =
+        process.env.JWT_SECRET || configService.get('JWT_SECRET');
+      const jwtRefreshSecret =
+        process.env.JWT_REFRESH_SECRET ||
+        configService.get('JWT_REFRESH_SECRET');
 
       if (!jwtSecret || jwtSecret.length < 32) {
         console.error(
@@ -339,9 +345,11 @@ async function bootstrap() {
         // Ajouter les headers CORS pour les fichiers statiques
         const origin = req.headers.origin;
 
-        const isAllowed = nodeEnv === 'production' 
-          ? allowedOrigins.includes(origin)
-          : (devOrigins.includes(origin) || allowedOrigins.includes(origin) || isPrivateLanOrigin(origin));
+        const isAllowed = isAllowedCorsOrigin(
+          origin,
+          allowedOrigins,
+          devOrigins,
+        );
 
         if (origin && isAllowed) {
           res.setHeader('Access-Control-Allow-Origin', origin);
@@ -369,10 +377,21 @@ async function bootstrap() {
 
     // ✅ CORS robuste et sécurisé (restreint aux domaines officiels)
     app.enableCors({
-      origin: [...allowedOrigins, ...devOrigins],
+      origin: (
+        origin: string | undefined,
+        callback: (error: Error | null, allow?: boolean) => void,
+      ) => {
+        if (isAllowedCorsOrigin(origin, allowedOrigins, devOrigins)) {
+          callback(null, true);
+          return;
+        }
+
+        callback(new Error(`CORS origin denied: ${origin ?? 'unknown'}`));
+      },
       methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
       credentials: true,
-      allowedHeaders: 'Content-Type, Accept, Authorization, X-Device-Fingerprint, X-Session-ID, X-Requested-With, X-CSRF-Token, X-Audit-Action, X-Audit-Resource, X-Audit-Resource-Id',
+      allowedHeaders:
+        'Content-Type, Accept, Authorization, X-Device-Fingerprint, X-Session-ID, X-Requested-With, X-CSRF-Token, X-Audit-Action, X-Audit-Resource, X-Audit-Resource-Id',
       exposedHeaders: 'X-Total-Count',
       maxAge: 3600,
     });
@@ -428,8 +447,6 @@ async function bootstrap() {
       SwaggerModule.setup('api/docs', app, document);
     }
 
-
-
     // Global prefix
     app.setGlobalPrefix('api'); // ✅ Railway cherche /api/health, donc on laisse le préfixe s'appliquer.
 
@@ -453,26 +470,35 @@ async function bootstrap() {
         initPromise,
         new Promise((_, reject) => {
           setTimeout(() => {
-            reject(new Error("app.init() timeout (60s) - proceeding"));
+            reject(new Error('app.init() timeout (60s) - proceeding'));
           }, 60000);
         }),
       ]);
       console.log(`✅ Application NestJS fully initialized on 0.0.0.0:${port}`);
       console.log(`📚 Documentation API: http://0.0.0.0:${port}/api/docs`);
     } catch (listenError) {
-      console.error('[BOOTSTRAP] Error during app.init():', listenError instanceof Error ? listenError.message : listenError);
-      console.warn('[BOOTSTRAP] Continuing with partially initialized app (health endpoint remains active)');
+      console.error(
+        '[BOOTSTRAP] Error during app.init():',
+        listenError instanceof Error ? listenError.message : listenError,
+      );
+      console.warn(
+        '[BOOTSTRAP] Continuing with partially initialized app (health endpoint remains active)',
+      );
     }
   } catch (error) {
     // ✅ CRITICAL: Graceful degradation - continue serving health even if NestJS fails
-    console.error('[BOOTSTRAP] ❌ NestJS initialization error (but healthcheck remains active):');
+    console.error(
+      '[BOOTSTRAP] ❌ NestJS initialization error (but healthcheck remains active):',
+    );
     if (error instanceof Error) {
       console.error('[ERROR-MESSAGE]', error.message);
       console.error('[ERROR-STACK]', error.stack);
     } else {
       console.error('[ERROR]', error);
     }
-    console.warn('[BOOTSTRAP] ⚠️ DEGRADED MODE: Express server active for health checks only. Full API unavailable.');
+    console.warn(
+      '[BOOTSTRAP] ⚠️ DEGRADED MODE: Express server active for health checks only. Full API unavailable.',
+    );
     // Exit gracefully - httpServer should still be listening on the port
   }
 }
@@ -485,6 +511,8 @@ bootstrap().catch((error) => {
   } else {
     console.error('[BOOTSTRAP-FATAL-ERROR]', error);
   }
-  console.error('[BOOTSTRAP-FATAL] Application running in limited mode - health endpoint should still be available.');
+  console.error(
+    '[BOOTSTRAP-FATAL] Application running in limited mode - health endpoint should still be available.',
+  );
   process.exit(1);
 });

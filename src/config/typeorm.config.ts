@@ -21,6 +21,13 @@ export const typeOrmConfig = (
       ssl: {
         rejectUnauthorized: false, // ✅ INDISPENSABLE pour Neon/Railway
       },
+      // ✅ Fail-fast : 3 tentatives × 5s = 15s max au lieu de 150s
+      retryAttempts: 3,
+      retryDelay: 3000,
+      extra: {
+        connectionTimeoutMillis: 5000,
+        idleTimeoutMillis: 30000,
+      },
     };
   }
 
@@ -34,5 +41,10 @@ export const typeOrmConfig = (
     database: configService.get<string>('DATABASE_NAME') ?? 'mediqora_db',
     autoLoadEntities: true,
     synchronize: false,
+    retryAttempts: 3,
+    retryDelay: 3000,
+    extra: {
+      connectionTimeoutMillis: 5000,
+    },
   };
 };
