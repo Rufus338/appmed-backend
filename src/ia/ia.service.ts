@@ -407,6 +407,13 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
         );
       }
 
+      // ✅ LIMITE 2 ANALYSES IA PAR CONSULTATION
+      if ((consultation.iaAnalysisCount ?? 0) >= 2) {
+        throw new ForbiddenException(
+          'Cette consultation a déjà atteint la limite de 2 analyses IA. Aucune analyse supplémentaire n\'est possible.',
+        );
+      }
+
       const prompt = this.genererPromptConsultation(consultation);
       const analyseMedicale = await this.appellerAPIIA(prompt);
       // MODE BRUT: ne pas parser, conserver la réponse intégrale telle quelle
@@ -415,9 +422,10 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
       try {
         await this.consultationRepo.update(consultationId, {
           analyseIA: analyseStructuree,
+          iaAnalysisCount: (consultation.iaAnalysisCount ?? 0) + 1,
         });
         this.logger.debug(
-          `Analyse IA persistée dans consultation ${consultationId}`,
+          `Analyse IA persistée dans consultation ${consultationId} (count: ${(consultation.iaAnalysisCount ?? 0) + 1}/2)`,
         );
       } catch (persistError) {
         this.logger.warn(

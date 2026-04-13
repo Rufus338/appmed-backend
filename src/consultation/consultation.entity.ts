@@ -173,6 +173,10 @@ export class Consultation {
   @Column({ type: 'json', nullable: true })
   analyseIA?: AnalyseIA;
 
+  /** Nombre d'analyses IA réussies (max 2 autorisées). */
+  @Column({ type: 'int', default: 0 })
+  iaAnalysisCount!: number;
+
   // ========================================
   // SECTION ANALYSE CLINIQUE (après IA)
   // ========================================
@@ -224,6 +228,10 @@ export class Consultation {
 
   @Column({ type: 'varchar', length: 20, default: 'REGISTERED', nullable: true })
   status?: string;
+
+  /** Nombre de modifications effectuées (max 2 autorisées, uniquement par le créateur). */
+  @Column({ type: 'int', default: 0 })
+  updateCount!: number;
 
   @Column({ type: 'int', nullable: true })
   hospitalizationDepartmentId?: number;

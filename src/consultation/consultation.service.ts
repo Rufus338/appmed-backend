@@ -519,6 +519,13 @@ export class ConsultationService {
       );
     }
 
+    // ✅ LIMITE 2 MODIFICATIONS PAR CONSULTATION
+    if ((consultation.updateCount ?? 0) >= 2) {
+      throw new ForbiddenException(
+        'Cette consultation a déjà atteint la limite de 2 modifications. Aucune modification supplémentaire n\'est possible.',
+      );
+    }
+
     // ✅ Invalider le cache après modification
     const cacheKey = `consultation:${id}:${userId}:${getDepartmentScopeCacheKey(membership)}`;
     await this.cacheManager.del(cacheKey);
@@ -530,6 +537,7 @@ export class ConsultationService {
     // Mise à jour des champs
     Object.assign(consultation, updateDto);
     consultation.updatedAt = new Date();
+    consultation.updateCount = (consultation.updateCount ?? 0) + 1;
 
     const updatedConsultation = await this.consultationRepo.save(consultation);
 
