@@ -722,7 +722,7 @@ export class ConsultationService {
     // ✅ SÉCURITÉ CRÉATEUR-ONLY: Vérifier que seul le créateur peut ajouter des examens
     // Note: Cette vérification est optionnelle selon les besoins métier
     // Si membershipId est fourni, vérifier que c'est le créateur
-    if (membership) {
+    if (membership && consultation.departmentId != null) {
       assertDepartmentAccess(
         membership,
         consultation.departmentId,
@@ -779,7 +779,7 @@ export class ConsultationService {
       throw new NotFoundException('Consultation not found');
     }
 
-    if (membership) {
+    if (membership && consultation.departmentId != null) {
       assertDepartmentAccess(
         membership,
         consultation.departmentId,
