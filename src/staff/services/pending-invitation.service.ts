@@ -158,13 +158,70 @@ export class PendingInvitationService {
       );
     }
 
-    // ✅ SECURITY: Check no existing identity (prevent duplicates)
+    // ✅ SECURITY: Check if identity already exists
     const existing = await this.identityRepository.findOne({
       where: { email: normalized },
     });
 
     if (existing && !existing.isDeleted()) {
-      throw new ConflictException('An account already exists with this email');
+      // ✅ Block only if already an ACTIVE member of THIS structure
+      const existingActiveMembership = await this.membershipRepository.findOne({
+        where: {
+          identityId: existing.id,
+          structureId,
+          status: MembershipStatus.ACTIVE,
+        },
+      });
+      if (existingActiveMembership) {
+        throw new ConflictException(
+          'Ce staff fait déjà partie de cette structure',
+        );
+      }
+
+      // ✅ Identity exists but not yet in this structure → create invitation only (no account creation needed)
+      const invResult = await this.invitationService.createInvitation({
+        email: normalized,
+        structureId,
+        departmentId,
+        roles,
+        invitedBy,
+      });
+
+      // ✅ Send invitation email for existing identity
+      try {
+        const frontendUrl =
+          this.configService.get('FRONTEND_URL') || 'http://localhost:5173';
+        await this.emailService.sendStaffInvitationEmail(normalized, {
+          inviteeName:
+            `${existing.prenom || ''} ${existing.nom || ''}`.trim() ||
+            normalized,
+          structureName: 'MediQora',
+          role: roles.join(', '),
+          invitedByName: 'Administrateur',
+          existingAccount: true,
+          acceptanceLink: `${frontendUrl}/verify-invitation?token=${invResult.token}`,
+          appLink: `${frontendUrl}/login`,
+          expirationDate: new Date(
+            Date.now() + 7 * 24 * 60 * 60 * 1000,
+          ).toISOString(),
+          supportEmail:
+            this.configService.get('SUPPORT_EMAIL') || 'support@MediQora.com',
+        });
+      } catch (emailError) {
+        this.logger.warn(
+          `Email send failed for existing identity ${normalized}: ${
+            emailError instanceof Error
+              ? emailError.message
+              : String(emailError)
+          }`,
+        );
+      }
+
+      return {
+        invitationId: invResult.invitationId,
+        verificationToken: invResult.token,
+        message: invResult.message,
+      };
     }
 
     // ✅ SECURITY: Validate name fields if provided (prevent injection/special chars)
@@ -411,9 +468,17 @@ export class PendingInvitationService {
       );
     }
 
+    // ✅ Determine if password setup is required (no existing Identity for this email)
+    const identityExists = !!(await this.identityRepository.findOne({
+      where: { email: storedInvitation.email },
+    }));
+
     return {
-      message: 'Email verified. You can now create your account.',
+      message: identityExists
+        ? 'Vous pouvez rejoindre cette structure.'
+        : 'Email vérifié. Vous pouvez maintenant créer votre compte.',
       invitationId: storedInvitation.id,
+      requiresPasswordSetup: !identityExists,
     };
   }
 
