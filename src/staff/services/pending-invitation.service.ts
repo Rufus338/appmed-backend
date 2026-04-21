@@ -400,6 +400,7 @@ export class PendingInvitationService {
   }): Promise<{
     message: string;
     invitationId: string;
+    requiresPasswordSetup: boolean;
   }> {
     const { verificationToken, acceptTerms, consentGDPR, phone } = dto;
 
