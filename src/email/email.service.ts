@@ -58,7 +58,10 @@ export class EmailService {
       if (s.length >= 2) {
         const first = s.charAt(0);
         const last = s.charAt(s.length - 1);
-        if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+        if (
+          (first === '"' && last === '"') ||
+          (first === "'" && last === "'")
+        ) {
           s = s.slice(1, -1);
         }
       }
@@ -87,7 +90,7 @@ export class EmailService {
       const errorMsg = `⚠️ SERVICE EMAIL DÉSACTIVÉ : Variables SMTP manquantes (${missingVars.join(', ')}). Vérifiez Railway !`;
       this.logger.warn(errorMsg);
       // Supprimé le throw pour permettre au Healthcheck de passer
-      return; 
+      return;
     }
 
     // ✅ Check for placeholder values
@@ -96,7 +99,9 @@ export class EmailService {
       user.includes('ton_user') ||
       pass.includes('mot_de_passe')
     ) {
-      this.logger.warn(`⚠️ SERVICE EMAIL DÉSACTIVÉ : Configuration fictive détectée (Current host: ${host})`);
+      this.logger.warn(
+        `⚠️ SERVICE EMAIL DÉSACTIVÉ : Configuration fictive détectée (Current host: ${host})`,
+      );
       return;
     }
 
@@ -105,7 +110,9 @@ export class EmailService {
     const normalizedPass = pass.trim();
 
     if (normalizedHost && smtpPort === 465) {
-      this.logger.log(`ℹ️ Configuration ${normalizedHost}:465 détectée - SSL actif`);
+      this.logger.log(
+        `ℹ️ Configuration ${normalizedHost}:465 détectée - SSL actif`,
+      );
     }
 
     this.smtpFrom = rawFrom || normalizedUser;
@@ -131,7 +138,8 @@ export class EmailService {
     // ✅ CRITIQUE: NE JAMAIS vérifier SMTP au démarrage en production
     // Le verify() timeout après 2min et bloque le healthcheck Railway
     const shouldVerify =
-      smtpVerifyEnv && String(smtpVerifyEnv).toLowerCase() === 'true' &&
+      smtpVerifyEnv &&
+      String(smtpVerifyEnv).toLowerCase() === 'true' &&
       process.env.NODE_ENV !== 'production';
 
     if (shouldVerify && this.transporter) {
@@ -144,15 +152,21 @@ export class EmailService {
         })
         .catch((verifyError) => {
           const verifyMessage =
-            verifyError instanceof Error ? verifyError.message : String(verifyError);
+            verifyError instanceof Error
+              ? verifyError.message
+              : String(verifyError);
           this.logger.error(
             `❌ SMTP verification failed: ${verifyMessage}. Vérifiez SMTP_USER / SMTP_PASS (mot de passe d'application).`,
           );
         });
     } else if (shouldVerify && !this.transporter) {
-      this.logger.warn('ℹ️ SMTP verification skipped (Transporter not initialized).');
+      this.logger.warn(
+        'ℹ️ SMTP verification skipped (Transporter not initialized).',
+      );
     } else {
-      this.logger.log('ℹ️ SMTP verification skipped (production or SMTP_VERIFY not true).');
+      this.logger.log(
+        'ℹ️ SMTP verification skipped (production or SMTP_VERIFY not true).',
+      );
     }
 
     this.logger.log(
@@ -185,7 +199,9 @@ export class EmailService {
     }
 
     if (!templatesDir) {
-      this.logger.warn(`❌ AUCUN dossier templates trouvé ! (Chemins testés: ${possiblePaths.join(', ')})`);
+      this.logger.warn(
+        `❌ AUCUN dossier templates trouvé ! (Chemins testés: ${possiblePaths.join(', ')})`,
+      );
       return;
     }
 
@@ -277,15 +293,15 @@ export class EmailService {
         const res = await fetch('https://api.resend.com/emails', {
           method: 'POST',
           headers: {
-            'Authorization': `Bearer ${process.env.RESEND_API_KEY}`,
-            'Content-Type': 'application/json'
+            Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+            'Content-Type': 'application/json',
           },
           body: JSON.stringify({
             from: process.env.SMTP_FROM || 'MediQora <onboarding@resend.dev>',
             to: [options.to],
             subject: options.subject,
-            html: content
-          })
+            html: content,
+          }),
         });
 
         if (!res.ok) {
@@ -304,14 +320,17 @@ export class EmailService {
           headers: {
             'api-key': process.env.BREVO_API_KEY,
             'Content-Type': 'application/json',
-            'Accept': 'application/json'
+            Accept: 'application/json',
           },
           body: JSON.stringify({
-            sender: { name: 'MediQora', email: process.env.SMTP_FROM || 'noreply@mediqora.com' },
+            sender: {
+              name: 'MediQora',
+              email: process.env.SMTP_FROM || 'noreply@mediqora.com',
+            },
             to: [{ email: options.to }],
             subject: options.subject,
-            htmlContent: content
-          })
+            htmlContent: content,
+          }),
         });
 
         if (!res.ok) {
@@ -324,18 +343,21 @@ export class EmailService {
 
       // 3. Fallback: SMTP Legacy (Nodemailer - Risque d'être bloqué par Railway)
       if (!this.transporter) {
-        this.logger.warn('⚠️ Envoi d\'email ignoré (Aucune API ni SMTP configuré)');
+        this.logger.warn(
+          "⚠️ Envoi d'email ignoré (Aucune API ni SMTP configuré)",
+        );
         return;
       }
 
-      this.logger.debug(`Envoi via SMTP Legacy (Risque de timeout) à ${options.to}`);
+      this.logger.debug(
+        `Envoi via SMTP Legacy (Risque de timeout) à ${options.to}`,
+      );
       await this.transporter.sendMail({
         from: this.smtpFrom || '',
         to: options.to,
         subject: options.subject,
         html: content,
       });
-
     } catch (err) {
       this.logger.error(`Failed to send email: ${err}`);
       throw new InternalServerErrorException("Échec de l'envoi de l'e-mail");
@@ -383,7 +405,9 @@ export class EmailService {
 
     try {
       if (!this.transporter) {
-        this.logger.warn(`⚠️ Impossible d'envoyer l'e-mail de vérification à ${user.email} (SMTP non configuré)`);
+        this.logger.warn(
+          `⚠️ Impossible d'envoyer l'e-mail de vérification à ${user.email} (SMTP non configuré)`,
+        );
         return;
       }
 
@@ -539,7 +563,9 @@ export class EmailService {
 
     try {
       if (!this.transporter) {
-        this.logger.error(`⚠️ Impossible d'envoyer l'email reset à ${email} (SMTP non configuré)`);
+        this.logger.error(
+          `⚠️ Impossible d'envoyer l'email reset à ${email} (SMTP non configuré)`,
+        );
         return;
       }
 
@@ -810,35 +836,6 @@ export class EmailService {
   ): Promise<void> {
     if (!email) return;
 
-    // ✅ Verify SMTP configuration before attempting to send
-    const host = this.config.get<string>('SMTP_HOST');
-    const port = this.config.get<number>('SMTP_PORT');
-    const user = this.config.get<string>('SMTP_USER');
-    const pass = this.config.get<string>('SMTP_PASS');
-
-    if (!host || !port || !user || !pass) {
-      this.logger.error(
-        `SMTP Configuration missing. Required: SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS. Email not sent to ${email}.`,
-      );
-      throw new Error(
-        'SMTP Configuration incomplete: Missing SMTP_HOST, SMTP_PORT, SMTP_USER, or SMTP_PASS. Please configure your email service.',
-      );
-    }
-
-    // ✅ Check for placeholder values (common development mistake)
-    if (
-      host.includes('example.com') ||
-      user.includes('ton_user') ||
-      pass.includes('mot_de_passe')
-    ) {
-      this.logger.error(
-        `SMTP Configuration contains placeholder values. Update .env with real SMTP credentials.`,
-      );
-      throw new Error(
-        'SMTP Configuration error: Placeholder values detected. Configure real SMTP credentials in .env file.',
-      );
-    }
-
     const htmlContent = this.renderTemplate('staff-invitation', {
       inviteeName: invitationData.inviteeName || 'Nouveau Staff',
       structureName: invitationData.structureName,
@@ -854,12 +851,7 @@ export class EmailService {
     });
 
     try {
-      if (!this.transporter) {
-        throw new Error('Email service unconfigured: missing transporter.');
-      }
-
-      await this.transporter.sendMail({
-        from: this.smtpFrom || '',
+      await this.sendEmail({
         to: email,
         subject: "📧 Invitation - Rejoins l'équipe MediQora",
         html: htmlContent,
@@ -913,7 +905,9 @@ export class EmailService {
       );
 
       if (!this.transporter) {
-        throw new Error('Email service not initialized: transporter is missing.');
+        throw new Error(
+          'Email service not initialized: transporter is missing.',
+        );
       }
 
       // Vérifier d'abord la connexion
