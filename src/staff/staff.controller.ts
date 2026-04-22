@@ -58,6 +58,7 @@ import {
   CLINICAL_READ_ROLES,
 } from './permissions/role-groups';
 import { LegacyCompatibilityService } from './services/legacy-compatibility.service';
+import { VerifyAndConsentDto } from './dto/verify-and-consent.dto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Staff } from './staff.entity';
@@ -1497,12 +1498,7 @@ export class StaffController {
   })
   async verifyAndConsent(
     @Body()
-    dto: {
-      verificationToken: string;
-      acceptTerms: boolean;
-      consentGDPR: boolean;
-      phone?: string;
-    },
+    dto: VerifyAndConsentDto,
   ) {
     const result = await this.pendingInvitationService.verifyAndConsent(dto);
     // ✅ SÉCURITÉ: Ne plus exposer les infos de debug dans la réponse
