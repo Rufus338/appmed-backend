@@ -1329,9 +1329,21 @@ export class StaffController {
   async verifyInvitation(
     @Body() dto: VerifyInvitationRequestDto,
     @GetMembership() membership: StaffMembership,
+    @Req() req: any,
   ) {
     // Extract from validated DTO
     const { email, prenom, nom, postnom, roles, departmentId } = dto;
+
+    // ✅ FIX: Handle Owner bypass (where membership is undefined)
+    const structureId = membership?.structureId || req.user?.structureId;
+    const invitedBy =
+      membership?.id?.toString() || req.user?.id?.toString() || '0';
+
+    if (!structureId) {
+      throw new BadRequestException(
+        'Structure ID introuvable dans le contexte de la requête',
+      );
+    }
 
     // Initiate verification - creates pending invitation and sends email
     const result = await this.pendingInvitationService.initiateVerification({
@@ -1340,9 +1352,9 @@ export class StaffController {
       nom,
       postnom,
       roles: (roles || ['INFIRMIER_SIMPLE']) as any[],
-      structureId: membership.structureId,
+      structureId,
       departmentId,
-      invitedBy: membership.id.toString(),
+      invitedBy,
     });
 
     return {
