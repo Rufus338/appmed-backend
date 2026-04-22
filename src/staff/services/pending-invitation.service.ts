@@ -472,9 +472,15 @@ export class PendingInvitationService {
     }
 
     // ✅ Determine if password setup is required (no existing Identity for this email)
-    const identityExists = !!(await this.identityRepository.findOne({
-      where: { email: storedInvitation.email },
-    }));
+    const emailToSearch = storedInvitation.email.toLowerCase().trim();
+    const identity = await this.identityRepository.findOne({
+      where: { email: emailToSearch },
+    });
+    const identityExists = !!identity;
+
+    this.logger.log(
+      `🔍 IDENTITY_CHECK - Email: ${emailToSearch} | Exists: ${identityExists} | ID: ${identity?.id || 'none'}`,
+    );
 
     return {
       message: identityExists

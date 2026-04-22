@@ -266,13 +266,13 @@ try {
               name: 'default',
               ttl: configService.get<number>('THROTTLE_TTL', 60) * 1000,
               limit: isDev
-                ? 1000
-                : configService.get<number>('THROTTLE_LIMIT', 100), // ✅ ÉLEVÉE #8: Limite globale
+                ? 10000
+                : configService.get<number>('THROTTLE_LIMIT', 300), // ✅ AUGMENTÉ: 300 Requêtes / min en prod
             },
             {
               name: 'strict',
-              ttl: 900000, // ✅ ÉLEVÉE #8: 15 minutes pour anti-bruteforce
-              limit: isDev ? 100 : 3, // ✅ ÉLEVÉE #8: 3 tentatives max en prod, 100 en dev
+              ttl: 900000, // ✅ 15 minutes
+              limit: isDev ? 1000 : 50, // ✅ AUGMENTÉ: 50 tentatives max en prod
             },
           ],
           skipIf: () => false,
