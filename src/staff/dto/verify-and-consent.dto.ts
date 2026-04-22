@@ -8,21 +8,21 @@ export class VerifyAndConsentDto {
   })
   @IsString()
   @IsNotEmpty()
-  verificationToken: string;
+  verificationToken!: string;
 
   @ApiProperty({
     description: 'Si l\'utilisateur accepte les conditions d\'utilisation',
     example: true,
   })
   @IsBoolean()
-  acceptTerms: boolean;
+  acceptTerms!: boolean;
 
   @ApiProperty({
     description: 'Si l\'utilisateur consent au traitement de ses données (RGPD)',
     example: true,
   })
   @IsBoolean()
-  consentGDPR: boolean;
+  consentGDPR!: boolean;
 
   @ApiPropertyOptional({
     description: 'Numéro de téléphone (optionnel)',
