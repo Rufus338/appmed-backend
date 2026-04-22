@@ -395,22 +395,24 @@ export class PendingInvitationService {
   async verifyAndConsent(dto: {
     verificationToken: string;
     acceptTerms: boolean;
-    consentGDPR: boolean;
+    consentGDPR?: boolean;
+    acceptGDPR?: boolean;
     phone?: string;
   }): Promise<{
     message: string;
     invitationId: string;
     requiresPasswordSetup: boolean;
   }> {
-    const { verificationToken, acceptTerms, consentGDPR, phone } = dto;
+    const { verificationToken, acceptTerms, phone } = dto;
+    const consentGDPR = dto.consentGDPR !== undefined ? dto.consentGDPR : dto.acceptGDPR;
 
     this.logger.log(
-      `🔍 VERIFY_AND_CONSENT - Token: ${verificationToken?.substring(0, 16)}... | Searching in Redis`,
+      `🔍 VERIFY_AND_CONSENT - Token: ${verificationToken?.substring(0, 16)}... | Raw DTO: ${JSON.stringify(dto)}`,
     );
 
     if (!acceptTerms || !consentGDPR) {
       this.logger.warn(
-        `❌ Terms not accepted - acceptTerms: ${acceptTerms}, consentGDPR: ${consentGDPR}`,
+        `❌ Terms not accepted - acceptTerms: ${acceptTerms}, consentGDPR: ${consentGDPR} (acceptGDPR was: ${dto.acceptGDPR})`,
       );
       throw new BadRequestException('You must accept terms and RGPD consent');
     }

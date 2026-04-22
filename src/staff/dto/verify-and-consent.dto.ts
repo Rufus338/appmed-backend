@@ -22,7 +22,16 @@ export class VerifyAndConsentDto {
     example: true,
   })
   @IsBoolean()
-  consentGDPR!: boolean;
+  @IsOptional()
+  consentGDPR?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Alias pour consentGDPR (compatibilité)',
+    example: true,
+  })
+  @IsBoolean()
+  @IsOptional()
+  acceptGDPR?: boolean;
 
   @ApiPropertyOptional({
     description: 'Numéro de téléphone (optionnel)',
