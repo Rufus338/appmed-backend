@@ -287,7 +287,9 @@ export class ConsultationService {
     }
     */
 
-    this.logger.log(`🔍 FETCHING consultations for userId: ${userId}, filters: ${JSON.stringify(dto)}`);
+    this.logger.log(
+      `🔍 FETCHING consultations for userId: ${userId}, filters: ${JSON.stringify(dto)}`,
+    );
 
     // ✅ OPTIMISATION SQL: QueryBuilder avec joins optimisés pour éviter N+1
     const queryBuilder = this.consultationRepo
@@ -522,7 +524,7 @@ export class ConsultationService {
     // ✅ LIMITE 2 MODIFICATIONS PAR CONSULTATION
     if ((consultation.updateCount ?? 0) >= 2) {
       throw new ForbiddenException(
-        'Cette consultation a déjà atteint la limite de 2 modifications. Aucune modification supplémentaire n\'est possible.',
+        "Cette consultation a déjà atteint la limite de 2 modifications. Aucune modification supplémentaire n'est possible.",
       );
     }
 

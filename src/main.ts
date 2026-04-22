@@ -103,13 +103,11 @@ async function bootstrap() {
 
     // ✅ Register health endpoints BEFORE anything else
     expressApp.get('/api/health', (_req: any, res: any) => {
-      res
-        .status(200)
-        .json({
-          status: 'ok',
-          version: '0.1.5-SHERLOCK',
-          mode: 'early-binding',
-        });
+      res.status(200).json({
+        status: 'ok',
+        version: '0.1.5-SHERLOCK',
+        mode: 'early-binding',
+      });
     });
 
     expressApp.get('/health', (_req: any, res: any) => {

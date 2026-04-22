@@ -410,7 +410,7 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
       // ✅ LIMITE 2 ANALYSES IA PAR CONSULTATION
       if ((consultation.iaAnalysisCount ?? 0) >= 2) {
         throw new ForbiddenException(
-          'Cette consultation a déjà atteint la limite de 2 analyses IA. Aucune analyse supplémentaire n\'est possible.',
+          "Cette consultation a déjà atteint la limite de 2 analyses IA. Aucune analyse supplémentaire n'est possible.",
         );
       }
 

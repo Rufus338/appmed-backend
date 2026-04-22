@@ -1,4 +1,13 @@
-import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, OneToMany, JoinColumn } from 'typeorm';
+import {
+  Entity,
+  PrimaryGeneratedColumn,
+  Column,
+  CreateDateColumn,
+  UpdateDateColumn,
+  ManyToOne,
+  OneToMany,
+  JoinColumn,
+} from 'typeorm';
 import { Patient } from '../patient/patient.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { User } from '../user/user.entity';
@@ -17,7 +26,7 @@ export enum ConsultationOutcome {
   AGGRAVATION = 'AGGRAVATION',
   DECES = 'DECES',
   TRANSFERT = 'TRANSFERT',
-  ABANDON = 'ABANDON'
+  ABANDON = 'ABANDON',
 }
 
 export enum NiveauUrgence {
@@ -25,17 +34,17 @@ export enum NiveauUrgence {
   FAIBLE = 'FAIBLE',
   MODEREE = 'MODEREE',
   ELEVEE = 'ELEVEE',
-  CRITIQUE = 'CRITIQUE'
+  CRITIQUE = 'CRITIQUE',
 }
 
 // ===== INTERFACE POUR L'ANALYSE IA (MODE CHAT) =====
 export interface AnalyseIA {
   // Résumé structuré pour l'affichage compact
   resumeCas: string; // Résumé extrait de la réponse IA
-  
+
   // Réponse complète en brut pour l'affichage chat
   reponseComplete?: string; // TOUTE la réponse brute de l'IA pour l'affichage chat
-  
+
   // Sections complètes extraites (texte brut)
   diagnosticsComplets?: string | undefined;
   examensComplets?: string | undefined;
@@ -43,13 +52,13 @@ export interface AnalyseIA {
   priseEnChargeComplete?: string | undefined;
   limitationsEtQualite?: string | undefined;
   scoreGraviteDetail?: string | undefined;
-  
+
   // Métadonnées techniques minimales
   versionAlgorithme: string;
   dateAnalyse: Date | string;
   scoreConfiance: number;
   tempsAnalyse?: number;
-  
+
   // Limitations simplifiées (optionnel)
   limitations?: {
     qualiteDonnees: 'EXCELLENTE' | 'BONNE' | 'MOYENNE' | 'LIMITEE';
@@ -182,11 +191,11 @@ export class Consultation {
   // ========================================
   // ❌ SUPPRIMÉ : analyseClinique
 
-  @Column({ 
-    type: 'enum', 
-    enum: NiveauUrgence, 
+  @Column({
+    type: 'enum',
+    enum: NiveauUrgence,
     default: NiveauUrgence.NON_PRECISE,
-    nullable: true 
+    nullable: true,
   })
   niveauUrgence?: NiveauUrgence;
 
@@ -214,10 +223,10 @@ export class Consultation {
   @Column({ type: 'json', nullable: true })
   metriquesQualite?: any;
 
-  @Column({ 
-    type: 'enum', 
-    enum: ConsultationOutcome, 
-    nullable: true 
+  @Column({
+    type: 'enum',
+    enum: ConsultationOutcome,
+    nullable: true,
   })
   outcome?: ConsultationOutcome;
 
@@ -226,7 +235,12 @@ export class Consultation {
   // ========================================
   // ❌ SUPPRIMÉ : examensSignificatifs
 
-  @Column({ type: 'varchar', length: 20, default: 'REGISTERED', nullable: true })
+  @Column({
+    type: 'varchar',
+    length: 20,
+    default: 'REGISTERED',
+    nullable: true,
+  })
   status?: string;
 
   /** Nombre de modifications effectuées (max 2 autorisées, uniquement par le créateur). */
@@ -267,4 +281,4 @@ export class Consultation {
   // ========================================
   @OneToMany('Hospitalization', 'originConsultation')
   hospitalizations!: any[];
-} 
+}
