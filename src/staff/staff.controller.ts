@@ -1337,11 +1337,11 @@ export class StaffController {
     // ✅ FIX: Handle Owner bypass (where membership is undefined)
     const structureId = membership?.structureId || req.user?.structureId;
     const invitedBy =
-      membership?.id?.toString() || req.user?.id?.toString() || '0';
+      membership?.id?.toString() || req.user?.structureId || req.user?.sub?.toString();
 
-    if (!structureId) {
+    if (!structureId || !invitedBy) {
       throw new BadRequestException(
-        'Structure ID introuvable dans le contexte de la requête',
+        'Structure ID ou identifiant inviteur introuvable',
       );
     }
 
