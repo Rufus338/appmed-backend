@@ -23,6 +23,7 @@ import { ConfigService } from '@nestjs/config';
     credentials: true,
   },
   namespace: 'waiting-queue',
+  path: '/api/socket.io',
 })
 export class WaitingQueueGateway
   implements OnGatewayConnection, OnGatewayDisconnect

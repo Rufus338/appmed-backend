@@ -22,6 +22,7 @@ import { ConfigService } from '@nestjs/config';
     credentials: true,
   },
   namespace: 'hospitalizations',
+  path: '/api/socket.io',
 })
 export class HospitalizationGateway
   implements OnGatewayConnection, OnGatewayDisconnect
