@@ -13,12 +13,13 @@ import { User } from '../../user/user.entity';
 import { AuditLog } from '../../audit/audit.entity';
 import { SubscriptionIaQuota } from '../subscription-ia-quota.entity';
 import { ConfigService } from '@nestjs/config';
-import { PaymentService } from '../../payment/payment.service';
+import { QuotaService } from '../../quota/services/quota.service';
 
 describe('SubscriptionService - activatePlanForUser', () => {
   let service: SubscriptionService;
   let subscriptionRepo: Repository<Subscription>;
   let userRepo: Repository<User>;
+  const DAY_MS = 24 * 60 * 60 * 1000;
 
   const mockUser = {
     id: 1,
@@ -43,8 +44,8 @@ describe('SubscriptionService - activatePlanForUser', () => {
     hasScheduleAccess: false,
     currentPeriodStart: null,
     currentPeriodEnd: null,
-    trialStart: new Date('2026-03-01'),
-    trialEnd: new Date('2026-03-14'),
+    trialStart: new Date(Date.now() - 2 * DAY_MS),
+    trialEnd: new Date(Date.now() + 7 * DAY_MS),
     save: jest.fn().mockResolvedValue(null),
   } as any;
 
@@ -89,10 +90,9 @@ describe('SubscriptionService - activatePlanForUser', () => {
           },
         },
         {
-          provide: PaymentService,
+          provide: QuotaService,
           useValue: {
-            getGateway: jest.fn(),
-            getDefaultGateway: jest.fn(),
+            resetMonthlyQuota: jest.fn().mockResolvedValue(0),
           },
         },
       ],
@@ -134,12 +134,12 @@ describe('SubscriptionService - activatePlanForUser', () => {
       expect(savedSub).toHaveBeenCalled();
       // Vérifier que les limites STARTER ont été appliquées
       const callArgs = (savedSub as jest.Mock).mock.calls[0][0];
-      expect(callArgs.maxStaff).toBe(-1);
+      expect(callArgs.maxStaff).toBe(10);
       expect(callArgs.maxPatients).toBe(100);
       expect(callArgs.maxMonthlyConsultations).toBe(200);
       expect(callArgs.maxActiveHospitalizations).toBe(100);
-      expect(callArgs.maxMonthlySurgeries).toBe(-1);
-      expect(callArgs.hasAdvancedReports).toBe(true);
+      expect(callArgs.maxMonthlySurgeries).toBe(50);
+      expect(callArgs.hasAdvancedReports).toBe(false);
     });
 
     it('should set 30-day period for STARTER plan', async () => {
@@ -180,8 +180,8 @@ describe('SubscriptionService - activatePlanForUser', () => {
 
       const callArgs = (subscriptionRepo.save as jest.Mock).mock.calls[0][0];
       expect(callArgs.planType).toBe('professional');
-      expect(callArgs.maxStaff).toBe(-1);
-      expect(callArgs.maxPatients).toBe(300);
+      expect(callArgs.maxStaff).toBe(70);
+      expect(callArgs.maxPatients).toBe(250);
       expect(callArgs.hasMultiDepartment).toBe(true);
       expect(callArgs.hasScheduleAccess).toBe(true);
     });
@@ -271,16 +271,16 @@ describe('SubscriptionService - activatePlanForUser', () => {
 
       // Verify that limits are returned
       expect(result.subscription.limits).toBeDefined();
-      expect(result.subscription.limits.maxStaff).toBe(-1);
-      expect(result.subscription.limits.maxPatients).toBe(300);
-      expect(result.subscription.limits.maxMonthlyConsultations).toBe(600);
+      expect(result.subscription.limits.maxStaff).toBe(70);
+      expect(result.subscription.limits.maxPatients).toBe(250);
+      expect(result.subscription.limits.maxMonthlyConsultations).toBe(500);
     });
 
     it('should clear trial dates when activating', async () => {
       const mockSubscription = {
         ...mockTrialingSubscription,
-        trialStart: new Date('2026-03-01'),
-        trialEnd: new Date('2026-03-14'),
+        trialStart: new Date(Date.now() - 3 * DAY_MS),
+        trialEnd: new Date(Date.now() + 3 * DAY_MS),
       };
       jest
         .spyOn(subscriptionRepo, 'findOne')
@@ -297,11 +297,16 @@ describe('SubscriptionService - activatePlanForUser', () => {
   });
 
   describe('30-day expiry policy', () => {
-    it('should auto-reset expired manual paid subscription to FREE after 30 days', async () => {
+    it('should mark expired manual paid subscription as EXPIRED after period end', async () => {
       const expiredSubscription = {
         ...mockTrialingSubscription,
         planType: PlanType.STARTER,
         status: SubscriptionStatus.ACTIVE,
+        maxStaff: 10,
+        maxPatients: 100,
+        maxMonthlyConsultations: 200,
+        maxActiveHospitalizations: 100,
+        maxMonthlySurgeries: 50,
         externalSubscriptionId: undefined,
         stripeSubscriptionId: undefined,
         currentPeriodStart: new Date(Date.now() - 40 * 24 * 60 * 60 * 1000),
@@ -318,12 +323,9 @@ describe('SubscriptionService - activatePlanForUser', () => {
       const result = await service.getOrCreateDefaultSubscription(1);
 
       expect(subscriptionRepo.save).toHaveBeenCalled();
-      expect(result.planType).toBe(PlanType.FREE);
-      expect(result.status).toBe(SubscriptionStatus.ACTIVE);
-      expect(result.maxPatients).toBe(30);
-      expect(result.maxMonthlyConsultations).toBe(60);
-      expect(result.currentPeriodStart).toBeDefined();
-      expect(result.currentPeriodEnd).toBeDefined();
+      expect(result.planType).toBe(PlanType.STARTER);
+      expect(result.status).toBe(SubscriptionStatus.EXPIRED);
+      expect(result.canceledAt).toBeDefined();
     });
 
     it('should not auto-reset if external subscription exists (renewal by provider)', async () => {
@@ -370,7 +372,7 @@ describe('SubscriptionService - activatePlanForUser', () => {
         .mockResolvedValue(activeStarterSub);
 
       await expect(service.checkLimits(1, 'patients', 100)).rejects.toThrow(
-        '[QUOTA_EXCEEDED:patients]',
+        '[QUOTA_EXCEEDED]',
       );
     });
 

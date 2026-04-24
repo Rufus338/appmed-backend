@@ -1,4 +1,12 @@
-import { Injectable, NotFoundException, ForbiddenException, Logger, InternalServerErrorException, Inject } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ForbiddenException,
+  BadRequestException,
+  Logger,
+  InternalServerErrorException,
+  Inject,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, SelectQueryBuilder } from 'typeorm';
 import { Patient } from './patient.entity';
@@ -24,6 +32,8 @@ import { PatientDomain } from './domain/patient.domain'; // ✅ MOYEN #11: Domai
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { DashboardCacheService } from '../dashboard/dashboard-cache.service';
+import { QuotaService } from '../quota/services/quota.service';
+import { QuotaModuleType } from '../quota/quota.types';
 
 @Injectable()
 export class PatientService {
@@ -46,30 +56,40 @@ export class PatientService {
     private readonly auditService: AuditService,
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
     private readonly dashboardCacheService: DashboardCacheService,
+    private readonly quotaService: QuotaService,
   ) {}
 
   async create(createPatientDto: CreatePatientDto, staff: Staff) {
     // ✅ MOYEN #11: Utiliser domain logic pour validation et filtrage
     PatientDomain.validate(createPatientDto);
     const dto = PatientDomain.filterFieldsByRole(staff.role, createPatientDto);
+    const tenantUserId = staff.user.id;
 
-    const patient = this.patientRepo.create({
-      ...dto,
-      user: { id: staff.user.id },
-      createdByStaffId: staff.id, // ✅ SÉCURITÉ: Enregistrer le créateur
-    });
-  const _saved = await this.patientRepo.save(patient);
-  const savedPatient = Array.isArray(_saved) ? _saved[0] : _saved;
-  if (!savedPatient) {
-    this.logger.error('Failed to save patient', { 
-      staffId: staff.id, 
-      userId: staff.user.id,
-      patientData: createPatientDto 
-    });
-    throw new InternalServerErrorException(
-      'Une erreur est survenue lors de la création du patient. Veuillez réessayer.'
+    // EXECUTE WITH QUOTA — quota check + patient creation in ONE atomic transaction.
+    // Guarantees: no quota consumed without patient created, no patient created without quota consumed.
+    const savedPatient = await this.quotaService.executeWithQuota(
+      tenantUserId,
+      QuotaModuleType.PATIENTS,
+      async (tx) => {
+        const patient = tx.getRepository(Patient).create({
+          ...dto,
+          user: { id: tenantUserId },
+          createdByStaffId: staff.id,
+        });
+        const _saved = await tx.getRepository(Patient).save(patient);
+        return Array.isArray(_saved) ? _saved[0] : _saved;
+      },
     );
-  }
+    if (!savedPatient) {
+      this.logger.error('Failed to save patient', {
+        staffId: staff.id,
+        userId: staff.user.id,
+        patientData: createPatientDto,
+      });
+      throw new InternalServerErrorException(
+        'Une erreur est survenue lors de la création du patient. Veuillez réessayer.',
+      );
+    }
 
     // Audit log pour la création
     await this.auditService.logAsync({
@@ -93,7 +113,7 @@ export class PatientService {
     });
 
     // ✅ Invalider le cache du dashboard et des statistiques après création
-    const userId = staff.user.id;
+    const userId = tenantUserId;
     await this.invalidateDashboardCache(userId);
 
     return {
@@ -121,7 +141,7 @@ export class PatientService {
   ) {
     // ✅ Cache key basé sur tous les paramètres
     const cacheKey = `patients:${userId}:${cursor || 'first'}:${limit || 50}:${search || ''}:${gender || ''}:${archived || false}`;
-    
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
@@ -143,22 +163,24 @@ export class PatientService {
     }
 
     if (gender || sex) {
-      queryBuilder.andWhere('patient.gender = :gender', { gender: gender || sex });
+      queryBuilder.andWhere('patient.gender = :gender', {
+        gender: gender || sex,
+      });
     }
 
     if (search) {
       queryBuilder.andWhere(
         '(patient.lastName ILIKE :search OR patient.firstName ILIKE :search OR patient.phone ILIKE :search OR patient.email ILIKE :search)',
-        { search: `%${search}%` }
+        { search: `%${search}%` },
       );
     }
 
     // ✅ PAGINATION CURSOR-BASED (plus efficace que skip/take)
     const limitValue = limit || 50;
-    
+
     // Si cursor fourni, utiliser cursor-based, sinon utiliser page pour compatibilité
     let result: CursorPaginationResult<Patient>;
-    
+
     if (cursor || !page) {
       // Pagination cursor-based
       result = await this.cursorPaginationService.paginate(
@@ -166,12 +188,14 @@ export class PatientService {
         cursor,
         Math.min(limitValue, 100),
         'id',
-        sort
+        sort,
       );
-      
+
       // ✅ Log de debug pour comprendre pourquoi les patients sont vides
       if (process.env.NODE_ENV === 'development') {
-        console.log(`[PatientService] findAllPaginated - userId: ${userId}, patients trouvés: ${result.data.length}, cursor: ${cursor || 'first'}`);
+        console.log(
+          `[PatientService] findAllPaginated - userId: ${userId}, patients trouvés: ${result.data.length}, cursor: ${cursor || 'first'}`,
+        );
         const first = result.data[0];
         if (first) {
           console.log(`[PatientService] Premier patient:`, {
@@ -189,7 +213,9 @@ export class PatientService {
 
       // ✅ Log de debug pour voir si la transformation filtre des données
       if (process.env.NODE_ENV === 'development') {
-        console.log(`[PatientService] Après transformation - patients: ${transformedData.length}`);
+        console.log(
+          `[PatientService] Après transformation - patients: ${transformedData.length}`,
+        );
         const firstTransformed = transformedData[0];
         if (firstTransformed) {
           console.log(`[PatientService] Premier patient transformé:`, {
@@ -229,7 +255,9 @@ export class PatientService {
 
       // ✅ Log de debug pour voir si la transformation filtre des données
       if (process.env.NODE_ENV === 'development') {
-        console.log(`[PatientService] findAllPaginated (page) - userId: ${userId}, patients trouvés: ${patients.length}, après transformation: ${transformedData.length}`);
+        console.log(
+          `[PatientService] findAllPaginated (page) - userId: ${userId}, patients trouvés: ${patients.length}, après transformation: ${transformedData.length}`,
+        );
       }
 
       const response = {
@@ -246,24 +274,22 @@ export class PatientService {
     }
   }
 
-
-
   /**
    * ✅ OPTIMISÉ: QueryBuilder + Cache Redis + Isolation tenant stricte
    */
   async findOne(id: number, staff: Staff) {
     const userId = staff.user.id;
-    
+
     // ✅ Cache key
     const cacheKey = `patient:${id}:${userId}`;
-    
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
       this.logger.debug(`Cache HIT for patient: ${cacheKey}`);
       return cached;
     }
-    
+
     // ✅ OPTIMISATION SQL: QueryBuilder optimisé avec joins pour éviter N+1
     const patient = await this.patientRepo
       .createQueryBuilder('patient')
@@ -274,15 +300,21 @@ export class PatientService {
       .andWhere('patient.userId = :userId', { userId })
       .andWhere('patient.isArchived = false')
       .getOne();
-    
+
     if (!patient) {
-      throw new NotFoundException('Patient not found or does not belong to your structure');
+      throw new NotFoundException(
+        'Patient not found or does not belong to your structure',
+      );
     }
-    
+
     // ✅ Vérification stricte multi-tenancy (redondante mais sécurisée)
     if (patient.user.id !== userId) {
-      this.logger.warn(`Tentative d'accès inter-tenant: staff ${staff.id} (tenant ${userId}) tente d'accéder au patient ${id} (tenant ${patient.user.id})`);
-      throw new ForbiddenException('Access denied: Patient belongs to another structure');
+      this.logger.warn(
+        `Tentative d'accès inter-tenant: staff ${staff.id} (tenant ${userId}) tente d'accéder au patient ${id} (tenant ${patient.user.id})`,
+      );
+      throw new ForbiddenException(
+        'Access denied: Patient belongs to another structure',
+      );
     }
 
     const response = {
@@ -300,73 +332,76 @@ export class PatientService {
 
   async update(id: number, updatePatientDto: UpdatePatientDto, staff: Staff) {
     // ✅ ÉLEVÉ #24: Utiliser transaction pour opération multi-étapes
-    return await this.patientRepo.manager.transaction(async (transactionalEntityManager) => {
-      const patient = await transactionalEntityManager.findOne(Patient, {
-        where: { id, user: { id: staff.user.id }, isArchived: false },
-      });
-      
-      if (!patient) {
-        throw new NotFoundException('Patient not found');
-      }
+    return await this.patientRepo.manager.transaction(
+      async (transactionalEntityManager) => {
+        const patient = await transactionalEntityManager.findOne(Patient, {
+          where: { id, user: { id: staff.user.id }, isArchived: false },
+        });
 
-      // Sauvegarder les anciennes valeurs pour l'audit
-      const oldValues = {
-        firstName: patient.firstName,
-        lastName: patient.lastName,
-        dateOfBirth: patient.dateOfBirth,
-        gender: patient.gender,
-        address: patient.address,
-        phone: patient.phone,
-        allergies: patient.allergies,
-      };
+        if (!patient) {
+          throw new NotFoundException('Patient not found');
+        }
 
-      let dto: any = { ...updatePatientDto };
-      if (staff.role === StaffRole.SECRETAIRE) {
-        dto = {};
-        if (updatePatientDto.address) dto.address = updatePatientDto.address;
-        if (updatePatientDto.phone) dto.phone = updatePatientDto.phone;
-        if (updatePatientDto.allergies) dto.allergies = updatePatientDto.allergies;
-      }
+        // Sauvegarder les anciennes valeurs pour l'audit
+        const oldValues = {
+          firstName: patient.firstName,
+          lastName: patient.lastName,
+          dateOfBirth: patient.dateOfBirth,
+          gender: patient.gender,
+          address: patient.address,
+          phone: patient.phone,
+          allergies: patient.allergies,
+        };
 
-      Object.assign(patient, dto);
-      const updated = await transactionalEntityManager.save(patient);
+        let dto: any = { ...updatePatientDto };
+        if (staff.role === StaffRole.SECRETAIRE) {
+          dto = {};
+          if (updatePatientDto.address) dto.address = updatePatientDto.address;
+          if (updatePatientDto.phone) dto.phone = updatePatientDto.phone;
+          if (updatePatientDto.allergies)
+            dto.allergies = updatePatientDto.allergies;
+        }
 
-      // ✅ Audit dans la transaction
-      await this.auditService.logAsync({
-        action: AuditAction.UPDATE,
-        resourceType: AuditResourceType.PATIENT,
-        resourceId: id,
-        staffId: staff.id,
-        userId: staff.user.id,
-        endpoint: `/api/patients/${id}`,
-        httpMethod: 'PATCH',
-        oldValues,
-        newValues: {
-          firstName: updated.firstName,
-          lastName: updated.lastName,
-          dateOfBirth: updated.dateOfBirth,
-          gender: updated.gender,
-          address: updated.address,
-          phone: updated.phone,
-          allergies: updated.allergies,
-        },
-        metadata: {
-          message: 'Patient mis à jour',
-        },
-      });
+        Object.assign(patient, dto);
+        const updated = await transactionalEntityManager.save(patient);
 
-      // ✅ Invalider cache après modification
-      const userId = staff.user.id;
-      await this.cacheManager.del(`patient:${id}:${userId}`);
-      await this.invalidateDashboardCache(userId);
+        // ✅ Audit dans la transaction
+        await this.auditService.logAsync({
+          action: AuditAction.UPDATE,
+          resourceType: AuditResourceType.PATIENT,
+          resourceId: id,
+          staffId: staff.id,
+          userId: staff.user.id,
+          endpoint: `/api/patients/${id}`,
+          httpMethod: 'PATCH',
+          oldValues,
+          newValues: {
+            firstName: updated.firstName,
+            lastName: updated.lastName,
+            dateOfBirth: updated.dateOfBirth,
+            gender: updated.gender,
+            address: updated.address,
+            phone: updated.phone,
+            allergies: updated.allergies,
+          },
+          metadata: {
+            message: 'Patient mis à jour',
+          },
+        });
 
-      return {
-        message: 'Patient successfully updated',
-        data: plainToInstance(PatientResponseDto, updated, {
-          excludeExtraneousValues: true,
-        }),
-      };
-    });
+        // ✅ Invalider cache après modification
+        const userId = staff.user.id;
+        await this.cacheManager.del(`patient:${id}:${userId}`);
+        await this.invalidateDashboardCache(userId);
+
+        return {
+          message: 'Patient successfully updated',
+          data: plainToInstance(PatientResponseDto, updated, {
+            excludeExtraneousValues: true,
+          }),
+        };
+      },
+    );
   }
 
   async remove(id: number, staff: Staff) {
@@ -384,7 +419,7 @@ export class PatientService {
 
     if (!canManageStaff && !hasLegacyAdminRole) {
       throw new ForbiddenException(
-        "Seul un administrateur peut supprimer un patient.",
+        'Seul un administrateur peut supprimer un patient.',
       );
     }
 
@@ -430,13 +465,24 @@ export class PatientService {
     staff: Staff,
     dto: TransferPatientDto,
   ) {
-    // Création du queryRunner
-    const queryRunner = this.patientRepo.manager.connection.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-    try {
-      // 1. Trouver le patient source et vérifier droits
-      const patient = await queryRunner.manager.findOne(Patient, {
+    // EXECUTE WITH QUOTA — quota check + patient cloning in ONE atomic transaction.
+    // The quota is checked against the TARGET tenant. All DB writes (archive source,
+    // clone patient + history) use the same transaction manager, so any failure
+    // rolls back both the resource creation AND the quota increment.
+    if (!dto.targetUserId) {
+      throw new BadRequestException(
+        'targetUserId est requis pour le transfert',
+      );
+    }
+    const targetUserId: number = dto.targetUserId;
+
+    const result = await this.quotaService.executeWithQuota<{
+      sourcePatient: Patient;
+      savedPatient: Patient;
+      targetUser: User;
+    }>(targetUserId, QuotaModuleType.PATIENTS, async (tx) => {
+      // 1. Trouver le patient source et vérifier droits (tenant strict)
+      const sourcePatient = await tx.findOne(Patient, {
         where: {
           id: patientId,
           user: { id: staff.user.id },
@@ -444,177 +490,171 @@ export class PatientService {
         },
         relations: ['user'],
       });
-      if (!patient) throw new NotFoundException('Patient not found');
+      if (!sourcePatient) throw new NotFoundException('Patient not found');
 
-      // 2. Trouver la structure de destination
-      const targetUser = await queryRunner.manager.findOne(User, {
-        where: { id: dto.targetUserId },
+      // 2. Trouver la structure de destination (must be an active tenant user)
+      const targetUser = await tx.findOne(User, {
+        where: { id: targetUserId, isActive: true, isDeleted: false },
       });
       if (!targetUser)
-        throw new NotFoundException('Destination structure not found');
+        throw new NotFoundException(
+          'Destination structure not found or inactive',
+        );
 
       // 3. Archiver le patient d'origine
-      patient.isArchived = true;
-      await queryRunner.manager.save(Patient, patient);
+      sourcePatient.isArchived = true;
+      await tx.save(Patient, sourcePatient);
 
-      // 4. Cloner le patient
-      const { id, user, ...patientData } = patient;
-      const newPatient = this.patientRepo.create({
+      // 4. Cloner le patient vers le tenant cible
+      const { id: _pid, user: _puser, ...patientData } = sourcePatient;
+      const newPatient = tx.getRepository(Patient).create({
         ...patientData,
         user: targetUser,
         isArchived: false,
       });
-      const savedPatient = await queryRunner.manager.save(Patient, newPatient);
+      const savedPatient = await tx.save(Patient, newPatient);
 
-      // ✅ HAUTE #1: CORRECTION N+1 QUERIES - Charger toutes les relations en une fois
-      // 5. Cloner les consultations avec toutes les relations nécessaires
-      // ✅ HAUTE #7: Timeout géré au niveau de la connexion TypeORM
-      const consultations = await queryRunner.manager
+      // 5. Cloner les consultations
+      const consultations = await tx
         .createQueryBuilder(Consultation, 'consultation')
         .leftJoinAndSelect('consultation.patient', 'patient')
         .leftJoinAndSelect('consultation.user', 'user')
         .leftJoinAndSelect('consultation.medecin', 'medecin')
-        .where('consultation.patientId = :patientId', { patientId: patient.id })
+        .where('consultation.patientId = :patientId', {
+          patientId: sourcePatient.id,
+        })
         .getMany();
 
       const consultationMap = new Map<number, Consultation>();
-
       for (const cons of consultations) {
-        const { id, patient: patientRelation, user, ...rest } = cons;
-        const newCons = this.consultationRepo.create({
+        const { id: _cid, patient: _cp, user: _cu, ...rest } = cons;
+        const newCons = tx.getRepository(Consultation).create({
           ...rest,
           user: targetUser,
           patient: savedPatient,
         });
-        // ✅ Correction type: save() retourne Consultation | Consultation[], on s'assure que c'est un seul objet
-        const savedCons = await queryRunner.manager.save(Consultation, newCons);
-        const savedConsultation = Array.isArray(savedCons) ? savedCons[0] : savedCons;
+        const savedCons = await tx.save(Consultation, newCons);
+        const savedConsultation = Array.isArray(savedCons)
+          ? savedCons[0]
+          : savedCons;
         if (cons.id && savedConsultation) {
           consultationMap.set(cons.id, savedConsultation);
         }
       }
 
-      // ✅ HAUTE #1: Charger tous les examens avec leurs consultations en une requête
-      // ✅ HAUTE #7: Timeout géré au niveau de la connexion TypeORM
-      const examens = await queryRunner.manager
+      // 6. Cloner les examens
+      const examens = await tx
         .createQueryBuilder(Examen, 'examen')
         .leftJoinAndSelect('examen.consultation', 'consultation')
         .leftJoinAndSelect('consultation.patient', 'patient')
-        .where('consultation.patientId = :patientId', { patientId: patient.id })
+        .where('consultation.patientId = :patientId', {
+          patientId: sourcePatient.id,
+        })
         .getMany();
-
       for (const ex of examens) {
-        const { id, consultation, ...rest } = ex;
+        const { id: _eid, consultation, ...rest } = ex;
         if (!consultation) continue;
-        const consultationId = consultation?.id ?? 0;
-        const consultationRef = consultationMap.get(consultationId);
+        const consultationRef = consultationMap.get(consultation.id ?? 0);
         if (consultationRef) {
-          const newEx = this.examenRepo.create({
-            ...rest,
-            consultation: consultationRef,
-          });
-          await queryRunner.manager.save(Examen, newEx);
+          await tx.save(
+            Examen,
+            tx
+              .getRepository(Examen)
+              .create({ ...rest, consultation: consultationRef }),
+          );
         }
       }
 
-      // ✅ HAUTE #1: Charger toutes les ordonnances avec leurs consultations en une requête
-      // ✅ HAUTE #7: Timeout géré au niveau de la connexion TypeORM
-      const ordonnances = await queryRunner.manager
+      // 7. Cloner les ordonnances
+      const ordonnances = await tx
         .createQueryBuilder(Ordonnance, 'ordonnance')
         .leftJoinAndSelect('ordonnance.consultation', 'consultation')
         .leftJoinAndSelect('consultation.patient', 'patient')
-        .where('consultation.patientId = :patientId', { patientId: patient.id })
+        .where('consultation.patientId = :patientId', {
+          patientId: sourcePatient.id,
+        })
         .getMany();
-
       for (const ord of ordonnances) {
-        const { id, consultation, ...rest } = ord;
+        const { id: _oid, consultation, ...rest } = ord;
         if (!consultation) continue;
-        const consultationId = consultation?.id ?? 0;
-        const consultationRef = consultationMap.get(consultationId);
+        const consultationRef = consultationMap.get(consultation.id ?? 0);
         if (consultationRef) {
-          const newOrd = this.ordonnanceRepo.create({
-            ...rest,
-            consultation: consultationRef,
-          });
-          await queryRunner.manager.save(Ordonnance, newOrd);
+          await tx.save(
+            Ordonnance,
+            tx
+              .getRepository(Ordonnance)
+              .create({ ...rest, consultation: consultationRef }),
+          );
         }
       }
 
-      // ✅ HAUTE #1: Charger tous les actes chirurgicaux en une requête
-      // ✅ HAUTE #7: Timeout géré au niveau de la connexion TypeORM
-      const actes = await queryRunner.manager
+      // 8. Cloner les actes chirurgicaux
+      const actes = await tx
         .createQueryBuilder(ActeChirurgical, 'acte')
         .leftJoinAndSelect('acte.patient', 'patient')
-        .where('acte.patientId = :patientId', { patientId: patient.id })
+        .where('acte.patientId = :patientId', {
+          patientId: sourcePatient.id,
+        })
         .getMany();
-
       for (const acte of actes) {
-        const { id, patient, ...rest } = acte;
-        const newActe = this.acteChirurgicalRepo.create({
-          ...rest,
-          patient: savedPatient,
-        });
-        await queryRunner.manager.save(ActeChirurgical, newActe);
+        const { id: _acid, patient: _ap, ...rest } = acte;
+        await tx.save(
+          ActeChirurgical,
+          tx
+            .getRepository(ActeChirurgical)
+            .create({ ...rest, patient: savedPatient }),
+        );
       }
 
-      // ✅ HAUTE #1: Charger tous les dossiers médicaux en une requête
-      // ✅ HAUTE #7: Timeout géré au niveau de la connexion TypeORM
-      const dossiers = await queryRunner.manager
+      // 9. Cloner les dossiers médicaux
+      const dossiers = await tx
         .createQueryBuilder(DossierMedical, 'dossier')
         .leftJoinAndSelect('dossier.patient', 'patient')
-        .where('dossier.patientId = :patientId', { patientId: patient.id })
+        .where('dossier.patientId = :patientId', {
+          patientId: sourcePatient.id,
+        })
         .getMany();
       for (const dos of dossiers) {
-        const { id, patient, ...rest } = dos;
-        const newDos = this.dossierMedicalRepo.create({
-          ...rest,
-          patient: savedPatient,
-        });
-        await queryRunner.manager.save(DossierMedical, newDos);
+        const { id: _did, patient: _dp, ...rest } = dos;
+        await tx.save(
+          DossierMedical,
+          tx
+            .getRepository(DossierMedical)
+            .create({ ...rest, patient: savedPatient }),
+        );
       }
 
-      // Commit transaction
-      await queryRunner.commitTransaction();
-      await queryRunner.release();
+      return { sourcePatient, savedPatient, targetUser };
+    });
+    const { sourcePatient, savedPatient, targetUser } = result;
 
-      // Audit log pour le transfert
-      await this.auditService.logAsync({
-        action: AuditAction.TRANSFER,
-        resourceType: AuditResourceType.PATIENT,
-        resourceId: savedPatient.id,
-        staffId: staff.id,
-        userId: staff.user.id,
-        endpoint: `/api/patients/${patientId}/transfer`,
-        httpMethod: 'POST',
-        oldValues: {
-          patientId: patient.id,
-          userId: staff.user.id,
-        },
-        newValues: {
-          patientId: savedPatient.id,
-          userId: targetUser.id,
-        },
-        metadata: {
-          message: 'Patient transféré avec historique complet',
-          oldPatientId: patient.id,
-          newPatientId: savedPatient.id,
-        },
-      });
+    // Post-transaction: audit log (non-critical, outside the protected transaction)
+    await this.auditService.logAsync({
+      action: AuditAction.TRANSFER,
+      resourceType: AuditResourceType.PATIENT,
+      resourceId: savedPatient.id,
+      staffId: staff.id,
+      userId: staff.user.id,
+      endpoint: `/api/patients/${patientId}/transfer`,
+      httpMethod: 'POST',
+      oldValues: { patientId: sourcePatient.id, userId: staff.user.id },
+      newValues: { patientId: savedPatient.id, userId: targetUser.id },
+      metadata: {
+        message: 'Patient transféré avec historique complet',
+        oldPatientId: sourcePatient.id,
+        newPatientId: savedPatient.id,
+      },
+    });
 
-      return {
-        message: 'Patient et historique transférés avec succès',
-        data: {
-          oldPatientId: patient.id,
-          newPatientId: savedPatient.id,
-          fromUserId: staff.user.id,
-          toUserId: targetUser.id,
-        },
-      };
-    } catch (err) {
-      await queryRunner.rollbackTransaction();
-      await queryRunner.release();
-      throw err;
-    }
+    return {
+      message: 'Patient et historique transférés avec succès',
+      data: {
+        oldPatientId: sourcePatient.id,
+        newPatientId: savedPatient.id,
+        fromUserId: staff.user.id,
+        toUserId: targetUser.id,
+      },
+    };
   }
   async getPatientById(id: number): Promise<Patient> {
     const patient = await this.patientRepo.findOne({ where: { id } });
@@ -642,11 +682,11 @@ export class PatientService {
    */
   async exportToCsv(query: GetPatientsDto, userId: number) {
     const patients = await this.getAllPatientsForExport(userId, query);
-    
+
     // Générer le nom du fichier avec la date
     const timestamp = new Date().toISOString().split('T')[0];
     const filename = `patients_export_${timestamp}.csv`;
-    
+
     // Créer le contenu CSV
     const csvHeaders = [
       'ID',
@@ -659,8 +699,8 @@ export class PatientService {
       'Allergies',
       'Date de création',
     ];
-    
-    const csvRows = patients.map(patient => [
+
+    const csvRows = patients.map((patient) => [
       patient.id,
       patient.lastName,
       patient.firstName,
@@ -671,11 +711,11 @@ export class PatientService {
       patient.allergies || '',
       patient.createdAt,
     ]);
-    
+
     const csvContent = [csvHeaders, ...csvRows]
-      .map(row => row.map(field => `"${field}"`).join(','))
+      .map((row) => row.map((field) => `"${field}"`).join(','))
       .join('\n');
-    
+
     // Dans un vrai système, vous sauvegarderiez le fichier et retourneriez l'URL
     return {
       message: 'Export CSV generated successfully',
@@ -698,7 +738,7 @@ export class PatientService {
     }
 
     const stats = await this.calculateStatistics(userId);
-    
+
     // ✅ Mettre en cache (TTL: 5 minutes)
     await this.cacheManager.set(cacheKey, stats, 5 * 60 * 1000);
     return stats;
@@ -740,7 +780,11 @@ export class PatientService {
     // Nouveaux patients ce mois
     const thisMonth = await baseQuery
       .andWhere('patient.createdAt >= :startOfMonth', {
-        startOfMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
+        startOfMonth: new Date(
+          new Date().getFullYear(),
+          new Date().getMonth(),
+          1,
+        ),
       })
       .andWhere('patient.isArchived = false')
       .getCount();
@@ -796,14 +840,24 @@ export class PatientService {
     const actesChirurgicaux = patient.actesChirurgicaux || [];
     const dossiers = patient.dossiers || [];
 
-    const sortedConsultations = (Array.isArray(consultations) ? consultations : [])
-      .sort((a: Consultation, b: Consultation) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    const sortedConsultations = (
+      Array.isArray(consultations) ? consultations : []
+    ).sort(
+      (a: Consultation, b: Consultation) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
 
-    const sortedActes = (Array.isArray(actesChirurgicaux) ? actesChirurgicaux : [])
-      .sort((a: ActeChirurgical, b: ActeChirurgical) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    const sortedActes = (
+      Array.isArray(actesChirurgicaux) ? actesChirurgicaux : []
+    ).sort(
+      (a: ActeChirurgical, b: ActeChirurgical) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
 
-    const sortedDossiers = (Array.isArray(dossiers) ? dossiers : [])
-      .sort((a: DossierMedical, b: DossierMedical) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    const sortedDossiers = (Array.isArray(dossiers) ? dossiers : []).sort(
+      (a: DossierMedical, b: DossierMedical) =>
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
 
     return {
       message: 'Patient medical history',
@@ -820,8 +874,15 @@ export class PatientService {
         dossiers: sortedDossiers,
         summary: {
           totalConsultations: consultations.length,
-          totalExamens: consultations.reduce((sum: number, c: Consultation) => sum + (c.examens?.length || 0), 0),
-          totalOrdonnances: consultations.reduce((sum: number, c: Consultation) => sum + (c.ordonnances?.length || 0), 0),
+          totalExamens: consultations.reduce(
+            (sum: number, c: Consultation) => sum + (c.examens?.length || 0),
+            0,
+          ),
+          totalOrdonnances: consultations.reduce(
+            (sum: number, c: Consultation) =>
+              sum + (c.ordonnances?.length || 0),
+            0,
+          ),
           totalActes: actesChirurgicaux.length,
           totalDossiers: dossiers.length,
         },
@@ -835,51 +896,73 @@ export class PatientService {
   async advancedSearch(searchCriteria: any, userId: number) {
     const query = this.patientRepo
       .createQueryBuilder('patient')
-      .where('patient.userId = :userId AND patient.isArchived = false', { userId });
+      .where('patient.userId = :userId AND patient.isArchived = false', {
+        userId,
+      });
 
     // Filtre par âge
     if (searchCriteria.ageMin || searchCriteria.ageMax) {
       const now = new Date();
-      
+
       if (searchCriteria.ageMax) {
-        const minBirthDate = new Date(now.getFullYear() - searchCriteria.ageMax - 1, now.getMonth(), now.getDate());
-        query.andWhere('patient.dateOfBirth >= :minBirthDate', { minBirthDate });
+        const minBirthDate = new Date(
+          now.getFullYear() - searchCriteria.ageMax - 1,
+          now.getMonth(),
+          now.getDate(),
+        );
+        query.andWhere('patient.dateOfBirth >= :minBirthDate', {
+          minBirthDate,
+        });
       }
-      
+
       if (searchCriteria.ageMin) {
-        const maxBirthDate = new Date(now.getFullYear() - searchCriteria.ageMin, now.getMonth(), now.getDate());
-        query.andWhere('patient.dateOfBirth <= :maxBirthDate', { maxBirthDate });
+        const maxBirthDate = new Date(
+          now.getFullYear() - searchCriteria.ageMin,
+          now.getMonth(),
+          now.getDate(),
+        );
+        query.andWhere('patient.dateOfBirth <= :maxBirthDate', {
+          maxBirthDate,
+        });
       }
     }
 
     // Filtre par sexe
     if (searchCriteria.gender) {
-      query.andWhere('patient.gender = :gender', { gender: searchCriteria.gender });
+      query.andWhere('patient.gender = :gender', {
+        gender: searchCriteria.gender,
+      });
     }
 
     // Filtre par allergies
     if (searchCriteria.hasAllergies !== undefined) {
       if (searchCriteria.hasAllergies) {
-        query.andWhere('patient.allergies IS NOT NULL AND patient.allergies != \'\'');
+        query.andWhere(
+          "patient.allergies IS NOT NULL AND patient.allergies != ''",
+        );
       } else {
-        query.andWhere('(patient.allergies IS NULL OR patient.allergies = \'\')');
+        query.andWhere("(patient.allergies IS NULL OR patient.allergies = '')");
       }
     }
 
     // Filtre par dernière consultation
     if (searchCriteria.lastConsultationDays) {
       const cutoffDate = new Date();
-      cutoffDate.setDate(cutoffDate.getDate() - searchCriteria.lastConsultationDays);
-      
-      query.innerJoin('patient.consultations', 'consultation')
+      cutoffDate.setDate(
+        cutoffDate.getDate() - searchCriteria.lastConsultationDays,
+      );
+
+      query
+        .innerJoin('patient.consultations', 'consultation')
         .andWhere('consultation.createdAt >= :cutoffDate', { cutoffDate });
     }
 
     // Filtre par diagnostic (recherche dans les consultations)
     if (searchCriteria.diagnosis) {
-      query.innerJoin('patient.consultations', 'diagConsultation')
-        .andWhere('diagConsultation.diagnostic ILIKE :diagnosis', { 
-          diagnosis: `%${searchCriteria.diagnosis}%` 
+      query
+        .innerJoin('patient.consultations', 'diagConsultation')
+        .andWhere('diagConsultation.diagnostic ILIKE :diagnosis', {
+          diagnosis: `%${searchCriteria.diagnosis}%`,
         });
     }
 
@@ -889,7 +972,7 @@ export class PatientService {
       message: 'Advanced search results',
       criteria: searchCriteria,
       count: patients.length,
-      data: patients.map(patient => ({
+      data: patients.map((patient) => ({
         id: patient.id,
         firstName: patient.firstName,
         lastName: patient.lastName,
@@ -911,7 +994,9 @@ export class PatientService {
   private async getAllPatientsForExport(userId: number, query: GetPatientsDto) {
     const queryBuilder = this.patientRepo
       .createQueryBuilder('patient')
-      .where('patient.userId = :userId AND patient.isArchived = false', { userId });
+      .where('patient.userId = :userId AND patient.isArchived = false', {
+        userId,
+      });
 
     if (query.search) {
       queryBuilder.andWhere(
@@ -947,7 +1032,7 @@ export class PatientService {
 
     // Initialiser les groupes
     const result = { '0-18': 0, '19-65': 0, '65+': 0 };
-    
+
     // Mapper les résultats
     ageGroups.forEach((row: any) => {
       const group = row.age_group;
@@ -968,11 +1053,11 @@ export class PatientService {
       where: { user: { id: userId } },
       relations: ['user'],
     });
-    
+
     if (!staff) {
       throw new NotFoundException(`Staff not found for user ${userId}`);
     }
-    
+
     return staff;
   }
 
@@ -982,5 +1067,4 @@ export class PatientService {
   private async invalidateDashboardCache(userId: number): Promise<void> {
     await this.dashboardCacheService.invalidateDashboardCache(userId);
   }
-
 }

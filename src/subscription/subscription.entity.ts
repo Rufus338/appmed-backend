@@ -11,7 +11,13 @@ import {
   Index,
 } from 'typeorm';
 import { User } from '../user/user.entity';
-import { PaymentProvider } from '../payment/interfaces/payment-gateway.interface';
+
+export enum SubscriptionPaymentProvider {
+  MANUAL = 'manual',
+  STRIPE = 'stripe',
+  FLUTTERWAVE = 'flutterwave',
+  PAYPAL = 'paypal',
+}
 
 export enum SubscriptionStatus {
   ACTIVE = 'active',
@@ -19,6 +25,7 @@ export enum SubscriptionStatus {
   PAST_DUE = 'past_due',
   UNPAID = 'unpaid',
   TRIALING = 'trialing',
+  EXPIRED = 'expired',
   INCOMPLETE = 'incomplete',
   INCOMPLETE_EXPIRED = 'incomplete_expired',
 }
@@ -27,7 +34,43 @@ export enum PlanType {
   FREE = 'free',
   STARTER = 'starter',
   PROFESSIONAL = 'professional',
+  PRO_PLUS = 'pro_plus',
   ENTERPRISE = 'enterprise',
+}
+
+export enum SubscriptionBillingCycle {
+  MONTHLY = 'monthly',
+  YEARLY = 'yearly',
+}
+
+export interface SubscriptionModulesEnabled {
+  patients: boolean;
+  consultations: boolean;
+  hospitalizations: boolean;
+  ia_consultations: boolean;
+  ia_hospitalizations: boolean;
+}
+
+export const DEFAULT_SUBSCRIPTION_MODULES_ENABLED: SubscriptionModulesEnabled =
+  Object.freeze({
+    patients: true,
+    consultations: true,
+    hospitalizations: true,
+    ia_consultations: true,
+    ia_hospitalizations: true,
+  });
+
+export function getDefaultSubscriptionModulesEnabled(): SubscriptionModulesEnabled {
+  return { ...DEFAULT_SUBSCRIPTION_MODULES_ENABLED };
+}
+
+export function normalizeSubscriptionModulesEnabled(
+  value?: Partial<SubscriptionModulesEnabled> | null,
+): SubscriptionModulesEnabled {
+  return {
+    ...DEFAULT_SUBSCRIPTION_MODULES_ENABLED,
+    ...(value || {}),
+  };
 }
 
 @Entity('subscription')
@@ -52,37 +95,77 @@ export class Subscription {
     type: 'varchar',
     length: 20,
     nullable: true,
-    default: PaymentProvider.STRIPE,
+    default: SubscriptionPaymentProvider.MANUAL,
   })
-  paymentProvider?: PaymentProvider;
+  paymentProvider?: SubscriptionPaymentProvider;
 
   // Identifiants Stripe (rétrocompatibilité)
-  @Column({ name: 'stripe_customer_id', type: 'varchar', length: 255, nullable: true })
+  @Column({
+    name: 'stripe_customer_id',
+    type: 'varchar',
+    length: 255,
+    nullable: true,
+  })
   stripeCustomerId?: string;
 
-  @Column({ name: 'stripe_subscription_id', type: 'varchar', length: 255, nullable: true, unique: true })
+  @Column({
+    name: 'stripe_subscription_id',
+    type: 'varchar',
+    length: 255,
+    nullable: true,
+    unique: true,
+  })
   stripeSubscriptionId?: string;
 
-  @Column({ name: 'stripe_price_id', type: 'varchar', length: 255, nullable: true })
+  @Column({
+    name: 'stripe_price_id',
+    type: 'varchar',
+    length: 255,
+    nullable: true,
+  })
   stripePriceId?: string;
 
   // Identifiants génériques (pour tous les providers)
-  @Column({ name: 'external_customer_id', type: 'varchar', length: 255, nullable: true })
+  @Column({
+    name: 'external_customer_id',
+    type: 'varchar',
+    length: 255,
+    nullable: true,
+  })
   externalCustomerId?: string;
 
-  @Column({ name: 'external_subscription_id', type: 'varchar', length: 255, nullable: true, unique: true })
+  @Column({
+    name: 'external_subscription_id',
+    type: 'varchar',
+    length: 255,
+    nullable: true,
+    unique: true,
+  })
   externalSubscriptionId?: string;
 
-  @Column({ name: 'external_price_id', type: 'varchar', length: 255, nullable: true })
+  @Column({
+    name: 'external_price_id',
+    type: 'varchar',
+    length: 255,
+    nullable: true,
+  })
   externalPriceId?: string;
 
-  // Informations du plan (MENSUEL uniquement)
+  // Informations du plan
   @Column({
     type: 'varchar',
     length: 20,
     default: PlanType.FREE,
   })
   planType!: PlanType;
+
+  @Column({
+    name: 'billing_cycle',
+    type: 'varchar',
+    length: 16,
+    default: SubscriptionBillingCycle.MONTHLY,
+  })
+  billingCycle!: SubscriptionBillingCycle;
 
   @Column({
     type: 'varchar',
@@ -130,6 +213,14 @@ export class Subscription {
   @Column({ name: 'has_schedule_access', type: 'boolean', default: false })
   hasScheduleAccess!: boolean;
 
+  @Column({
+    name: 'modules_enabled',
+    type: 'jsonb',
+    default: () =>
+      '\'{"patients": true, "consultations": true, "hospitalizations": true, "ia_consultations": true, "ia_hospitalizations": true}\'::jsonb',
+  })
+  modulesEnabled!: SubscriptionModulesEnabled;
+
   // Dates importantes
   @Column({ name: 'trial_start', type: 'timestamp', nullable: true })
   trialStart?: Date;
@@ -154,7 +245,10 @@ export class Subscription {
 
   // Méthodes utilitaires
   isActive(): boolean {
-    return this.status === SubscriptionStatus.ACTIVE || this.status === SubscriptionStatus.TRIALING;
+    return (
+      this.status === SubscriptionStatus.ACTIVE ||
+      this.status === SubscriptionStatus.TRIALING
+    );
   }
 
   isTrialing(): boolean {
@@ -167,6 +261,14 @@ export class Subscription {
 
   isPastDue(): boolean {
     return this.status === SubscriptionStatus.PAST_DUE;
+  }
+
+  getNormalizedModulesEnabled(): SubscriptionModulesEnabled {
+    return normalizeSubscriptionModulesEnabled(this.modulesEnabled);
+  }
+
+  isModuleEnabled(module: keyof SubscriptionModulesEnabled): boolean {
+    return this.getNormalizedModulesEnabled()[module] !== false;
   }
 
   /**
@@ -191,7 +293,13 @@ export class Subscription {
     return Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)));
   }
 
-  canAccessFeature(feature: 'hasIAFeatures' | 'hasAdvancedReports' | 'hasMultiDepartment' | 'hasApiAccess'): boolean {
+  canAccessFeature(
+    feature:
+      | 'hasIAFeatures'
+      | 'hasAdvancedReports'
+      | 'hasMultiDepartment'
+      | 'hasApiAccess',
+  ): boolean {
     return this.isActive() && this[feature];
   }
 }

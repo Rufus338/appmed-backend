@@ -10,7 +10,11 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { OwnerControlService } from './owner-control.service';
-import { PlanType } from '../../subscription/subscription.entity';
+import {
+  PlanType,
+  SubscriptionBillingCycle,
+  SubscriptionModulesEnabled,
+} from '../../subscription/subscription.entity';
 
 @ApiTags('Owner Control Tower')
 @Controller('owner-control')
@@ -159,6 +163,17 @@ export class OwnerControlController {
       to,
       limit: Number(limit || 100),
     });
+  }
+
+  @Get('analytics/business')
+  @ApiOperation({
+    summary: 'Analytics business abonnement',
+    description:
+      'Expose conversion WhatsApp, renouvellements, churn, expirations et usage par module pour le pilotage produit.',
+  })
+  async getBusinessAnalytics(@Req() req: any, @Query('days') days?: string) {
+    this.ownerControlService.assertOwnerAccess(req.user);
+    return this.ownerControlService.getBusinessAnalytics(Number(days || 30));
   }
 
   @Get('billing/tenants')
@@ -398,20 +413,41 @@ export class OwnerControlController {
   @ApiOperation({
     summary: 'Activer un plan payant pour une structure',
     description:
-      "Transition une structure de TRIALING → ACTIVE et applique les limites du plan sélectionné (STARTER/PROFESSIONAL/ENTERPRISE). Utilisé pour lancer la période d'essai avec accès illimité aux modules, puis activer un plan payant pour appliquer les quotas.",
+      'Transition une structure de TRIALING → ACTIVE et applique les limites du plan sélectionné avec cycle mensuel ou annuel.',
   })
   async activatePlan(
     @Req() req: any,
     @Body()
     body: {
       structureId: number;
-      planType: 'starter' | 'professional' | 'enterprise';
+      planType: 'starter' | 'professional' | 'pro_plus' | 'enterprise';
+      billingCycle?: SubscriptionBillingCycle | 'monthly' | 'yearly';
       reason: string;
       proofReference?: string;
     },
   ) {
     this.ownerControlService.assertOwnerAccess(req.user);
     return this.ownerControlService.activatePlan(req.user, body);
+  }
+
+  @Post('billing/subscription/modules')
+  @ApiOperation({
+    summary: 'Activer/désactiver les modules d’une structure',
+    description:
+      'Met à jour les drapeaux modulesEnabled de la structure pour laisser le module visible tout en contrôlant son activation effective.',
+  })
+  async setSubscriptionModules(
+    @Req() req: any,
+    @Body()
+    body: {
+      structureId: number;
+      modulesEnabled: Partial<SubscriptionModulesEnabled>;
+      reason: string;
+      proofReference?: string;
+    },
+  ) {
+    this.ownerControlService.assertOwnerAccess(req.user);
+    return this.ownerControlService.setSubscriptionModules(req.user, body);
   }
 
   @Get('billing/structure-usage')

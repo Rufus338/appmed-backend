@@ -18,9 +18,10 @@ import {
 } from '@nestjs/common';
 import { Request as ExpressRequest } from 'express';
 import * as crypto from 'crypto';
+import * as fs from 'fs';
 import * as path from 'path';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
+import { memoryStorage } from 'multer';
 import {
   ApiTags,
   ApiOperation,
@@ -39,7 +40,7 @@ import { CreateUserDto } from '../user/dto/create-user.dto';
 import { UpdateStructureDto } from '../user/dto/update-structure.dto';
 import { LoginDto } from './dto/login.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
-import { ThrottlerGuard, SkipThrottle, Throttle } from '@nestjs/throttler';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
 import { Login2faDto } from './2fa/dto/login-2fa.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
@@ -49,7 +50,6 @@ import { JwtService } from '@nestjs/jwt';
 
 @ApiTags('Auth')
 @Controller('auth')
-@UseGuards(ThrottlerGuard) // ✅ CRITIQUE #2: Réactivé pour protection anti-bruteforce
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
 
@@ -248,6 +248,9 @@ export class AuthController {
         );
         // Charger les infos utilisateur + structure pour le frontend
         const userInfo = await this.userService.findByEmail(dto.email);
+        const subscriptionSummary = userInfo
+          ? await this.userService.getSubscriptionSummary(userInfo.id)
+          : undefined;
         const structureData = userInfo
           ? {
               publicId: userInfo.publicId,
@@ -287,6 +290,7 @@ export class AuthController {
                 id: userInfo.id,
                 email: userInfo.email,
                 role: userInfo.role,
+                subscription: subscriptionSummary,
                 structure: structureData,
               }
             : undefined,
@@ -989,15 +993,7 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @UseInterceptors(
     FileInterceptor('photo', {
-      storage: diskStorage({
-        destination: './uploads/profile-photos',
-        filename: (req, file, cb) => {
-          const uniqueSuffix =
-            Date.now() + '-' + Math.round(Math.random() * 1e9);
-          const ext = path.extname(file.originalname);
-          cb(null, `profile-${uniqueSuffix}${ext}`);
-        },
-      }),
+      storage: memoryStorage(),
       limits: {
         fileSize: 5 * 1024 * 1024,
       },
@@ -1066,11 +1062,32 @@ export class AuthController {
       throw new BadRequestException('Aucun fichier fourni');
     }
 
-    // ✅ SÉCURITÉ: Validation des magic bytes du fichier
-    if (file.buffer) {
-      validateFileMagicBytes(file.buffer, file.mimetype);
+    if (!file.buffer) {
+      throw new BadRequestException('Fichier invalide');
     }
-    const photoUrl = `/uploads/profile-photos/${file.filename}`;
+
+    // ✅ SÉCURITÉ: Validation réelle des magic bytes avant écriture disque
+    validateFileMagicBytes(file.buffer, file.mimetype);
+
+    const uploadsDir = path.join(process.cwd(), 'uploads', 'profile-photos');
+    fs.mkdirSync(uploadsDir, { recursive: true });
+
+    const extensionByMime: Record<string, string> = {
+      'image/jpeg': '.jpg',
+      'image/jpg': '.jpg',
+      'image/png': '.png',
+      'image/webp': '.webp',
+    };
+    const ext =
+      extensionByMime[file.mimetype] ||
+      path.extname(file.originalname).toLowerCase() ||
+      '.bin';
+    const filename = `profile-${Date.now()}-${crypto.randomUUID()}${ext}`;
+    const filePath = path.join(uploadsDir, filename);
+
+    await fs.promises.writeFile(filePath, file.buffer);
+
+    const photoUrl = `/uploads/profile-photos/${filename}`;
     return this.userService.updateProfilePhoto(userId, photoUrl);
   }
 }

@@ -1,13 +1,16 @@
 // src/subscription/tests/subscription.controller.activate-plan.spec.ts
 import { SubscriptionController } from '../subscription.controller';
 import { SubscriptionService } from '../subscription.service';
-import { ConfigService } from '@nestjs/config';
-import { PaymentService } from '../../payment/payment.service';
 import { BadRequestException } from '@nestjs/common';
+import { TrackingService } from '../tracking.service';
 
 describe('SubscriptionController - activatePlan', () => {
   let controller: SubscriptionController;
   let service: SubscriptionService;
+  let trackingService: Pick<
+    TrackingService,
+    'recordSubscriptionRenewed' | 'record'
+  >;
 
   const mockRequest = {
     user: {
@@ -23,20 +26,14 @@ describe('SubscriptionController - activatePlan', () => {
       activatePlanForUser: jest.fn(),
       processExpiredManualSubscriptions: jest.fn(),
     } as any;
-
-    const configService = {
-      get: jest.fn((key: string) => {
-        if (key === 'STRIPE_SECRET_KEY') return 'sk_test_demo';
-        return null;
-      }),
-    } as unknown as ConfigService;
-
-    const paymentService = {} as PaymentService;
+    trackingService = {
+      recordSubscriptionRenewed: jest.fn(),
+      record: jest.fn(),
+    };
 
     controller = new SubscriptionController(
       service,
-      configService,
-      paymentService,
+      trackingService as TrackingService,
     );
   });
 
@@ -244,6 +241,17 @@ describe('SubscriptionController - activatePlan', () => {
 
   describe('Request validation', () => {
     it('should require planType parameter', async () => {
+      jest.spyOn(service, 'activatePlanForUser').mockResolvedValue({
+        ok: true,
+        message: 'Plan activé avec succès.',
+        subscription: {
+          id: 100,
+          planType: 'starter',
+          billingCycle: 'monthly',
+          status: 'active',
+        },
+      } as any);
+
       await controller.activatePlan(mockRequest, {
         planType: undefined as any,
       });

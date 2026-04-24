@@ -85,7 +85,9 @@ export class ScheduleGuard implements CanActivate {
    */
   private canAccessSchedule(planType: PlanType): boolean {
     return (
-      planType === PlanType.PROFESSIONAL || planType === PlanType.ENTERPRISE
+      planType === PlanType.PROFESSIONAL ||
+      planType === PlanType.PRO_PLUS ||
+      planType === PlanType.ENTERPRISE
     );
   }
 

@@ -96,6 +96,7 @@ async function bootstrap() {
 
     // Create Express app for routing (using imported express module)
     const expressApp = express();
+    let appReady = false;
     // ✅ CRITICAL: Trust Cloudflare/Railway proxy so req.ip returns real client IP
     // This ensures the ThrottlerGuard tracks rate limits per actual user, not per proxy IP
     expressApp.set('trust proxy', 1);
@@ -116,6 +117,30 @@ async function bootstrap() {
 
     expressApp.get('/', (_req: any, res: any) => {
       res.status(200).json({ status: 'ok', service: 'MediQora API' });
+    });
+
+    expressApp.use((req: any, res: any, next: any) => {
+      if (appReady) {
+        next();
+        return;
+      }
+
+      if (
+        req.path === '/api/health' ||
+        req.path === '/health' ||
+        req.path === '/'
+      ) {
+        next();
+        return;
+      }
+
+      res.status(503).json({
+        statusCode: 503,
+        message:
+          'Application en cours de démarrage. Réessayez dans quelques secondes.',
+        path: req.originalUrl || req.url,
+        timestamp: new Date().toISOString(),
+      });
     });
     console.error(`[BOOTSTRAP] Health endpoints registered`);
 
@@ -153,10 +178,11 @@ async function bootstrap() {
     );
 
     // Use Promise.allSettled to ensure we always proceed
+    let createTimeout: NodeJS.Timeout | undefined;
     const appCreationResult = await Promise.race([
       createPromise,
       new Promise((resolve) => {
-        setTimeout(() => {
+        createTimeout = setTimeout(() => {
           console.error(
             '[BOOTSTRAP] ⚠️ NestFactory.create timeout (150s) - proceeding with Express-only mode',
           );
@@ -164,6 +190,9 @@ async function bootstrap() {
         }, 150000); // 150 secondes timeout (proche des 180s de Railway)
       }),
     ]);
+    if (createTimeout) {
+      clearTimeout(createTimeout);
+    }
 
     // Check if we timed out
     if ((appCreationResult as any)?._isTimedOut) {
@@ -464,14 +493,19 @@ async function bootstrap() {
     // Finish configuration and initialize app logic since port is already bound
     try {
       const initPromise = app.init();
+      let initTimeout: NodeJS.Timeout | undefined;
       await Promise.race([
         initPromise,
         new Promise((_, reject) => {
-          setTimeout(() => {
+          initTimeout = setTimeout(() => {
             reject(new Error('app.init() timeout (60s) - proceeding'));
           }, 60000);
         }),
       ]);
+      if (initTimeout) {
+        clearTimeout(initTimeout);
+      }
+      appReady = true;
       console.log(`✅ Application NestJS fully initialized on 0.0.0.0:${port}`);
       console.log(`📚 Documentation API: http://0.0.0.0:${port}/api/docs`);
     } catch (listenError) {

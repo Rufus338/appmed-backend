@@ -196,9 +196,6 @@ Réponds UNIQUEMENT au format JSON suivant:
   ): Promise<AnalyseIA> {
     this.logger.log(`🧠 Début de l'analyse IA pour le suivi ${followupId}`);
 
-    // ✅ QUOTA IA SUIVI: incrémente + bloque si dépassé
-    await this.iaQuotaService.incrementAndCheck(userId, 'followup');
-
     // 1. Récupérer le suivi à analyser
     const followup = await this.followUpRepo.findOne({
       where: { id: followupId },
@@ -219,6 +216,9 @@ Réponds UNIQUEMENT au format JSON suivant:
       );
       throw new Error('Hospitalisation non trouvée');
     }
+
+    // ✅ QUOTA IA SUIVI: incrémente + bloque si dépassé
+    await this.iaQuotaService.incrementAndCheck(userId, 'followup');
 
     // 2. Récupérer tous les suivis précédents (avant celui-ci)
     const previousFollowups = await this.followUpRepo.find({
@@ -312,9 +312,6 @@ Réponds UNIQUEMENT au format JSON suivant:
     currentFollowupData: any,
     userId: number,
   ): Promise<AnalyseIA> {
-    // ✅ QUOTA IA SUIVI: incrémente + bloque si dépassé
-    await this.iaQuotaService.incrementAndCheck(userId, 'followup');
-
     // 1. Récupérer les données de l'hospitalisation d'origine
     const hospitalization = await this.hospitalizationRepo.findOne({
       where: { id: hospitalizationId },
@@ -324,6 +321,9 @@ Réponds UNIQUEMENT au format JSON suivant:
     if (!hospitalization) {
       throw new Error('Hospitalisation non trouvée');
     }
+
+    // ✅ QUOTA IA SUIVI: incrémente + bloque si dépassé
+    await this.iaQuotaService.incrementAndCheck(userId, 'followup');
 
     // 2. Récupérer tous les suivis précédents
     const previousFollowups = await this.followUpRepo.find({

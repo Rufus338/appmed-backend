@@ -15,6 +15,7 @@ import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { CloudflareR2Module } from '../cloudflare-r2/cloudflare-r2.module';
 import { UploadModule } from '../upload/upload.module';
+import { Subscription } from '../subscription/subscription.entity';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { UploadModule } from '../upload/upload.module';
       PasswordHistory,
       Identity,
       StaffMembership,
+      Subscription,
     ]),
     JwtModule.registerAsync({
       inject: [ConfigService],

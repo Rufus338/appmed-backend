@@ -41,6 +41,8 @@ import {
   getDepartmentScopeCacheKey,
   resolveDepartmentForScopedWrite,
 } from '../staff/utils/department-access.util';
+import { QuotaService } from '../quota/services/quota.service';
+import { QuotaModuleType } from '../quota/quota.types';
 
 @Injectable()
 export class ConsultationService {
@@ -64,6 +66,7 @@ export class ConsultationService {
     private readonly cursorPaginationService: CursorPaginationService,
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
     private readonly dashboardCacheService: DashboardCacheService,
+    private readonly quotaService: QuotaService,
     @Optional()
     @Inject(forwardRef(() => NotificationService))
     private readonly notificationService?: NotificationService,
@@ -162,26 +165,34 @@ export class ConsultationService {
       );
     }
 
-    // Créer la consultation avec toutes les structures cliniques
-    const consultation = this.consultationRepo.create({
+    // EXECUTE WITH QUOTA — quota check + consultation creation in ONE atomic transaction.
+    // Guarantees: no quota consumed without consultation created, no consultation without quota.
+    const consultationData = {
       ...createDto,
       department: scopedDepartmentId ? { id: scopedDepartmentId } : undefined,
       departmentId: scopedDepartmentId,
-      patient: { id: patientId }, // ✅ Utiliser l'ID converti
-      medecin: { id: medecinMembershipId }, // ✅ Utiliser le membership ID (UUID)
+      patient: { id: patientId },
+      medecin: { id: medecinMembershipId },
       user: { id: userId },
-      // ✅ SÉCURITÉ CRÉATEUR-ONLY: Enregistrer le créateur (membership ID)
       createdByMembershipId: creatorMembership.id,
-      // ✅ STRUCTURES CLINIQUES COMPLÈTES
       analyseIA: createDto.analyseIA,
       examenNeurologiqueComplet: createDto.examenNeurologiqueComplet,
       examenPsychiatrique: createDto.examenPsychiatrique,
-      scoresCliniques: createDto.scoresCliniques, // ✅ AJOUTÉ: Copie explicite des scores cliniques
+      scoresCliniques: createDto.scoresCliniques,
       hypotheseDiagnostique: createDto.hypotheseDiagnostique,
-    } as any);
+    };
 
-    const _saved = await this.consultationRepo.save(consultation);
-    const savedConsultation = Array.isArray(_saved) ? _saved[0] : _saved;
+    const savedConsultation = await this.quotaService.executeWithQuota(
+      userId,
+      QuotaModuleType.CONSULTATIONS,
+      async (tx) => {
+        const consultation = tx
+          .getRepository(Consultation)
+          .create(consultationData as any);
+        const _saved = await tx.getRepository(Consultation).save(consultation);
+        return Array.isArray(_saved) ? _saved[0] : _saved;
+      },
+    );
     if (!savedConsultation) {
       this.logger.error('Failed to save consultation', {
         membershipId: creatorMembership.id,

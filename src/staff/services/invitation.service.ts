@@ -7,10 +7,11 @@ import {
   UnauthorizedException,
   ForbiddenException,
   Inject,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
-import { Repository } from 'typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { randomBytes } from 'crypto';
 import * as argon2 from 'argon2';
 import { AuthAccount } from '../../auth/entities/auth-account.entity';
@@ -28,6 +29,7 @@ import {
 import { EmailService } from '../../email/email.service';
 import { AuditService } from '../../audit/audit.service';
 import { AuditAction, AuditResourceType } from '../../audit/audit.entity';
+import { QuotaService } from '../../quota/services/quota.service';
 // ✅ PHASE 6 Imports
 import {
   RedisInvitationStore,
@@ -124,6 +126,9 @@ export class InvitationService {
     private readonly rateLimiter: RateLimitingService,
     private readonly emailDomainWhitelist: EmailDomainWhitelistService,
     private readonly deviceFingerprint: DeviceFingerprintService,
+    private readonly dataSource: DataSource,
+    @Optional()
+    private readonly quotaService?: QuotaService,
   ) {}
 
   /**
@@ -409,50 +414,64 @@ export class InvitationService {
         await this.identityRepository.save(identity);
       }
 
-      // 3. Créer ou activer membership
-      let membership = await this.membershipRepository.findOne({
-        where: {
-          identityId: identity.id,
-          structureId: invitation.structureId,
-        },
+      // 3. Créer ou activer membership — dans une transaction avec vérification de la limite
+      let membership: StaffMembership;
+      membership = await this.dataSource.transaction(async (tx) => {
+        // CHECK STAFF LIMIT: atomically count active staff + enforce plan limit
+        // within the same transaction that creates the membership row.
+        if (this.quotaService) {
+          await this.quotaService.checkStaffLimit(invitation.structureId, tx);
+        }
+
+        const membershipRepo = tx.getRepository(StaffMembership);
+        const roleRepo = tx.getRepository(MembershipRole);
+
+        let m = await membershipRepo.findOne({
+          where: {
+            identityId: identity.id,
+            structureId: invitation.structureId,
+          },
+        });
+
+        if (!m) {
+          m = membershipRepo.create({
+            identityId: identity.id,
+            structureId: invitation.structureId,
+            departmentId: invitation.departmentId,
+            status: MembershipStatus.ACTIVE,
+            startDate: new Date(),
+          });
+        } else {
+          m.status = MembershipStatus.ACTIVE;
+          m.startDate = new Date();
+        }
+
+        m = await membershipRepo.save(m);
+
+        // 4. Créer rôles (dans la même transaction)
+        for (const roleType of invitation.roles) {
+          const roleScope = invitation.departmentId
+            ? RoleScope.DEPARTMENT
+            : RoleScope.GLOBAL;
+
+          const role = roleRepo.create({
+            membership: m,
+            role: roleType as StaffRole,
+            assignedBy: invitation.invitedBy,
+            assignedAt: new Date(),
+            validFrom: new Date(),
+            scope: roleScope,
+            departmentId:
+              roleScope === RoleScope.DEPARTMENT
+                ? invitation.departmentId
+                : undefined,
+          });
+
+          await roleRepo.save(role);
+        }
+
+        return m;
       });
-
-      if (!membership) {
-        membership = this.membershipRepository.create({
-          identityId: identity.id,
-          structureId: invitation.structureId,
-          departmentId: invitation.departmentId,
-          status: MembershipStatus.ACTIVE,
-          startDate: new Date(),
-        });
-      } else {
-        membership.status = MembershipStatus.ACTIVE;
-        membership.startDate = new Date();
-      }
-
-      membership = await this.membershipRepository.save(membership);
-
-      // 4. Créer rôles
-      for (const roleType of invitation.roles) {
-        const roleScope = invitation.departmentId
-          ? RoleScope.DEPARTMENT
-          : RoleScope.GLOBAL;
-
-        const role = this.roleRepository.create({
-          membership: membership,
-          role: roleType as StaffRole,
-          assignedBy: invitation.invitedBy,
-          assignedAt: new Date(),
-          validFrom: new Date(),
-          scope: roleScope,
-          departmentId:
-            roleScope === RoleScope.DEPARTMENT
-              ? invitation.departmentId
-              : undefined,
-        });
-
-        await this.roleRepository.save(role);
-      }
 
       // 5. Marquer invitation comme acceptée
       await this.redisStore.update(invitation.id, {

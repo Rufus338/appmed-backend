@@ -32,11 +32,13 @@ import {
   SENIOR_MEDICAL_ROLES,
 } from '../staff/permissions/role-groups';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
-import { GetIdentity } from '../auth/decorators/get-identity.decorator';
-import { Identity } from '../auth/entities/identity.entity';
+// GetIdentity and Identity are no longer used (parseInt(identity.id) UUID bug was fixed)
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { User } from '../user/user.entity';
+import { Quota } from '../quota/decorators/quota.decorator';
+import { QuotaGuard } from '../quota/guards/quota.guard';
+import { QuotaModuleType } from '../quota/quota.types';
 
 @ApiTags('Intelligence Artificielle')
 @ApiBearerAuth('JWT')
@@ -106,6 +108,8 @@ export class IAController {
   // ========== ROUTES POUR LE STAFF (MÉDECINS, LABO) ==========
 
   @Post('consultation/:id/analyse')
+  @UseGuards(QuotaGuard)
+  @Quota(QuotaModuleType.IA_CONSULTATIONS)
   @RequiredRoles(...IA_ACCESS_ROLES)
   @ApiOperation({
     summary: 'Analyser une consultation avec IA',
@@ -143,6 +147,8 @@ export class IAController {
 
   // Route alternative pour compatibilité
   @Post('consultation/:id/analyse-complete')
+  @UseGuards(QuotaGuard)
+  @Quota(QuotaModuleType.IA_CONSULTATIONS)
   @RequiredRoles(...SENIOR_MEDICAL_ROLES)
   @ApiOperation({
     summary: 'Analyser une consultation avec IA (route alternative)',
@@ -227,6 +233,8 @@ export class IAController {
   // Routes de test supprimées - Plus nécessaires en production
 
   @Post('consultation/:id/analyse-automatique')
+  @UseGuards(QuotaGuard)
+  @Quota(QuotaModuleType.IA_CONSULTATIONS)
   @RequiredRoles(...IA_ACCESS_ROLES)
   @ApiOperation({
     summary: "Déclencher l'analyse automatique des données cliniques",
@@ -247,16 +255,21 @@ export class IAController {
         | 'ANALYSE_CLINIQUE'
         | 'MANUEL';
     },
-    @GetIdentity() identity: Identity,
+    @GetMembership() membership: StaffMembership,
   ) {
     this.logger.debug(
       `Déclenchement analyse automatique consultation ${consultationId} - Source: ${body.triggerSource}`,
     );
 
     try {
+      // FIX: identity.id is a UUID string — parseInt() returns NaN. Resolve integer userId via structureId.
+      const userId = await this.getUserIdFromStructureId(
+        membership.structureId,
+      );
+
       const result = await this.iaService.analyseAutomatiqueDonneesCliniques(
         consultationId,
-        parseInt(identity.id),
+        userId,
         body.triggerSource,
       );
 

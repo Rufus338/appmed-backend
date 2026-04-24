@@ -1,16 +1,54 @@
-import { Expose, Exclude } from 'class-transformer';
+import { Expose, Exclude, Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import { UserRole, LegalForm, StructureType } from '../user.entity';
+import {
+  PlanType,
+  SubscriptionBillingCycle,
+  SubscriptionModulesEnabled,
+  SubscriptionStatus,
+} from '../../subscription/subscription.entity';
+
+class UserSubscriptionModulesDto implements SubscriptionModulesEnabled {
+  @ApiProperty() @Expose() readonly patients!: boolean;
+  @ApiProperty() @Expose() readonly consultations!: boolean;
+  @ApiProperty() @Expose() readonly hospitalizations!: boolean;
+  @ApiProperty() @Expose() readonly ia_consultations!: boolean;
+  @ApiProperty() @Expose() readonly ia_hospitalizations!: boolean;
+}
+
+class UserSubscriptionSummaryDto {
+  @ApiProperty({ enum: PlanType }) @Expose() readonly plan!: PlanType;
+  @ApiProperty({ enum: PlanType }) @Expose() readonly planType!: PlanType;
+  @ApiProperty({ enum: SubscriptionStatus })
+  @Expose()
+  readonly status!: SubscriptionStatus;
+  @ApiProperty({ enum: SubscriptionBillingCycle })
+  @Expose()
+  readonly billingCycle!: SubscriptionBillingCycle;
+  @ApiProperty({ required: false, nullable: true })
+  @Expose()
+  readonly daysRemaining?: number | null;
+  @ApiProperty({ required: false, nullable: true })
+  @Expose()
+  readonly currentPeriodStart?: Date | null;
+  @ApiProperty({ required: false, nullable: true })
+  @Expose()
+  readonly currentPeriodEnd?: Date | null;
+  @ApiProperty({ type: () => UserSubscriptionModulesDto })
+  @Type(() => UserSubscriptionModulesDto)
+  @Expose()
+  readonly modulesEnabled!: UserSubscriptionModulesDto;
+}
 
 export class UserResponseDto {
   // ✅ UUID public pour masquer l'ID numérique
-  @ApiProperty({ 
+  @ApiProperty({
     description: 'Identifiant public unique (UUID)',
-    example: '550e8400-e29b-41d4-a716-446655440000'
-  }) 
-  @Expose() 
+    example: '550e8400-e29b-41d4-a716-446655440000',
+  })
+  @Expose()
   readonly publicId!: string;
-  
+
   // ✅ ID numérique masqué - NON EXPOSÉ dans les réponses API
   @Exclude() // ✅ Masquer complètement l'ID numérique
   readonly id?: number;
@@ -24,7 +62,9 @@ export class UserResponseDto {
   // ✅ CHAMPS OBLIGATOIRES pour la structure de santé
   @ApiProperty() @Expose() readonly legalName!: string;
   @ApiProperty() @Expose() readonly registrationNumber!: string;
-  @ApiProperty({ enum: StructureType }) @Expose() readonly structureType!: StructureType;
+  @ApiProperty({ enum: StructureType })
+  @Expose()
+  readonly structureType!: StructureType;
   @ApiProperty({ enum: LegalForm }) @Expose() readonly legalForm!: LegalForm;
   @ApiProperty() @Expose() readonly address!: string;
   @ApiProperty() @Expose() readonly phone!: string;
@@ -45,9 +85,15 @@ export class UserResponseDto {
   @ApiProperty({ required: false }) @Expose() readonly directorEmail?: string;
 
   // ✅ Contact pour la facturation
-  @ApiProperty({ required: false }) @Expose() readonly billingContactName?: string;
-  @ApiProperty({ required: false }) @Expose() readonly billingContactEmail?: string;
-  @ApiProperty({ required: false }) @Expose() readonly billingContactPhone?: string;
+  @ApiProperty({ required: false })
+  @Expose()
+  readonly billingContactName?: string;
+  @ApiProperty({ required: false })
+  @Expose()
+  readonly billingContactEmail?: string;
+  @ApiProperty({ required: false })
+  @Expose()
+  readonly billingContactPhone?: string;
 
   // ✅ Photo de profil
   @ApiProperty({ required: false }) @Expose() readonly profilePhoto?: string;
@@ -56,4 +102,9 @@ export class UserResponseDto {
   @ApiProperty() @Expose() readonly createdAt!: Date;
   @ApiProperty() @Expose() readonly updatedAt!: Date;
   @ApiProperty() @Expose() readonly isActive!: boolean;
+
+  @ApiProperty({ type: () => UserSubscriptionSummaryDto, required: false })
+  @Type(() => UserSubscriptionSummaryDto)
+  @Expose()
+  readonly subscription?: UserSubscriptionSummaryDto;
 }

@@ -135,7 +135,7 @@ try {
   );
   // eslint-disable-next-line no-console
   console.log(
-    `[startup] process.env.SMTP_HOST=${process.env.SMTP_HOST ? process.env.SMTP_HOST : '<not set>'}, SMTP_PORT=${process.env.SMTP_PORT ? process.env.SMTP_PORT : '<not set>'}, OPENAI_API_KEY=${process.env.OPENAI_API_KEY ? 'present' : 'missing'}`,
+    `[startup] SMTP_CONFIG=${process.env.SMTP_HOST ? 'present' : 'missing'}, OPENAI_API_KEY=${process.env.OPENAI_API_KEY ? 'present' : 'missing'}`,
   );
 } catch (logErr) {
   // ignore logging errors
@@ -177,8 +177,20 @@ try {
         DATABASE_NAME: Joi.string().default('mediqora_db'),
 
         // JWT et sécurité - requis en production, en développement on fournit une valeur par défaut de test
-        JWT_SECRET: Joi.string().optional().default('default-prod-jwt-secret-please-change-0000000000'),
-        JWT_REFRESH_SECRET: Joi.string().optional().default('default-prod-jwt-refresh-secret-please-change-0000'),
+        JWT_SECRET: Joi.when('NODE_ENV', {
+          is: 'production',
+          then: Joi.string().min(32).required(),
+          otherwise: Joi.string()
+            .min(16)
+            .default('dev-only-jwt-secret-change-me-1234567890'),
+        }),
+        JWT_REFRESH_SECRET: Joi.when('NODE_ENV', {
+          is: 'production',
+          then: Joi.string().min(32).required(),
+          otherwise: Joi.string()
+            .min(16)
+            .default('dev-only-jwt-refresh-secret-change-me-1234567890'),
+        }),
         JWT_EXPIRATION: Joi.string().default('3600s'),
         JWT_REFRESH_EXPIRES_IN: Joi.string().default('7d'),
         BCRYPT_SALT_ROUNDS: Joi.number().default(12),
@@ -288,7 +300,7 @@ try {
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => {
         const dbConfig = configService.get('database');
-        
+
         const typeOrmOptions: any = {
           type: 'postgres',
           autoLoadEntities: true,

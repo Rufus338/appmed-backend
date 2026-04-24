@@ -393,9 +393,6 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
         `Analyse consultation ${consultationId} pour utilisateur ${userId}`,
       );
 
-      // ✅ QUOTA IA CONSULTATION: incrémente + bloque si dépassé
-      await this.iaQuotaService.incrementAndCheck(userId, 'consultation');
-
       const consultation = await this.consultationRepo.findOne({
         where: { id: consultationId },
         relations: ['patient', 'medecin', 'department'],
@@ -413,6 +410,9 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
           "Cette consultation a déjà atteint la limite de 2 analyses IA. Aucune analyse supplémentaire n'est possible.",
         );
       }
+
+      // ✅ QUOTA IA CONSULTATION: incrémente + bloque si dépassé
+      await this.iaQuotaService.incrementAndCheck(userId, 'consultation');
 
       const prompt = this.genererPromptConsultation(consultation);
       const analyseMedicale = await this.appellerAPIIA(prompt);
@@ -496,6 +496,9 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
       if (!consultation) {
         throw new NotFoundException('Consultation introuvable');
       }
+
+      // ✅ QUOTA IA CONSULTATION: incrémente + bloque si dépassé
+      await this.iaQuotaService.incrementAndCheck(userId, 'consultation');
 
       const prompt = this.genererPromptConsultation(consultation);
       const resultatIA = await this.appellerAPIIA(prompt);

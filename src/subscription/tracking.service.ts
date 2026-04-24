@@ -7,15 +7,22 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { SubscriptionEvent } from './subscription-event.entity';
+import { BusinessMetric, BusinessMetricEvent } from './business-metric.entity';
 
 export interface TrackingPayload {
   userId: number;
   planType?: string;
   feature?: string;
+  module?: string;
   screen?: string;
   percent?: number;
   quotaLimit?: number;
   usedCount?: number;
+  daysRemaining?: number;
+  structureName?: string;
+  billingCycle?: string;
+  source?: string;
+  targetPlan?: string;
   [key: string]: any;
 }
 
@@ -26,6 +33,8 @@ export class TrackingService {
   constructor(
     @InjectRepository(SubscriptionEvent)
     private eventRepo: Repository<SubscriptionEvent>,
+    @InjectRepository(BusinessMetric)
+    private businessMetricRepo: Repository<BusinessMetric>,
   ) {}
 
   /**
@@ -43,11 +52,35 @@ export class TrackingService {
       });
 
       await this.eventRepo.save(event);
-      
-      this.logger.log(`📊 Event tracked: ${eventName} for user ${payload.userId}`);
+      await this.recordDerivedBusinessMetric(eventName, payload);
+
+      this.logger.log(
+        `📊 Event tracked: ${eventName} for user ${payload.userId}`,
+      );
     } catch (error) {
       this.logger.error(`Failed to track event ${eventName}:`, error);
       // Ne pas faire échouer le processus principal si le tracking échoue
+    }
+  }
+
+  async recordBusinessMetric(
+    event: BusinessMetricEvent,
+    payload: TrackingPayload,
+  ): Promise<void> {
+    if (!Number.isFinite(payload?.userId)) {
+      return;
+    }
+
+    try {
+      const metric = this.businessMetricRepo.create({
+        userId: payload.userId,
+        event,
+        metadata: payload,
+      });
+
+      await this.businessMetricRepo.save(metric);
+    } catch (error) {
+      this.logger.error(`Failed to save business metric ${event}:`, error);
     }
   }
 
@@ -170,5 +203,90 @@ export class TrackingService {
       targetPlan: toPlan,
       feature,
     });
+  }
+
+  async recordWhatsAppClick(
+    userId: number,
+    payload: Omit<TrackingPayload, 'userId'> = {},
+  ): Promise<void> {
+    await this.record('subscription.whatsapp_click', {
+      userId,
+      ...payload,
+    });
+  }
+
+  async recordSubscriptionExpired(
+    userId: number,
+    payload: Omit<TrackingPayload, 'userId'> = {},
+  ): Promise<void> {
+    await this.record('subscription.expired', {
+      userId,
+      ...payload,
+    });
+  }
+
+  async recordSubscriptionRenewed(
+    userId: number,
+    payload: Omit<TrackingPayload, 'userId'> = {},
+  ): Promise<void> {
+    await this.record('subscription.renewed', {
+      userId,
+      ...payload,
+    });
+  }
+
+  async recordModuleUsed(
+    userId: number,
+    payload: Omit<TrackingPayload, 'userId'> = {},
+  ): Promise<void> {
+    await this.record('subscription.module_used', {
+      userId,
+      ...payload,
+    });
+  }
+
+  private async recordDerivedBusinessMetric(
+    eventName: string,
+    payload: TrackingPayload,
+  ): Promise<void> {
+    const metricEvent = this.mapToBusinessMetricEvent(eventName);
+
+    if (!metricEvent) {
+      return;
+    }
+
+    await this.recordBusinessMetric(metricEvent, payload);
+  }
+
+  private mapToBusinessMetricEvent(
+    eventName: string,
+  ): BusinessMetricEvent | null {
+    switch (eventName) {
+      case 'subscription.limit_reached':
+      case 'ia.quota_reached':
+      case BusinessMetricEvent.QUOTA_REACHED:
+        return BusinessMetricEvent.QUOTA_REACHED;
+      case 'subscription.whatsapp_click':
+      case BusinessMetricEvent.WHATSAPP_CLICK:
+        return BusinessMetricEvent.WHATSAPP_CLICK;
+      case 'subscription.expired':
+      case BusinessMetricEvent.SUBSCRIPTION_EXPIRED:
+        return BusinessMetricEvent.SUBSCRIPTION_EXPIRED;
+      case 'subscription.renewed':
+      case 'subscription.converted':
+      case BusinessMetricEvent.SUBSCRIPTION_RENEWED:
+        return BusinessMetricEvent.SUBSCRIPTION_RENEWED;
+      case 'subscription.module_used':
+      case BusinessMetricEvent.MODULE_USED:
+        return BusinessMetricEvent.MODULE_USED;
+      case BusinessMetricEvent.EXPIRY_WARNING_7:
+        return BusinessMetricEvent.EXPIRY_WARNING_7;
+      case BusinessMetricEvent.EXPIRY_WARNING_3:
+        return BusinessMetricEvent.EXPIRY_WARNING_3;
+      case BusinessMetricEvent.EXPIRY_WARNING_1:
+        return BusinessMetricEvent.EXPIRY_WARNING_1;
+      default:
+        return null;
+    }
   }
 }

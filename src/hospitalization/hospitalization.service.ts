@@ -47,6 +47,8 @@ import {
   getAccessibleDepartmentIds,
   getDepartmentScopeCacheKey,
 } from '../staff/utils/department-access.util';
+import { QuotaService } from '../quota/services/quota.service';
+import { QuotaModuleType } from '../quota/quota.types';
 
 @Injectable()
 export class HospitalizationService {
@@ -74,6 +76,7 @@ export class HospitalizationService {
     private readonly cursorPaginationService: CursorPaginationService,
     private readonly subscriptionLimitsService: SubscriptionLimitsService,
     private readonly dashboardCacheService: DashboardCacheService,
+    private readonly quotaService: QuotaService,
     @Optional()
     @Inject(forwardRef(() => NotificationService))
     private readonly notificationService?: NotificationService,
@@ -243,12 +246,22 @@ export class HospitalizationService {
         hospitalizationData.originConsultation = originConsultation;
       }
 
-      const hospitalization =
-        this.hospitalizationRepository.create(hospitalizationData);
-
-      const savedHospitalization = (await this.hospitalizationRepository.save(
-        hospitalization,
-      )) as unknown as Hospitalization;
+      // EXECUTE WITH QUOTA — quota check + hospitalization creation in ONE atomic transaction.
+      const savedHospitalization = await this.quotaService.executeWithQuota(
+        userId,
+        QuotaModuleType.HOSPITALIZATIONS,
+        async (tx) => {
+          const hospitalization = tx
+            .getRepository(Hospitalization)
+            .create(hospitalizationData);
+          const _saved = await tx
+            .getRepository(Hospitalization)
+            .save(hospitalization);
+          return (_saved instanceof Array
+            ? _saved[0]
+            : _saved) as unknown as Hospitalization;
+        },
+      );
       this.logger.log(
         `Patient ${patient.id} hospitalisé dans le département ${department.name}`,
       );
@@ -356,6 +369,13 @@ export class HospitalizationService {
 
       return savedHospitalization;
     } catch (error: any) {
+      if (
+        error instanceof ForbiddenException ||
+        error instanceof BadRequestException ||
+        error instanceof NotFoundException
+      ) {
+        throw error;
+      }
       throw new NotFoundException(
         `Erreur lors de la création de l'hospitalisation: ${error.message}`,
       );

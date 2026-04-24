@@ -10,6 +10,7 @@ import {
   ParseIntPipe,
   UseInterceptors,
   BadRequestException,
+  UseGuards,
 } from '@nestjs/common';
 import { CacheInterceptor, CacheKey, CacheTTL } from '@nestjs/cache-manager';
 import { PatientService } from './patient.service';
@@ -49,6 +50,9 @@ import {
   DATA_EXPORT_ROLES,
 } from '../staff/permissions/role-groups';
 import { PatientResponseDto } from './dto/patient-response.dto';
+import { Quota } from '../quota/decorators/quota.decorator';
+import { QuotaGuard } from '../quota/guards/quota.guard';
+import { QuotaModuleType } from '../quota/quota.types';
 
 @ApiTags('Patients')
 @ApiBearerAuth('JWT')
@@ -62,6 +66,8 @@ export class PatientController {
 
   // ✅ CRÉATION - Médecins, secrétaires, direction médicale
   @Post()
+  @UseGuards(QuotaGuard)
+  @Quota(QuotaModuleType.PATIENTS)
   @RequireDepartmentScope()
   @RequiredRoles(...PATIENT_CREATE_ROLES)
   @ApiOperation({
@@ -488,7 +494,17 @@ export class PatientController {
     const { userId } =
       await this.legacyService.resolveUserStructure(membership);
     // ✅ SÉCURITÉ: Whitelist des champs acceptés pour éviter l'injection
-    const allowedFields = ['ageMin', 'ageMax', 'gender', 'hasAllergies', 'lastConsultationDays', 'diagnosis', 'search', 'page', 'limit'];
+    const allowedFields = [
+      'ageMin',
+      'ageMax',
+      'gender',
+      'hasAllergies',
+      'lastConsultationDays',
+      'diagnosis',
+      'search',
+      'page',
+      'limit',
+    ];
     const sanitizedCriteria: Record<string, any> = {};
     for (const key of allowedFields) {
       if (searchCriteria[key] !== undefined) {

@@ -29,6 +29,7 @@ import { SubscriptionModule } from '../subscription/subscription.module'; // ✅
 import { DashboardModule } from '../dashboard/dashboard.module';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { QuotaModule } from '../quota/quota.module';
 
 @Module({
   imports: [
@@ -52,6 +53,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     forwardRef(() => NotificationModule), // ✅ Notifications temps réel
     PaginationModule, // ✅ Pagination cursor-based
     SubscriptionModule, // ✅ Vérification limites abonnement
+    QuotaModule,
     DashboardModule, // ✅ Pour invalider le cache du dashboard
     ConfigModule,
     EventEmitterModule.forRoot(),

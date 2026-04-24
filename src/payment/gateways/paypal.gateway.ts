@@ -18,7 +18,10 @@ import {
   CreatePortalSessionResult,
   WebhookEvent,
 } from '../interfaces/payment-gateway.interface';
-import { PlanType, SubscriptionStatus } from '../../subscription/subscription.entity';
+import {
+  PlanType,
+  SubscriptionStatus,
+} from '../../subscription/subscription.entity';
 
 interface PayPalAccessToken {
   access_token: string;
@@ -53,7 +56,8 @@ export class PayPalGateway implements PaymentGatewayInterface {
 
   constructor(private configService: ConfigService) {
     this.clientId = this.configService.get<string>('PAYPAL_CLIENT_ID') || '';
-    this.clientSecret = this.configService.get<string>('PAYPAL_CLIENT_SECRET') || '';
+    this.clientSecret =
+      this.configService.get<string>('PAYPAL_CLIENT_SECRET') || '';
     this.isSandbox = this.configService.get<string>('PAYPAL_MODE') !== 'live';
 
     if (!this.clientId || !this.clientSecret) {
@@ -78,7 +82,9 @@ export class PayPalGateway implements PaymentGatewayInterface {
     }
 
     try {
-      const auth = Buffer.from(`${this.clientId}:${this.clientSecret}`).toString('base64');
+      const auth = Buffer.from(
+        `${this.clientId}:${this.clientSecret}`,
+      ).toString('base64');
       const response = await axios.post<PayPalAccessToken>(
         `${this.apiClient.defaults.baseURL}/v1/oauth2/token`,
         'grant_type=client_credentials',
@@ -101,7 +107,9 @@ export class PayPalGateway implements PaymentGatewayInterface {
     }
   }
 
-  async createCustomer(params: CreateCustomerParams): Promise<CreateCustomerResult> {
+  async createCustomer(
+    params: CreateCustomerParams,
+  ): Promise<CreateCustomerResult> {
     // PayPal n'a pas de concept de "customer" séparé
     // On utilise l'email comme identifiant
     return {
@@ -115,7 +123,8 @@ export class PayPalGateway implements PaymentGatewayInterface {
   ): Promise<CreateCheckoutSessionResult> {
     try {
       const token = await this.getAccessToken();
-      const appUrl = this.configService.get<string>('APP_URL') || 'http://localhost:3000';
+      const appUrl =
+        this.configService.get<string>('APP_URL') || 'http://localhost:3000';
 
       // Créer un order PayPal pour subscription
       const response = await this.apiClient.post(
@@ -161,7 +170,9 @@ export class PayPalGateway implements PaymentGatewayInterface {
     }
   }
 
-  async createSubscription(params: CreateSubscriptionParams): Promise<CreateSubscriptionResult> {
+  async createSubscription(
+    params: CreateSubscriptionParams,
+  ): Promise<CreateSubscriptionResult> {
     try {
       const token = await this.getAccessToken();
 
@@ -188,8 +199,12 @@ export class PayPalGateway implements PaymentGatewayInterface {
       );
 
       const subscription = response.data;
-      const nextBillingTime = new Date(subscription.billing_info.next_billing_time);
-      const lastPaymentTime = new Date(subscription.billing_info.last_payment.time);
+      const nextBillingTime = new Date(
+        subscription.billing_info.next_billing_time,
+      );
+      const lastPaymentTime = new Date(
+        subscription.billing_info.last_payment.time,
+      );
 
       return {
         subscriptionId: subscription.id,
@@ -227,7 +242,9 @@ export class PayPalGateway implements PaymentGatewayInterface {
         },
       );
     } catch (error: any) {
-      this.logger.error(`Erreur mise à jour abonnement PayPal: ${error.message}`);
+      this.logger.error(
+        `Erreur mise à jour abonnement PayPal: ${error.message}`,
+      );
       throw error;
     }
   }
@@ -236,7 +253,9 @@ export class PayPalGateway implements PaymentGatewayInterface {
     try {
       const token = await this.getAccessToken();
 
-      const reason = params.immediately ? 'Immediate cancellation' : 'End of period cancellation';
+      const reason = params.immediately
+        ? 'Immediate cancellation'
+        : 'End of period cancellation';
 
       await this.apiClient.post(
         `/v1/billing/subscriptions/${params.subscriptionId}/cancel`,
@@ -250,12 +269,16 @@ export class PayPalGateway implements PaymentGatewayInterface {
         },
       );
     } catch (error: any) {
-      this.logger.error(`Erreur annulation abonnement PayPal: ${error.message}`);
+      this.logger.error(
+        `Erreur annulation abonnement PayPal: ${error.message}`,
+      );
       throw error;
     }
   }
 
-  async createPortalSession(params: CreatePortalSessionParams): Promise<CreatePortalSessionResult> {
+  async createPortalSession(
+    params: CreatePortalSessionParams,
+  ): Promise<CreatePortalSessionResult> {
     // PayPal n'a pas de portail client dédié
     // Rediriger vers la page de gestion PayPal
     const portalUrl = this.isSandbox
@@ -276,7 +299,9 @@ export class PayPalGateway implements PaymentGatewayInterface {
       type: event.event_type || 'unknown',
       id: event.id || event.resource?.id || '',
       data: event.resource || event,
-      metadata: event.resource?.custom_id ? { userId: event.resource.custom_id } : {},
+      metadata: event.resource?.custom_id
+        ? { userId: event.resource.custom_id }
+        : {},
     };
   }
 
@@ -284,9 +309,15 @@ export class PayPalGateway implements PaymentGatewayInterface {
     // IDs des plans PayPal (à configurer dans le dashboard PayPal)
     const priceIds: Record<PlanType, string> = {
       [PlanType.FREE]: 'free',
-      [PlanType.STARTER]: this.configService.get('PAYPAL_PLAN_STARTER') || 'P-STARTER-MONTHLY',
-      [PlanType.PROFESSIONAL]: this.configService.get('PAYPAL_PLAN_PRO') || 'P-PRO-MONTHLY',
-      [PlanType.ENTERPRISE]: this.configService.get('PAYPAL_PLAN_ENTERPRISE') || 'P-ENTERPRISE-MONTHLY',
+      [PlanType.STARTER]:
+        this.configService.get('PAYPAL_PLAN_STARTER') || 'P-STARTER-MONTHLY',
+      [PlanType.PROFESSIONAL]:
+        this.configService.get('PAYPAL_PLAN_PRO') || 'P-PRO-MONTHLY',
+      [PlanType.PRO_PLUS]:
+        this.configService.get('PAYPAL_PLAN_PRO_PLUS') || 'P-PRO-PLUS-MONTHLY',
+      [PlanType.ENTERPRISE]:
+        this.configService.get('PAYPAL_PLAN_ENTERPRISE') ||
+        'P-ENTERPRISE-MONTHLY',
     };
 
     return priceIds[planType];
@@ -305,4 +336,3 @@ export class PayPalGateway implements PaymentGatewayInterface {
     return statusMap[providerStatus] || SubscriptionStatus.INCOMPLETE;
   }
 }
-

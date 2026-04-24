@@ -23,6 +23,7 @@ import { PublicIdConverter } from '../common/utils/public-id-converter.helper';
 import { DashboardModule } from '../dashboard/dashboard.module';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { QuotaModule } from '../quota/quota.module';
 
 @Module({
   imports: [
@@ -42,6 +43,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     AuditModule,
     forwardRef(() => NotificationModule), // ✅ Notifications temps réel
     DashboardModule, // ✅ Pour invalider le cache du dashboard
+    QuotaModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({

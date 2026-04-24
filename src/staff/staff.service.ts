@@ -40,6 +40,7 @@ import { StaffMembership } from './entities/staff-membership.entity'; // ✅ NOU
 import { Identity } from '../auth/entities/identity.entity'; // ✅ NOUVEAU
 import { EmailService } from '../email/email.service'; // ✅ CORRIGÉ : Import direct pour injection correcte
 import { CloudflareR2Service } from '../cloudflare-r2/cloudflare-r2.service';
+import { QuotaService } from '../quota/services/quota.service';
 
 @Injectable()
 export class StaffService {
@@ -69,6 +70,8 @@ export class StaffService {
     @Optional()
     private readonly invitationService?: InvitationService, // ✅ NOUVEAU SIH
     private readonly r2Service?: CloudflareR2Service,
+    @Optional()
+    private readonly quotaService?: QuotaService,
   ) {}
 
   /**
@@ -288,6 +291,11 @@ export class StaffService {
     // 5. Créer invitation via InvitationService
     if (!this.invitationService) {
       throw new Error('InvitationService not available');
+    }
+
+    // MAX STAFF ENFORCEMENT: check subscription limit before creating invitation
+    if (this.quotaService) {
+      await this.quotaService.checkStaffLimit(structureId);
     }
 
     try {
@@ -1581,7 +1589,10 @@ export class StaffService {
    * 🔐 UPLOAD PHOTO TO R2 - Upload photo de profil vers Cloudflare R2
    * Utilisé par POST /staff/me/photo
    */
-  async uploadMyPhotoToR2(identityId: string, file: Express.Multer.File): Promise<string> {
+  async uploadMyPhotoToR2(
+    identityId: string,
+    file: Express.Multer.File,
+  ): Promise<string> {
     // Vérifier que l'Identity existe
     const identity = await this.identityRepo.findOne({
       where: { id: identityId },
@@ -1591,7 +1602,11 @@ export class StaffService {
     }
 
     // Supprimer l'ancienne photo si elle existe
-    if (identity.photoUrl && identity.photoUrl.includes('r2.cloudflarestorage.com') && this.r2Service) {
+    if (
+      identity.photoUrl &&
+      identity.photoUrl.includes('r2.cloudflarestorage.com') &&
+      this.r2Service
+    ) {
       await this.r2Service.deleteFile(identity.photoUrl);
     }
 

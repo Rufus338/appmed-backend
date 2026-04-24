@@ -36,6 +36,7 @@ import { JwtService } from '@nestjs/jwt';
 import { NotificationModule } from '../notification/notification.module';
 import { EmailModule } from '../email/email.module';
 import { CloudflareR2Module } from '../cloudflare-r2/cloudflare-r2.module';
+import { QuotaModule } from '../quota/quota.module';
 
 @Module({
   imports: [
@@ -70,6 +71,7 @@ import { CloudflareR2Module } from '../cloudflare-r2/cloudflare-r2.module';
       inject: [ConfigService],
     }),
     CloudflareR2Module,
+    QuotaModule,
     forwardRef(() => UserModule),
     forwardRef(() => SecurityModule),
     forwardRef(() => AuditModule),

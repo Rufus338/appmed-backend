@@ -9,6 +9,7 @@ import {
   Inject,
   forwardRef,
   Optional,
+  InternalServerErrorException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Like, ILike } from 'typeorm';
@@ -24,10 +25,25 @@ import { HashService } from '../security/hash.service';
 import { AppLogger } from '../common/logger/logger.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationService } from '../notification/notification.service';
-import { NotificationType, NotificationPriority } from '../notification/notification.entity';
+import {
+  NotificationType,
+  NotificationPriority,
+} from '../notification/notification.entity';
 import { randomBytes, createHash } from 'crypto';
 import { Identity } from '../auth/entities/identity.entity';
 import * as bcrypt from 'bcrypt';
+import {
+  PlanType,
+  Subscription,
+  SubscriptionBillingCycle,
+  SubscriptionPaymentProvider,
+  SubscriptionStatus,
+} from '../subscription/subscription.entity';
+import {
+  DEFAULT_TRIAL_DAYS,
+  applyPlanConfig,
+  ensureSubscriptionDefaults,
+} from '../subscription/subscription-plan.config';
 
 @Injectable()
 export class UserService {
@@ -40,10 +56,13 @@ export class UserService {
     private readonly historyRepo: Repository<PasswordHistory>,
     @InjectRepository(Identity)
     private readonly identityRepo: Repository<Identity>,
+    @InjectRepository(Subscription)
+    private readonly subscriptionRepo: Repository<Subscription>,
     private readonly hashService: HashService,
     private readonly appLogger: AppLogger,
     private readonly auditService: AuditService,
-    @Optional() @Inject(forwardRef(() => NotificationService))
+    @Optional()
+    @Inject(forwardRef(() => NotificationService))
     private readonly notificationService?: NotificationService, // Optionnel
   ) {}
 
@@ -71,12 +90,12 @@ export class UserService {
     if (existingIdentity) {
       throw new ConflictException(
         'Cet email est déjà associé à un compte professionnel (staff). ' +
-        'Veuillez utiliser un email différent pour créer un compte structure ou vous connecter directement avec cet email.',
+          'Veuillez utiliser un email différent pour créer un compte structure ou vous connecter directement avec cet email.',
       );
     }
 
     const hashedPassword = await this.hashService.hash(dto.password);
-    
+
     // ✅ SÉCURITÉ: Le rôle par défaut est toujours 'user' (Hospital Structure).
     // Le rôle 'admin' (Platform Owner) est unique et réservé.
     const user = this.userRepo.create({
@@ -87,12 +106,16 @@ export class UserService {
       revokedRefreshTokenJtis: [],
     });
 
-    // ✅ SÉCURITÉ SUPPLÉMENTAIRE: Vérifier si un admin global tente d'être créé 
+    // ✅ SÉCURITÉ SUPPLÉMENTAIRE: Vérifier si un admin global tente d'être créé
     // (même si non possible via DTO, une précaution de plus)
     if ((dto as any).role === UserRole.ADMIN) {
-      const adminExists = await this.userRepo.findOne({ where: { role: UserRole.ADMIN } });
+      const adminExists = await this.userRepo.findOne({
+        where: { role: UserRole.ADMIN },
+      });
       if (adminExists) {
-        throw new ForbiddenException('Le compte administrateur global existe déjà et est unique.');
+        throw new ForbiddenException(
+          'Le compte administrateur global existe déjà et est unique.',
+        );
       }
     }
 
@@ -101,8 +124,11 @@ export class UserService {
     // Sauvegarder le mot de passe dans l'historique
     await this.savePasswordHistory(savedUser.id, hashedPassword);
 
+    // ✅ INITIALISATION ABONNEMENT: période d'essai backend-only
+    await this.initializeTrialSubscription(savedUser.id);
+
     this.logger.log(`Nouvel utilisateur créé: ${savedUser.email}`);
-    return this.toResponseDto(savedUser);
+    return this.buildUserResponse(savedUser);
   }
 
   /**
@@ -114,7 +140,7 @@ export class UserService {
     if (!normalizedEmail) {
       return null;
     }
-    
+
     return this.userRepo.findOne({
       where: { email: normalizedEmail, isActive: true, isDeleted: false },
     });
@@ -159,7 +185,7 @@ export class UserService {
     if (!user) {
       throw new NotFoundException(`Utilisateur avec ID ${id} introuvable`);
     }
-    return this.toResponseDto(user);
+    return this.buildUserResponse(user);
   }
 
   /**
@@ -191,7 +217,10 @@ export class UserService {
     const sortOrder = query.sort === 'ASC' ? 'ASC' : 'DESC';
     queryBuilder.orderBy('user.createdAt', sortOrder);
 
-    const [users, total] = await queryBuilder.skip(skip).take(limit).getManyAndCount();
+    const [users, total] = await queryBuilder
+      .skip(skip)
+      .take(limit)
+      .getManyAndCount();
 
     return {
       data: users.map((user) => this.toResponseDto(user)),
@@ -213,7 +242,9 @@ export class UserService {
     membershipId?: string,
     request?: any,
   ): Promise<UserResponseDto> {
-    this.logger.log(`Mise à jour des informations de structure pour user ${userId}`);
+    this.logger.log(
+      `Mise à jour des informations de structure pour user ${userId}`,
+    );
 
     const user = await this.findUserById(userId);
     if (!user) {
@@ -257,13 +288,16 @@ export class UserService {
       `Informations de structure mises à jour pour user ${userId} (${updatedUser.legalName})`,
     );
 
-    return this.toResponseDto(updatedUser);
+    return this.buildUserResponse(updatedUser);
   }
 
   /**
    * Mettre à jour la photo de profil
    */
-  async updateProfilePhoto(userId: number, photoUrl: string): Promise<UserResponseDto> {
+  async updateProfilePhoto(
+    userId: number,
+    photoUrl: string,
+  ): Promise<UserResponseDto> {
     const user = await this.findUserById(userId);
     if (!user) {
       throw new NotFoundException(`Utilisateur avec ID ${userId} introuvable`);
@@ -273,7 +307,7 @@ export class UserService {
     const updatedUser = await this.userRepo.save(user);
 
     this.logger.log(`Photo de profil mise à jour pour user ${userId}`);
-    return this.toResponseDto(updatedUser);
+    return this.buildUserResponse(updatedUser);
   }
 
   /**
@@ -289,7 +323,7 @@ export class UserService {
     const updatedUser = await this.userRepo.save(user);
 
     this.logger.log(`Photo de profil supprimée pour user ${userId}`);
-    return this.toResponseDto(updatedUser);
+    return this.buildUserResponse(updatedUser);
   }
 
   /**
@@ -369,14 +403,18 @@ export class UserService {
     // Vérifier que le nouveau mot de passe n'a pas été utilisé récemment
     const hashedNewPassword = await this.hashService.hash(newPassword);
     // ✅ SÉCURITÉ: Utiliser bcrypt.compare (constant-time) pour l'historique
-    const recentPasswords = await this.historyRepo.find({
-      where: { user: { id: user.id } },
-      order: { changedAt: 'DESC' },
-      take: 5,
-    } as any) || [];
+    const recentPasswords =
+      (await this.historyRepo.find({
+        where: { user: { id: user.id } },
+        order: { changedAt: 'DESC' },
+        take: 5,
+      } as any)) || [];
 
     for (const entry of recentPasswords) {
-      const matches = await bcrypt.compare(newPassword, (entry as any).hashedPassword);
+      const matches = await bcrypt.compare(
+        newPassword,
+        (entry as any).hashedPassword,
+      );
       if (matches) {
         throw new ConflictException(
           'Ce mot de passe a été utilisé récemment. Veuillez en choisir un autre.',
@@ -407,14 +445,20 @@ export class UserService {
           data: { email: user.email },
         });
       } catch (notifError) {
-        this.logger.error('Erreur création notification reset password:', notifError);
+        this.logger.error(
+          'Erreur création notification reset password:',
+          notifError,
+        );
       }
     }
 
     // ✅ Audit log : Réinitialisation mot de passe
     if (this.auditService) {
       try {
-        const { AuditAction, AuditResourceType } = require('../audit/audit.entity');
+        const {
+          AuditAction,
+          AuditResourceType,
+        } = require('../audit/audit.entity');
         await this.auditService.logAsync({
           userId: user.id,
           action: AuditAction.UPDATE,
@@ -436,14 +480,21 @@ export class UserService {
   /**
    * Changer le mot de passe (pour utilisateur connecté)
    */
-  async changePassword(userId: number, oldPassword: string, newPassword: string): Promise<void> {
+  async changePassword(
+    userId: number,
+    oldPassword: string,
+    newPassword: string,
+  ): Promise<void> {
     const user = await this.findUserById(userId);
     if (!user) {
       throw new NotFoundException('Utilisateur introuvable');
     }
 
     // ✅ Vérifier que l'ancien mot de passe est correct
-    const isOldPasswordValid = await this.hashService.compare(oldPassword, user.hashedPassword);
+    const isOldPasswordValid = await this.hashService.compare(
+      oldPassword,
+      user.hashedPassword,
+    );
     if (!isOldPasswordValid) {
       throw new UnauthorizedException('Ancien mot de passe incorrect');
     }
@@ -453,19 +504,27 @@ export class UserService {
 
     // Vérifier si le mot de passe a été utilisé récemment
     // ✅ SÉCURITÉ: Utiliser bcrypt.compare (constant-time) au lieu de l'égalité stricte
-    const recentPasswords = (await this.historyRepo.find({
-      where: { user: { id: userId } },
-    } as any)) || [];
+    const recentPasswords =
+      (await this.historyRepo.find({
+        where: { user: { id: userId } },
+      } as any)) || [];
 
     for (const entry of recentPasswords) {
-      const matches = await bcrypt.compare(newPassword, (entry as any).hashedPassword);
+      const matches = await bcrypt.compare(
+        newPassword,
+        (entry as any).hashedPassword,
+      );
       if (matches) {
-        throw new ConflictException('Ce mot de passe a été utilisé récemment. Veuillez en choisir un autre.');
+        throw new ConflictException(
+          'Ce mot de passe a été utilisé récemment. Veuillez en choisir un autre.',
+        );
       }
     }
 
     // Mettre à jour le mot de passe
-    await this.userRepo.update(userId, { hashedPassword: hashedNewPassword } as any);
+    await this.userRepo.update(userId, {
+      hashedPassword: hashedNewPassword,
+    } as any);
 
     // Sauvegarder dans l'historique
     await this.savePasswordHistory(userId, hashedNewPassword);
@@ -483,14 +542,20 @@ export class UserService {
           message: 'Votre mot de passe a été modifié avec succès.',
         });
       } catch (notifError) {
-        this.logger.error('Erreur création notification change password:', notifError);
+        this.logger.error(
+          'Erreur création notification change password:',
+          notifError,
+        );
       }
     }
 
     // ✅ Audit log : Changement de mot de passe
     if (this.auditService) {
       try {
-        const { AuditAction, AuditResourceType } = require('../audit/audit.entity');
+        const {
+          AuditAction,
+          AuditResourceType,
+        } = require('../audit/audit.entity');
         await this.auditService.logAsync({
           userId,
           action: AuditAction.UPDATE,
@@ -570,7 +635,10 @@ export class UserService {
   /**
    * Sauvegarder le mot de passe dans l'historique
    */
-  private async savePasswordHistory(userId: number, hashedPassword: string): Promise<void> {
+  private async savePasswordHistory(
+    userId: number,
+    hashedPassword: string,
+  ): Promise<void> {
     // Use save directly to be compatible with test mocks that may not implement .create()
     await this.historyRepo.save({
       user: { id: userId } as User,
@@ -578,9 +646,10 @@ export class UserService {
     } as any);
 
     // Garder seulement les 5 derniers mots de passe
-    const allHistory = (await this.historyRepo.find({
-      where: { user: { id: userId } },
-    } as any)) || [];
+    const allHistory =
+      (await this.historyRepo.find({
+        where: { user: { id: userId } },
+      } as any)) || [];
 
     if (allHistory.length > 5) {
       const toDelete = allHistory.slice(5);
@@ -588,12 +657,88 @@ export class UserService {
     }
   }
 
+  private async initializeTrialSubscription(userId: number): Promise<void> {
+    const existingSubscription = await this.subscriptionRepo.findOne({
+      where: { userId },
+      select: ['id'],
+    });
+
+    if (existingSubscription) {
+      return;
+    }
+
+    const now = new Date();
+    const trialEnd = new Date(now);
+    trialEnd.setDate(trialEnd.getDate() + DEFAULT_TRIAL_DAYS);
+
+    const subscription = this.subscriptionRepo.create({
+      userId,
+      status: SubscriptionStatus.TRIALING,
+      paymentProvider: SubscriptionPaymentProvider.MANUAL,
+      trialStart: now,
+      trialEnd,
+      currentPeriodStart: now,
+      currentPeriodEnd: trialEnd,
+      billingCycle: SubscriptionBillingCycle.MONTHLY,
+    });
+
+    applyPlanConfig(subscription, PlanType.FREE);
+
+    try {
+      await this.subscriptionRepo.save(subscription);
+    } catch (error) {
+      this.logger.error(
+        `Impossible d'initialiser l'abonnement trial pour user=${userId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw new InternalServerErrorException(
+        "Impossible d'initialiser l'abonnement d'essai.",
+      );
+    }
+  }
+
   /**
    * Convertir User en UserResponseDto
    */
-  private toResponseDto(user: User): UserResponseDto {
-    return plainToInstance(UserResponseDto, user, {
-      excludeExtraneousValues: true,
+  async getSubscriptionSummary(userId: number) {
+    const subscription = await this.subscriptionRepo.findOne({
+      where: { userId },
     });
+
+    if (!subscription) {
+      return undefined;
+    }
+
+    ensureSubscriptionDefaults(subscription);
+
+    return {
+      plan: subscription.planType,
+      planType: subscription.planType,
+      status: subscription.status,
+      billingCycle: subscription.billingCycle,
+      daysRemaining: subscription.getDaysRemaining(),
+      currentPeriodStart: subscription.currentPeriodStart ?? null,
+      currentPeriodEnd: subscription.currentPeriodEnd ?? null,
+      modulesEnabled: subscription.getNormalizedModulesEnabled(),
+    };
+  }
+
+  private async buildUserResponse(user: User): Promise<UserResponseDto> {
+    const subscription = await this.getSubscriptionSummary(user.id);
+    return this.toResponseDto(user, subscription);
+  }
+
+  private toResponseDto(
+    user: User,
+    subscription?: Record<string, any>,
+  ): UserResponseDto {
+    return plainToInstance(
+      UserResponseDto,
+      { ...user, subscription },
+      {
+        excludeExtraneousValues: true,
+      },
+    );
   }
 }

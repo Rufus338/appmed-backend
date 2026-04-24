@@ -3,10 +3,11 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
-import { PassportModule } from '@nestjs/passport';
 import { Subscription } from './subscription.entity';
 import { SubscriptionEvent } from './subscription-event.entity';
 import { SubscriptionIaQuota } from './subscription-ia-quota.entity';
+import { NotificationLog } from './notification-log.entity';
+import { BusinessMetric } from './business-metric.entity';
 import { SubscriptionService } from './subscription.service';
 import { SubscriptionController } from './subscription.controller';
 import { SubscriptionLimitsService } from './subscription-limits.service';
@@ -16,12 +17,13 @@ import { TrackingService } from './tracking.service';
 import { SubscriptionExpirationScheduler } from './subscription-expiration.scheduler';
 import { ScheduleGuard } from './guards/schedule.guard';
 import { User } from '../user/user.entity';
-import { PaymentModule } from '../payment/payment.module';
 import { AuthModule } from '../auth/auth.module';
 import { SecurityModule } from '../security/security.module';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { AuditLog } from '../audit/audit.entity';
+import { QuotaModule } from '../quota/quota.module';
+import { NotificationModule } from '../notification/notification.module';
 
 @Module({
   imports: [
@@ -29,15 +31,18 @@ import { AuditLog } from '../audit/audit.entity';
       Subscription,
       SubscriptionEvent,
       SubscriptionIaQuota,
+      NotificationLog,
+      BusinessMetric,
       User,
       Identity,
       StaffMembership,
       AuditLog,
     ]),
     ConfigModule,
-    PaymentModule,
     AuthModule,
     SecurityModule,
+    QuotaModule,
+    NotificationModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
       useFactory: (cs: ConfigService) => ({

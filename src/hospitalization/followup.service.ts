@@ -23,6 +23,8 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { HospitalizationGateway } from './hospitalization.gateway';
 import { AuditService } from '../audit/audit.service';
 import { assertDepartmentAccess } from '../staff/utils/department-access.util';
+import { QuotaService } from '../quota/services/quota.service';
+import { QuotaModuleType } from '../quota/quota.types';
 
 @Injectable()
 export class HospitalizationFollowUpService {
@@ -38,6 +40,7 @@ export class HospitalizationFollowUpService {
     private eventEmitter: EventEmitter2,
     private auditService: AuditService,
     private readonly gateway: HospitalizationGateway,
+    private readonly quotaService: QuotaService,
   ) {}
 
   async create(
@@ -45,6 +48,8 @@ export class HospitalizationFollowUpService {
     membership: StaffMembership,
     userId: number,
   ): Promise<HospitalizationFollowUp> {
+    await this.quotaService.checkQuota(userId, QuotaModuleType.FOLLOWUPS);
+
     // Vérifier si l'hospitalisation existe
     const hospitalization = await this.hospitalizationRepository.findOne({
       where: {
@@ -183,6 +188,8 @@ export class HospitalizationFollowUpService {
         type: savedFollowUp.type,
       },
     });
+
+    await this.quotaService.incrementUsage(userId, QuotaModuleType.FOLLOWUPS);
 
     return savedFollowUp;
   }

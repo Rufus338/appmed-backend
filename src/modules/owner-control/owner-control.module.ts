@@ -18,9 +18,14 @@ import { Facture } from '../../facturation/facture.entity';
 import { Paiement } from '../../facturation/paiement.entity';
 import { Subscription } from '../../subscription/subscription.entity';
 import { SubscriptionIaQuota } from '../../subscription/subscription-ia-quota.entity';
+import { BusinessMetric } from '../../subscription/business-metric.entity';
+import { QuotaModule } from '../../quota/quota.module';
+import { SubscriptionModule } from '../../subscription/subscription.module';
 
 @Module({
   imports: [
+    QuotaModule,
+    SubscriptionModule,
     TypeOrmModule.forFeature([
       User,
       Identity,
@@ -38,6 +43,7 @@ import { SubscriptionIaQuota } from '../../subscription/subscription-ia-quota.en
       Paiement,
       Subscription,
       SubscriptionIaQuota,
+      BusinessMetric,
     ]),
   ],
   controllers: [OwnerControlController],

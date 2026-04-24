@@ -1,7 +1,12 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { getRepositoryToken } from '@nestjs/typeorm';
 import { SubscriptionExpirationScheduler } from '../subscription-expiration.scheduler';
 import { SubscriptionService } from '../subscription.service';
+import { Subscription } from '../subscription.entity';
+import { NotificationLog } from '../notification-log.entity';
+import { NotificationService } from '../../notification/notification.service';
+import { TrackingService } from '../tracking.service';
 
 describe('SubscriptionExpirationScheduler', () => {
   let scheduler: SubscriptionExpirationScheduler;
@@ -15,6 +20,39 @@ describe('SubscriptionExpirationScheduler', () => {
           provide: SubscriptionService,
           useValue: {
             processExpiredManualSubscriptions: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(Subscription),
+          useValue: {
+            createQueryBuilder: jest.fn(() => ({
+              leftJoinAndSelect: jest.fn().mockReturnThis(),
+              where: jest.fn().mockReturnThis(),
+              andWhere: jest.fn().mockReturnThis(),
+              orderBy: jest.fn().mockReturnThis(),
+              getMany: jest.fn().mockResolvedValue([]),
+            })),
+          },
+        },
+        {
+          provide: getRepositoryToken(NotificationLog),
+          useValue: {
+            findOne: jest.fn().mockResolvedValue(null),
+            create: jest.fn((payload: any) => payload),
+            save: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        {
+          provide: NotificationService,
+          useValue: {
+            createNotification: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        {
+          provide: TrackingService,
+          useValue: {
+            record: jest.fn().mockResolvedValue(undefined),
+            recordSubscriptionExpired: jest.fn().mockResolvedValue(undefined),
           },
         },
       ],
@@ -48,6 +86,12 @@ describe('SubscriptionExpirationScheduler', () => {
 
     await expect(
       scheduler.handleExpiredManualSubscriptions(),
+    ).resolves.toBeUndefined();
+  });
+
+  it('should execute daily reminder cron without throwing', async () => {
+    await expect(
+      scheduler.handleSubscriptionExpiryReminders(),
     ).resolves.toBeUndefined();
   });
 });

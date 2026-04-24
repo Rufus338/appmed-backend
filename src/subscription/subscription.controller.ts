@@ -1,61 +1,30 @@
-// src/subscription/subscription.controller.ts
-// Contrôleur d'abonnement MENSUEL
-import {
-  Controller,
-  Get,
-  Post,
-  Body,
-  UseGuards,
-  Req,
-  Headers,
-  RawBodyRequest,
-  BadRequestException,
-  Logger,
-} from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth, ApiBody } from '@nestjs/swagger';
-import { ConfigService } from '@nestjs/config';
-import { Request } from 'express';
-import Stripe from 'stripe';
+import { Body, Controller, Get, Post, Req } from '@nestjs/common';
+import { ApiBearerAuth, ApiBody, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { SubscriptionService } from './subscription.service';
+import { TrackingService } from './tracking.service';
 import { UseStaffGuards } from '../staff/decorators/use-staff-guards.decorator';
 import { RequiredRoles } from '../security/guards/role-based.guard';
 import {
-  SUBSCRIPTION_READ_ROLES,
   SUBSCRIPTION_MANAGE_ROLES,
+  SUBSCRIPTION_READ_ROLES,
 } from '../staff/permissions/role-groups';
-import { CreateSubscriptionDto, ChangePlanDto } from './dto/subscription.dto';
-import { CreateCheckoutDto } from '../payment/dto/payment.dto';
-import { PaymentProvider } from '../payment/interfaces/payment-gateway.interface';
-import { PaymentService } from '../payment/payment.service';
-import { SecureAuthGuard } from '../security/guards/secure-auth.guard';
-import {
-  RequiredAction,
-  ResourceType,
-} from '../security/guards/secure-auth.guard';
+import { ChangePlanDto } from './dto/subscription.dto';
+
+const WHATSAPP_CONTACT_URL = 'https://wa.me/243981877500';
 
 @ApiTags('Subscription')
 @Controller('subscriptions')
 @UseStaffGuards()
 @ApiBearerAuth('JWT')
 export class SubscriptionController {
-  private readonly logger = new Logger(SubscriptionController.name);
-  private stripe: Stripe;
-
   constructor(
     private readonly subscriptionService: SubscriptionService,
-    private readonly configService: ConfigService,
-    private readonly paymentService: PaymentService,
-  ) {
-    this.stripe = new Stripe(
-      this.configService.get<string>('STRIPE_SECRET_KEY') || 'sk_test_demo',
-    );
-  }
-
-  // ========== ENDPOINTS PROTÉGÉS ==========
+    private readonly trackingService: TrackingService,
+  ) {}
 
   @Get()
   @RequiredRoles(...SUBSCRIPTION_READ_ROLES)
-  @ApiOperation({ summary: "Récupérer l'abonnement mensuel de la structure" })
+  @ApiOperation({ summary: "Récupérer l'abonnement de la structure" })
   async getSubscription(@Req() req: any) {
     const userId = req.user.userId;
     const subscription =
@@ -64,69 +33,47 @@ export class SubscriptionController {
     return {
       subscription: {
         id: subscription.id,
+        plan: subscription.planType,
         planType: subscription.planType,
         status: subscription.status,
+        billingCycle: subscription.billingCycle,
         monthlyPrice: subscription.monthlyPriceCents / 100,
         currency: subscription.currency,
+        currentPeriodStart: subscription.currentPeriodStart,
         currentPeriodEnd: subscription.currentPeriodEnd,
         daysRemaining: subscription.getDaysRemaining(),
         trialEnd: subscription.trialEnd,
         trialDaysRemaining: subscription.getTrialDaysRemaining(),
+        modulesEnabled: subscription.getNormalizedModulesEnabled(),
         limits: {
           maxStaff: subscription.maxStaff,
           maxPatients: subscription.maxPatients,
           maxMonthlyConsultations: subscription.maxMonthlyConsultations,
+          maxActiveHospitalizations: subscription.maxActiveHospitalizations,
+          maxMonthlySurgeries: subscription.maxMonthlySurgeries,
         },
         features: {
           hasIAFeatures: subscription.hasIAFeatures,
           hasAdvancedReports: subscription.hasAdvancedReports,
           hasMultiDepartment: subscription.hasMultiDepartment,
           hasApiAccess: subscription.hasApiAccess,
+          hasScheduleAccess: subscription.hasScheduleAccess,
         },
         isActive: subscription.isActive(),
         isTrialing: subscription.isTrialing(),
         canceledAt: subscription.canceledAt,
+        expiresSoon:
+          subscription.status !== 'expired' &&
+          subscription.getDaysRemaining() <= 7,
       },
+      paymentStatus: 'disabled',
+      renewalContact: WHATSAPP_CONTACT_URL,
     };
-  }
-
-  @Post('checkout')
-  @RequiredRoles(...SUBSCRIPTION_MANAGE_ROLES)
-  @ApiBearerAuth('JWT')
-  @ApiOperation({
-    summary: 'Créer une session de paiement (Stripe, Flutterwave, PayPal)',
-  })
-  @ApiBody({ type: CreateCheckoutDto })
-  async createCheckoutSession(@Req() req: any, @Body() dto: CreateCheckoutDto) {
-    const userId = req.user.userId;
-    return this.subscriptionService.createCheckoutSession(
-      userId,
-      dto.planType,
-      dto.provider,
-    );
-  }
-
-  @Post('create')
-  @RequiredRoles(...SUBSCRIPTION_MANAGE_ROLES)
-  @ApiBearerAuth('JWT')
-  @ApiOperation({
-    summary: 'Créer un abonnement mensuel (avec Stripe Elements)',
-  })
-  @ApiBody({ type: CreateCheckoutDto })
-  async createSubscription(@Req() req: any, @Body() dto: CreateCheckoutDto) {
-    const userId = req.user.userId;
-    const provider = dto.provider || PaymentProvider.STRIPE;
-    return this.subscriptionService.createSubscription(
-      userId,
-      dto.planType,
-      provider,
-    );
   }
 
   @Post('change-plan')
   @RequiredRoles(...SUBSCRIPTION_MANAGE_ROLES)
-  @ApiBearerAuth('JWT')
-  @ApiOperation({ summary: 'Changer de plan mensuel (upgrade/downgrade)' })
+  @ApiOperation({ summary: 'Changer de plan (mode manuel)' })
   @ApiBody({ type: ChangePlanDto })
   async changePlan(@Req() req: any, @Body() dto: ChangePlanDto) {
     const userId = req.user.userId;
@@ -134,22 +81,30 @@ export class SubscriptionController {
       userId,
       dto.planType,
     );
+    await this.trackingService.recordSubscriptionRenewed(userId, {
+      planType: subscription.planType,
+      billingCycle: subscription.billingCycle,
+      source: 'change_plan',
+    });
 
     return {
-      message: 'Plan mensuel mis à jour avec succès',
+      message: 'Plan mis à jour avec succès',
       subscription: {
+        plan: subscription.planType,
         planType: subscription.planType,
         status: subscription.status,
+        billingCycle: subscription.billingCycle,
         monthlyPrice: subscription.monthlyPriceCents / 100,
+        modulesEnabled: subscription.getNormalizedModulesEnabled(),
         currentPeriodEnd: subscription.currentPeriodEnd,
       },
+      renewalContact: WHATSAPP_CONTACT_URL,
     };
   }
 
   @Post('cancel')
   @RequiredRoles(...SUBSCRIPTION_MANAGE_ROLES)
-  @ApiBearerAuth('JWT')
-  @ApiOperation({ summary: "Annuler l'abonnement mensuel" })
+  @ApiOperation({ summary: "Annuler l'abonnement (mode manuel)" })
   async cancelSubscription(
     @Req() req: any,
     @Body() body: { immediately?: boolean },
@@ -162,76 +117,98 @@ export class SubscriptionController {
 
     return {
       message: body.immediately
-        ? 'Abonnement annulé immédiatement. Vous êtes passé au plan gratuit.'
-        : "Abonnement annulé. Vous garderez l'accès jusqu'à la fin du mois.",
+        ? 'Abonnement annulé immédiatement.'
+        : 'Abonnement annulé à la fin de la période en cours.',
       canceledAt: subscription.canceledAt,
       currentPeriodEnd: subscription.currentPeriodEnd,
       newPlanType: subscription.planType,
+      renewalContact: WHATSAPP_CONTACT_URL,
     };
   }
 
   @Post('reactivate')
   @RequiredRoles(...SUBSCRIPTION_MANAGE_ROLES)
-  @ApiBearerAuth('JWT')
   @ApiOperation({ summary: 'Réactiver un abonnement annulé' })
   async reactivateSubscription(@Req() req: any) {
     const userId = req.user.userId;
     const subscription =
       await this.subscriptionService.reactivateSubscription(userId);
+    await this.trackingService.recordSubscriptionRenewed(userId, {
+      planType: subscription.planType,
+      billingCycle: subscription.billingCycle,
+      source: 'reactivate',
+    });
 
     return {
-      message: 'Abonnement mensuel réactivé',
+      message: 'Abonnement réactivé',
       status: subscription.status,
+      billingCycle: subscription.billingCycle,
       planType: subscription.planType,
+      renewalContact: WHATSAPP_CONTACT_URL,
     };
   }
 
-  @Post('portal')
-  @RequiredRoles(...SUBSCRIPTION_MANAGE_ROLES)
-  @ApiBearerAuth('JWT')
-  @ApiOperation({ summary: 'Accéder au portail de facturation Stripe' })
-  async createPortalSession(@Req() req: any) {
-    const userId = req.user.userId;
-    return this.subscriptionService.createCustomerPortalSession(userId);
-  }
-
   @Get('plans')
-  @ApiOperation({ summary: 'Récupérer les plans mensuels disponibles' })
+  @ApiOperation({ summary: 'Récupérer les plans disponibles' })
   getPlans() {
     return {
       billingCycle: 'monthly',
+      availableBillingCycles: ['monthly', 'yearly'],
+      paymentStatus: 'disabled',
+      renewalContact: WHATSAPP_CONTACT_URL,
       plans: this.subscriptionService.getPlansInfo(),
     };
   }
 
   @Post('activate-plan')
   @RequiredRoles(...SUBSCRIPTION_MANAGE_ROLES)
-  @ApiBearerAuth('JWT')
   @ApiOperation({
     summary: "Activer un plan payant (après période d'essai)",
-    description:
-      "Transition une structure de TRIALING → ACTIVE et applique les limites du plan sélectionné. Utilisé après la période d'essai pour lancer une souscription payante.",
   })
   async activatePlan(
     @Req() req: any,
     @Body()
     body: {
-      planType: 'starter' | 'professional' | 'enterprise';
+      planType: 'starter' | 'professional' | 'pro_plus' | 'enterprise';
       reason?: string;
     },
   ) {
     const userId = req.user.userId;
-    return this.subscriptionService.activatePlanForUser(userId, body.planType);
+    const result = await this.subscriptionService.activatePlanForUser(
+      userId,
+      body.planType,
+    );
+    await this.trackingService.recordSubscriptionRenewed(userId, {
+      planType: result.subscription.planType,
+      billingCycle: result.subscription.billingCycle,
+      source: 'self_activate',
+    });
+    return result;
+  }
+
+  @Post('events')
+  @RequiredRoles(...SUBSCRIPTION_READ_ROLES)
+  @ApiOperation({ summary: 'Enregistrer un événement business abonnement' })
+  async trackSubscriptionEvent(
+    @Req() req: any,
+    @Body() body: { event: string; metadata?: Record<string, any> },
+  ) {
+    const userId = req.user.userId;
+    await this.trackingService.record(body?.event, {
+      userId,
+      ...(body?.metadata || {}),
+    });
+
+    return {
+      ok: true,
+      event: body?.event,
+    };
   }
 
   @Post('expiration/run')
   @RequiredRoles(...SUBSCRIPTION_MANAGE_ROLES)
-  @ApiBearerAuth('JWT')
   @ApiOperation({
-    summary:
-      'Déclencher manuellement le traitement des abonnements expirés (dry-run/apply)',
-    description:
-      'Permet de simuler (dry-run) ou appliquer la rétrogradation automatique vers FREE pour les abonnements manuels expirés.',
+    summary: 'Déclencher le traitement des abonnements expirés',
   })
   async runExpirationBatch(@Body() body: { dryRun?: boolean; limit?: number }) {
     const dryRun = body?.dryRun === true;
@@ -252,113 +229,8 @@ export class SubscriptionController {
       checked: result.checked,
       downgraded: result.downgraded,
       message: dryRun
-        ? `${result.downgraded} abonnement(s) expiré(s) seraient rétrogradé(s) (simulation).`
-        : `${result.downgraded} abonnement(s) expiré(s) rétrogradé(s).`,
+        ? `${result.downgraded} abonnement(s) expiré(s) seraient marqués expirés (simulation).`
+        : `${result.downgraded} abonnement(s) marqués expirés.`,
     };
-  }
-
-  // ========== WEBHOOKS MULTI-PROVIDERS ==========
-
-  @Post('webhook/stripe')
-  @ApiOperation({
-    summary: 'Endpoint webhook Stripe (ne pas appeler manuellement)',
-  })
-  async handleStripeWebhook(
-    @Req() req: RawBodyRequest<Request>,
-    @Headers('stripe-signature') signature: string,
-  ) {
-    const webhookSecret = this.configService.get<string>(
-      'STRIPE_WEBHOOK_SECRET',
-    );
-
-    if (!webhookSecret) {
-      this.logger.warn('⚠️ STRIPE_WEBHOOK_SECRET non configuré');
-      throw new BadRequestException('Webhook non configuré');
-    }
-
-    let event: Stripe.Event;
-
-    try {
-      const rawBody = req.rawBody;
-      if (!rawBody) {
-        throw new BadRequestException('Body raw manquant');
-      }
-
-      event = this.stripe.webhooks.constructEvent(
-        rawBody,
-        signature,
-        webhookSecret,
-      );
-    } catch (err: any) {
-      this.logger.error(`Erreur webhook Stripe: ${err.message}`);
-      throw new BadRequestException(`Webhook Error: ${err.message}`);
-    }
-
-    await this.subscriptionService.handleProviderWebhook(
-      PaymentProvider.STRIPE,
-      event,
-    );
-
-    return { received: true, provider: 'stripe' };
-  }
-
-  @Post('webhook/flutterwave')
-  @ApiOperation({
-    summary: 'Endpoint webhook Flutterwave (ne pas appeler manuellement)',
-  })
-  async handleFlutterwaveWebhook(
-    @Req() req: RawBodyRequest<Request>,
-    @Headers('verif-hash') signature: string,
-  ) {
-    const rawBody = req.rawBody;
-    if (!rawBody) {
-      throw new BadRequestException('Body raw manquant');
-    }
-
-    let payload: any;
-    try {
-      payload = JSON.parse(rawBody.toString('utf8'));
-    } catch {
-      throw new BadRequestException('Payload JSON Flutterwave invalide');
-    }
-
-    const gateway = this.paymentService.getGateway(PaymentProvider.FLUTTERWAVE);
-    const event = await gateway.verifyWebhook(payload, signature || '');
-    await this.subscriptionService.handleProviderWebhook(
-      PaymentProvider.FLUTTERWAVE,
-      event,
-    );
-
-    return { received: true, provider: 'flutterwave' };
-  }
-
-  @Post('webhook/paypal')
-  @ApiOperation({
-    summary: 'Endpoint webhook PayPal (ne pas appeler manuellement)',
-  })
-  async handlePayPalWebhook(
-    @Req() req: RawBodyRequest<Request>,
-    @Headers('paypal-transmission-id') transmissionId: string,
-  ) {
-    const rawBody = req.rawBody;
-    if (!rawBody) {
-      throw new BadRequestException('Body raw manquant');
-    }
-
-    let payload: any;
-    try {
-      payload = JSON.parse(rawBody.toString('utf8'));
-    } catch {
-      throw new BadRequestException('Payload JSON PayPal invalide');
-    }
-
-    const gateway = this.paymentService.getGateway(PaymentProvider.PAYPAL);
-    const event = await gateway.verifyWebhook(payload, transmissionId || '');
-    await this.subscriptionService.handleProviderWebhook(
-      PaymentProvider.PAYPAL,
-      event,
-    );
-
-    return { received: true, provider: 'paypal' };
   }
 }

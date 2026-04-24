@@ -45,6 +45,9 @@ import {
   CONSULTATION_VALIDATE_ROLES,
 } from '../staff/permissions/role-groups';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
+import { Quota } from '../quota/decorators/quota.decorator';
+import { QuotaGuard } from '../quota/guards/quota.guard';
+import { QuotaModuleType } from '../quota/quota.types';
 
 @ApiTags('Consultations')
 @ApiBearerAuth('JWT')
@@ -58,6 +61,8 @@ export class ConsultationController {
 
   // ✅ CRÉATION - MEDECIN_SIMPLE et au-dessus
   @Post()
+  @UseGuards(QuotaGuard)
+  @Quota(QuotaModuleType.CONSULTATIONS)
   @RequireDepartmentScope()
   @RequiredRoles(...CONSULTATION_CREATE_ROLES)
   @ApiOperation({

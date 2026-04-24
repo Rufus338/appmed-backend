@@ -20,6 +20,7 @@ import { PaginationModule } from '../common/pagination/pagination.module';
 import { DashboardModule } from '../dashboard/dashboard.module';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { QuotaModule } from '../quota/quota.module';
 
 @Module({
   imports: [
@@ -57,6 +58,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     AuditModule,
     PaginationModule, // ✅ 4.4: Pagination cursor-based
     DashboardModule, // ✅ Pour invalider le cache du dashboard
+    QuotaModule,
   ],
   controllers: [
     PatientController, // ✅ Controller fusionné uniquement

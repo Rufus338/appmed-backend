@@ -9,6 +9,7 @@ import {
   Delete,
   ParseIntPipe,
   BadRequestException,
+  UseGuards,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { HospitalizationFollowUpService } from './followup.service';
@@ -28,6 +29,9 @@ import {
   FOLLOWUP_UPDATE_ROLES,
   ADMIN_ONLY_ROLES,
 } from '../staff/permissions/role-groups';
+import { Quota } from '../quota/decorators/quota.decorator';
+import { QuotaGuard } from '../quota/guards/quota.guard';
+import { QuotaModuleType } from '../quota/quota.types';
 
 @ApiTags('hospitalization-followup')
 @Controller('hospitalization-followup')
@@ -73,6 +77,8 @@ export class HospitalizationFollowUpController {
   }
 
   @Post(':hospitalizationId')
+  @UseGuards(QuotaGuard)
+  @Quota(QuotaModuleType.FOLLOWUPS)
   @RequireDepartmentScope()
   @RequiredRoles(...FOLLOWUP_CREATE_ROLES)
   @ApiOperation({ summary: 'Create a new followup for a hospitalization' })
@@ -95,6 +101,8 @@ export class HospitalizationFollowUpController {
   }
 
   @Post(':hospitalizationId/generate-ia-analysis')
+  @UseGuards(QuotaGuard)
+  @Quota(QuotaModuleType.IA_FOLLOWUPS)
   @RequiredRoles(...FOLLOWUP_CREATE_ROLES)
   @ApiOperation({
     summary: 'Generate contextual IA analysis for a new followup',
@@ -116,6 +124,8 @@ export class HospitalizationFollowUpController {
   }
 
   @Post('analyze/:followupId')
+  @UseGuards(QuotaGuard)
+  @Quota(QuotaModuleType.IA_FOLLOWUPS)
   @RequiredRoles(...FOLLOWUP_READ_ROLES)
   @ApiOperation({
     summary: 'Generate or regenerate IA analysis for an existing followup',

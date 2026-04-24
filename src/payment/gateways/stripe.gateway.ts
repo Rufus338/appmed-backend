@@ -18,7 +18,10 @@ import {
   CreatePortalSessionResult,
   WebhookEvent,
 } from '../interfaces/payment-gateway.interface';
-import { PlanType, SubscriptionStatus } from '../../subscription/subscription.entity';
+import {
+  PlanType,
+  SubscriptionStatus,
+} from '../../subscription/subscription.entity';
 
 @Injectable()
 export class StripeGateway implements PaymentGatewayInterface {
@@ -36,7 +39,9 @@ export class StripeGateway implements PaymentGatewayInterface {
     });
   }
 
-  async createCustomer(params: CreateCustomerParams): Promise<CreateCustomerResult> {
+  async createCustomer(
+    params: CreateCustomerParams,
+  ): Promise<CreateCustomerResult> {
     const customer = await this.stripe.customers.create({
       email: params.email,
       name: params.name,
@@ -86,7 +91,9 @@ export class StripeGateway implements PaymentGatewayInterface {
     };
   }
 
-  async createSubscription(params: CreateSubscriptionParams): Promise<CreateSubscriptionResult> {
+  async createSubscription(
+    params: CreateSubscriptionParams,
+  ): Promise<CreateSubscriptionResult> {
     const subscription = await this.stripe.subscriptions.create({
       customer: params.customerId,
       items: [{ price: params.priceId }],
@@ -103,20 +110,27 @@ export class StripeGateway implements PaymentGatewayInterface {
     });
 
     const invoice = subscription.latest_invoice as Stripe.Invoice;
-    const paymentIntent = (invoice as any)?.payment_intent as Stripe.PaymentIntent;
+    const paymentIntent = (invoice as any)
+      ?.payment_intent as Stripe.PaymentIntent;
 
     return {
       subscriptionId: subscription.id,
       customerId: subscription.customer as string,
       status: subscription.status,
-      currentPeriodStart: new Date((subscription as any).current_period_start * 1000),
-      currentPeriodEnd: new Date((subscription as any).current_period_end * 1000),
+      currentPeriodStart: new Date(
+        (subscription as any).current_period_start * 1000,
+      ),
+      currentPeriodEnd: new Date(
+        (subscription as any).current_period_end * 1000,
+      ),
       clientSecret: paymentIntent?.client_secret || undefined,
     };
   }
 
   async updateSubscription(params: UpdateSubscriptionParams): Promise<void> {
-    const subscription = await this.stripe.subscriptions.retrieve(params.subscriptionId);
+    const subscription = await this.stripe.subscriptions.retrieve(
+      params.subscriptionId,
+    );
 
     const itemId = subscription.items.data[0]?.id;
     if (!itemId) {
@@ -144,7 +158,9 @@ export class StripeGateway implements PaymentGatewayInterface {
     }
   }
 
-  async createPortalSession(params: CreatePortalSessionParams): Promise<CreatePortalSessionResult> {
+  async createPortalSession(
+    params: CreatePortalSessionParams,
+  ): Promise<CreatePortalSessionResult> {
     const session = await this.stripe.billingPortal.sessions.create({
       customer: params.customerId,
       return_url: params.returnUrl,
@@ -156,12 +172,18 @@ export class StripeGateway implements PaymentGatewayInterface {
   }
 
   async verifyWebhook(payload: any, signature: string): Promise<WebhookEvent> {
-    const webhookSecret = this.configService.get<string>('STRIPE_WEBHOOK_SECRET');
+    const webhookSecret = this.configService.get<string>(
+      'STRIPE_WEBHOOK_SECRET',
+    );
     if (!webhookSecret) {
       throw new Error('STRIPE_WEBHOOK_SECRET non configuré');
     }
 
-    const event = this.stripe.webhooks.constructEvent(payload, signature, webhookSecret);
+    const event = this.stripe.webhooks.constructEvent(
+      payload,
+      signature,
+      webhookSecret,
+    );
 
     return {
       type: event.type,
@@ -174,9 +196,17 @@ export class StripeGateway implements PaymentGatewayInterface {
   getPriceId(planType: PlanType): string {
     const priceIds: Record<PlanType, string> = {
       [PlanType.FREE]: 'price_free',
-      [PlanType.STARTER]: this.configService.get('STRIPE_PRICE_STARTER') || 'price_starter_monthly',
-      [PlanType.PROFESSIONAL]: this.configService.get('STRIPE_PRICE_PRO') || 'price_pro_monthly',
-      [PlanType.ENTERPRISE]: this.configService.get('STRIPE_PRICE_ENTERPRISE') || 'price_enterprise_monthly',
+      [PlanType.STARTER]:
+        this.configService.get('STRIPE_PRICE_STARTER') ||
+        'price_starter_monthly',
+      [PlanType.PROFESSIONAL]:
+        this.configService.get('STRIPE_PRICE_PRO') || 'price_pro_monthly',
+      [PlanType.PRO_PLUS]:
+        this.configService.get('STRIPE_PRICE_PRO_PLUS') ||
+        'price_pro_plus_monthly',
+      [PlanType.ENTERPRISE]:
+        this.configService.get('STRIPE_PRICE_ENTERPRISE') ||
+        'price_enterprise_monthly',
     };
 
     return priceIds[planType];
@@ -197,4 +227,3 @@ export class StripeGateway implements PaymentGatewayInterface {
     return statusMap[providerStatus] || SubscriptionStatus.INCOMPLETE;
   }
 }
-

@@ -9,6 +9,7 @@ import {
   Patch,
   Delete,
   ParseIntPipe,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -32,6 +33,9 @@ import {
   HOSPITALIZATION_DELETE_ROLES,
 } from '../staff/permissions/role-groups';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
+import { Quota } from '../quota/decorators/quota.decorator';
+import { QuotaGuard } from '../quota/guards/quota.guard';
+import { QuotaModuleType } from '../quota/quota.types';
 
 @ApiTags('Hospitalizations')
 @Controller('hospitalizations')
@@ -141,6 +145,8 @@ export class HospitalizationController {
   }
 
   @Post()
+  @UseGuards(QuotaGuard)
+  @Quota(QuotaModuleType.HOSPITALIZATIONS)
   @RequireDepartmentScope()
   @RequiredRoles(...HOSPITALIZATION_CREATE_ROLES)
   @ApiOperation({ summary: 'Create a new hospitalization' })
