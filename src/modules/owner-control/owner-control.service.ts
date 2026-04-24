@@ -43,6 +43,7 @@ import {
   getBillingDaysForCycle,
   normalizeBillingCycle,
   resolvePlanType,
+  getPlanConfig,
 } from '../../subscription/subscription-plan.config';
 import { QuotaService } from '../../quota/services/quota.service';
 import { TrackingService } from '../../subscription/tracking.service';
@@ -416,18 +417,68 @@ export class OwnerControlService {
       }
     }
 
+    const now = new Date();
+    const periodMonth = now.toISOString().slice(0, 7);
+    const fromDate = new Date(now.getFullYear(), now.getMonth(), 1);
+    const toDate = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+
+    const [
+      patientsByStructure,
+      consultationsByStructure,
+      activeHospitalizationsByStructure,
+      surgeriesByStructure,
+      ordonnancesByStructure,
+      examensByStructure,
+      iaQuotas,
+    ] = structureIds.length ? await Promise.all([
+      this.getGroupedCountByPropNoDate(this.patientRepository, 'p', 'user', structureIds),
+      this.getGroupedCountByProp(this.consultationRepository, 'c', 'userId', 'createdAt', fromDate, toDate, structureIds),
+      this.getActiveHospitalizationCountByStructure(structureIds),
+      this.getGroupedCountByProp(this.acteChirurgicalRepository, 'a', 'user', 'createdAt', fromDate, toDate, structureIds),
+      this.getGroupedCountByProp(this.ordonnanceRepository, 'o', 'userId', 'createdAt', fromDate, toDate, structureIds),
+      this.getGroupedCountByProp(this.examenRepository, 'e', 'userId', 'createdAt', fromDate, toDate, structureIds),
+      this.subscriptionIaQuotaRepository.find({
+        where: { userId: In(structureIds), periodMonth },
+      }),
+    ]) : [new Map(), new Map(), new Map(), new Map(), new Map(), new Map(), []];
+
     // Charger les données agrégées pour chaque structure
     const items = await Promise.all(
       structures.map(async (structure: User) => {
         const subscription = subscriptionByUserId.get(structure.id) || null;
-        const [totalPatients, totalConsultations] = await Promise.all([
-          this.patientRepository.count({
-            where: { user: { id: structure.id } },
-          }),
-          this.consultationRepository.count({
-            where: { userId: structure.id },
-          }),
-        ]);
+        const key = String(structure.id);
+        
+        const iaForStructure = iaQuotas.filter(q => q.userId === structure.id);
+        const iaConsultationsQuota = iaForStructure.find(q => q.quotaType === 'consultation');
+        const iaFollowupsQuota = iaForStructure.find(q => q.quotaType === 'followup');
+
+        const totalPatients = patientsByStructure.get(key) || 0;
+        const totalConsultations = consultationsByStructure.get(key) || 0;
+        const activeHospitalizations = activeHospitalizationsByStructure.get(key) || 0;
+        const totalSurgeries = surgeriesByStructure.get(key) || 0;
+        const totalOrdonnances = ordonnancesByStructure.get(key) || 0;
+        const totalExamens = examensByStructure.get(key) || 0;
+
+        const subSummary = this.buildOwnerSubscriptionSummary(subscription);
+        const limits = subSummary.limits || {} as any;
+
+        const buildMetric = (used: number, limit: number) => ({
+          used,
+          limit: limit > 0 ? limit : 1,
+          percentage: limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0,
+        });
+
+        const usage = {
+          patients: buildMetric(totalPatients, limits.maxPatients || 100),
+          consultations: buildMetric(totalConsultations, limits.maxMonthlyConsultations || 300),
+          hospitalizations: buildMetric(activeHospitalizations, limits.maxActiveHospitalizations || 50),
+          surgeries: buildMetric(totalSurgeries, limits.maxMonthlySurgeries || 50),
+          ordonnances: buildMetric(totalOrdonnances, 500),
+          examens: buildMetric(totalExamens, 500),
+          staff: buildMetric(0, limits.maxStaff || 10), // You might want to calculate active staff too
+          iaConsultations: buildMetric(iaConsultationsQuota?.usedCalls || 0, limits.iaConsultations || -1),
+          iaFollowups: buildMetric(iaFollowupsQuota?.usedCalls || 0, limits.iaFollowups || -1),
+        };
 
         return {
           id: structure.id,
@@ -441,7 +492,9 @@ export class OwnerControlService {
           isDeleted: structure.isDeleted,
           totalPatients,
           totalConsultations,
-          subscription: this.buildOwnerSubscriptionSummary(subscription),
+          usage,
+          quotaUsage: usage,
+          subscription: subSummary,
           createdAt: structure.createdAt,
           updatedAt: structure.updatedAt,
         };
@@ -2718,6 +2771,15 @@ export class OwnerControlService {
       hasMultiDepartment: subscription.hasMultiDepartment,
       hasApiAccess: subscription.hasApiAccess,
       hasScheduleAccess: subscription.hasScheduleAccess,
+      limits: {
+        maxStaff: subscription.maxStaff,
+        maxPatients: subscription.maxPatients,
+        maxMonthlyConsultations: subscription.maxMonthlyConsultations,
+        maxActiveHospitalizations: subscription.maxActiveHospitalizations,
+        maxMonthlySurgeries: subscription.maxMonthlySurgeries,
+        iaConsultations: getPlanConfig(subscription.planType).maxMonthlyIaConsultations,
+        iaFollowups: getPlanConfig(subscription.planType).maxMonthlyIaFollowups,
+      },
     };
   }
 
@@ -2735,6 +2797,8 @@ export class OwnerControlService {
       maxActiveHospitalizations: subscription.maxActiveHospitalizations,
       maxMonthlySurgeries: subscription.maxMonthlySurgeries,
       hasIAFeatures: subscription.hasIAFeatures,
+      maxMonthlyIaConsultations: getPlanConfig(subscription.planType).maxMonthlyIaConsultations,
+      maxMonthlyIaFollowups: getPlanConfig(subscription.planType).maxMonthlyIaFollowups,
     };
   }
 
