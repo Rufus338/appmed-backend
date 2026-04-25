@@ -213,8 +213,7 @@ export const CLINICAL_READ_ROLES = [
  * ❌ Exclut : stagiaires, secrétaires.
  */
 export const CLINICAL_WRITE_ROLES = [
-  // Admin & direction
-  StaffRole.ADMIN_HOPITAL,
+  // Direction (Médecin uniquement)
   StaffRole.MEDECIN_DIRECTEUR,
 
   // Médecins seniors
@@ -237,8 +236,7 @@ export const CLINICAL_WRITE_ROLES = [
  * ❌ Exclut : stagiaires, secrétaires.
  */
 export const CLINICAL_UPDATE_ROLES = [
-  // Admin & direction
-  StaffRole.ADMIN_HOPITAL,
+  // Direction
   StaffRole.MEDECIN_DIRECTEUR,
 
   // Médecins seniors
@@ -353,11 +351,10 @@ export const PATIENT_TRANSFER_ROLES = [
 // 📋 CONSULTATIONS & ORDONNANCES
 // ============================================
 
-/**
- * Rôles autorisés à CRÉER une consultation.
- * ✅ Réservé à : médecins seniors.
- */
-export const CONSULTATION_CREATE_ROLES = SENIOR_MEDICAL_ROLES;
+export const CONSULTATION_CREATE_ROLES = [
+  ...SENIOR_MEDICAL_ROLES,
+  ...SENIOR_NURSING_ROLES,
+];
 
 /**
  * Rôles autorisés à LIRE les consultations.
@@ -365,13 +362,9 @@ export const CONSULTATION_CREATE_ROLES = SENIOR_MEDICAL_ROLES;
  */
 export const CONSULTATION_READ_ROLES = CLINICAL_READ_ROLES;
 
-/**
- * Rôles autorisés à MODIFIER une consultation.
- * ✅ Médecins seniors + administrateurs (cohérent avec le service qui autorise isAdminLocal).
- */
 export const CONSULTATION_UPDATE_ROLES = [
   ...SENIOR_MEDICAL_ROLES,
-  StaffRole.ADMIN_HOPITAL,
+  ...SENIOR_NURSING_ROLES,
 ];
 
 /**
@@ -391,8 +384,7 @@ export const CONSULTATION_DELETE_ROLES = CLINICAL_DELETE_ROLES;
  * ✅ Inclut : médecins seniors, infirmiers seniors, pharmaciens.
  */
 export const PRESCRIPTION_CREATE_ROLES = [
-  // Admin & direction
-  StaffRole.ADMIN_HOPITAL,
+  // Direction
   StaffRole.MEDECIN_DIRECTEUR,
 
   // Médecins seniors
@@ -425,7 +417,7 @@ export const PRESCRIPTION_UPDATE_ROLES = PRESCRIPTION_CREATE_ROLES;
  * Rôles autorisés à SUPPRIMER une ordonnance.
  * ✅ Réservé à : médecin directeur uniquement.
  */
-export const PRESCRIPTION_DELETE_ROLES = [StaffRole.MEDECIN_DIRECTEUR];
+export const PRESCRIPTION_DELETE_ROLES = CLINICAL_DELETE_ROLES;
 
 // ============================================
 // 🔬 EXAMENS & ACTES
@@ -436,8 +428,7 @@ export const PRESCRIPTION_DELETE_ROLES = [StaffRole.MEDECIN_DIRECTEUR];
  * ✅ Inclut : médecins, infirmiers seniors.
  */
 export const EXAM_CREATE_ROLES = [
-  // Admin & direction
-  StaffRole.ADMIN_HOPITAL,
+  // Direction
   StaffRole.MEDECIN_DIRECTEUR,
 
   // Médecins
@@ -462,8 +453,7 @@ export const EXAM_READ_ROLES = CLINICAL_READ_ROLES;
  * ✅ Inclut : médecins, infirmiers seniors, labo.
  */
 export const EXAM_UPDATE_ROLES = [
-  // Admin & direction
-  StaffRole.ADMIN_HOPITAL,
+  // Direction
   StaffRole.MEDECIN_DIRECTEUR,
 
   // Médecins
@@ -485,16 +475,7 @@ export const EXAM_UPDATE_ROLES = [
  * ✅ Inclut : médecins (tous niveaux), infirmiers seniors, admin.
  * ❌ Exclut : stagiaires, support, secrétaires.
  */
-export const EXAM_DELETE_ROLES = [
-  StaffRole.ADMIN_HOPITAL,
-  StaffRole.MEDECIN_DIRECTEUR,
-  StaffRole.MEDECIN_CHEF_SERVICE,
-  StaffRole.MEDECIN_SUPERVISEUR,
-  StaffRole.MEDECIN_SIMPLE,
-  StaffRole.INFIRMIER_CHEF,
-  StaffRole.INFIRMIER_SUPERVISEUR,
-  StaffRole.INFIRMIER_SIMPLE,
-];
+export const EXAM_DELETE_ROLES = CLINICAL_DELETE_ROLES;
 
 // ============================================
 // 🏥 HOSPITALISATION & SUIVI
@@ -505,8 +486,7 @@ export const EXAM_DELETE_ROLES = [
  * ✅ Inclut : médecins, admin.
  */
 export const HOSPITALIZATION_CREATE_ROLES = [
-  // Admin & direction
-  StaffRole.ADMIN_HOPITAL,
+  // Direction
   StaffRole.MEDECIN_DIRECTEUR,
 
   // Médecins
@@ -526,8 +506,7 @@ export const HOSPITALIZATION_READ_ROLES = CLINICAL_READ_ROLES;
  * ✅ Inclut : médecins, infirmiers seniors, admin.
  */
 export const HOSPITALIZATION_UPDATE_ROLES = [
-  // Admin & direction
-  StaffRole.ADMIN_HOPITAL,
+  // Direction
   StaffRole.MEDECIN_DIRECTEUR,
 
   // Médecins
@@ -556,8 +535,7 @@ export const HOSPITALIZATION_DELETE_ROLES = CLINICAL_DELETE_ROLES;
  * ✅ Inclut : pharmaciens, infirmiers seniors, admin.
  */
 export const MEDICATION_CREATE_ROLES = [
-  // Admin & direction
-  StaffRole.ADMIN_HOPITAL,
+  // Direction
   StaffRole.MEDECIN_DIRECTEUR,
 
   // Infirmiers seniors
@@ -566,9 +544,6 @@ export const MEDICATION_CREATE_ROLES = [
 
   // Pharmaciens
   StaffRole.PHARMACIEN,
-
-  // Secrétaires (support)
-  StaffRole.SECRETAIRE,
 ];
 
 /**
@@ -582,8 +557,7 @@ export const MEDICATION_READ_ROLES = CLINICAL_READ_ROLES;
  * ✅ Inclut : pharmaciens, admin, direction.
  */
 export const MEDICATION_UPDATE_ROLES = [
-  // Admin & direction
-  StaffRole.ADMIN_HOPITAL,
+  // Direction
   StaffRole.MEDECIN_DIRECTEUR,
 
   // Pharmaciens
@@ -621,8 +595,7 @@ export const STOCK_MANAGEMENT_ROLES = [
  * ✅ Inclut : médecins, infirmiers, pharmaciens, admin.
  */
 export const DISPENSATION_CREATE_ROLES = [
-  // Admin & direction
-  StaffRole.ADMIN_HOPITAL,
+  // Direction
   StaffRole.MEDECIN_DIRECTEUR,
 
   // Médecins
@@ -644,9 +617,6 @@ export const DISPENSATION_CREATE_ROLES = [
  * ✅ Inclut : infirmiers, pharmaciens, admin.
  */
 export const DISPENSATION_DISPENSE_ROLES = [
-  // Admin & direction
-  StaffRole.ADMIN_HOPITAL,
-
   // Infirmiers
   StaffRole.INFIRMIER_CHEF,
   StaffRole.INFIRMIER_SUPERVISEUR,
@@ -704,11 +674,15 @@ export const SUBSCRIPTION_READ_ROLES = [
  */
 export const SUBSCRIPTION_MANAGE_ROLES = [StaffRole.ADMIN_HOPITAL];
 
-/**
- * Rôles autorisés à LIRE les factures.
- * ✅ Inclut : tous les rôles cliniques.
- */
-export const BILLING_READ_ROLES = CLINICAL_READ_ROLES;
+export const BILLING_READ_ROLES = [
+  // Admin & direction
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+
+  // Supports financiers
+  StaffRole.PHARMACIEN,
+  StaffRole.SECRETAIRE,
+];
 
 /**
  * Rôles autorisés à MODIFIER une facture.
@@ -1049,10 +1023,6 @@ export const MESSAGE_ROLES = [
 // 🤖 IA & ANALYTICS
 // ============================================
 
-/**
- * Rôles autorisés à UTILISER les services IA.
- * ✅ Inclut : direction, médecins seniors, admin.
- */
 export const IA_ACCESS_ROLES = [
   // Admin & direction
   StaffRole.ADMIN_HOPITAL,
@@ -1062,6 +1032,9 @@ export const IA_ACCESS_ROLES = [
   StaffRole.MEDECIN_CHEF_SERVICE,
   StaffRole.MEDECIN_SUPERVISEUR,
   StaffRole.MEDECIN_SIMPLE,
+
+  // Infirmiers seniors (Analyse de consultation)
+  ...SENIOR_NURSING_ROLES,
 ];
 
 // ============================================
@@ -1085,6 +1058,10 @@ export const DATA_EXPORT_ROLES = [
   // Infirmiers seniors
   StaffRole.INFIRMIER_CHEF,
   StaffRole.INFIRMIER_SUPERVISEUR,
+
+  // Pharmaciens & Labo
+  StaffRole.PHARMACIEN,
+  StaffRole.LABORANTIN,
 
   // Secrétaires
   StaffRole.SECRETAIRE,
