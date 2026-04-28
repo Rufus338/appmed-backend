@@ -1,17 +1,14 @@
 // src/subscription/subscription-limits.service.ts
 // Service pour vérifier les limites d'abonnement dans les modules métier
 import { Injectable, ForbiddenException, Logger } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Between, In } from 'typeorm';
 import { SubscriptionService } from './subscription.service';
+import { SubscriptionStatus } from './subscription.entity';
 
 @Injectable()
 export class SubscriptionLimitsService {
   private readonly logger = new Logger(SubscriptionLimitsService.name);
 
-  constructor(
-    private readonly subscriptionService: SubscriptionService,
-  ) {}
+  constructor(private readonly subscriptionService: SubscriptionService) {}
 
   /**
    * Vérifier et appliquer la limite d'hospitalisations actives
@@ -19,8 +16,15 @@ export class SubscriptionLimitsService {
    * @param currentActiveCount - Nombre actuel d'hospitalisations actives
    * @throws ForbiddenException si limite atteinte
    */
-  async checkHospitalizationLimit(userId: number, currentActiveCount: number): Promise<void> {
-    await this.subscriptionService.checkLimits(userId, 'hospitalizations', currentActiveCount);
+  async checkHospitalizationLimit(
+    userId: number,
+    currentActiveCount: number,
+  ): Promise<void> {
+    await this.subscriptionService.checkLimits(
+      userId,
+      'hospitalizations',
+      currentActiveCount,
+    );
   }
 
   /**
@@ -29,8 +33,15 @@ export class SubscriptionLimitsService {
    * @param currentMonthlyCount - Nombre d'actes chirurgicaux ce mois
    * @throws ForbiddenException si limite atteinte
    */
-  async checkSurgeryLimit(userId: number, currentMonthlyCount: number): Promise<void> {
-    await this.subscriptionService.checkLimits(userId, 'surgeries', currentMonthlyCount);
+  async checkSurgeryLimit(
+    userId: number,
+    currentMonthlyCount: number,
+  ): Promise<void> {
+    await this.subscriptionService.checkLimits(
+      userId,
+      'surgeries',
+      currentMonthlyCount,
+    );
   }
 
   /**
@@ -51,7 +62,34 @@ export class SubscriptionLimitsService {
     const hasIA = await this.isIAAnalysisAvailable(userId);
     if (!hasIA) {
       throw new ForbiddenException(
-        'L\'analyse IA des suivis d\'hospitalisation nécessite un plan Professionnel ou Entreprise.',
+        "L'analyse IA des suivis d'hospitalisation nécessite un plan Professionnel ou Entreprise.",
+      );
+    }
+  }
+
+  /**
+   * Vérifier et lever une exception si le module planning n'est pas accessible.
+   * @param userId - ID de la structure (tenant)
+   */
+  async requireScheduleAccess(userId: number): Promise<void> {
+    const subscription =
+      await this.subscriptionService.getOrCreateDefaultSubscription(userId);
+
+    const isActive =
+      typeof subscription?.isActive === 'function'
+        ? subscription.isActive()
+        : subscription?.status === SubscriptionStatus.ACTIVE ||
+          subscription?.status === SubscriptionStatus.TRIALING;
+
+    if (!isActive) {
+      throw new ForbiddenException(
+        "Votre abonnement n'autorise plus l'accès au module planning.",
+      );
+    }
+
+    if (!subscription?.hasScheduleAccess) {
+      throw new ForbiddenException(
+        "Le module planning n'est pas inclus dans votre abonnement actuel. Activez un plan Starter ou supérieur pour y accéder.",
       );
     }
   }
@@ -61,8 +99,9 @@ export class SubscriptionLimitsService {
    * @param userId - ID de la structure (tenant)
    */
   async getLimitsInfo(userId: number) {
-    const subscription = await this.subscriptionService.getOrCreateDefaultSubscription(userId);
-    
+    const subscription =
+      await this.subscriptionService.getOrCreateDefaultSubscription(userId);
+
     return {
       planType: subscription.planType,
       isActive: subscription.isActive(),
@@ -78,6 +117,7 @@ export class SubscriptionLimitsService {
         hasAdvancedReports: subscription.hasAdvancedReports,
         hasMultiDepartment: subscription.hasMultiDepartment,
         hasApiAccess: subscription.hasApiAccess,
+        hasScheduleAccess: subscription.hasScheduleAccess,
       },
     };
   }
@@ -87,7 +127,12 @@ export class SubscriptionLimitsService {
    */
   async checkLimit(
     userId: number,
-    type: 'staff' | 'patients' | 'consultations' | 'hospitalizations' | 'surgeries',
+    type:
+      | 'staff'
+      | 'patients'
+      | 'consultations'
+      | 'hospitalizations'
+      | 'surgeries',
     currentCount: number,
     customMessage?: string,
   ): Promise<void> {
@@ -101,4 +146,3 @@ export class SubscriptionLimitsService {
     }
   }
 }
-

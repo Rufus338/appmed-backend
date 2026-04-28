@@ -1,4 +1,11 @@
-import { Body, Controller, Get, Post, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Post,
+  Req,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { SubscriptionService } from './subscription.service';
 import { TrackingService } from './tracking.service';
@@ -12,6 +19,10 @@ import { ChangePlanDto } from './dto/subscription.dto';
 import { SubscriptionBillingCycle } from './subscription.entity';
 
 const WHATSAPP_CONTACT_URL = 'https://wa.me/243981877500';
+const SELF_SERVICE_SUBSCRIPTION_BLOCK_MESSAGE =
+  "Cette action d'abonnement n'est pas disponible en libre-service. Contactez-nous sur WhatsApp pour traitement manuel.";
+const EXPIRATION_BATCH_BLOCK_MESSAGE =
+  'Le traitement global des expirations est réservé aux automations internes et au owner control.';
 
 @ApiTags('Subscription')
 @Controller('subscriptions')
@@ -51,29 +62,11 @@ export class SubscriptionController {
   @ApiBody({ type: ChangePlanDto })
   async changePlan(@Req() req: any, @Body() dto: ChangePlanDto) {
     const userId = req.user.userId;
-    const subscription = await this.subscriptionService.changePlan(
+    await this.blockSelfServiceSubscriptionAction(
       userId,
+      'change_plan',
       dto.planType,
     );
-    await this.trackingService.recordSubscriptionRenewed(userId, {
-      planType: subscription.planType,
-      billingCycle: subscription.billingCycle,
-      source: 'change_plan',
-    });
-
-    return {
-      message: 'Plan mis à jour avec succès',
-      subscription: {
-        plan: subscription.planType,
-        planType: subscription.planType,
-        status: subscription.status,
-        billingCycle: subscription.billingCycle,
-        monthlyPrice: subscription.monthlyPriceCents / 100,
-        modulesEnabled: subscription.getNormalizedModulesEnabled(),
-        currentPeriodEnd: subscription.currentPeriodEnd,
-      },
-      renewalContact: WHATSAPP_CONTACT_URL,
-    };
   }
 
   @Post('cancel')
@@ -105,21 +98,7 @@ export class SubscriptionController {
   @ApiOperation({ summary: 'Réactiver un abonnement annulé' })
   async reactivateSubscription(@Req() req: any) {
     const userId = req.user.userId;
-    const subscription =
-      await this.subscriptionService.reactivateSubscription(userId);
-    await this.trackingService.recordSubscriptionRenewed(userId, {
-      planType: subscription.planType,
-      billingCycle: subscription.billingCycle,
-      source: 'reactivate',
-    });
-
-    return {
-      message: 'Abonnement réactivé',
-      status: subscription.status,
-      billingCycle: subscription.billingCycle,
-      planType: subscription.planType,
-      renewalContact: WHATSAPP_CONTACT_URL,
-    };
+    await this.blockSelfServiceSubscriptionAction(userId, 'reactivate');
   }
 
   @Get('plans')
@@ -149,17 +128,11 @@ export class SubscriptionController {
     },
   ) {
     const userId = req.user.userId;
-    const result = await this.subscriptionService.activatePlanForUser(
+    await this.blockSelfServiceSubscriptionAction(
       userId,
+      'activate_plan',
       body.planType,
-      body.billingCycle,
     );
-    await this.trackingService.recordSubscriptionRenewed(userId, {
-      planType: result.subscription.planType,
-      billingCycle: result.subscription.billingCycle,
-      source: 'self_activate',
-    });
-    return result;
   }
 
   @Post('events')
@@ -186,27 +159,31 @@ export class SubscriptionController {
   @ApiOperation({
     summary: 'Déclencher le traitement des abonnements expirés',
   })
-  async runExpirationBatch(@Body() body: { dryRun?: boolean; limit?: number }) {
-    const dryRun = body?.dryRun === true;
-    const limit = Number.isFinite(Number(body?.limit))
-      ? Number(body?.limit)
-      : 1000;
+  async runExpirationBatch(
+    @Body() _body: { dryRun?: boolean; limit?: number },
+  ) {
+    throw new ForbiddenException({
+      message: EXPIRATION_BATCH_BLOCK_MESSAGE,
+      code: 'SUBSCRIPTION_BATCH_OWNER_ONLY',
+    });
+  }
 
-    const result =
-      await this.subscriptionService.processExpiredManualSubscriptions(
-        limit,
-        dryRun,
-      );
+  private async blockSelfServiceSubscriptionAction(
+    userId: number,
+    source: 'change_plan' | 'reactivate' | 'activate_plan',
+    targetPlan?: string,
+  ): Promise<never> {
+    await this.trackingService.record('subscription.self_service_blocked', {
+      userId,
+      source,
+      targetPlan,
+      renewalContact: WHATSAPP_CONTACT_URL,
+    });
 
-    return {
-      ok: true,
-      mode: dryRun ? 'dry-run' : 'apply',
-      applied: !dryRun,
-      checked: result.checked,
-      downgraded: result.downgraded,
-      message: dryRun
-        ? `${result.downgraded} abonnement(s) expiré(s) seraient marqués expirés (simulation).`
-        : `${result.downgraded} abonnement(s) marqués expirés.`,
-    };
+    throw new ForbiddenException({
+      message: SELF_SERVICE_SUBSCRIPTION_BLOCK_MESSAGE,
+      renewalContact: WHATSAPP_CONTACT_URL,
+      code: 'SUBSCRIPTION_MANUAL_ACTION_REQUIRED',
+    });
   }
 }

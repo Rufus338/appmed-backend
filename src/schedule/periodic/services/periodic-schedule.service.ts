@@ -58,7 +58,11 @@ import {
   getAccessibleDepartmentIds,
   resolveDepartmentForScopedWrite,
 } from '../../../staff/utils/department-access.util';
-import { SCHEDULE_CREATE_ROLES, SCHEDULE_UPDATE_ROLES } from '../../../staff/permissions/role-groups';
+import {
+  SCHEDULE_CREATE_ROLES,
+  SCHEDULE_UPDATE_ROLES,
+} from '../../../staff/permissions/role-groups';
+import { SubscriptionLimitsService } from '../../../subscription/subscription-limits.service';
 
 @Injectable()
 export class PeriodicScheduleService {
@@ -98,6 +102,7 @@ export class PeriodicScheduleService {
     private readonly rotationPatternRepository: Repository<RotationPattern>,
 
     private readonly validationService: ScheduleValidationService,
+    private readonly subscriptionLimitsService: SubscriptionLimitsService,
   ) {}
 
   // ========================================
@@ -113,6 +118,8 @@ export class PeriodicScheduleService {
     userId: number,
     membership: StaffMembership,
   ): Promise<PeriodicSchedule> {
+    await this.subscriptionLimitsService.requireScheduleAccess(userId);
+
     const hasAuthorizedRole =
       Array.isArray(membership.roles) &&
       membership.roles.some((r) => SCHEDULE_CREATE_ROLES.includes(r.role));
@@ -197,6 +204,8 @@ export class PeriodicScheduleService {
     limit: number = 10,
     membership?: StaffMembership,
   ) {
+    await this.subscriptionLimitsService.requireScheduleAccess(userId);
+
     console.log(
       '[PeriodicScheduleService] findAll - userId:',
       userId,
@@ -325,6 +334,8 @@ export class PeriodicScheduleService {
     limit: number = 10,
     membership?: StaffMembership,
   ) {
+    await this.subscriptionLimitsService.requireScheduleAccess(userId);
+
     const accessibleDepartmentIds = getAccessibleDepartmentIds(membership);
 
     const [data, total] = await this.periodicScheduleRepository.findAndCount({
@@ -364,6 +375,8 @@ export class PeriodicScheduleService {
     userId: number,
     membership?: StaffMembership,
   ): Promise<PeriodicSchedule> {
+    await this.subscriptionLimitsService.requireScheduleAccess(userId);
+
     const accessibleDepartmentIds = getAccessibleDepartmentIds(membership);
 
     const schedule = await this.periodicScheduleRepository.findOne({
@@ -378,16 +391,16 @@ export class PeriodicScheduleService {
         'dailyAssignments',
         'dailyAssignments.slots',
         'dailyAssignments.slots.supervisorMembership',
-          'dailyAssignments.slots.supervisorMembership.identity',
+        'dailyAssignments.slots.supervisorMembership.identity',
         'dailyAssignments.slots.staffAssignments',
         'dailyAssignments.slots.staffAssignments.staffMembership',
-          'dailyAssignments.slots.staffAssignments.staffMembership.identity',
+        'dailyAssignments.slots.staffAssignments.staffMembership.identity',
         'dailyAssignments.blocAssignments',
         'dailyAssignments.blocAssignments.supervisorMembership',
-          'dailyAssignments.blocAssignments.supervisorMembership.identity',
+        'dailyAssignments.blocAssignments.supervisorMembership.identity',
         'dailyAssignments.blocAssignments.staffAssignments',
         'dailyAssignments.blocAssignments.staffAssignments.staffMembership',
-          'dailyAssignments.blocAssignments.staffAssignments.staffMembership.identity',
+        'dailyAssignments.blocAssignments.staffAssignments.staffMembership.identity',
         'dailyAssignments.surgicalBlocks',
       ],
     });
@@ -409,6 +422,8 @@ export class PeriodicScheduleService {
     type?: ScheduleType,
     membership?: StaffMembership,
   ): Promise<PeriodicDailyAssignment[]> {
+    await this.subscriptionLimitsService.requireScheduleAccess(userId);
+
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
@@ -457,16 +472,16 @@ export class PeriodicScheduleService {
         'periodicSchedule.department',
         'slots',
         'slots.supervisorMembership',
-          'slots.supervisorMembership.identity',
+        'slots.supervisorMembership.identity',
         'slots.staffAssignments',
         'slots.staffAssignments.staffMembership',
-          'slots.staffAssignments.staffMembership.identity',
+        'slots.staffAssignments.staffMembership.identity',
         'blocAssignments',
         'blocAssignments.supervisorMembership',
-          'blocAssignments.supervisorMembership.identity',
+        'blocAssignments.supervisorMembership.identity',
         'blocAssignments.staffAssignments',
         'blocAssignments.staffAssignments.staffMembership',
-          'blocAssignments.staffAssignments.staffMembership.identity',
+        'blocAssignments.staffAssignments.staffMembership.identity',
         'surgicalBlocks',
       ],
     });
@@ -485,6 +500,8 @@ export class PeriodicScheduleService {
     type?: ScheduleType,
     membership?: StaffMembership,
   ): Promise<PeriodicDailyAssignment[]> {
+    await this.subscriptionLimitsService.requireScheduleAccess(userId);
+
     const weekEnd = new Date(weekStart);
     weekEnd.setDate(weekEnd.getDate() + 6);
     weekEnd.setHours(23, 59, 59, 999);
@@ -565,6 +582,8 @@ export class PeriodicScheduleService {
     type?: ScheduleType,
     membership?: StaffMembership,
   ): Promise<PeriodicDailyAssignment[]> {
+    await this.subscriptionLimitsService.requireScheduleAccess(userId);
+
     if (membership && departmentId) {
       assertDepartmentAccess(
         membership,
@@ -686,6 +705,8 @@ export class PeriodicScheduleService {
       status?: ScheduleStatus;
     } = {},
   ) {
+    await this.subscriptionLimitsService.requireScheduleAccess(userId);
+
     const {
       page = 1,
       limit = 10,
@@ -1167,6 +1188,8 @@ export class PeriodicScheduleService {
     userId: number,
     membership: StaffMembership,
   ): Promise<RotationPattern> {
+    await this.subscriptionLimitsService.requireScheduleAccess(userId);
+
     const hasAuthorizedRole =
       Array.isArray(membership.roles) &&
       membership.roles.some((r) => SCHEDULE_UPDATE_ROLES.includes(r.role));

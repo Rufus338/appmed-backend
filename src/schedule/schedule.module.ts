@@ -19,7 +19,11 @@ import { RotationPattern } from './periodic/entities/rotation-pattern.entity';
 import { SurgicalBlockSchedule } from './entities/surgical-block.entity';
 import { ScheduleChangeLog } from './entities/schedule-change-log.entity';
 // Enums partagés (depuis schedule-assignment pour ScheduleRole et ShiftType)
-import { ScheduleRole, ShiftType, AssignmentStatus } from './entities/schedule-assignment.entity';
+import {
+  ScheduleRole,
+  ShiftType,
+  AssignmentStatus,
+} from './entities/schedule-assignment.entity';
 
 // Controller unifié
 import { ScheduleController } from './controllers/schedule.controller';
@@ -36,6 +40,7 @@ import { StaffModule } from '../staff/staff.module';
 import { DepartmentModule } from '../department/department.module';
 import { PatientModule } from '../patient/patient.module';
 import { SecurityModule } from '../security/security.module';
+import { SubscriptionModule } from '../subscription/subscription.module';
 
 // Entités externes nécessaires
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
@@ -71,9 +76,15 @@ import { User } from '../user/user.entity';
     forwardRef(() => DepartmentModule),
     forwardRef(() => PatientModule),
     forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService/BreakGlassService utilisés par SecureAuthGuard
+    SubscriptionModule,
   ],
   controllers: [ScheduleController, PeriodicScheduleController],
-  providers: [PeriodicScheduleService, ScheduleValidationService, ScheduleEventListener, ScheduleCronService],
+  providers: [
+    PeriodicScheduleService,
+    ScheduleValidationService,
+    ScheduleEventListener,
+    ScheduleCronService,
+  ],
   exports: [PeriodicScheduleService],
 })
 export class ScheduleModule {}

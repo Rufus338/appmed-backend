@@ -77,12 +77,14 @@ describe('ScheduleGuard', () => {
       const result = await guard.canActivate(mockExecutionContext);
 
       expect(result).toBe(true);
-      expect(subscriptionService.getOrCreateDefaultSubscription).not.toHaveBeenCalled();
+      expect(
+        subscriptionService.getOrCreateDefaultSubscription,
+      ).not.toHaveBeenCalled();
     });
 
     it('should throw ForbiddenException when user is not authenticated', async () => {
       reflector.getAllAndOverride.mockReturnValue(true);
-      
+
       const contextWithoutUser = {
         ...mockExecutionContext,
         switchToHttp: () => ({
@@ -91,62 +93,75 @@ describe('ScheduleGuard', () => {
       } as ExecutionContext;
 
       await expect(guard.canActivate(contextWithoutUser)).rejects.toThrow(
-        new ForbiddenException('Utilisateur non authentifié')
+        new ForbiddenException('Utilisateur non authentifié'),
       );
     });
 
     it('should allow access for Professional plan', async () => {
       reflector.getAllAndOverride.mockReturnValue(true);
-      
+
       const proSubscription = {
         id: 1,
         userId: 1,
         planType: PlanType.PROFESSIONAL,
         status: SubscriptionStatus.ACTIVE,
+        hasScheduleAccess: true,
       };
-      
-      subscriptionService.getOrCreateDefaultSubscription.mockResolvedValue(proSubscription as any);
+
+      subscriptionService.getOrCreateDefaultSubscription.mockResolvedValue(
+        proSubscription as any,
+      );
 
       const result = await guard.canActivate(mockExecutionContext);
 
       expect(result).toBe(true);
-      expect(trackingService.recordScheduleAccessBlocked).not.toHaveBeenCalled();
+      expect(
+        trackingService.recordScheduleAccessBlocked,
+      ).not.toHaveBeenCalled();
     });
 
     it('should allow access for Enterprise plan', async () => {
       reflector.getAllAndOverride.mockReturnValue(true);
-      
+
       const enterpriseSubscription = {
         id: 1,
         userId: 1,
         planType: PlanType.ENTERPRISE,
         status: SubscriptionStatus.ACTIVE,
+        hasScheduleAccess: true,
       };
-      
-      subscriptionService.getOrCreateDefaultSubscription.mockResolvedValue(enterpriseSubscription as any);
+
+      subscriptionService.getOrCreateDefaultSubscription.mockResolvedValue(
+        enterpriseSubscription as any,
+      );
 
       const result = await guard.canActivate(mockExecutionContext);
 
       expect(result).toBe(true);
-      expect(trackingService.recordScheduleAccessBlocked).not.toHaveBeenCalled();
+      expect(
+        trackingService.recordScheduleAccessBlocked,
+      ).not.toHaveBeenCalled();
     });
 
     it('should block access for Free plan and track event', async () => {
       reflector.getAllAndOverride.mockReturnValue(true);
-      
+
       const freeSubscription = {
         id: 1,
         userId: 1,
         planType: PlanType.FREE,
         status: SubscriptionStatus.ACTIVE,
+        hasScheduleAccess: false,
       };
-      
-      subscriptionService.getOrCreateDefaultSubscription.mockResolvedValue(freeSubscription as any);
+
+      subscriptionService.getOrCreateDefaultSubscription.mockResolvedValue(
+        freeSubscription as any,
+      );
 
       await expect(guard.canActivate(mockExecutionContext)).rejects.toThrow(
         new ForbiddenException(
-          'Le module Schedule est réservé aux plans Pro et Enterprise. Mettez à niveau votre plan pour accéder à cette fonctionnalité.'
-        )
+          "Le module planning n'est pas inclus dans votre abonnement actuel. Activez un plan Starter ou supérieur pour y accéder.",
+        ),
       );
 
       expect(trackingService.recordScheduleAccessBlocked).toHaveBeenCalledWith(
@@ -156,38 +171,68 @@ describe('ScheduleGuard', () => {
       );
     });
 
-    it('should block access for Starter plan and track event', async () => {
+    it('should allow access for Starter plan when the feature flag is enabled', async () => {
       reflector.getAllAndOverride.mockReturnValue(true);
-      
+
       const starterSubscription = {
         id: 1,
         userId: 1,
         planType: PlanType.STARTER,
         status: SubscriptionStatus.ACTIVE,
+        hasScheduleAccess: true,
       };
-      
-      subscriptionService.getOrCreateDefaultSubscription.mockResolvedValue(starterSubscription as any);
 
-      await expect(guard.canActivate(mockExecutionContext)).rejects.toThrow(ForbiddenException);
+      subscriptionService.getOrCreateDefaultSubscription.mockResolvedValue(
+        starterSubscription as any,
+      );
 
+      const result = await guard.canActivate(mockExecutionContext);
+
+      expect(result).toBe(true);
+      expect(
+        trackingService.recordScheduleAccessBlocked,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('should block access when the subscription is expired even if the plan normally includes planning', async () => {
+      reflector.getAllAndOverride.mockReturnValue(true);
+
+      const expiredProfessionalSubscription = {
+        id: 1,
+        userId: 1,
+        planType: PlanType.PROFESSIONAL,
+        status: SubscriptionStatus.EXPIRED,
+        hasScheduleAccess: true,
+      };
+
+      subscriptionService.getOrCreateDefaultSubscription.mockResolvedValue(
+        expiredProfessionalSubscription as any,
+      );
+
+      await expect(guard.canActivate(mockExecutionContext)).rejects.toThrow(
+        ForbiddenException,
+      );
       expect(trackingService.recordScheduleAccessBlocked).toHaveBeenCalledWith(
         1,
-        PlanType.STARTER,
+        PlanType.PROFESSIONAL,
         'post_api_schedule_create',
       );
     });
 
     it('should extract correct screen name from different URLs', async () => {
       reflector.getAllAndOverride.mockReturnValue(true);
-      
+
       const freeSubscription = {
         id: 1,
         userId: 1,
         planType: PlanType.FREE,
         status: SubscriptionStatus.ACTIVE,
+        hasScheduleAccess: false,
       };
-      
-      subscriptionService.getOrCreateDefaultSubscription.mockResolvedValue(freeSubscription as any);
+
+      subscriptionService.getOrCreateDefaultSubscription.mockResolvedValue(
+        freeSubscription as any,
+      );
 
       // Test different URL patterns
       const testCases = [
@@ -209,13 +254,13 @@ describe('ScheduleGuard', () => {
           }),
         } as ExecutionContext;
 
-        await expect(guard.canActivate(contextWithUrl)).rejects.toThrow(ForbiddenException);
-
-        expect(trackingService.recordScheduleAccessBlocked).toHaveBeenCalledWith(
-          1,
-          PlanType.FREE,
-          `get_${testCase.expected}`,
+        await expect(guard.canActivate(contextWithUrl)).rejects.toThrow(
+          ForbiddenException,
         );
+
+        expect(
+          trackingService.recordScheduleAccessBlocked,
+        ).toHaveBeenCalledWith(1, PlanType.FREE, `get_${testCase.expected}`);
       }
     });
   });

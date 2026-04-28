@@ -13,8 +13,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { SubscriptionService } from '../subscription.service';
 import { TrackingService } from '../tracking.service';
-import { PlanType } from '../subscription.entity';
-import { JwtService } from '@nestjs/jwt';
+import { SubscriptionStatus } from '../subscription.entity';
 
 export const REQUIRE_SCHEDULE_ACCESS_KEY = 'requireScheduleAccess';
 
@@ -57,8 +56,9 @@ export class ScheduleGuard implements CanActivate {
     const subscription =
       await this.subscriptionService.getOrCreateDefaultSubscription(userId);
 
-    // Vérifier si le plan permet l'accès au module Schedule
-    const hasScheduleAccess = this.canAccessSchedule(subscription.planType);
+    const hasScheduleAccess =
+      this.isSubscriptionActive(subscription.status) &&
+      subscription.hasScheduleAccess === true;
 
     if (!hasScheduleAccess) {
       // Tracker l'accès bloqué
@@ -73,21 +73,17 @@ export class ScheduleGuard implements CanActivate {
       );
 
       throw new ForbiddenException(
-        'Le module Schedule est réservé aux plans Pro et Enterprise. Mettez à niveau votre plan pour accéder à cette fonctionnalité.',
+        "Le module planning n'est pas inclus dans votre abonnement actuel. Activez un plan Starter ou supérieur pour y accéder.",
       );
     }
 
     return true;
   }
 
-  /**
-   * Vérifier si un plan permet l'accès au module Schedule
-   */
-  private canAccessSchedule(planType: PlanType): boolean {
+  private isSubscriptionActive(status?: SubscriptionStatus | string): boolean {
     return (
-      planType === PlanType.PROFESSIONAL ||
-      planType === PlanType.PRO_PLUS ||
-      planType === PlanType.ENTERPRISE
+      status === SubscriptionStatus.ACTIVE ||
+      status === SubscriptionStatus.TRIALING
     );
   }
 
