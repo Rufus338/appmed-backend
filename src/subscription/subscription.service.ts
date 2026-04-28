@@ -152,8 +152,10 @@ export class SubscriptionService {
       planType: subscription.planType,
       status: subscription.status,
       billingCycle: subscription.billingCycle,
-      monthlyPrice: (subscription.monthlyPriceCents ?? config.monthlyPriceCents) / 100,
-      monthlyPriceCents: subscription.monthlyPriceCents ?? config.monthlyPriceCents,
+      monthlyPrice:
+        (subscription.monthlyPriceCents ?? config.monthlyPriceCents) / 100,
+      monthlyPriceCents:
+        subscription.monthlyPriceCents ?? config.monthlyPriceCents,
       currency: subscription.currency || config.currency,
       currentPeriodStart: subscription.currentPeriodStart ?? null,
       currentPeriodEnd: subscription.currentPeriodEnd ?? null,
@@ -334,8 +336,9 @@ export class SubscriptionService {
   async activatePlanForUser(
     userId: number,
     planType: PaidPlanType,
-    billingCycle: SubscriptionBillingCycle | string =
-      SubscriptionBillingCycle.MONTHLY,
+    billingCycle:
+      | SubscriptionBillingCycle
+      | string = SubscriptionBillingCycle.MONTHLY,
   ) {
     const subscription = await this.activatePlanSubscription(
       userId,
@@ -353,8 +356,9 @@ export class SubscriptionService {
   async activatePlanSubscription(
     userId: number,
     planType: PaidPlanType,
-    billingCycle: SubscriptionBillingCycle | string =
-      SubscriptionBillingCycle.MONTHLY,
+    billingCycle:
+      | SubscriptionBillingCycle
+      | string = SubscriptionBillingCycle.MONTHLY,
   ): Promise<Subscription> {
     const subscription = await this.getOrCreateDefaultSubscription(userId);
 

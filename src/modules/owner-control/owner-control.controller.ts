@@ -104,6 +104,7 @@ export class OwnerControlController {
     @Query('search') search?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @Query('includeAdmins') includeAdmins?: string,
   ) {
     this.ownerControlService.assertOwnerAccess(req.user);
     return this.ownerControlService.getStructures({
@@ -111,6 +112,7 @@ export class OwnerControlController {
       search,
       page: Number(page || 1),
       limit: Number(limit || 50),
+      includeAdmins: includeAdmins === 'true',
     });
   }
 

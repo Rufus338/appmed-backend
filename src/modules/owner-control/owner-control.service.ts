@@ -360,16 +360,20 @@ export class OwnerControlService {
     search?: string;
     page?: number;
     limit?: number;
+    includeAdmins?: boolean;
   }) {
     const page = Math.max(Number(params.page || 1), 1);
     const limit = Math.min(Math.max(Number(params.limit || 50), 1), 200);
     const status = params.status || 'all';
     const search = params.search || '';
 
-    // Construire la requête de base — une structure = compte user (tenant)
-    let query = this.userRepository
-      .createQueryBuilder('u')
-      .where('u.role = :role', { role: UserRole.USER });
+    // Par défaut on expose les structures (tenants), mais la page Utilisateurs
+    // peut demander explicitement d'inclure aussi les comptes admin/user owner.
+    let query = this.userRepository.createQueryBuilder('u').where('1 = 1');
+
+    if (!params.includeAdmins) {
+      query = query.andWhere('u.role = :role', { role: UserRole.USER });
+    }
 
     // Filtrer par statut
     if (status === 'active') {
@@ -422,15 +426,34 @@ export class OwnerControlService {
     }
 
     const normalizedSubscriptionEntries = await Promise.all(
-      structures.map(async (structure: User) => [
-        structure.id,
-        await this.subscriptionService.getNormalizedSubscriptionForUser(
-          structure.id,
-          subscriptionByUserId.get(structure.id) || null,
-        ),
-      ] as const),
+      structures.map(async (structure: User) => {
+        const existingSubscription =
+          subscriptionByUserId.get(structure.id) || null;
+
+        if (existingSubscription) {
+          return [
+            structure.id,
+            await this.subscriptionService.getNormalizedSubscriptionForUser(
+              structure.id,
+              existingSubscription,
+            ),
+          ] as const;
+        }
+
+        if (!params.includeAdmins || structure.role === UserRole.USER) {
+          return [
+            structure.id,
+            await this.subscriptionService.getNormalizedSubscriptionForUser(
+              structure.id,
+              null,
+            ),
+          ] as const;
+        }
+
+        return [structure.id, null] as const;
+      }),
     );
-    const normalizedSubscriptionByUserId = new Map<number, Subscription>(
+    const normalizedSubscriptionByUserId = new Map<number, Subscription | null>(
       normalizedSubscriptionEntries,
     );
 
@@ -454,18 +477,66 @@ export class OwnerControlService {
       ordonnancesByStructure,
       examensByStructure,
       iaQuotas,
-    ] = structureIds.length ? await Promise.all([
-      this.getActiveStaffCountByStructure(structurePublicIds),
-      this.getGroupedCountByPropNoDate(this.patientRepository, 'p', 'user', structureIds),
-      this.getGroupedCountByProp(this.consultationRepository, 'c', 'userId', 'createdAt', fromDate, toDate, structureIds),
-      this.getActiveHospitalizationCountByStructure(structureIds),
-      this.getGroupedCountByProp(this.acteChirurgicalRepository, 'a', 'user', 'createdAt', fromDate, toDate, structureIds),
-      this.getGroupedCountByProp(this.ordonnanceRepository, 'o', 'userId', 'createdAt', fromDate, toDate, structureIds),
-      this.getGroupedCountByProp(this.examenRepository, 'e', 'userId', 'createdAt', fromDate, toDate, structureIds),
-      this.subscriptionIaQuotaRepository.find({
-        where: { userId: In(structureIds), periodMonth },
-      }),
-    ]) : [new Map(), new Map(), new Map(), new Map(), new Map(), new Map(), new Map(), []];
+    ] = structureIds.length
+      ? await Promise.all([
+          this.getActiveStaffCountByStructure(structurePublicIds),
+          this.getGroupedCountByPropNoDate(
+            this.patientRepository,
+            'p',
+            'user',
+            structureIds,
+          ),
+          this.getGroupedCountByProp(
+            this.consultationRepository,
+            'c',
+            'userId',
+            'createdAt',
+            fromDate,
+            toDate,
+            structureIds,
+          ),
+          this.getActiveHospitalizationCountByStructure(structureIds),
+          this.getGroupedCountByProp(
+            this.acteChirurgicalRepository,
+            'a',
+            'user',
+            'createdAt',
+            fromDate,
+            toDate,
+            structureIds,
+          ),
+          this.getGroupedCountByProp(
+            this.ordonnanceRepository,
+            'o',
+            'userId',
+            'createdAt',
+            fromDate,
+            toDate,
+            structureIds,
+          ),
+          this.getGroupedCountByProp(
+            this.examenRepository,
+            'e',
+            'userId',
+            'createdAt',
+            fromDate,
+            toDate,
+            structureIds,
+          ),
+          this.subscriptionIaQuotaRepository.find({
+            where: { userId: In(structureIds), periodMonth },
+          }),
+        ])
+      : [
+          new Map(),
+          new Map(),
+          new Map(),
+          new Map(),
+          new Map(),
+          new Map(),
+          new Map(),
+          [],
+        ];
 
     // Charger les données agrégées pour chaque structure
     const items = await Promise.all(
@@ -473,7 +544,7 @@ export class OwnerControlService {
         const subscription =
           normalizedSubscriptionByUserId.get(structure.id) || null;
         const key = String(structure.id);
-        
+
         const iaForStructure = iaQuotas.filter(
           (q: SubscriptionIaQuota) => q.userId === structure.id,
         );
@@ -486,7 +557,8 @@ export class OwnerControlService {
 
         const totalPatients = patientsByStructure.get(key) || 0;
         const totalConsultations = consultationsByStructure.get(key) || 0;
-        const activeHospitalizations = activeHospitalizationsByStructure.get(key) || 0;
+        const activeHospitalizations =
+          activeHospitalizationsByStructure.get(key) || 0;
         const totalSurgeries = surgeriesByStructure.get(key) || 0;
         const totalOrdonnances = ordonnancesByStructure.get(key) || 0;
         const totalExamens = examensByStructure.get(key) || 0;
@@ -495,10 +567,14 @@ export class OwnerControlService {
           : 0;
 
         const subSummary = this.buildOwnerSubscriptionSummary(subscription);
-        const limits = subSummary.limits || {} as any;
+        const limits = subSummary.limits || ({} as any);
 
         const usage = {
-          patients: this.buildLimitMetric(limits.maxPatients, totalPatients, 80),
+          patients: this.buildLimitMetric(
+            limits.maxPatients,
+            totalPatients,
+            80,
+          ),
           consultations: this.buildLimitMetric(
             limits.maxMonthlyConsultations,
             totalConsultations,
@@ -534,6 +610,7 @@ export class OwnerControlService {
           publicId: structure.publicId,
           name: structure.legalName || structure.name,
           email: structure.email,
+          role: structure.role,
           city: structure.city,
           country: structure.country,
           structureType: structure.structureType,
@@ -1248,13 +1325,16 @@ export class OwnerControlService {
     }
 
     const normalizedSubscriptionEntries = await Promise.all(
-      users.map(async (user: User) => [
-        user.id,
-        await this.subscriptionService.getNormalizedSubscriptionForUser(
-          user.id,
-          subscriptionByUserId.get(user.id) || null,
-        ),
-      ] as const),
+      users.map(
+        async (user: User) =>
+          [
+            user.id,
+            await this.subscriptionService.getNormalizedSubscriptionForUser(
+              user.id,
+              subscriptionByUserId.get(user.id) || null,
+            ),
+          ] as const,
+      ),
     );
     const normalizedSubscriptionByUserId = new Map<number, Subscription>(
       normalizedSubscriptionEntries,
@@ -2274,11 +2354,12 @@ export class OwnerControlService {
       ...this.buildSubscriptionAuditSnapshot(beforeSubscription),
     };
 
-    const subscription = await this.subscriptionService.activatePlanSubscription(
-      structureId,
-      input.planType,
-      billingCycle,
-    );
+    const subscription =
+      await this.subscriptionService.activatePlanSubscription(
+        structureId,
+        input.planType,
+        billingCycle,
+      );
 
     const hydratedSubscription = await this.subscriptionRepository.findOne({
       where: { id: subscription.id },
@@ -2321,9 +2402,8 @@ export class OwnerControlService {
     return {
       ok: true,
       message: `Plan ${resolvedPlanType} (${billingCycle}) activé pour la structure ${hydratedSubscription.user?.legalName || hydratedSubscription.user?.name || structure.legalName || structure.name || structureId}.`,
-      subscription: this.buildOwnerSubscriptionActivationResponse(
-        hydratedSubscription,
-      ),
+      subscription:
+        this.buildOwnerSubscriptionActivationResponse(hydratedSubscription),
     };
   }
 
@@ -2466,10 +2546,11 @@ export class OwnerControlService {
       throw new ForbiddenException('Structure introuvable.');
     }
 
-    const subscription = await this.subscriptionService.getNormalizedSubscriptionForUser(
-      structureId,
-      rawSubscription,
-    );
+    const subscription =
+      await this.subscriptionService.getNormalizedSubscriptionForUser(
+        structureId,
+        rawSubscription,
+      );
 
     const activeStaff = structure.publicId
       ? await this.getActiveStaffCountByStructure([structure.publicId])
@@ -2484,11 +2565,14 @@ export class OwnerControlService {
       monthlySurgeries: surgeries.get(String(structureId)) || 0,
     };
 
-    const subscriptionView = this.subscriptionService.buildSubscriptionView(
-      subscription,
-    );
+    const subscriptionView =
+      this.subscriptionService.buildSubscriptionView(subscription);
     const metrics = {
-      staff: this.buildLimitMetric(subscriptionView.limits.maxStaff, usage.staff, 80),
+      staff: this.buildLimitMetric(
+        subscriptionView.limits.maxStaff,
+        usage.staff,
+        80,
+      ),
       patients: this.buildLimitMetric(
         subscriptionView.limits.maxPatients,
         usage.patients,
@@ -3199,11 +3283,7 @@ export class OwnerControlService {
       typeof limitValue === 'number' &&
       Number.isFinite(limitValue) &&
       limitValue > 0;
-    const limit = hasLimit
-      ? Number(limitValue)
-      : isUnlimitedLimit
-        ? -1
-        : null;
+    const limit = hasLimit ? Number(limitValue) : isUnlimitedLimit ? -1 : null;
     const usagePercent = hasLimit
       ? Number(((used / (limit as number)) * 100).toFixed(2))
       : null;
