@@ -142,6 +142,39 @@ describe('SubscriptionService - activatePlanForUser', () => {
       expect(callArgs.hasAdvancedReports).toBe(false);
     });
 
+    it('should expose extended limits in activation response', async () => {
+      const mockSubscription = { ...mockTrialingSubscription };
+      jest
+        .spyOn(subscriptionRepo, 'findOne')
+        .mockResolvedValue(mockSubscription);
+      jest.spyOn(subscriptionRepo, 'save').mockResolvedValue(mockSubscription);
+
+      const result = await service.activatePlanForUser(1, 'starter');
+
+      expect(result.subscription.limits.maxMonthlyFollowups).toBe(100);
+      expect(result.subscription.limits.maxMonthlyIaConsultations).toBe(100);
+      expect(result.subscription.limits.maxMonthlyIaFollowups).toBe(50);
+      expect(result.subscription.features.hasIAFeatures).toBe(true);
+      expect(result.subscription.features.hasScheduleAccess).toBe(true);
+    });
+
+    it('should support yearly billing cycle when requested', async () => {
+      const mockSubscription = { ...mockTrialingSubscription };
+      jest
+        .spyOn(subscriptionRepo, 'findOne')
+        .mockResolvedValue(mockSubscription);
+      jest.spyOn(subscriptionRepo, 'save').mockResolvedValue(mockSubscription);
+
+      await service.activatePlanForUser(1, 'starter', 'yearly');
+
+      const callArgs = (subscriptionRepo.save as jest.Mock).mock.calls[0][0];
+      expect(callArgs.billingCycle).toBe('yearly');
+
+      const periodStart = new Date(callArgs.currentPeriodStart).getTime();
+      const periodEnd = new Date(callArgs.currentPeriodEnd).getTime();
+      expect(periodEnd - periodStart).toBeGreaterThan(360 * DAY_MS);
+    });
+
     it('should set 30-day period for STARTER plan', async () => {
       const mockSubscription = { ...mockTrialingSubscription };
       jest
@@ -274,6 +307,7 @@ describe('SubscriptionService - activatePlanForUser', () => {
       expect(result.subscription.limits.maxStaff).toBe(70);
       expect(result.subscription.limits.maxPatients).toBe(250);
       expect(result.subscription.limits.maxMonthlyConsultations).toBe(500);
+      expect(result.subscription.features.hasAdvancedReports).toBe(true);
     });
 
     it('should clear trial dates when activating', async () => {

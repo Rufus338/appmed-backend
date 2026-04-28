@@ -45,6 +45,7 @@ import {
   resolvePlanType,
   getPlanConfig,
 } from '../../subscription/subscription-plan.config';
+import { SubscriptionService } from '../../subscription/subscription.service';
 import { QuotaService } from '../../quota/services/quota.service';
 import { TrackingService } from '../../subscription/tracking.service';
 
@@ -104,6 +105,7 @@ export class OwnerControlService {
     private readonly businessMetricRepository: Repository<BusinessMetric>,
     private readonly quotaService: QuotaService,
     private readonly trackingService: TrackingService,
+    private readonly subscriptionService: SubscriptionService,
   ) {}
 
   assertOwnerAccess(user: any): void {
@@ -364,12 +366,14 @@ export class OwnerControlService {
     const status = params.status || 'all';
     const search = params.search || '';
 
-    // Construire la requête de base
-    let query = this.userRepository.createQueryBuilder('u');
+    // Construire la requête de base — une structure = compte user (tenant)
+    let query = this.userRepository
+      .createQueryBuilder('u')
+      .where('u.role = :role', { role: UserRole.USER });
 
     // Filtrer par statut
     if (status === 'active') {
-      query = query.where(
+      query = query.andWhere(
         'u.isDeleted = :isDeleted AND u.isActive = :isActive',
         {
           isDeleted: false,
@@ -377,7 +381,7 @@ export class OwnerControlService {
         },
       );
     } else if (status === 'deleted') {
-      query = query.where('u.isDeleted = :isDeleted', { isDeleted: true });
+      query = query.andWhere('u.isDeleted = :isDeleted', { isDeleted: true });
     }
 
     // Filtrer par recherche
@@ -417,12 +421,32 @@ export class OwnerControlService {
       }
     }
 
+    const normalizedSubscriptionEntries = await Promise.all(
+      structures.map(async (structure: User) => [
+        structure.id,
+        await this.subscriptionService.getNormalizedSubscriptionForUser(
+          structure.id,
+          subscriptionByUserId.get(structure.id) || null,
+        ),
+      ] as const),
+    );
+    const normalizedSubscriptionByUserId = new Map<number, Subscription>(
+      normalizedSubscriptionEntries,
+    );
+
     const now = new Date();
     const periodMonth = now.toISOString().slice(0, 7);
     const fromDate = new Date(now.getFullYear(), now.getMonth(), 1);
-    const toDate = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    const toDate = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    toDate.setMilliseconds(-1);
+    const structurePublicIds = structures
+      .map((structure: User) => structure.publicId)
+      .filter((value: string | null | undefined): value is string =>
+        Boolean(value),
+      );
 
     const [
+      activeStaffByStructure,
       patientsByStructure,
       consultationsByStructure,
       activeHospitalizationsByStructure,
@@ -431,6 +455,7 @@ export class OwnerControlService {
       examensByStructure,
       iaQuotas,
     ] = structureIds.length ? await Promise.all([
+      this.getActiveStaffCountByStructure(structurePublicIds),
       this.getGroupedCountByPropNoDate(this.patientRepository, 'p', 'user', structureIds),
       this.getGroupedCountByProp(this.consultationRepository, 'c', 'userId', 'createdAt', fromDate, toDate, structureIds),
       this.getActiveHospitalizationCountByStructure(structureIds),
@@ -440,17 +465,24 @@ export class OwnerControlService {
       this.subscriptionIaQuotaRepository.find({
         where: { userId: In(structureIds), periodMonth },
       }),
-    ]) : [new Map(), new Map(), new Map(), new Map(), new Map(), new Map(), []];
+    ]) : [new Map(), new Map(), new Map(), new Map(), new Map(), new Map(), new Map(), []];
 
     // Charger les données agrégées pour chaque structure
     const items = await Promise.all(
       structures.map(async (structure: User) => {
-        const subscription = subscriptionByUserId.get(structure.id) || null;
+        const subscription =
+          normalizedSubscriptionByUserId.get(structure.id) || null;
         const key = String(structure.id);
         
-        const iaForStructure = iaQuotas.filter(q => q.userId === structure.id);
-        const iaConsultationsQuota = iaForStructure.find(q => q.quotaType === 'consultation');
-        const iaFollowupsQuota = iaForStructure.find(q => q.quotaType === 'followup');
+        const iaForStructure = iaQuotas.filter(
+          (q: SubscriptionIaQuota) => q.userId === structure.id,
+        );
+        const iaConsultationsQuota = iaForStructure.find(
+          (q: SubscriptionIaQuota) => q.quotaType === 'consultation',
+        );
+        const iaFollowupsQuota = iaForStructure.find(
+          (q: SubscriptionIaQuota) => q.quotaType === 'followup',
+        );
 
         const totalPatients = patientsByStructure.get(key) || 0;
         const totalConsultations = consultationsByStructure.get(key) || 0;
@@ -458,26 +490,43 @@ export class OwnerControlService {
         const totalSurgeries = surgeriesByStructure.get(key) || 0;
         const totalOrdonnances = ordonnancesByStructure.get(key) || 0;
         const totalExamens = examensByStructure.get(key) || 0;
+        const totalStaff = structure.publicId
+          ? activeStaffByStructure.get(structure.publicId) || 0
+          : 0;
 
         const subSummary = this.buildOwnerSubscriptionSummary(subscription);
         const limits = subSummary.limits || {} as any;
 
-        const buildMetric = (used: number, limit: number) => ({
-          used,
-          limit: limit > 0 ? limit : 1,
-          percentage: limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0,
-        });
-
         const usage = {
-          patients: buildMetric(totalPatients, limits.maxPatients || 100),
-          consultations: buildMetric(totalConsultations, limits.maxMonthlyConsultations || 300),
-          hospitalizations: buildMetric(activeHospitalizations, limits.maxActiveHospitalizations || 50),
-          surgeries: buildMetric(totalSurgeries, limits.maxMonthlySurgeries || 50),
-          ordonnances: buildMetric(totalOrdonnances, 500),
-          examens: buildMetric(totalExamens, 500),
-          staff: buildMetric(0, limits.maxStaff || 10), // You might want to calculate active staff too
-          iaConsultations: buildMetric(iaConsultationsQuota?.usedCalls || 0, limits.iaConsultations || -1),
-          iaFollowups: buildMetric(iaFollowupsQuota?.usedCalls || 0, limits.iaFollowups || -1),
+          patients: this.buildLimitMetric(limits.maxPatients, totalPatients, 80),
+          consultations: this.buildLimitMetric(
+            limits.maxMonthlyConsultations,
+            totalConsultations,
+            80,
+          ),
+          hospitalizations: this.buildLimitMetric(
+            limits.maxActiveHospitalizations,
+            activeHospitalizations,
+            80,
+          ),
+          surgeries: this.buildLimitMetric(
+            limits.maxMonthlySurgeries,
+            totalSurgeries,
+            80,
+          ),
+          ordonnances: this.buildLimitMetric(undefined, totalOrdonnances, 80),
+          examens: this.buildLimitMetric(undefined, totalExamens, 80),
+          staff: this.buildLimitMetric(limits.maxStaff, totalStaff, 80),
+          iaConsultations: this.buildLimitMetric(
+            limits.maxMonthlyIaConsultations ?? limits.iaConsultations,
+            iaConsultationsQuota?.usedCalls || 0,
+            80,
+          ),
+          iaFollowups: this.buildLimitMetric(
+            limits.maxMonthlyIaFollowups ?? limits.iaFollowups,
+            iaFollowupsQuota?.usedCalls || 0,
+            80,
+          ),
         };
 
         return {
@@ -1166,6 +1215,7 @@ export class OwnerControlService {
 
     const userQb = this.userRepository
       .createQueryBuilder('u')
+      .where('u.role = :role', { role: UserRole.USER })
       .orderBy('u.updatedAt', 'DESC');
 
     if (params.search) {
@@ -1197,59 +1247,40 @@ export class OwnerControlService {
       }
     }
 
+    const normalizedSubscriptionEntries = await Promise.all(
+      users.map(async (user: User) => [
+        user.id,
+        await this.subscriptionService.getNormalizedSubscriptionForUser(
+          user.id,
+          subscriptionByUserId.get(user.id) || null,
+        ),
+      ] as const),
+    );
+    const normalizedSubscriptionByUserId = new Map<number, Subscription>(
+      normalizedSubscriptionEntries,
+    );
+
     const now = new Date();
 
     const items = users
       .map((user: User) => {
-        const sub = subscriptionByUserId.get(user.id);
-        if (!sub) {
-          return {
-            subscriptionId: `trial-${user.id}`,
-            structureId: user.id,
-            structureName: user.legalName || user.name,
-            structureEmail: user.email,
-            structureAccess: {
-              isActive: !!user.isActive,
-              isDeleted: !!user.isDeleted,
-              status: user.isActive && !user.isDeleted ? 'on' : 'off',
-            },
-            planType: PlanType.FREE,
-            plan: PlanType.FREE,
-            status: 'trialing',
-            statusLabel: "Période d'essai",
-            isTrialing: true,
-            paymentProvider: null,
-            billingCycle: SubscriptionBillingCycle.MONTHLY,
-            currentPeriodStart: null,
-            currentPeriodEnd: null,
-            daysRemaining: null,
-            monthlyPriceCents: 0,
-            currency: user.defaultCurrency || 'FC',
-            limits: null,
-            features: null,
-            modulesEnabled: getDefaultSubscriptionModulesEnabled(),
-            flags: {
-              isLate: false,
-              isTrialing: true,
-            },
-          };
-        }
+        const sub = normalizedSubscriptionByUserId.get(user.id)!;
+        const summary = this.buildOwnerSubscriptionSummary(sub);
 
         const isLate =
-          !!sub.currentPeriodEnd &&
-          new Date(sub.currentPeriodEnd) < now &&
+          !!summary.currentPeriodEnd &&
+          new Date(summary.currentPeriodEnd) < now &&
           [
             SubscriptionStatus.PAST_DUE,
             SubscriptionStatus.UNPAID,
             SubscriptionStatus.INCOMPLETE,
-          ].includes(sub.status);
+          ].includes(summary.status);
 
-        const isTrialing = sub.status === SubscriptionStatus.TRIALING;
-        const statusLabel = isTrialing ? "Période d'essai" : sub.status;
-        ensureSubscriptionDefaults(sub);
+        const isTrialing = summary.status === SubscriptionStatus.TRIALING;
+        const statusLabel = isTrialing ? "Période d'essai" : summary.status;
 
         return {
-          subscriptionId: sub.id,
+          subscriptionId: summary.id,
           structureId: user.id,
           structureName: user.legalName || user.name,
           structureEmail: user.email,
@@ -1258,33 +1289,21 @@ export class OwnerControlService {
             isDeleted: !!user.isDeleted,
             status: user.isActive && !user.isDeleted ? 'on' : 'off',
           },
-          plan: sub.planType,
-          planType: sub.planType,
-          status: sub.status,
+          plan: summary.planType,
+          planType: summary.planType,
+          status: summary.status,
           statusLabel,
           isTrialing,
-          paymentProvider: sub.paymentProvider,
-          billingCycle: sub.billingCycle,
-          currentPeriodStart: sub.currentPeriodStart,
-          currentPeriodEnd: sub.currentPeriodEnd,
-          daysRemaining: sub.getDaysRemaining(),
-          monthlyPriceCents: sub.monthlyPriceCents,
-          currency: sub.currency,
-          limits: {
-            maxStaff: sub.maxStaff,
-            maxPatients: sub.maxPatients,
-            maxMonthlyConsultations: sub.maxMonthlyConsultations,
-            maxActiveHospitalizations: sub.maxActiveHospitalizations,
-            maxMonthlySurgeries: sub.maxMonthlySurgeries,
-          },
-          features: {
-            hasIAFeatures: sub.hasIAFeatures,
-            hasAdvancedReports: sub.hasAdvancedReports,
-            hasMultiDepartment: sub.hasMultiDepartment,
-            hasApiAccess: sub.hasApiAccess,
-            hasScheduleAccess: sub.hasScheduleAccess,
-          },
-          modulesEnabled: sub.getNormalizedModulesEnabled(),
+          paymentProvider: sub.paymentProvider || null,
+          billingCycle: summary.billingCycle,
+          currentPeriodStart: summary.currentPeriodStart,
+          currentPeriodEnd: summary.currentPeriodEnd,
+          daysRemaining: summary.daysRemaining,
+          monthlyPriceCents: summary.monthlyPriceCents,
+          currency: summary.currency,
+          limits: summary.limits,
+          features: summary.features,
+          modulesEnabled: summary.modulesEnabled,
           flags: {
             isLate,
             isTrialing,
@@ -1499,10 +1518,29 @@ export class OwnerControlService {
     }
 
     const [
+      normalizedSubscriptions,
+      activeStaffByStructure,
       patientsByStructure,
       monthlyConsultationsByStructure,
       activeHospitalizationsByStructure,
+      monthlySurgeriesByStructure,
+      iaQuotas,
     ] = await Promise.all([
+      Promise.all(
+        subscriptions.map((sub: Subscription) =>
+          this.subscriptionService.getNormalizedSubscriptionForUser(
+            sub.userId,
+            sub,
+          ),
+        ),
+      ),
+      this.getActiveStaffCountByStructure(
+        subscriptions
+          .map((sub: Subscription) => sub.user?.publicId)
+          .filter((value: string | null | undefined): value is string =>
+            Boolean(value),
+          ),
+      ),
       this.getGroupedCountByPropNoDate(
         this.patientRepository,
         'p',
@@ -1519,6 +1557,21 @@ export class OwnerControlService {
         structureIds,
       ),
       this.getActiveHospitalizationCountByStructure(structureIds),
+      this.getGroupedCountByProp(
+        this.acteChirurgicalRepository,
+        'a',
+        'user',
+        'createdAt',
+        fromDate,
+        toDate,
+        structureIds,
+      ),
+      this.subscriptionIaQuotaRepository.find({
+        where: {
+          userId: In(structureIds),
+          periodMonth: toDate.toISOString().slice(0, 7),
+        },
+      }),
     ]);
 
     let structuresNearLimit = 0;
@@ -1526,23 +1579,56 @@ export class OwnerControlService {
     let modulesNearLimit = 0;
     let modulesOverLimit = 0;
 
-    const items = subscriptions.map((sub: Subscription) => {
+    const items = normalizedSubscriptions.map((sub: Subscription) => {
       const key = String(sub.userId);
+      const structurePublicId = sub.user?.publicId || '';
+      const planLimits = this.subscriptionService.getSubscriptionLimits(sub);
+      const iaForStructure = iaQuotas.filter(
+        (quota: SubscriptionIaQuota) => quota.userId === sub.userId,
+      );
+      const iaConsultationUsage =
+        iaForStructure.find(
+          (quota: SubscriptionIaQuota) => quota.quotaType === 'consultation',
+        )?.usedCalls || 0;
+      const iaFollowupUsage =
+        iaForStructure.find(
+          (quota: SubscriptionIaQuota) => quota.quotaType === 'followup',
+        )?.usedCalls || 0;
 
       const metrics = {
+        staff: this.buildLimitMetric(
+          planLimits.maxStaff,
+          activeStaffByStructure.get(structurePublicId) || 0,
+          alertThresholdPercent,
+        ),
         patients: this.buildLimitMetric(
-          sub.maxPatients,
+          planLimits.maxPatients,
           patientsByStructure.get(key) || 0,
           alertThresholdPercent,
         ),
         monthlyConsultations: this.buildLimitMetric(
-          sub.maxMonthlyConsultations,
+          planLimits.maxMonthlyConsultations,
           monthlyConsultationsByStructure.get(key) || 0,
           alertThresholdPercent,
         ),
         activeHospitalizations: this.buildLimitMetric(
-          sub.maxActiveHospitalizations,
+          planLimits.maxActiveHospitalizations,
           activeHospitalizationsByStructure.get(key) || 0,
+          alertThresholdPercent,
+        ),
+        monthlySurgeries: this.buildLimitMetric(
+          planLimits.maxMonthlySurgeries,
+          monthlySurgeriesByStructure.get(key) || 0,
+          alertThresholdPercent,
+        ),
+        iaConsultations: this.buildLimitMetric(
+          planLimits.maxMonthlyIaConsultations,
+          iaConsultationUsage,
+          alertThresholdPercent,
+        ),
+        iaFollowups: this.buildLimitMetric(
+          planLimits.maxMonthlyIaFollowups,
+          iaFollowupUsage,
           alertThresholdPercent,
         ),
       };
@@ -2172,53 +2258,59 @@ export class OwnerControlService {
       );
     }
 
-    const subscription = await this.subscriptionRepository.findOne({
+    const beforeSubscription = await this.subscriptionRepository.findOne({
       where: { userId: structureId },
       relations: ['user'],
     });
-    if (!subscription) {
-      throw new ForbiddenException(
-        'Abonnement introuvable pour cette structure.',
-      );
+    const structure = await this.userRepository.findOne({
+      where: { id: structureId },
+      select: ['id', 'legalName', 'name'],
+    });
+    if (!structure) {
+      throw new ForbiddenException('Structure introuvable.');
     }
 
     const before = {
-      ...this.buildSubscriptionAuditSnapshot(subscription),
+      ...this.buildSubscriptionAuditSnapshot(beforeSubscription),
     };
 
-    applyPlanConfig(subscription, resolvedPlanType);
-    subscription.billingCycle = billingCycle;
-    subscription.status = SubscriptionStatus.ACTIVE;
-    subscription.paymentProvider =
-      subscription.paymentProvider || SubscriptionPaymentProvider.MANUAL;
-    subscription.canceledAt = undefined;
-    subscription.currentPeriodStart = new Date();
-    subscription.currentPeriodEnd = this.addDays(
-      subscription.currentPeriodStart,
-      getBillingDaysForCycle(subscription.billingCycle),
+    const subscription = await this.subscriptionService.activatePlanSubscription(
+      structureId,
+      input.planType,
+      billingCycle,
     );
 
-    await this.subscriptionRepository.save(subscription);
-    await this.quotaService.resetMonthlyQuota(structureId);
+    const hydratedSubscription = await this.subscriptionRepository.findOne({
+      where: { id: subscription.id },
+      relations: ['user'],
+    });
+    if (!hydratedSubscription) {
+      throw new ForbiddenException(
+        'Abonnement activé mais impossible à recharger.',
+      );
+    }
+
     await this.trackingService.recordSubscriptionRenewed(structureId, {
-      planType: subscription.planType,
-      billingCycle: subscription.billingCycle,
+      planType: hydratedSubscription.planType,
+      billingCycle: hydratedSubscription.billingCycle,
       source: 'owner_control',
-      targetPlan: subscription.planType,
+      targetPlan: hydratedSubscription.planType,
       structureName:
-        subscription.user?.legalName ||
-        subscription.user?.name ||
+        hydratedSubscription.user?.legalName ||
+        hydratedSubscription.user?.name ||
+        structure.legalName ||
+        structure.name ||
         `Structure ${structureId}`,
     });
 
     const after = {
-      ...this.buildSubscriptionAuditSnapshot(subscription),
+      ...this.buildSubscriptionAuditSnapshot(hydratedSubscription),
     };
 
     await this.logOwnerBillingAction(ownerUser, {
       endpoint: '/owner-control/billing/plan/activate',
       targetType: 'subscription',
-      targetId: String(subscription.id),
+      targetId: String(hydratedSubscription.id),
       operation: 'plan_activation',
       reason: input.reason,
       proofReference: input.proofReference,
@@ -2228,8 +2320,10 @@ export class OwnerControlService {
 
     return {
       ok: true,
-      message: `Plan ${resolvedPlanType} (${billingCycle}) activé pour la structure ${subscription.user?.legalName || subscription.user?.name}.`,
-      subscription: this.buildOwnerSubscriptionActivationResponse(subscription),
+      message: `Plan ${resolvedPlanType} (${billingCycle}) activé pour la structure ${hydratedSubscription.user?.legalName || hydratedSubscription.user?.name || structure.legalName || structure.name || structureId}.`,
+      subscription: this.buildOwnerSubscriptionActivationResponse(
+        hydratedSubscription,
+      ),
     };
   }
 
@@ -2320,7 +2414,7 @@ export class OwnerControlService {
 
     const [
       structure,
-      subscription,
+      rawSubscription,
       patients,
       consultations,
       activeHospitalizations,
@@ -2372,6 +2466,11 @@ export class OwnerControlService {
       throw new ForbiddenException('Structure introuvable.');
     }
 
+    const subscription = await this.subscriptionService.getNormalizedSubscriptionForUser(
+      structureId,
+      rawSubscription,
+    );
+
     const activeStaff = structure.publicId
       ? await this.getActiveStaffCountByStructure([structure.publicId])
       : new Map<string, number>();
@@ -2385,31 +2484,45 @@ export class OwnerControlService {
       monthlySurgeries: surgeries.get(String(structureId)) || 0,
     };
 
-    const metrics = subscription
-      ? {
-          staff: this.buildLimitMetric(subscription.maxStaff, usage.staff, 80),
-          patients: this.buildLimitMetric(
-            subscription.maxPatients,
-            usage.patients,
-            80,
-          ),
-          monthlyConsultations: this.buildLimitMetric(
-            subscription.maxMonthlyConsultations,
-            usage.monthlyConsultations,
-            80,
-          ),
-          activeHospitalizations: this.buildLimitMetric(
-            subscription.maxActiveHospitalizations,
-            usage.activeHospitalizations,
-            80,
-          ),
-          monthlySurgeries: this.buildLimitMetric(
-            subscription.maxMonthlySurgeries,
-            usage.monthlySurgeries,
-            80,
-          ),
-        }
-      : null;
+    const subscriptionView = this.subscriptionService.buildSubscriptionView(
+      subscription,
+    );
+    const metrics = {
+      staff: this.buildLimitMetric(subscriptionView.limits.maxStaff, usage.staff, 80),
+      patients: this.buildLimitMetric(
+        subscriptionView.limits.maxPatients,
+        usage.patients,
+        80,
+      ),
+      monthlyConsultations: this.buildLimitMetric(
+        subscriptionView.limits.maxMonthlyConsultations,
+        usage.monthlyConsultations,
+        80,
+      ),
+      activeHospitalizations: this.buildLimitMetric(
+        subscriptionView.limits.maxActiveHospitalizations,
+        usage.activeHospitalizations,
+        80,
+      ),
+      monthlySurgeries: this.buildLimitMetric(
+        subscriptionView.limits.maxMonthlySurgeries,
+        usage.monthlySurgeries,
+        80,
+      ),
+      iaConsultations: this.buildLimitMetric(
+        subscriptionView.limits.maxMonthlyIaConsultations,
+        iaQuotas.find(
+          (q: SubscriptionIaQuota) => q.quotaType === 'consultation',
+        )?.usedCalls || 0,
+        80,
+      ),
+      iaFollowups: this.buildLimitMetric(
+        subscriptionView.limits.maxMonthlyIaFollowups,
+        iaQuotas.find((q: SubscriptionIaQuota) => q.quotaType === 'followup')
+          ?.usedCalls || 0,
+        80,
+      ),
+    };
 
     const iaByType = {
       consultation:
@@ -2430,33 +2543,7 @@ export class OwnerControlService {
         isActive: structure.isActive,
         isDeleted: structure.isDeleted,
       },
-      subscription: subscription
-        ? {
-            id: subscription.id,
-            plan: subscription.planType,
-            planType: subscription.planType,
-            status: subscription.status,
-            billingCycle: subscription.billingCycle,
-            periodStart: subscription.currentPeriodStart,
-            periodEnd: subscription.currentPeriodEnd,
-            daysRemaining: subscription.getDaysRemaining(),
-            modulesEnabled: subscription.getNormalizedModulesEnabled(),
-            limits: {
-              maxStaff: subscription.maxStaff,
-              maxPatients: subscription.maxPatients,
-              maxMonthlyConsultations: subscription.maxMonthlyConsultations,
-              maxActiveHospitalizations: subscription.maxActiveHospitalizations,
-              maxMonthlySurgeries: subscription.maxMonthlySurgeries,
-            },
-            features: {
-              hasIAFeatures: subscription.hasIAFeatures,
-              hasAdvancedReports: subscription.hasAdvancedReports,
-              hasMultiDepartment: subscription.hasMultiDepartment,
-              hasApiAccess: subscription.hasApiAccess,
-              hasScheduleAccess: subscription.hasScheduleAccess,
-            },
-          }
-        : null,
+      subscription: subscriptionView,
       window: {
         from: fromDate.toISOString(),
         to: toDate.toISOString(),
@@ -2733,7 +2820,10 @@ export class OwnerControlService {
 
   private buildOwnerSubscriptionSummary(subscription: Subscription | null) {
     if (!subscription) {
+      const freePlan = getPlanConfig(PlanType.FREE);
+
       return {
+        id: null,
         planType: PlanType.FREE,
         plan: PlanType.FREE,
         status: SubscriptionStatus.TRIALING,
@@ -2741,88 +2831,102 @@ export class OwnerControlService {
         daysRemaining: null,
         currentPeriodStart: null,
         currentPeriodEnd: null,
-        monthlyPriceCents: 0,
-        currency: 'USD',
+        periodStart: null,
+        periodEnd: null,
+        monthlyPrice: freePlan.monthlyPriceCents / 100,
+        monthlyPriceCents: freePlan.monthlyPriceCents,
+        currency: freePlan.currency,
         modulesEnabled: getDefaultSubscriptionModulesEnabled(),
-        hasIAFeatures: true,
-        hasAdvancedReports: false,
-        hasMultiDepartment: false,
-        hasApiAccess: false,
-        hasScheduleAccess: false,
+        features: {
+          hasIAFeatures: freePlan.hasIAFeatures,
+          hasAdvancedReports: freePlan.hasAdvancedReports,
+          hasMultiDepartment: freePlan.hasMultiDepartment,
+          hasApiAccess: freePlan.hasApiAccess,
+          hasScheduleAccess: freePlan.hasScheduleAccess,
+        },
+        hasIAFeatures: freePlan.hasIAFeatures,
+        hasAdvancedReports: freePlan.hasAdvancedReports,
+        hasMultiDepartment: freePlan.hasMultiDepartment,
+        hasApiAccess: freePlan.hasApiAccess,
+        hasScheduleAccess: freePlan.hasScheduleAccess,
+        limits: {
+          maxStaff: freePlan.maxStaff,
+          maxPatients: freePlan.maxPatients,
+          maxMonthlyConsultations: freePlan.maxMonthlyConsultations,
+          maxActiveHospitalizations: freePlan.maxActiveHospitalizations,
+          maxMonthlySurgeries: freePlan.maxMonthlySurgeries,
+          maxMonthlyFollowups: freePlan.maxMonthlyFollowups,
+          maxMonthlyIaConsultations: freePlan.maxMonthlyIaConsultations,
+          maxMonthlyIaFollowups: freePlan.maxMonthlyIaFollowups,
+          iaConsultations: freePlan.maxMonthlyIaConsultations,
+          iaFollowups: freePlan.maxMonthlyIaFollowups,
+        },
+      };
+    }
+
+    const view = this.subscriptionService.buildSubscriptionView(subscription);
+
+    return {
+      ...view,
+      hasIAFeatures: view.features.hasIAFeatures,
+      hasAdvancedReports: view.features.hasAdvancedReports,
+      hasMultiDepartment: view.features.hasMultiDepartment,
+      hasApiAccess: view.features.hasApiAccess,
+      hasScheduleAccess: view.features.hasScheduleAccess,
+      limits: {
+        ...view.limits,
+        iaConsultations: view.limits.maxMonthlyIaConsultations,
+        iaFollowups: view.limits.maxMonthlyIaFollowups,
+      },
+    };
+  }
+
+  private buildSubscriptionAuditSnapshot(subscription: Subscription | null) {
+    if (!subscription) {
+      return {
+        status: null,
+        planType: null,
+        billingCycle: null,
+        modulesEnabled: null,
+        maxStaff: null,
+        maxPatients: null,
+        maxMonthlyConsultations: null,
+        maxActiveHospitalizations: null,
+        maxMonthlySurgeries: null,
+        maxMonthlyFollowups: null,
+        hasIAFeatures: null,
+        maxMonthlyIaConsultations: null,
+        maxMonthlyIaFollowups: null,
       };
     }
 
     ensureSubscriptionDefaults(subscription);
-
-    return {
-      id: subscription.id,
-      planType: subscription.planType,
-      plan: subscription.planType,
-      status: subscription.status,
-      billingCycle: subscription.billingCycle,
-      daysRemaining: subscription.getDaysRemaining(),
-      currentPeriodStart: subscription.currentPeriodStart,
-      currentPeriodEnd: subscription.currentPeriodEnd,
-      monthlyPriceCents: subscription.monthlyPriceCents,
-      currency: subscription.currency,
-      modulesEnabled: subscription.getNormalizedModulesEnabled(),
-      hasIAFeatures: subscription.hasIAFeatures,
-      hasAdvancedReports: subscription.hasAdvancedReports,
-      hasMultiDepartment: subscription.hasMultiDepartment,
-      hasApiAccess: subscription.hasApiAccess,
-      hasScheduleAccess: subscription.hasScheduleAccess,
-      limits: {
-        maxStaff: subscription.maxStaff,
-        maxPatients: subscription.maxPatients,
-        maxMonthlyConsultations: subscription.maxMonthlyConsultations,
-        maxActiveHospitalizations: subscription.maxActiveHospitalizations,
-        maxMonthlySurgeries: subscription.maxMonthlySurgeries,
-        iaConsultations: getPlanConfig(subscription.planType).maxMonthlyIaConsultations,
-        iaFollowups: getPlanConfig(subscription.planType).maxMonthlyIaFollowups,
-      },
-    };
-  }
-
-  private buildSubscriptionAuditSnapshot(subscription: Subscription) {
-    ensureSubscriptionDefaults(subscription);
+    const limits = this.subscriptionService.getSubscriptionLimits(subscription);
 
     return {
       status: subscription.status,
       planType: subscription.planType,
       billingCycle: subscription.billingCycle,
       modulesEnabled: subscription.getNormalizedModulesEnabled(),
-      maxStaff: subscription.maxStaff,
-      maxPatients: subscription.maxPatients,
-      maxMonthlyConsultations: subscription.maxMonthlyConsultations,
-      maxActiveHospitalizations: subscription.maxActiveHospitalizations,
-      maxMonthlySurgeries: subscription.maxMonthlySurgeries,
+      maxStaff: limits.maxStaff,
+      maxPatients: limits.maxPatients,
+      maxMonthlyConsultations: limits.maxMonthlyConsultations,
+      maxActiveHospitalizations: limits.maxActiveHospitalizations,
+      maxMonthlySurgeries: limits.maxMonthlySurgeries,
+      maxMonthlyFollowups: limits.maxMonthlyFollowups,
       hasIAFeatures: subscription.hasIAFeatures,
-      maxMonthlyIaConsultations: getPlanConfig(subscription.planType).maxMonthlyIaConsultations,
-      maxMonthlyIaFollowups: getPlanConfig(subscription.planType).maxMonthlyIaFollowups,
+      maxMonthlyIaConsultations: limits.maxMonthlyIaConsultations,
+      maxMonthlyIaFollowups: limits.maxMonthlyIaFollowups,
     };
   }
 
   private buildOwnerSubscriptionActivationResponse(subscription: Subscription) {
-    ensureSubscriptionDefaults(subscription);
+    const view = this.subscriptionService.buildSubscriptionView(subscription);
 
     return {
+      ...view,
       id: subscription.id,
       structureId: subscription.userId,
-      plan: subscription.planType,
-      planType: subscription.planType,
-      status: subscription.status,
-      billingCycle: subscription.billingCycle,
-      modulesEnabled: subscription.getNormalizedModulesEnabled(),
-      limits: {
-        maxStaff: subscription.maxStaff,
-        maxPatients: subscription.maxPatients,
-        maxMonthlyConsultations: subscription.maxMonthlyConsultations,
-        maxActiveHospitalizations: subscription.maxActiveHospitalizations,
-        maxMonthlySurgeries: subscription.maxMonthlySurgeries,
-      },
-      periodStart: subscription.currentPeriodStart,
-      periodEnd: subscription.currentPeriodEnd,
-      daysRemaining: subscription.getDaysRemaining(),
     };
   }
 
@@ -3087,11 +3191,19 @@ export class OwnerControlService {
     alertThresholdPercent: number,
   ) {
     const used = Number(usedValue || 0);
+    const isUnlimitedLimit =
+      typeof limitValue === 'number' &&
+      Number.isFinite(limitValue) &&
+      limitValue < 0;
     const hasLimit =
       typeof limitValue === 'number' &&
       Number.isFinite(limitValue) &&
       limitValue > 0;
-    const limit = hasLimit ? Number(limitValue) : null;
+    const limit = hasLimit
+      ? Number(limitValue)
+      : isUnlimitedLimit
+        ? -1
+        : null;
     const usagePercent = hasLimit
       ? Number(((used / (limit as number)) * 100).toFixed(2))
       : null;
@@ -3108,7 +3220,11 @@ export class OwnerControlService {
       used,
       limit,
       usagePercent,
-      remaining: hasLimit ? Math.max((limit as number) - used, 0) : null,
+      remaining: hasLimit
+        ? Math.max((limit as number) - used, 0)
+        : isUnlimitedLimit
+          ? -1
+          : null,
       state,
     };
   }

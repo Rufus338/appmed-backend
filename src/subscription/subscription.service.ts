@@ -42,6 +42,8 @@ type LimitType =
   | 'hospitalizations'
   | 'surgeries';
 
+type PaidPlanType = 'starter' | 'professional' | 'pro_plus' | 'enterprise';
+
 @Injectable()
 export class SubscriptionService {
   private readonly logger = new Logger(SubscriptionService.name);
@@ -82,6 +84,92 @@ export class SubscriptionService {
     }
 
     return this.normalizeSubscriptionState(subscription);
+  }
+
+  async getNormalizedSubscriptionForUser(
+    userId: number,
+    existingSubscription?: Subscription | null,
+  ): Promise<Subscription> {
+    if (existingSubscription) {
+      return this.normalizeSubscriptionState(existingSubscription);
+    }
+
+    return this.getOrCreateDefaultSubscription(userId);
+  }
+
+  getSubscriptionLimits(
+    subscription: Pick<
+      Subscription,
+      | 'planType'
+      | 'maxStaff'
+      | 'maxPatients'
+      | 'maxMonthlyConsultations'
+      | 'maxActiveHospitalizations'
+      | 'maxMonthlySurgeries'
+    >,
+  ) {
+    const config = getPlanConfig(subscription.planType);
+
+    return {
+      maxStaff: subscription.maxStaff,
+      maxPatients: subscription.maxPatients,
+      maxMonthlyConsultations: subscription.maxMonthlyConsultations,
+      maxActiveHospitalizations: subscription.maxActiveHospitalizations,
+      maxMonthlySurgeries: subscription.maxMonthlySurgeries,
+      maxMonthlyFollowups: config.maxMonthlyFollowups,
+      maxMonthlyIaConsultations: config.maxMonthlyIaConsultations,
+      maxMonthlyIaFollowups: config.maxMonthlyIaFollowups,
+    };
+  }
+
+  getSubscriptionFeatures(
+    subscription: Pick<
+      Subscription,
+      | 'hasIAFeatures'
+      | 'hasAdvancedReports'
+      | 'hasMultiDepartment'
+      | 'hasApiAccess'
+      | 'hasScheduleAccess'
+    >,
+  ) {
+    return {
+      hasIAFeatures: subscription.hasIAFeatures,
+      hasAdvancedReports: subscription.hasAdvancedReports,
+      hasMultiDepartment: subscription.hasMultiDepartment,
+      hasApiAccess: subscription.hasApiAccess,
+      hasScheduleAccess: subscription.hasScheduleAccess,
+    };
+  }
+
+  buildSubscriptionView(subscription: Subscription) {
+    ensureSubscriptionDefaults(subscription);
+
+    const config = getPlanConfig(subscription.planType);
+
+    return {
+      id: subscription.id,
+      plan: subscription.planType,
+      planType: subscription.planType,
+      status: subscription.status,
+      billingCycle: subscription.billingCycle,
+      monthlyPrice: (subscription.monthlyPriceCents ?? config.monthlyPriceCents) / 100,
+      monthlyPriceCents: subscription.monthlyPriceCents ?? config.monthlyPriceCents,
+      currency: subscription.currency || config.currency,
+      currentPeriodStart: subscription.currentPeriodStart ?? null,
+      currentPeriodEnd: subscription.currentPeriodEnd ?? null,
+      periodStart: subscription.currentPeriodStart ?? null,
+      periodEnd: subscription.currentPeriodEnd ?? null,
+      daysRemaining: this.resolveDaysRemaining(subscription),
+      trialStart: subscription.trialStart ?? null,
+      trialEnd: subscription.trialEnd ?? null,
+      trialDaysRemaining: this.resolveTrialDaysRemaining(subscription),
+      modulesEnabled: this.getNormalizedModulesEnabled(subscription),
+      limits: this.getSubscriptionLimits(subscription),
+      features: this.getSubscriptionFeatures(subscription),
+      isActive: this.isSubscriptionActive(subscription),
+      isTrialing: this.isSubscriptionTrialing(subscription),
+      canceledAt: subscription.canceledAt ?? null,
+    };
   }
 
   getPlansInfo() {
@@ -245,8 +333,29 @@ export class SubscriptionService {
 
   async activatePlanForUser(
     userId: number,
-    planType: 'starter' | 'professional' | 'pro_plus' | 'enterprise',
+    planType: PaidPlanType,
+    billingCycle: SubscriptionBillingCycle | string =
+      SubscriptionBillingCycle.MONTHLY,
   ) {
+    const subscription = await this.activatePlanSubscription(
+      userId,
+      planType,
+      billingCycle,
+    );
+
+    return {
+      ok: true,
+      message: `Plan ${subscription.planType} activé avec succès.`,
+      subscription: this.buildSubscriptionView(subscription),
+    };
+  }
+
+  async activatePlanSubscription(
+    userId: number,
+    planType: PaidPlanType,
+    billingCycle: SubscriptionBillingCycle | string =
+      SubscriptionBillingCycle.MONTHLY,
+  ): Promise<Subscription> {
     const subscription = await this.getOrCreateDefaultSubscription(userId);
 
     if (subscription.status !== SubscriptionStatus.TRIALING) {
@@ -261,7 +370,7 @@ export class SubscriptionService {
     }
 
     applyPlanConfig(subscription, resolvedPlan);
-    subscription.billingCycle = SubscriptionBillingCycle.MONTHLY;
+    subscription.billingCycle = normalizeBillingCycle(billingCycle);
     subscription.status = SubscriptionStatus.ACTIVE;
     subscription.paymentProvider = SubscriptionPaymentProvider.MANUAL;
     subscription.externalCustomerId = undefined;
@@ -279,36 +388,9 @@ export class SubscriptionService {
       this.getBillingDays(subscription.billingCycle),
     );
 
-    await this.persistSubscription(subscription);
+    const saved = await this.persistSubscription(subscription);
     await this.quotaService.resetMonthlyQuota(userId);
-
-    return {
-      ok: true,
-      message: `Plan ${resolvedPlan} activé avec succès.`,
-      subscription: {
-        id: subscription.id,
-        plan: subscription.planType,
-        planType: subscription.planType,
-        status: subscription.status,
-        billingCycle: subscription.billingCycle,
-        modulesEnabled: this.getNormalizedModulesEnabled(subscription),
-        limits: {
-          maxStaff: subscription.maxStaff,
-          maxPatients: subscription.maxPatients,
-          maxMonthlyConsultations: subscription.maxMonthlyConsultations,
-          maxActiveHospitalizations: subscription.maxActiveHospitalizations,
-          maxMonthlySurgeries: subscription.maxMonthlySurgeries,
-        },
-        features: {
-          hasIA: subscription.hasIAFeatures,
-          hasReports: subscription.hasAdvancedReports,
-          hasMultiDept: subscription.hasMultiDepartment,
-          hasSchedule: subscription.hasScheduleAccess,
-        },
-        periodStart: subscription.currentPeriodStart,
-        periodEnd: subscription.currentPeriodEnd,
-      },
-    };
+    return saved;
   }
 
   async processExpiredManualSubscriptions(
@@ -633,6 +715,45 @@ export class SubscriptionService {
     subscription: Pick<Subscription, 'modulesEnabled'> | null | undefined,
   ) {
     return normalizeSubscriptionModulesEnabled(subscription?.modulesEnabled);
+  }
+
+  private resolveDaysRemaining(
+    subscription: Pick<Subscription, 'currentPeriodEnd'> &
+      Partial<Pick<Subscription, 'getDaysRemaining'>>,
+  ): number {
+    if (typeof subscription.getDaysRemaining === 'function') {
+      return subscription.getDaysRemaining();
+    }
+
+    if (!subscription.currentPeriodEnd) return 0;
+
+    const end = new Date(subscription.currentPeriodEnd);
+    if (Number.isNaN(end.getTime())) return 0;
+
+    const diff = end.getTime() - Date.now();
+    return Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)));
+  }
+
+  private resolveTrialDaysRemaining(
+    subscription: Pick<Subscription, 'trialEnd' | 'status'> &
+      Partial<Pick<Subscription, 'getTrialDaysRemaining'>>,
+  ): number {
+    if (typeof subscription.getTrialDaysRemaining === 'function') {
+      return subscription.getTrialDaysRemaining();
+    }
+
+    if (
+      !subscription.trialEnd ||
+      subscription.status !== SubscriptionStatus.TRIALING
+    ) {
+      return 0;
+    }
+
+    const end = new Date(subscription.trialEnd);
+    if (Number.isNaN(end.getTime())) return 0;
+
+    const diff = end.getTime() - Date.now();
+    return Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)));
   }
 
   private isSubscriptionActive(

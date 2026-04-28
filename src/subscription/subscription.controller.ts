@@ -9,6 +9,7 @@ import {
   SUBSCRIPTION_READ_ROLES,
 } from '../staff/permissions/role-groups';
 import { ChangePlanDto } from './dto/subscription.dto';
+import { SubscriptionBillingCycle } from './subscription.entity';
 
 const WHATSAPP_CONTACT_URL = 'https://wa.me/243981877500';
 
@@ -29,42 +30,15 @@ export class SubscriptionController {
     const userId = req.user.userId;
     const subscription =
       await this.subscriptionService.getOrCreateDefaultSubscription(userId);
+    const subscriptionView =
+      this.subscriptionService.buildSubscriptionView(subscription);
 
     return {
       subscription: {
-        id: subscription.id,
-        plan: subscription.planType,
-        planType: subscription.planType,
-        status: subscription.status,
-        billingCycle: subscription.billingCycle,
-        monthlyPrice: subscription.monthlyPriceCents / 100,
-        currency: subscription.currency,
-        currentPeriodStart: subscription.currentPeriodStart,
-        currentPeriodEnd: subscription.currentPeriodEnd,
-        daysRemaining: subscription.getDaysRemaining(),
-        trialEnd: subscription.trialEnd,
-        trialDaysRemaining: subscription.getTrialDaysRemaining(),
-        modulesEnabled: subscription.getNormalizedModulesEnabled(),
-        limits: {
-          maxStaff: subscription.maxStaff,
-          maxPatients: subscription.maxPatients,
-          maxMonthlyConsultations: subscription.maxMonthlyConsultations,
-          maxActiveHospitalizations: subscription.maxActiveHospitalizations,
-          maxMonthlySurgeries: subscription.maxMonthlySurgeries,
-        },
-        features: {
-          hasIAFeatures: subscription.hasIAFeatures,
-          hasAdvancedReports: subscription.hasAdvancedReports,
-          hasMultiDepartment: subscription.hasMultiDepartment,
-          hasApiAccess: subscription.hasApiAccess,
-          hasScheduleAccess: subscription.hasScheduleAccess,
-        },
-        isActive: subscription.isActive(),
-        isTrialing: subscription.isTrialing(),
-        canceledAt: subscription.canceledAt,
+        ...subscriptionView,
         expiresSoon:
           subscription.status !== 'expired' &&
-          subscription.getDaysRemaining() <= 7,
+          subscriptionView.daysRemaining <= 7,
       },
       paymentStatus: 'disabled',
       renewalContact: WHATSAPP_CONTACT_URL,
@@ -170,6 +144,7 @@ export class SubscriptionController {
     @Body()
     body: {
       planType: 'starter' | 'professional' | 'pro_plus' | 'enterprise';
+      billingCycle?: SubscriptionBillingCycle | 'monthly' | 'yearly';
       reason?: string;
     },
   ) {
@@ -177,6 +152,7 @@ export class SubscriptionController {
     const result = await this.subscriptionService.activatePlanForUser(
       userId,
       body.planType,
+      body.billingCycle,
     );
     await this.trackingService.recordSubscriptionRenewed(userId, {
       planType: result.subscription.planType,

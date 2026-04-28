@@ -52,6 +52,9 @@ describe('SubscriptionController - activatePlan', () => {
             maxMonthlyConsultations: 200,
             maxActiveHospitalizations: 100,
             maxMonthlySurgeries: 50,
+            maxMonthlyFollowups: 100,
+            maxMonthlyIaConsultations: 100,
+            maxMonthlyIaFollowups: 50,
           },
           periodStart: new Date(),
           periodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
@@ -69,7 +72,11 @@ describe('SubscriptionController - activatePlan', () => {
       expect(result.ok).toBe(true);
       expect(result.subscription.planType).toBe('starter');
       expect(result.subscription.status).toBe('active');
-      expect(service.activatePlanForUser).toHaveBeenCalledWith(1, 'starter');
+      expect(service.activatePlanForUser).toHaveBeenCalledWith(
+        1,
+        'starter',
+        undefined,
+      );
     });
 
     it('should activate PROFESSIONAL plan successfully', async () => {
@@ -86,10 +93,16 @@ describe('SubscriptionController - activatePlan', () => {
             maxMonthlyConsultations: 600,
             maxActiveHospitalizations: 300,
             maxMonthlySurgeries: 200,
+            maxMonthlyFollowups: 250,
+            maxMonthlyIaConsultations: 250,
+            maxMonthlyIaFollowups: 100,
           },
           features: {
-            hasMultiDept: true,
-            hasSchedule: true,
+            hasIAFeatures: true,
+            hasAdvancedReports: true,
+            hasMultiDepartment: true,
+            hasApiAccess: true,
+            hasScheduleAccess: true,
           },
           periodStart: new Date(),
           periodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
@@ -110,6 +123,7 @@ describe('SubscriptionController - activatePlan', () => {
       expect(service.activatePlanForUser).toHaveBeenCalledWith(
         1,
         'professional',
+        undefined,
       );
     });
 
@@ -127,10 +141,16 @@ describe('SubscriptionController - activatePlan', () => {
             maxMonthlyConsultations: -1,
             maxActiveHospitalizations: -1,
             maxMonthlySurgeries: -1,
+            maxMonthlyFollowups: -1,
+            maxMonthlyIaConsultations: -1,
+            maxMonthlyIaFollowups: -1,
           },
           features: {
-            hasMultiDept: true,
-            hasSchedule: true,
+            hasIAFeatures: true,
+            hasAdvancedReports: true,
+            hasMultiDepartment: true,
+            hasApiAccess: true,
+            hasScheduleAccess: true,
           },
           periodStart: new Date(),
           periodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
@@ -148,7 +168,39 @@ describe('SubscriptionController - activatePlan', () => {
       expect(result.ok).toBe(true);
       expect(result.subscription.planType).toBe('enterprise');
       expect(result.subscription.limits.maxStaff).toBe(-1); // unlimited
-      expect(service.activatePlanForUser).toHaveBeenCalledWith(1, 'enterprise');
+      expect(service.activatePlanForUser).toHaveBeenCalledWith(
+        1,
+        'enterprise',
+        undefined,
+      );
+    });
+
+    it('should forward billingCycle when provided', async () => {
+      const mockResponse: any = {
+        ok: true,
+        message: 'Plan professional activé avec succès.',
+        subscription: {
+          id: 100,
+          planType: 'professional',
+          status: 'active',
+          billingCycle: 'yearly',
+        },
+      };
+
+      jest
+        .spyOn(service, 'activatePlanForUser')
+        .mockResolvedValue(mockResponse);
+
+      await controller.activatePlan(mockRequest, {
+        planType: 'professional',
+        billingCycle: 'yearly',
+      });
+
+      expect(service.activatePlanForUser).toHaveBeenCalledWith(
+        1,
+        'professional',
+        'yearly',
+      );
     });
 
     it('should pass userId from request to service', async () => {
@@ -167,6 +219,7 @@ describe('SubscriptionController - activatePlan', () => {
       expect(service.activatePlanForUser).toHaveBeenCalledWith(
         mockRequest.user.userId,
         'starter',
+        undefined,
       );
     });
 
@@ -206,10 +259,16 @@ describe('SubscriptionController - activatePlan', () => {
             maxMonthlyConsultations: 200,
             maxActiveHospitalizations: 100,
             maxMonthlySurgeries: 50,
+            maxMonthlyFollowups: 100,
+            maxMonthlyIaConsultations: 100,
+            maxMonthlyIaFollowups: 50,
           },
           features: {
-            hasIA: true,
-            hasReports: true,
+            hasIAFeatures: true,
+            hasAdvancedReports: true,
+            hasMultiDepartment: false,
+            hasApiAccess: false,
+            hasScheduleAccess: true,
           },
           periodStart: new Date().toISOString(),
           periodEnd: new Date(
@@ -256,7 +315,11 @@ describe('SubscriptionController - activatePlan', () => {
         planType: undefined as any,
       });
 
-      expect(service.activatePlanForUser).toHaveBeenCalledWith(1, undefined);
+      expect(service.activatePlanForUser).toHaveBeenCalledWith(
+        1,
+        undefined,
+        undefined,
+      );
     });
 
     it('should validate planType is one of allowed values', async () => {
@@ -327,7 +390,7 @@ describe('SubscriptionController - activatePlan', () => {
             maxMonthlySurgeries: 200,
           },
           features: {
-            hasIA: true, // IA should still be true
+            hasIAFeatures: true, // IA should still be true
           },
         },
       };
@@ -340,7 +403,7 @@ describe('SubscriptionController - activatePlan', () => {
         planType: 'professional',
       });
 
-      expect(result.subscription.features.hasIA).toBe(true);
+      expect(result.subscription.features.hasIAFeatures).toBe(true);
     });
   });
 
