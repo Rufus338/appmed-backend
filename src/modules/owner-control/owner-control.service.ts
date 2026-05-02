@@ -2203,6 +2203,13 @@ export class OwnerControlService {
       nextStatus === SubscriptionStatus.CANCELED ? new Date() : undefined;
     await this.subscriptionRepository.save(subscription);
 
+    if (
+      nextStatus === SubscriptionStatus.ACTIVE ||
+      nextStatus === SubscriptionStatus.TRIALING
+    ) {
+      await this.quotaService.resetMonthlyQuota(structureId);
+    }
+
     const after = {
       status: subscription.status,
       canceledAt: subscription.canceledAt,
