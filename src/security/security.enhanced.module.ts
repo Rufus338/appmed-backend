@@ -31,7 +31,6 @@ import { IntrusionDetectionGuard } from './guards/intrusion-detection.guard';
 // Policies
 import { BasePolicy } from './policies/base.policy';
 import { PatientPolicy } from './policies/patient.policy';
-import { RedisCacheModule } from '../cache/redis-cache.module';
 
 @Global()
 @Module({
@@ -50,7 +49,9 @@ import { RedisCacheModule } from '../cache/redis-cache.module';
     //     password: process.env.REDIS_PASSWORD,
     //   },
     // }),
-    RateLimitingModule,    RedisCacheModule, // ✅ HIGH-02: RedisCacheService pour IDS multi-instances  ],
+    RateLimitingModule,
+    RedisCacheModule, // ✅ HIGH-02: RedisCacheService pour IDS multi-instances
+  ],
   providers: [
     // Core Security Services
     EncryptionService,
