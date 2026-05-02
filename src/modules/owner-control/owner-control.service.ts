@@ -126,11 +126,13 @@ export class OwnerControlService {
   async getOverview() {
     const now = new Date();
     const last24h = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const periodMonth = now.toISOString().slice(0, 7);
 
     const [
       totalUsers,
       activeUsers,
       blockedUsers,
+      trialingUsers,
       totalIdentities,
       totalMemberships,
       activeMemberships,
@@ -140,6 +142,7 @@ export class OwnerControlService {
       auditEvents24h,
       auditFailures24h,
       accessDenied24h,
+      tenantUsers,
     ] = await Promise.all([
       this.userRepository.count(),
       this.userRepository.count({
@@ -147,6 +150,9 @@ export class OwnerControlService {
       }),
       this.userRepository.count({
         where: [{ isActive: false }, { isDeleted: true }],
+      }),
+      this.subscriptionRepository.count({
+        where: { status: SubscriptionStatus.TRIALING },
       }),
       this.identityRepository.count(),
       this.membershipRepository.count(),
@@ -172,13 +178,59 @@ export class OwnerControlService {
           action: AuditAction.ACCESS_DENIED,
         },
       }),
+      this.userRepository.find({
+        where: { role: UserRole.USER },
+        select: ['id'],
+      }),
     ]);
+
+    const tenantUserIds = tenantUsers
+      .map((user: User) => user.id)
+      .filter((id: number | null | undefined): id is number =>
+        Number.isFinite(id),
+      );
+
+    const overviewQuotaUsages = tenantUserIds.length
+      ? await this.quotaUsageRepository.find({
+          where: {
+            userId: In(tenantUserIds),
+            module: In([
+              QuotaModuleType.STAFF,
+              QuotaModuleType.PATIENTS,
+              QuotaModuleType.CONSULTATIONS,
+            ]),
+            periodMonth,
+          },
+        })
+      : [];
+
+    const totalUsageByModule = overviewQuotaUsages.reduce(
+      (
+        acc: Record<
+          | QuotaModuleType.STAFF
+          | QuotaModuleType.PATIENTS
+          | QuotaModuleType.CONSULTATIONS,
+          number
+        >,
+        usage: QuotaUsage,
+      ) => {
+        const key = usage.module as keyof typeof acc;
+        acc[key] = (acc[key] || 0) + Number(usage.usedCount || 0);
+        return acc;
+      },
+      {
+        [QuotaModuleType.STAFF]: 0,
+        [QuotaModuleType.PATIENTS]: 0,
+        [QuotaModuleType.CONSULTATIONS]: 0,
+      } as Record<QuotaModuleType.STAFF | QuotaModuleType.PATIENTS | QuotaModuleType.CONSULTATIONS, number>,
+    );
 
     return {
       cards: {
         totalUsers,
         activeUsers,
         blockedUsers,
+        trialing: trialingUsers,
         totalStaffIdentities: totalIdentities,
         totalMemberships,
         activeMemberships,
@@ -188,6 +240,15 @@ export class OwnerControlService {
         auditEvents24h,
         auditFailures24h,
         accessDenied24h,
+      },
+      usage: {
+        staff: this.buildLimitMetric(null, totalUsageByModule[QuotaModuleType.STAFF], 80),
+        patients: this.buildLimitMetric(null, totalUsageByModule[QuotaModuleType.PATIENTS], 80),
+        consultations: this.buildLimitMetric(
+          null,
+          totalUsageByModule[QuotaModuleType.CONSULTATIONS],
+          80,
+        ),
       },
       generatedAt: now.toISOString(),
     };
@@ -531,6 +592,7 @@ export class OwnerControlService {
             where: {
               userId: In(structureIds),
               module: In([
+                QuotaModuleType.STAFF,
                 QuotaModuleType.PATIENTS,
                 QuotaModuleType.CONSULTATIONS,
                 QuotaModuleType.HOSPITALIZATIONS,
@@ -565,6 +627,11 @@ export class OwnerControlService {
           quotaUsageIndex,
           structure.id,
           QuotaModuleType.PATIENTS,
+        );
+        const staffQuotaUsed = this.getQuotaUsageCount(
+          quotaUsageIndex,
+          structure.id,
+          QuotaModuleType.STAFF,
         );
         const consultationsQuotaUsed = this.getQuotaUsageCount(
           quotaUsageIndex,
@@ -624,7 +691,7 @@ export class OwnerControlService {
           ),
           ordonnances: this.buildLimitMetric(undefined, totalOrdonnances, 80),
           examens: this.buildLimitMetric(undefined, totalExamens, 80),
-          staff: this.buildLimitMetric(limits.maxStaff, totalStaff, 80),
+          staff: this.buildLimitMetric(limits.maxStaff, staffQuotaUsed, 80),
           iaConsultations: this.buildLimitMetric(
             limits.maxMonthlyIaConsultations ?? limits.iaConsultations,
             iaConsultationsUsed,
@@ -650,6 +717,7 @@ export class OwnerControlService {
           isDeleted: structure.isDeleted,
           totalPatients,
           totalConsultations,
+          activeStaffCount: totalStaff,
           usage,
           quotaUsage: usage,
           subscription: subSummary,
@@ -1682,6 +1750,7 @@ export class OwnerControlService {
         where: {
           userId: In(structureIds),
           module: In([
+            QuotaModuleType.STAFF,
             QuotaModuleType.PATIENTS,
             QuotaModuleType.CONSULTATIONS,
             QuotaModuleType.HOSPITALIZATIONS,
@@ -1708,7 +1777,11 @@ export class OwnerControlService {
       const metrics = {
         staff: this.buildLimitMetric(
           planLimits.maxStaff,
-          activeStaffByStructure.get(structurePublicId) || 0,
+          this.getQuotaUsageCount(
+            quotaUsageIndex,
+            sub.userId,
+            QuotaModuleType.STAFF,
+          ),
           alertThresholdPercent,
         ),
         patients: this.buildLimitMetric(
@@ -1782,6 +1855,7 @@ export class OwnerControlService {
         planType: sub.planType,
         status: sub.status,
         paymentProvider: sub.paymentProvider,
+        activeStaffCount: activeStaffByStructure.get(structurePublicId) || 0,
         period: {
           from: fromDate.toISOString(),
           to: toDate.toISOString(),
@@ -2578,6 +2652,7 @@ export class OwnerControlService {
         where: {
           userId: structureId,
           module: In([
+            QuotaModuleType.STAFF,
             QuotaModuleType.PATIENTS,
             QuotaModuleType.CONSULTATIONS,
             QuotaModuleType.HOSPITALIZATIONS,
@@ -2610,6 +2685,11 @@ export class OwnerControlService {
       structureId,
       QuotaModuleType.PATIENTS,
     );
+    const staffQuotaUsed = this.getQuotaUsageCount(
+      quotaUsageIndex,
+      structureId,
+      QuotaModuleType.STAFF,
+    );
     const consultationsQuotaUsed = this.getQuotaUsageCount(
       quotaUsageIndex,
       structureId,
@@ -2633,6 +2713,8 @@ export class OwnerControlService {
 
     const usage = {
       staff: activeStaff.get(structure.publicId) || 0,
+      activeStaffCount: activeStaff.get(structure.publicId) || 0,
+      staffCycleUsed: staffQuotaUsed,
       patients: patientsQuotaUsed,
       monthlyConsultations: consultationsQuotaUsed,
       activeHospitalizations: hospitalizationsQuotaUsed,
@@ -2644,7 +2726,7 @@ export class OwnerControlService {
     const metrics = {
       staff: this.buildLimitMetric(
         subscriptionView.limits.maxStaff,
-        usage.staff,
+        staffQuotaUsed,
         80,
       ),
       patients: this.buildLimitMetric(

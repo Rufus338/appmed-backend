@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import { randomBytes } from 'crypto';
 import * as argon2 from 'argon2';
 import { AuthAccount } from '../../auth/entities/auth-account.entity';
@@ -30,6 +30,7 @@ import { EmailService } from '../../email/email.service';
 import { AuditService } from '../../audit/audit.service';
 import { AuditAction, AuditResourceType } from '../../audit/audit.entity';
 import { QuotaService } from '../../quota/services/quota.service';
+import { QuotaModuleType } from '../../quota/quota.types';
 // ✅ PHASE 6 Imports
 import {
   RedisInvitationStore,
@@ -340,6 +341,18 @@ export class InvitationService {
       // 2. Vérifier si identity existe
       let identity = await this.findIdentityByEmail(invitation.email);
       let authAccount: AuthAccount;
+      const structureOwner = this.quotaService
+        ? await this.userRepository.findOne({
+            where: { publicId: invitation.structureId },
+            select: ['id'],
+          })
+        : null;
+
+      if (this.quotaService && !structureOwner) {
+        throw new NotFoundException(
+          'Structure liée à l’invitation introuvable',
+        );
+      }
 
       if (identity?.authAccount) {
         // CAS A: Identity + AuthAccount existent déjà
@@ -349,6 +362,7 @@ export class InvitationService {
         );
       } else if (identity && !identity.authAccount) {
         // CAS A.2: Identity existe SANS AuthAccount → Créer l'AuthAccount
+        const existingIdentity = identity;
         this.logger.log(
           `ℹ️ Identity existe sans AuthAccount, création en cours...`,
         );
@@ -365,15 +379,16 @@ export class InvitationService {
           passwordHash,
           isActive: true,
           emailVerified: true,
-          identity: identity,
+          identity: existingIdentity,
         });
 
         const savedAuthAccount =
           await this.authAccountRepository.save(authAccount);
 
         // Mise à jour relation bidirectionnelle
-        identity.authAccount = savedAuthAccount;
-        await this.identityRepository.save(identity);
+        existingIdentity.authAccount = savedAuthAccount;
+        await this.identityRepository.save(existingIdentity);
+        identity = existingIdentity;
       } else {
         // CAS B: Créer nouvelle identity + AuthAccount
         if (!password) {
@@ -394,7 +409,8 @@ export class InvitationService {
           dataProcessingConsent: true,
         });
 
-        identity = await this.identityRepository.save(identity);
+        const createdIdentity = await this.identityRepository.save(identity);
+        identity = createdIdentity;
 
         // ✅ ÉTAPE 2: Créer AuthAccount avec la relation à Identity
         const passwordHash = await argon2.hash(password);
@@ -403,20 +419,29 @@ export class InvitationService {
           passwordHash,
           isActive: true,
           emailVerified: true,
-          identity: identity, // 🔗 Lier l'Identity ICI, avant de sauvegarder
+          identity: createdIdentity, // 🔗 Lier l'Identity ICI, avant de sauvegarder
         });
 
         const savedAuthAccount =
           await this.authAccountRepository.save(authAccount);
 
         // ✅ ÉTAPE 3: Mise à jour pour liaison bidirectionnelle
-        identity.authAccount = savedAuthAccount;
-        await this.identityRepository.save(identity);
+        createdIdentity.authAccount = savedAuthAccount;
+        await this.identityRepository.save(createdIdentity);
+        identity = createdIdentity;
+      }
+
+      if (!identity) {
+        throw new NotFoundException(
+          'Identité liée à l’invitation introuvable',
+        );
       }
 
       // 3. Créer ou activer membership — dans une transaction avec vérification de la limite
       let membership: StaffMembership;
-      membership = await this.dataSource.transaction(async (tx) => {
+      const persistMembership = async (
+        tx: EntityManager,
+      ): Promise<StaffMembership> => {
         // CHECK STAFF LIMIT: atomically count active staff + enforce plan limit
         // within the same transaction that creates the membership row.
         if (this.quotaService) {
@@ -471,7 +496,20 @@ export class InvitationService {
         }
 
         return m;
-      });
+      };
+
+      membership = this.quotaService && structureOwner
+        ? await this.quotaService.executeWithQuota(
+            structureOwner.id,
+            QuotaModuleType.STAFF,
+            persistMembership,
+            {
+              metadata: {
+                endpoint: '/staff/accept-invitation',
+              },
+            },
+          )
+        : await this.dataSource.transaction(persistMembership);
 
       // 5. Marquer invitation comme acceptée
       await this.redisStore.update(invitation.id, {

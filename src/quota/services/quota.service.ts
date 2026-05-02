@@ -554,8 +554,12 @@ export class QuotaService {
 
     subscription = await this.normalizeSubscriptionState(subscription, em);
 
-    const config = getPlanConfig(subscription.planType);
-    const maxStaff = config.maxStaff;
+    const maxStaff = await this.getEffectiveLimit(
+      userId,
+      QuotaModuleType.STAFF,
+      subscription,
+      em,
+    );
 
     if (maxStaff < 0) return; // Unlimited
 
@@ -1030,6 +1034,8 @@ export class QuotaService {
     const config = getPlanConfig(subscription.planType);
 
     switch (module) {
+      case QuotaModuleType.STAFF:
+        return config.maxStaff;
       case QuotaModuleType.PATIENTS:
         return config.maxPatients;
       case QuotaModuleType.CONSULTATIONS:

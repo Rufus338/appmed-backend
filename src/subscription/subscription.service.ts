@@ -196,24 +196,21 @@ export class SubscriptionService {
     monthEnd.setMilliseconds(-1);
 
     const [
-      user,
       patientsState,
       consultationsState,
       hospitalizationsState,
+      staffState,
       iaConsultationsState,
       iaFollowupsState,
       monthlySurgeries,
     ] = await Promise.all([
-      this.userRepo.findOne({
-        where: { id: userId },
-        select: ['id', 'publicId'],
-      }),
       this.quotaService.getQuotaState(userId, QuotaModuleType.PATIENTS),
       this.quotaService.getQuotaState(userId, QuotaModuleType.CONSULTATIONS),
       this.quotaService.getQuotaState(
         userId,
         QuotaModuleType.HOSPITALIZATIONS,
       ),
+      this.quotaService.getQuotaState(userId, QuotaModuleType.STAFF),
       this.quotaService.getQuotaState(
         userId,
         QuotaModuleType.IA_CONSULTATIONS,
@@ -221,8 +218,6 @@ export class SubscriptionService {
       this.quotaService.getQuotaState(userId, QuotaModuleType.IA_FOLLOWUPS),
       this.resolveMonthlySurgeriesCount(userId, monthStart, monthEnd),
     ]);
-
-    const activeStaff = await this.resolveActiveStaffCount(user?.publicId);
 
     return {
       quotas: {
@@ -242,9 +237,9 @@ export class SubscriptionService {
           hospitalizationsState.limit,
         ),
         staff: this.buildQuotaMetric(
-          'Personnel',
-          activeStaff,
-          subscriptionView.limits.maxStaff,
+          'Personnel (ce cycle)',
+          staffState.used,
+          staffState.limit,
         ),
         surgeries: this.buildQuotaMetric(
           'Chirurgies',

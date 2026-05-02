@@ -1,4 +1,5 @@
 export enum QuotaModuleType {
+  STAFF = 'staff',
   PATIENTS = 'patients',
   CONSULTATIONS = 'consultations',
   HOSPITALIZATIONS = 'hospitalizations',
