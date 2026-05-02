@@ -169,7 +169,7 @@ try {
           .default('development'),
 
         // Base de données : on autorise l'absence de certains champs si DATABASE_URL est fourni
-        DATABASE_URL: Joi.string().uri().optional(),
+        DATABASE_URL: Joi.string().uri().empty('').optional(),
         DATABASE_HOST: Joi.string().default('localhost'),
         DATABASE_PORT: Joi.number().default(5432),
         DATABASE_USERNAME: Joi.string().default('postgres'),
@@ -195,26 +195,26 @@ try {
         JWT_REFRESH_EXPIRES_IN: Joi.string().default('7d'),
         BCRYPT_SALT_ROUNDS: Joi.number().default(12),
 
-        SMTP_HOST: Joi.string().optional().default('localhost'),
-        SMTP_PORT: Joi.number().optional().default(587),
-        SMTP_USER: Joi.string().optional().default('dev-smtp-user'),
-        SMTP_PASS: Joi.string().optional().default('dev-smtp-pass'),
-        APP_URL: Joi.string().uri().optional().default('http://localhost:3000'),
+        SMTP_HOST: Joi.string().empty('').optional().default('localhost'),
+        SMTP_PORT: Joi.number().empty('').optional().default(587),
+        SMTP_USER: Joi.string().empty('').optional().default('dev-smtp-user'),
+        SMTP_PASS: Joi.string().empty('').optional().default('dev-smtp-pass'),
+        APP_URL: Joi.string().uri().empty('').optional().default('http://localhost:3000'),
 
         // Rate limiting
-        THROTTLE_TTL: Joi.number().default(900),
-        THROTTLE_LIMIT: Joi.number().default(100),
+        THROTTLE_TTL: Joi.number().empty('').default(900),
+        THROTTLE_LIMIT: Joi.number().empty('').default(100),
 
         // Redis (optionnel - désactivé par défaut)
-        REDIS_ENABLED: Joi.string().default('false'),
-        REDIS_HOST: Joi.string().default('localhost'),
-        REDIS_PORT: Joi.number().default(6379),
-        REDIS_PASSWORD: Joi.string().optional(),
-        CACHE_TTL: Joi.number().default(600),
-        CACHE_MAX: Joi.number().default(1000),
+        REDIS_ENABLED: Joi.string().empty('').default('false'),
+        REDIS_HOST: Joi.string().empty('').default('localhost'),
+        REDIS_PORT: Joi.number().empty('').default(6379),
+        REDIS_PASSWORD: Joi.string().empty('').optional(),
+        CACHE_TTL: Joi.number().empty('').default(600),
+        CACHE_MAX: Joi.number().empty('').default(1000),
 
         // Sentry (optionnel)
-        SENTRY_DSN: Joi.string().optional(),
+        SENTRY_DSN: Joi.string().empty('').optional(),
       }),
     }),
 
