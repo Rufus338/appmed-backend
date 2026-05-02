@@ -480,7 +480,7 @@ export class OwnerControlService {
       surgeriesByStructure,
       ordonnancesByStructure,
       examensByStructure,
-      iaQuotas,
+      quotaUsages,
     ] = structureIds.length
       ? await Promise.all([
           this.getActiveStaffCountByStructure(structurePublicIds),
@@ -531,6 +531,9 @@ export class OwnerControlService {
             where: {
               userId: In(structureIds),
               module: In([
+                QuotaModuleType.PATIENTS,
+                QuotaModuleType.CONSULTATIONS,
+                QuotaModuleType.HOSPITALIZATIONS,
                 QuotaModuleType.IA_CONSULTATIONS,
                 QuotaModuleType.IA_FOLLOWUPS,
               ]),
@@ -546,8 +549,10 @@ export class OwnerControlService {
           new Map(),
           new Map(),
           new Map(),
-          [],
+          [] as QuotaUsage[],
         ];
+
+    const quotaUsageIndex = this.buildQuotaUsageIndex(quotaUsages);
 
     // Charger les données agrégées pour chaque structure
     const items = await Promise.all(
@@ -556,18 +561,31 @@ export class OwnerControlService {
           normalizedSubscriptionByUserId.get(structure.id) || null;
         const key = String(structure.id);
 
-        const iaForStructure = iaQuotas.filter(
-          (q: QuotaUsage) => q.userId === structure.id,
+        const patientsQuotaUsed = this.getQuotaUsageCount(
+          quotaUsageIndex,
+          structure.id,
+          QuotaModuleType.PATIENTS,
         );
-        const iaConsultationsQuota = iaForStructure.find(
-          (q: QuotaUsage) => q.module === QuotaModuleType.IA_CONSULTATIONS,
+        const consultationsQuotaUsed = this.getQuotaUsageCount(
+          quotaUsageIndex,
+          structure.id,
+          QuotaModuleType.CONSULTATIONS,
         );
-        const iaFollowupsQuota = iaForStructure.find(
-          (q: QuotaUsage) => q.module === QuotaModuleType.IA_FOLLOWUPS,
+        const hospitalizationsQuotaUsed = this.getQuotaUsageCount(
+          quotaUsageIndex,
+          structure.id,
+          QuotaModuleType.HOSPITALIZATIONS,
         );
-
-        const iaConsultationsUsed = iaConsultationsQuota?.usedCount ?? 0;
-        const iaFollowupsUsed = iaFollowupsQuota?.usedCount ?? 0;
+        const iaConsultationsUsed = this.getQuotaUsageCount(
+          quotaUsageIndex,
+          structure.id,
+          QuotaModuleType.IA_CONSULTATIONS,
+        );
+        const iaFollowupsUsed = this.getQuotaUsageCount(
+          quotaUsageIndex,
+          structure.id,
+          QuotaModuleType.IA_FOLLOWUPS,
+        );
 
         const totalPatients = patientsByStructure.get(key) || 0;
         const totalConsultations = consultationsByStructure.get(key) || 0;
@@ -586,17 +604,17 @@ export class OwnerControlService {
         const usage = {
           patients: this.buildLimitMetric(
             limits.maxPatients,
-            totalPatients,
+            patientsQuotaUsed,
             80,
           ),
           consultations: this.buildLimitMetric(
             limits.maxMonthlyConsultations,
-            totalConsultations,
+            consultationsQuotaUsed,
             80,
           ),
           hospitalizations: this.buildLimitMetric(
             limits.maxActiveHospitalizations,
-            activeHospitalizations,
+            hospitalizationsQuotaUsed,
             80,
           ),
           surgeries: this.buildLimitMetric(
@@ -1618,7 +1636,7 @@ export class OwnerControlService {
       monthlyConsultationsByStructure,
       activeHospitalizationsByStructure,
       monthlySurgeriesByStructure,
-      iaQuotas,
+      quotaUsages,
     ] = await Promise.all([
       Promise.all(
         subscriptions.map((sub: Subscription) =>
@@ -1660,13 +1678,22 @@ export class OwnerControlService {
         toDate,
         structureIds,
       ),
-      this.subscriptionIaQuotaRepository.find({
+      this.quotaUsageRepository.find({
         where: {
           userId: In(structureIds),
+          module: In([
+            QuotaModuleType.PATIENTS,
+            QuotaModuleType.CONSULTATIONS,
+            QuotaModuleType.HOSPITALIZATIONS,
+            QuotaModuleType.IA_CONSULTATIONS,
+            QuotaModuleType.IA_FOLLOWUPS,
+          ]),
           periodMonth: toDate.toISOString().slice(0, 7),
         },
       }),
     ]);
+
+    const quotaUsageIndex = this.buildQuotaUsageIndex(quotaUsages);
 
     let structuresNearLimit = 0;
     let structuresOverLimit = 0;
@@ -1677,17 +1704,6 @@ export class OwnerControlService {
       const key = String(sub.userId);
       const structurePublicId = sub.user?.publicId || '';
       const planLimits = this.subscriptionService.getSubscriptionLimits(sub);
-      const iaForStructure = iaQuotas.filter(
-        (quota: SubscriptionIaQuota) => quota.userId === sub.userId,
-      );
-      const iaConsultationUsage =
-        iaForStructure.find(
-          (quota: SubscriptionIaQuota) => quota.quotaType === 'consultation',
-        )?.usedCalls || 0;
-      const iaFollowupUsage =
-        iaForStructure.find(
-          (quota: SubscriptionIaQuota) => quota.quotaType === 'followup',
-        )?.usedCalls || 0;
 
       const metrics = {
         staff: this.buildLimitMetric(
@@ -1697,17 +1713,29 @@ export class OwnerControlService {
         ),
         patients: this.buildLimitMetric(
           planLimits.maxPatients,
-          patientsByStructure.get(key) || 0,
+          this.getQuotaUsageCount(
+            quotaUsageIndex,
+            sub.userId,
+            QuotaModuleType.PATIENTS,
+          ),
           alertThresholdPercent,
         ),
         monthlyConsultations: this.buildLimitMetric(
           planLimits.maxMonthlyConsultations,
-          monthlyConsultationsByStructure.get(key) || 0,
+          this.getQuotaUsageCount(
+            quotaUsageIndex,
+            sub.userId,
+            QuotaModuleType.CONSULTATIONS,
+          ),
           alertThresholdPercent,
         ),
         activeHospitalizations: this.buildLimitMetric(
           planLimits.maxActiveHospitalizations,
-          activeHospitalizationsByStructure.get(key) || 0,
+          this.getQuotaUsageCount(
+            quotaUsageIndex,
+            sub.userId,
+            QuotaModuleType.HOSPITALIZATIONS,
+          ),
           alertThresholdPercent,
         ),
         monthlySurgeries: this.buildLimitMetric(
@@ -1717,12 +1745,20 @@ export class OwnerControlService {
         ),
         iaConsultations: this.buildLimitMetric(
           planLimits.maxMonthlyIaConsultations,
-          iaConsultationUsage,
+          this.getQuotaUsageCount(
+            quotaUsageIndex,
+            sub.userId,
+            QuotaModuleType.IA_CONSULTATIONS,
+          ),
           alertThresholdPercent,
         ),
         iaFollowups: this.buildLimitMetric(
           planLimits.maxMonthlyIaFollowups,
-          iaFollowupUsage,
+          this.getQuotaUsageCount(
+            quotaUsageIndex,
+            sub.userId,
+            QuotaModuleType.IA_FOLLOWUPS,
+          ),
           alertThresholdPercent,
         ),
       };
@@ -2513,11 +2549,8 @@ export class OwnerControlService {
     const [
       structure,
       rawSubscription,
-      patients,
-      consultations,
-      activeHospitalizations,
       surgeries,
-      iaQuotas,
+      quotaUsages,
     ] = await Promise.all([
       this.userRepository.findOne({
         where: { id: structureId },
@@ -2532,19 +2565,6 @@ export class OwnerControlService {
         ],
       }),
       this.subscriptionRepository.findOne({ where: { userId: structureId } }),
-      this.getGroupedCountByPropNoDate(this.patientRepository, 'p', 'user', [
-        structureId,
-      ]),
-      this.getGroupedCountByProp(
-        this.consultationRepository,
-        'c',
-        'userId',
-        'createdAt',
-        fromDate,
-        toDate,
-        [structureId],
-      ),
-      this.getActiveHospitalizationCountByStructure([structureId]),
       this.getGroupedCountByProp(
         this.acteChirurgicalRepository,
         'a',
@@ -2554,9 +2574,19 @@ export class OwnerControlService {
         toDate,
         [structureId],
       ),
-      this.subscriptionIaQuotaRepository.find({
-        where: { userId: structureId, periodMonth },
-        order: { quotaType: 'ASC' },
+      this.quotaUsageRepository.find({
+        where: {
+          userId: structureId,
+          module: In([
+            QuotaModuleType.PATIENTS,
+            QuotaModuleType.CONSULTATIONS,
+            QuotaModuleType.HOSPITALIZATIONS,
+            QuotaModuleType.IA_CONSULTATIONS,
+            QuotaModuleType.IA_FOLLOWUPS,
+          ]),
+          periodMonth,
+        },
+        order: { module: 'ASC' },
       }),
     ]);
 
@@ -2574,12 +2604,38 @@ export class OwnerControlService {
       ? await this.getActiveStaffCountByStructure([structure.publicId])
       : new Map<string, number>();
 
+    const quotaUsageIndex = this.buildQuotaUsageIndex(quotaUsages);
+    const patientsQuotaUsed = this.getQuotaUsageCount(
+      quotaUsageIndex,
+      structureId,
+      QuotaModuleType.PATIENTS,
+    );
+    const consultationsQuotaUsed = this.getQuotaUsageCount(
+      quotaUsageIndex,
+      structureId,
+      QuotaModuleType.CONSULTATIONS,
+    );
+    const hospitalizationsQuotaUsed = this.getQuotaUsageCount(
+      quotaUsageIndex,
+      structureId,
+      QuotaModuleType.HOSPITALIZATIONS,
+    );
+    const iaConsultationsUsed = this.getQuotaUsageCount(
+      quotaUsageIndex,
+      structureId,
+      QuotaModuleType.IA_CONSULTATIONS,
+    );
+    const iaFollowupsUsed = this.getQuotaUsageCount(
+      quotaUsageIndex,
+      structureId,
+      QuotaModuleType.IA_FOLLOWUPS,
+    );
+
     const usage = {
       staff: activeStaff.get(structure.publicId) || 0,
-      patients: patients.get(String(structureId)) || 0,
-      monthlyConsultations: consultations.get(String(structureId)) || 0,
-      activeHospitalizations:
-        activeHospitalizations.get(String(structureId)) || 0,
+      patients: patientsQuotaUsed,
+      monthlyConsultations: consultationsQuotaUsed,
+      activeHospitalizations: hospitalizationsQuotaUsed,
       monthlySurgeries: surgeries.get(String(structureId)) || 0,
     };
 
@@ -2613,27 +2669,14 @@ export class OwnerControlService {
       ),
       iaConsultations: this.buildLimitMetric(
         subscriptionView.limits.maxMonthlyIaConsultations,
-        iaQuotas.find(
-          (q: SubscriptionIaQuota) => q.quotaType === 'consultation',
-        )?.usedCalls || 0,
+        iaConsultationsUsed,
         80,
       ),
       iaFollowups: this.buildLimitMetric(
         subscriptionView.limits.maxMonthlyIaFollowups,
-        iaQuotas.find((q: SubscriptionIaQuota) => q.quotaType === 'followup')
-          ?.usedCalls || 0,
+        iaFollowupsUsed,
         80,
       ),
-    };
-
-    const iaByType = {
-      consultation:
-        iaQuotas.find(
-          (q: SubscriptionIaQuota) => q.quotaType === 'consultation',
-        ) || null,
-      followup:
-        iaQuotas.find((q: SubscriptionIaQuota) => q.quotaType === 'followup') ||
-        null,
     };
 
     return {
@@ -2654,22 +2697,14 @@ export class OwnerControlService {
       usage,
       metrics,
       iaQuota: {
-        consultation: iaByType.consultation
-          ? {
-              used: iaByType.consultation.usedCalls,
-              limit: iaByType.consultation.quotaLimit,
-              usagePercent: iaByType.consultation.getUsagePercent(),
-              exceeded: iaByType.consultation.isQuotaExceeded(),
-            }
-          : null,
-        followup: iaByType.followup
-          ? {
-              used: iaByType.followup.usedCalls,
-              limit: iaByType.followup.quotaLimit,
-              usagePercent: iaByType.followup.getUsagePercent(),
-              exceeded: iaByType.followup.isQuotaExceeded(),
-            }
-          : null,
+        consultation: this.buildQuotaUsageSummary(
+          subscriptionView.limits.maxMonthlyIaConsultations,
+          iaConsultationsUsed,
+        ),
+        followup: this.buildQuotaUsageSummary(
+          subscriptionView.limits.maxMonthlyIaFollowups,
+          iaFollowupsUsed,
+        ),
       },
     };
   }
@@ -3324,6 +3359,37 @@ export class OwnerControlService {
           ? -1
           : null,
       state,
+    };
+  }
+
+  private buildQuotaUsageIndex(quotaUsages: QuotaUsage[]): Map<string, number> {
+    return new Map(
+      quotaUsages.map((quota: QuotaUsage) => [
+        `${quota.userId}:${quota.module}`,
+        Number(quota.usedCount || 0),
+      ]),
+    );
+  }
+
+  private getQuotaUsageCount(
+    quotaUsageIndex: Map<string, number>,
+    userId: number,
+    module: QuotaModuleType,
+  ): number {
+    return quotaUsageIndex.get(`${userId}:${module}`) ?? 0;
+  }
+
+  private buildQuotaUsageSummary(
+    limitValue: number | null | undefined,
+    usedValue: number,
+  ) {
+    const metric = this.buildLimitMetric(limitValue, usedValue, 80);
+
+    return {
+      used: metric.used,
+      limit: metric.limit,
+      usagePercent: metric.usagePercent ?? 0,
+      exceeded: metric.state === 'over_limit',
     };
   }
 
