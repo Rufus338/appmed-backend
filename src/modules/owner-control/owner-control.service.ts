@@ -47,6 +47,8 @@ import {
 } from '../../subscription/subscription-plan.config';
 import { SubscriptionService } from '../../subscription/subscription.service';
 import { QuotaService } from '../../quota/services/quota.service';
+import { QuotaUsage } from '../../quota/entities/quota-usage.entity';
+import { QuotaModuleType } from '../../quota/quota.types';
 import { TrackingService } from '../../subscription/tracking.service';
 
 type OwnerQuery = {
@@ -101,6 +103,8 @@ export class OwnerControlService {
     private readonly subscriptionRepository: Repository<Subscription>,
     @InjectRepository(SubscriptionIaQuota)
     private readonly subscriptionIaQuotaRepository: Repository<SubscriptionIaQuota>,
+    @InjectRepository(QuotaUsage)
+    private readonly quotaUsageRepository: Repository<QuotaUsage>,
     @InjectRepository(BusinessMetric)
     private readonly businessMetricRepository: Repository<BusinessMetric>,
     private readonly quotaService: QuotaService,
@@ -523,8 +527,15 @@ export class OwnerControlService {
             toDate,
             structureIds,
           ),
-          this.subscriptionIaQuotaRepository.find({
-            where: { userId: In(structureIds), periodMonth },
+          this.quotaUsageRepository.find({
+            where: {
+              userId: In(structureIds),
+              module: In([
+                QuotaModuleType.IA_CONSULTATIONS,
+                QuotaModuleType.IA_FOLLOWUPS,
+              ]),
+              periodMonth,
+            },
           }),
         ])
       : [
@@ -546,14 +557,17 @@ export class OwnerControlService {
         const key = String(structure.id);
 
         const iaForStructure = iaQuotas.filter(
-          (q: SubscriptionIaQuota) => q.userId === structure.id,
+          (q: QuotaUsage) => q.userId === structure.id,
         );
         const iaConsultationsQuota = iaForStructure.find(
-          (q: SubscriptionIaQuota) => q.quotaType === 'consultation',
+          (q: QuotaUsage) => q.module === QuotaModuleType.IA_CONSULTATIONS,
         );
         const iaFollowupsQuota = iaForStructure.find(
-          (q: SubscriptionIaQuota) => q.quotaType === 'followup',
+          (q: QuotaUsage) => q.module === QuotaModuleType.IA_FOLLOWUPS,
         );
+
+        const iaConsultationsUsed = iaConsultationsQuota?.usedCount ?? 0;
+        const iaFollowupsUsed = iaFollowupsQuota?.usedCount ?? 0;
 
         const totalPatients = patientsByStructure.get(key) || 0;
         const totalConsultations = consultationsByStructure.get(key) || 0;
@@ -595,12 +609,12 @@ export class OwnerControlService {
           staff: this.buildLimitMetric(limits.maxStaff, totalStaff, 80),
           iaConsultations: this.buildLimitMetric(
             limits.maxMonthlyIaConsultations ?? limits.iaConsultations,
-            iaConsultationsQuota?.usedCalls || 0,
+            iaConsultationsUsed,
             80,
           ),
           iaFollowups: this.buildLimitMetric(
             limits.maxMonthlyIaFollowups ?? limits.iaFollowups,
-            iaFollowupsQuota?.usedCalls || 0,
+            iaFollowupsUsed,
             80,
           ),
         };
@@ -2317,7 +2331,7 @@ export class OwnerControlService {
     ownerUser: any,
     input: {
       structureId: number;
-      planType: 'starter' | 'professional' | 'pro_plus' | 'enterprise';
+      planType: 'starter' | 'professional' | 'pro_plus' | 'enterprise' | 'free';
       billingCycle?: SubscriptionBillingCycle | 'monthly' | 'yearly';
       reason: string;
       proofReference?: string;
@@ -2327,14 +2341,9 @@ export class OwnerControlService {
     const resolvedPlanType = resolvePlanType(input?.planType);
     const billingCycle = normalizeBillingCycle(input?.billingCycle);
 
-    if (
-      !Number.isFinite(structureId) ||
-      structureId <= 0 ||
-      resolvedPlanType === PlanType.FREE ||
-      !input?.reason
-    ) {
+    if (!Number.isFinite(structureId) || structureId <= 0 || !input?.reason) {
       throw new ForbiddenException(
-        'structureId, planType payant et reason sont requis.',
+        'structureId, planType et reason sont requis.',
       );
     }
 
@@ -2355,11 +2364,13 @@ export class OwnerControlService {
     };
 
     const subscription =
-      await this.subscriptionService.activatePlanSubscription(
-        structureId,
-        input.planType,
-        billingCycle,
-      );
+      resolvedPlanType === PlanType.FREE
+        ? await this.subscriptionService.changePlan(structureId, PlanType.FREE)
+        : await this.subscriptionService.activatePlanSubscription(
+            structureId,
+            input.planType as any,
+            billingCycle,
+          );
 
     const hydratedSubscription = await this.subscriptionRepository.findOne({
       where: { id: subscription.id },

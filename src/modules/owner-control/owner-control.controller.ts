@@ -422,7 +422,7 @@ export class OwnerControlController {
     @Body()
     body: {
       structureId: number;
-      planType: 'starter' | 'professional' | 'pro_plus' | 'enterprise';
+      planType: 'starter' | 'professional' | 'pro_plus' | 'enterprise' | 'free';
       billingCycle?: SubscriptionBillingCycle | 'monthly' | 'yearly';
       reason: string;
       proofReference?: string;

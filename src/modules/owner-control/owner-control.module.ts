@@ -19,6 +19,7 @@ import { Paiement } from '../../facturation/paiement.entity';
 import { Subscription } from '../../subscription/subscription.entity';
 import { SubscriptionIaQuota } from '../../subscription/subscription-ia-quota.entity';
 import { BusinessMetric } from '../../subscription/business-metric.entity';
+import { QuotaUsage } from '../../quota/entities/quota-usage.entity';
 import { QuotaModule } from '../../quota/quota.module';
 import { SubscriptionModule } from '../../subscription/subscription.module';
 
@@ -44,6 +45,7 @@ import { SubscriptionModule } from '../../subscription/subscription.module';
       Subscription,
       SubscriptionIaQuota,
       BusinessMetric,
+      QuotaUsage,
     ]),
   ],
   controllers: [OwnerControlController],

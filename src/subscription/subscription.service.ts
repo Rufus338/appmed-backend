@@ -362,12 +362,6 @@ export class SubscriptionService {
   ): Promise<Subscription> {
     const subscription = await this.getOrCreateDefaultSubscription(userId);
 
-    if (subscription.status !== SubscriptionStatus.TRIALING) {
-      throw new BadRequestException(
-        "Seules les structures en période d'essai peuvent activer un plan.",
-      );
-    }
-
     const resolvedPlan = resolvePlanType(planType);
     if (resolvedPlan === PlanType.FREE) {
       throw new BadRequestException('Plan invalide.');
