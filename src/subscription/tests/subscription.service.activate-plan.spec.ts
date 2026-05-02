@@ -249,7 +249,7 @@ describe('SubscriptionService - activatePlanForUser', () => {
       ).rejects.toThrow();
     });
 
-    it('should throw error if subscription is not in TRIALING status', async () => {
+    it('should allow activation when subscription is already ACTIVE', async () => {
       const activeSubscription = {
         ...mockTrialingSubscription,
         status: SubscriptionStatus.ACTIVE,
@@ -257,10 +257,14 @@ describe('SubscriptionService - activatePlanForUser', () => {
       jest
         .spyOn(subscriptionRepo, 'findOne')
         .mockResolvedValue(activeSubscription);
+      jest.spyOn(subscriptionRepo, 'save').mockResolvedValue(activeSubscription);
 
-      await expect(service.activatePlanForUser(1, 'starter')).rejects.toThrow(
-        BadRequestException,
-      );
+      const result = await service.activatePlanForUser(1, 'starter');
+
+      expect(result.ok).toBe(true);
+      expect(result.subscription.planType).toBe('starter');
+      expect(result.subscription.status).toBe('active');
+      expect(subscriptionRepo.save).toHaveBeenCalled();
     });
 
     it('should throw error if plan type is invalid', async () => {
@@ -274,7 +278,7 @@ describe('SubscriptionService - activatePlanForUser', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('should throw error for CANCELED subscription', async () => {
+    it('should allow activation for CANCELED subscription', async () => {
       const canceledSubscription = {
         ...mockTrialingSubscription,
         status: SubscriptionStatus.CANCELED,
@@ -282,10 +286,16 @@ describe('SubscriptionService - activatePlanForUser', () => {
       jest
         .spyOn(subscriptionRepo, 'findOne')
         .mockResolvedValue(canceledSubscription);
+      jest
+        .spyOn(subscriptionRepo, 'save')
+        .mockResolvedValue(canceledSubscription);
 
-      await expect(
-        service.activatePlanForUser(1, 'professional'),
-      ).rejects.toThrow(BadRequestException);
+      const result = await service.activatePlanForUser(1, 'professional');
+
+      expect(result.ok).toBe(true);
+      expect(result.subscription.planType).toBe('professional');
+      expect(result.subscription.status).toBe('active');
+      expect(subscriptionRepo.save).toHaveBeenCalled();
     });
   });
 

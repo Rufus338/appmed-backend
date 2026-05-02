@@ -24,6 +24,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { AuditLog } from '../audit/audit.entity';
 import { QuotaModule } from '../quota/quota.module';
 import { NotificationModule } from '../notification/notification.module';
+import { ActeChirurgical } from '../acte-chirurgical/acte-chirurgical.entity';
 
 @Module({
   imports: [
@@ -36,6 +37,7 @@ import { NotificationModule } from '../notification/notification.module';
       User,
       Identity,
       StaffMembership,
+      ActeChirurgical,
       AuditLog,
     ]),
     ConfigModule,

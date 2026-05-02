@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -17,6 +18,11 @@ import {
 } from './subscription.entity';
 import { User } from '../user/user.entity';
 import {
+  MembershipStatus,
+  StaffMembership,
+} from '../staff/entities/staff-membership.entity';
+import { ActeChirurgical } from '../acte-chirurgical/acte-chirurgical.entity';
+import {
   DEFAULT_TRIAL_DAYS,
   applyPlanConfig,
   ensureSubscriptionDefaults,
@@ -27,6 +33,7 @@ import {
   resolvePlanType,
 } from './subscription-plan.config';
 import {
+  QuotaModuleType,
   QUOTA_REACHED_MESSAGE,
   SUBSCRIPTION_EXPIRED_MESSAGE,
 } from '../quota/quota.types';
@@ -55,6 +62,12 @@ export class SubscriptionService {
     private readonly userRepo: Repository<User>,
     private readonly configService: ConfigService,
     private readonly quotaService: QuotaService,
+    @Optional()
+    @InjectRepository(StaffMembership)
+    private readonly staffMembershipRepo?: Repository<StaffMembership>,
+    @Optional()
+    @InjectRepository(ActeChirurgical)
+    private readonly acteChirurgicalRepo?: Repository<ActeChirurgical>,
   ) {}
 
   // =============================================================================================
@@ -171,6 +184,89 @@ export class SubscriptionService {
       isActive: this.isSubscriptionActive(subscription),
       isTrialing: this.isSubscriptionTrialing(subscription),
       canceledAt: subscription.canceledAt ?? null,
+    };
+  }
+
+  async getQuotaUsageSummary(userId: number) {
+    const subscription = await this.getOrCreateDefaultSubscription(userId);
+    const subscriptionView = this.buildSubscriptionView(subscription);
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    monthEnd.setMilliseconds(-1);
+
+    const [
+      user,
+      patientsState,
+      consultationsState,
+      hospitalizationsState,
+      iaConsultationsState,
+      iaFollowupsState,
+      monthlySurgeries,
+    ] = await Promise.all([
+      this.userRepo.findOne({
+        where: { id: userId },
+        select: ['id', 'publicId'],
+      }),
+      this.quotaService.getQuotaState(userId, QuotaModuleType.PATIENTS),
+      this.quotaService.getQuotaState(userId, QuotaModuleType.CONSULTATIONS),
+      this.quotaService.getQuotaState(
+        userId,
+        QuotaModuleType.HOSPITALIZATIONS,
+      ),
+      this.quotaService.getQuotaState(
+        userId,
+        QuotaModuleType.IA_CONSULTATIONS,
+      ),
+      this.quotaService.getQuotaState(userId, QuotaModuleType.IA_FOLLOWUPS),
+      this.resolveMonthlySurgeriesCount(userId, monthStart, monthEnd),
+    ]);
+
+    const activeStaff = await this.resolveActiveStaffCount(user?.publicId);
+
+    return {
+      quotas: {
+        patients: this.buildQuotaMetric(
+          'Patients',
+          patientsState.used,
+          patientsState.limit,
+        ),
+        consultations: this.buildQuotaMetric(
+          'Consultations',
+          consultationsState.used,
+          consultationsState.limit,
+        ),
+        hospitalizations: this.buildQuotaMetric(
+          'Hospitalisations',
+          hospitalizationsState.used,
+          hospitalizationsState.limit,
+        ),
+        staff: this.buildQuotaMetric(
+          'Personnel',
+          activeStaff,
+          subscriptionView.limits.maxStaff,
+        ),
+        surgeries: this.buildQuotaMetric(
+          'Chirurgies',
+          monthlySurgeries,
+          subscriptionView.limits.maxMonthlySurgeries,
+        ),
+        iaConsultations: this.buildQuotaMetric(
+          'IA consultations',
+          iaConsultationsState.used,
+          iaConsultationsState.limit,
+        ),
+        iaFollowups: this.buildQuotaMetric(
+          'IA suivis hospitalisation',
+          iaFollowupsState.used,
+          iaFollowupsState.limit,
+        ),
+      },
+      subscription: {
+        ...subscriptionView,
+        renewalContact: `https://wa.me/${WHATSAPP_CONTACT}`,
+      },
+      updatedAt: now.toISOString(),
     };
   }
 
@@ -707,6 +803,82 @@ export class SubscriptionService {
   ): Promise<Subscription> {
     const saved = await this.subscriptionRepo.save(subscription);
     return (saved ?? subscription) as Subscription;
+  }
+
+  private buildQuotaMetric(
+    label: string,
+    usedValue: number,
+    limitValue: number | null | undefined,
+  ) {
+    const used = Math.max(0, Number(usedValue || 0));
+    const limit =
+      typeof limitValue === 'number' && Number.isFinite(limitValue)
+        ? limitValue
+        : -1;
+
+    if (limit < 0) {
+      return {
+        label,
+        used,
+        limit: -1,
+        remaining: -1,
+        percentage: 0,
+        status: 'unlimited' as const,
+      };
+    }
+
+    const safeLimit = Math.max(0, limit);
+    const percentage =
+      safeLimit === 0 ? 100 : Math.round((used / safeLimit) * 100);
+
+    return {
+      label,
+      used,
+      limit: safeLimit,
+      remaining: Math.max(safeLimit - used, 0),
+      percentage,
+      status:
+        percentage >= 100
+          ? ('danger' as const)
+          : percentage >= 80
+            ? ('warning' as const)
+            : ('normal' as const),
+    };
+  }
+
+  private async resolveActiveStaffCount(
+    structurePublicId?: string | null,
+  ): Promise<number> {
+    if (!structurePublicId || !this.staffMembershipRepo) {
+      return 0;
+    }
+
+    return this.staffMembershipRepo.count({
+      where: {
+        structureId: structurePublicId,
+        status: MembershipStatus.ACTIVE,
+      },
+    });
+  }
+
+  private async resolveMonthlySurgeriesCount(
+    userId: number,
+    monthStart: Date,
+    monthEnd: Date,
+  ): Promise<number> {
+    if (!this.acteChirurgicalRepo) {
+      return 0;
+    }
+
+    return this.acteChirurgicalRepo
+      .createQueryBuilder('acte')
+      .leftJoin('acte.user', 'user')
+      .where('user.id = :userId', { userId })
+      .andWhere('acte.createdAt BETWEEN :monthStart AND :monthEnd', {
+        monthStart,
+        monthEnd,
+      })
+      .getCount();
   }
 
   private getNormalizedModulesEnabled(
