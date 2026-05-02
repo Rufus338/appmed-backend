@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AuditService } from '../audit/audit.service';
 import { AuditAction, AuditResourceType } from '../audit/audit.entity';
+import { RedisCacheService } from '../cache/redis-cache.service';
 
 /**
  * ✅ HAUTE #12: Service de détection d'intrusion (IDS)
@@ -40,6 +41,8 @@ export class IntrusionDetectionService {
   constructor(
     private readonly configService: ConfigService,
     private readonly auditService: AuditService,
+    // ✅ HIGH-02: Redis optionnel — contournement possible si non injecté (repli sur in-memory)
+    @Optional() private readonly redisCacheService?: RedisCacheService,
   ) {}
 
   /**
@@ -89,12 +92,38 @@ export class IntrusionDetectionService {
 
   /**
    * Détecte les tentatives de brute force
+   * ✅ HIGH-02: Compteurs Redis (multi-instances) avec repli sur in-memory
    */
   private async detectBruteForce(
     ip: string,
     userAgent?: string,
   ): Promise<IntrusionEvent | null> {
     const now = new Date();
+
+    // ✅ Essayer Redis en premier (sûr en multi-instances)
+    if (this.redisCacheService) {
+      const redisKey = `ids:brute:${ip}`;
+      const count = await this.redisCacheService.incr(redisKey, { ttl: 900, prefix: '' });
+      if (count > 0) {
+        if (count >= this.BRUTE_FORCE_THRESHOLD) {
+          const event: IntrusionEvent = {
+            type: 'BRUTE_FORCE',
+            severity: 'HIGH',
+            ip,
+            userAgent,
+            details: { attempts: count, window: '15 minutes', backend: 'redis' },
+            timestamp: now,
+          };
+          await this.logIntrusionEvent(event);
+          await this.redisCacheService.del(redisKey, { prefix: '' });
+          return event;
+        }
+        return null;
+      }
+      // Redis désactivé ou erreur (count === 0) → repli sur in-memory
+    }
+
+    // Repli in-memory (développement ou Redis indisponible)
     const key = `brute_force_${ip}`;
     const existing = this.ipAttempts.get(key);
 
@@ -134,12 +163,38 @@ export class IntrusionDetectionService {
 
   /**
    * Détecte le dépassement de rate limit
+   * ✅ HIGH-02: Compteurs Redis (multi-instances) avec repli sur in-memory
    */
   private async detectRateLimitExceeded(
     ip: string,
     userAgent?: string,
   ): Promise<IntrusionEvent | null> {
     const now = new Date();
+
+    // ✅ Essayer Redis en premier
+    if (this.redisCacheService) {
+      const redisKey = `ids:rate:${ip}`;
+      const count = await this.redisCacheService.incr(redisKey, { ttl: 60, prefix: '' });
+      if (count > 0) {
+        if (count >= this.RATE_LIMIT_THRESHOLD) {
+          const event: IntrusionEvent = {
+            type: 'RATE_LIMIT_EXCEEDED',
+            severity: 'MEDIUM',
+            ip,
+            userAgent,
+            details: { requests: count, window: '1 minute', backend: 'redis' },
+            timestamp: now,
+          };
+          await this.logIntrusionEvent(event);
+          await this.redisCacheService.del(redisKey, { prefix: '' });
+          return event;
+        }
+        return null;
+      }
+      // Redis désactivé ou erreur → repli sur in-memory
+    }
+
+    // Repli in-memory
     const key = `rate_limit_${ip}`;
     const existing = this.ipRequests.get(key);
 
@@ -179,6 +234,7 @@ export class IntrusionDetectionService {
 
   /**
    * Détecte les accès non autorisés répétés
+   * ✅ HIGH-02: Compteurs Redis (multi-instances) avec repli sur in-memory
    */
   private async detectUnauthorizedAccess(
     userId: number,
@@ -187,6 +243,32 @@ export class IntrusionDetectionService {
     userAgent?: string,
   ): Promise<IntrusionEvent | null> {
     const now = new Date();
+
+    // ✅ Essayer Redis en premier
+    if (this.redisCacheService) {
+      const redisKey = `ids:unauth:${userId}`;
+      const count = await this.redisCacheService.incr(redisKey, { ttl: 600, prefix: '' });
+      if (count > 0) {
+        if (count >= this.UNAUTHORIZED_ACCESS_THRESHOLD) {
+          const event: IntrusionEvent = {
+            type: 'UNAUTHORIZED_ACCESS',
+            severity: 'HIGH',
+            userId,
+            ip,
+            userAgent,
+            details: { failedAttempts: count, action, window: '10 minutes', backend: 'redis' },
+            timestamp: now,
+          };
+          await this.logIntrusionEvent(event);
+          await this.redisCacheService.del(redisKey, { prefix: '' });
+          return event;
+        }
+        return null;
+      }
+      // Redis désactivé ou erreur → repli sur in-memory
+    }
+
+    // Repli in-memory
     const key = `unauthorized_${userId}`;
     const existing = this.userUnauthorizedAccess.get(userId);
 

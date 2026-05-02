@@ -18,10 +18,16 @@ export class EncryptionService {
       throw new Error('ENCRYPTION_KEY must be set in environment variables');
     }
 
-    // Derive key from the environment variable
+    // ✅ CRIT-03: Sel KDF depuis variable d'environnement (ne jamais coder en dur)
+    // Générer avec: openssl rand -hex 32
+    const encryptionSalt = this.configService.get<string>('ENCRYPTION_SALT');
+    if (!encryptionSalt) {
+      throw new Error('ENCRYPTION_SALT must be set in environment variables (generate with: openssl rand -hex 32)');
+    }
+
     this.key = crypto.scryptSync(
       encryptionKey,
-      'mediqora-salt',
+      encryptionSalt,
       this.keyLength,
     );
   }

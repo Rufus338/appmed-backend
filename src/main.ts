@@ -97,9 +97,9 @@ async function bootstrap() {
     // Create Express app for routing (using imported express module)
     const expressApp = express();
     let appReady = false;
-    // ✅ CRITICAL: Trust Cloudflare/Railway proxy so req.ip returns real client IP
-    // This ensures the ThrottlerGuard tracks rate limits per actual user, not per proxy IP
-    expressApp.set('trust proxy', 1);
+    // ✅ MED-03: Trust Cloudflare (hop 1) + Railway (hop 2) proxies
+    // 2 hops ensures req.ip returns the real client IP for rate-limiting
+    expressApp.set('trust proxy', 2);
     console.error(`[BOOTSTRAP] Express instance created`);
 
     // ✅ Register health endpoints BEFORE anything else
@@ -376,6 +376,7 @@ async function bootstrap() {
           origin,
           allowedOrigins,
           devOrigins,
+          nodeEnv,
         );
 
         if (origin && isAllowed) {
@@ -408,7 +409,8 @@ async function bootstrap() {
         origin: string | undefined,
         callback: (error: Error | null, allow?: boolean) => void,
       ) => {
-        if (isAllowedCorsOrigin(origin, allowedOrigins, devOrigins)) {
+        // ✅ CRIT-01: pass nodeEnv so private LAN is blocked in production
+        if (isAllowedCorsOrigin(origin, allowedOrigins, devOrigins, nodeEnv)) {
           callback(null, true);
           return;
         }
@@ -426,11 +428,10 @@ async function bootstrap() {
     // Global pipes - Protection contre les injections
     const validationPipe = new ValidationPipe({
       whitelist: true,
-      // ❌ forbidNonWhitelisted disabled - causes issues with optional fields
-      // We'll handle extra properties at service level instead
+      forbidNonWhitelisted: true, // ✅ HIGH-01: rejeter toute propriété non déclarée dans le DTO (anti mass-assignment)
       transform: true,
       skipMissingProperties: false,
-      skipUndefinedProperties: true,
+      skipUndefinedProperties: false,
       transformOptions: {
         // ✅ SÉCURITÉ: enableImplicitConversion désactivé
         // Empêche les attaquants de contourner les validations de type
@@ -456,6 +457,28 @@ async function bootstrap() {
 
     // Swagger configuration (development only)
     if (nodeEnv !== 'production') {
+      // ✅ MED-04: Protéger Swagger par Basic-Auth en staging (SWAGGER_PASS requis)
+      const swaggerPass = configService.get<string>('SWAGGER_PASS', '');
+      const swaggerUser = configService.get<string>('SWAGGER_USER', 'admin');
+      if (swaggerPass) {
+        app.use('/api/docs', (req: any, res: any, next: any) => {
+          const authHeader: string | undefined = req.headers['authorization'];
+          if (!authHeader || !authHeader.startsWith('Basic ')) {
+            res.setHeader('WWW-Authenticate', 'Basic realm="MediQora API Docs"');
+            return res.status(401).send('Authentication required');
+          }
+          const decoded = Buffer.from(authHeader.slice(6), 'base64').toString('utf8');
+          const colonIdx = decoded.indexOf(':');
+          const user = decoded.slice(0, colonIdx);
+          const pass = decoded.slice(colonIdx + 1);
+          if (user !== swaggerUser || pass !== swaggerPass) {
+            res.setHeader('WWW-Authenticate', 'Basic realm="MediQora API Docs"');
+            return res.status(401).send('Invalid credentials');
+          }
+          next();
+        });
+      }
+
       const swaggerConfig = new DocumentBuilder()
         .setTitle('MediQora API')
         .setDescription('Documentation API MediQora')

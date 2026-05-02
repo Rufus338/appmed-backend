@@ -20,6 +20,8 @@ export class CreateUserDto {
   @ApiProperty({ description: "Nom d'utilisateur unique" })
   @IsNotEmpty()
   @IsString()
+  @MinLength(3, { message: "Le nom d'utilisateur doit contenir au moins 3 caractères" })
+  @MaxLength(50, { message: "Le nom d'utilisateur ne peut pas dépasser 50 caractères" })
   readonly username!: string;
 
   @ApiProperty({ description: 'Adresse e-mail' })
@@ -34,13 +36,13 @@ export class CreateUserDto {
   })
   @IsNotEmpty({ message: 'Le mot de passe est obligatoire' })
   @IsString({ message: 'Le mot de passe doit être une chaîne de caractères' })
-  @MinLength(8, {
-    message: 'Le mot de passe doit contenir au moins 8 caractères',
+  @MinLength(12, {
+    message: 'Le mot de passe doit contenir au moins 12 caractères',
   })
   @MaxLength(128, {
     message: 'Le mot de passe ne peut pas dépasser 128 caractères',
   })
-  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]/, {
+  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]+$/, {
     message:
       'Le mot de passe doit contenir au moins une majuscule, une minuscule, un chiffre et un caractère spécial (@$!%*?&)',
   })

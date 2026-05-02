@@ -27,10 +27,11 @@ export class JwtRotationService implements OnModuleInit {
       if (nodeEnv === 'production') {
         throw new Error('JWT_SECRET must be configured in production');
       }
-      // En développement, utiliser un secret par défaut (mais logger un avertissement)
-      this.logger.warn('⚠️ JWT_SECRET non défini - utilisation d\'un secret de développement temporaire');
+      // ✅ CRIT-02: Générer un secret aléatoire au lieu d'un fallback fixe prévisible
+      // Ce secret change à chaque redémarrage (déconnexion des sessions en dev — comportement attendu)
+      this.logger.warn('⚠️ JWT_SECRET non défini - secret aléatoire généré (les sessions expireront au redémarrage)');
       this.secrets = {
-        active: 'dev-secret-temporary-change-in-production',
+        active: crypto.randomBytes(64).toString('hex'),
         rotatedAt: new Date(),
       };
       return;

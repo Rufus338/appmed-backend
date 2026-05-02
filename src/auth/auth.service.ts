@@ -3,6 +3,7 @@ import { Injectable, UnauthorizedException, Inject, forwardRef, Optional } from 
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { v4 as uuidv4 } from 'uuid';
+import * as crypto from 'crypto';
 
 import { UserService } from '../user/user.service';
 import { HashService } from '../security/hash.service';
@@ -117,8 +118,10 @@ export class AuthService {
       'JWT_REFRESH_EXPIRES_IN',
     );
 
-    // Rotate JTI
-    const newJti = uuidv4();
+    // ✅ HIGH-04: JTI distincts pour access token et refresh token
+    // Empêche toute ambiguïté dans les logs d'audit et les révocations
+    const accessJti = uuidv4();
+    const refreshJti = uuidv4();
     const accessPayload = {
       sub: user.id,
       userId: user.id,
@@ -126,7 +129,7 @@ export class AuthService {
       role: user.role,
       type: 'user' as const,
       structureId: user.publicId,
-      jti: newJti,
+      jti: accessJti,
     };
     const refreshPayload = {
       sub: user.id,
@@ -135,7 +138,7 @@ export class AuthService {
       role: user.role,
       type: 'user' as const,
       structureId: user.publicId,
-      jti: newJti,
+      jti: refreshJti,
     };
     
     const accessToken = this.jwtService.sign(accessPayload);
@@ -150,7 +153,7 @@ export class AuthService {
       ...(user.revokedRefreshTokenJtis || []),
       oldJti,
     ].filter((jti): jti is string => typeof jti === 'string');
-    user.currentRefreshTokenJti = newJti;
+    user.currentRefreshTokenJti = refreshJti;
 
     // Persist user changes via UserService
     await this.userService.updateRefreshTokens(user.id, {
@@ -173,11 +176,13 @@ export class AuthService {
       );
     }
 
-    // ✅ SÉCURITÉ: Vérification email optionnelle (désactivée par défaut pour permettre l'accès)
-    // L'utilisateur peut se connecter même si l'email n'est pas vérifié
-    // Un avertissement est loggé pour information
+    // ✅ HIGH-03: Bloquer la connexion si l'email n'est pas vérifié
+    // Une application médicale RGPD/HIPAA ne doit pas autoriser des comptes non confirmés
     if (!user.emailVerified) {
-      this.logger.warn(`⚠️ Connexion autorisée pour email non vérifié: ${dto.email} (vérification email optionnelle)`);
+      this.logger.warn(`Tentative de connexion avec email non vérifié: ${crypto.createHash('sha256').update(dto.email).digest('hex').substring(0, 8)}...`);
+      throw new UnauthorizedException(
+        'Veuillez vérifier votre adresse email avant de vous connecter. Consultez votre boîte mail.',
+      );
     }
 
     if (user.isTwoFactorEnabled) {

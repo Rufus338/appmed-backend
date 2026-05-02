@@ -20,6 +20,7 @@ import { SecurityAuditService } from './audit.service';
 
 // Rate Limiting
 import { RateLimitingModule } from './rate-limiting/rate-limiting.module';
+import { RedisCacheModule } from '../cache/redis-cache.module';
 
 // Guards
 import { EnhancedStaffGuard } from '../staff/staff.guard.enhanced';
@@ -30,6 +31,7 @@ import { IntrusionDetectionGuard } from './guards/intrusion-detection.guard';
 // Policies
 import { BasePolicy } from './policies/base.policy';
 import { PatientPolicy } from './policies/patient.policy';
+import { RedisCacheModule } from '../cache/redis-cache.module';
 
 @Global()
 @Module({
@@ -48,8 +50,7 @@ import { PatientPolicy } from './policies/patient.policy';
     //     password: process.env.REDIS_PASSWORD,
     //   },
     // }),
-    RateLimitingModule,
-  ],
+    RateLimitingModule,    RedisCacheModule, // ✅ HIGH-02: RedisCacheService pour IDS multi-instances  ],
   providers: [
     // Core Security Services
     EncryptionService,
