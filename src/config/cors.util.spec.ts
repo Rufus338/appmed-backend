@@ -29,12 +29,46 @@ describe('cors.util', () => {
     ).toBe(true);
   });
 
-  it('allows localhost even when not explicitly listed', () => {
+  it('allows explicit localhost wildcard in production', () => {
+    expect(
+      isAllowedCorsOrigin(
+        'http://localhost:53670',
+        ['https://app.mediqora.org', 'http://localhost:*'],
+        [],
+        'production',
+      ),
+    ).toBe(true);
+  });
+
+  it('allows wildcard subdomains when explicitly configured', () => {
+    expect(
+      isAllowedCorsOrigin(
+        'https://preview.mediqora.org',
+        ['https://*.mediqora.org'],
+        [],
+        'production',
+      ),
+    ).toBe(true);
+  });
+
+  it('rejects localhost in production when not explicitly configured', () => {
+    expect(
+      isAllowedCorsOrigin(
+        'http://localhost:53670',
+        ['https://app.mediqora.org'],
+        [],
+        'production',
+      ),
+    ).toBe(false);
+  });
+
+  it('allows localhost automatically in development', () => {
     expect(
       isAllowedCorsOrigin(
         'http://localhost:53670',
         ['https://app.mediqora.org'],
         ['http://localhost:3000'],
+        'development',
       ),
     ).toBe(true);
   });

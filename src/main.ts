@@ -415,7 +415,10 @@ async function bootstrap() {
           return;
         }
 
-        callback(new Error(`CORS origin denied: ${origin ?? 'unknown'}`));
+        // Refuser proprement sans transformer un preflight OPTIONS en 500.
+        // Le navigateur bloquera l'appel faute de headers CORS, mais l'API ne
+        // polluera plus les logs avec une fausse Internal Server Error.
+        callback(null, false);
       },
       methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
       credentials: true,

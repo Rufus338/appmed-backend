@@ -31,6 +31,50 @@ export function isPrivateLanOrigin(origin: string): boolean {
   }
 }
 
+function normalizeOriginValue(origin: string): string {
+  const trimmed = origin.trim();
+  if (!trimmed) return trimmed;
+  return trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed;
+}
+
+function matchesConfiguredOrigin(
+  origin: string,
+  configuredOrigin: string,
+): boolean {
+  const normalizedOrigin = normalizeOriginValue(origin);
+  const normalizedConfiguredOrigin = normalizeOriginValue(configuredOrigin);
+
+  if (!normalizedConfiguredOrigin) {
+    return false;
+  }
+
+  if (normalizedOrigin === normalizedConfiguredOrigin) {
+    return true;
+  }
+
+  if (!normalizedConfiguredOrigin.includes('*')) {
+    return false;
+  }
+
+  const pattern = new RegExp(
+    `^${normalizedConfiguredOrigin
+      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      .replace(/\\\*/g, '[^/]+')}$`,
+    'i',
+  );
+
+  return pattern.test(normalizedOrigin);
+}
+
+function matchesAnyConfiguredOrigin(
+  origin: string,
+  configuredOrigins: string[],
+): boolean {
+  return configuredOrigins.some((configuredOrigin) =>
+    matchesConfiguredOrigin(origin, configuredOrigin),
+  );
+}
+
 export function isAllowedCorsOrigin(
   origin: string | undefined,
   allowedOrigins: string[],
@@ -42,12 +86,13 @@ export function isAllowedCorsOrigin(
   }
 
   // Always allow explicitly configured origins
-  if (allowedOrigins.includes(origin)) return true;
+  if (matchesAnyConfiguredOrigin(origin, allowedOrigins)) return true;
 
   // In non-production only: allow dev origins and private LAN
   // ✅ CRIT-01: Never allow LAN/private ranges in production (cloud multi-tenant risk)
   if (nodeEnv !== 'production') {
-    return devOrigins.includes(origin) || isPrivateLanOrigin(origin);
+    return matchesAnyConfiguredOrigin(origin, devOrigins) ||
+      isPrivateLanOrigin(origin);
   }
 
   return false;
