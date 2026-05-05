@@ -1,19 +1,56 @@
-import { Injectable, Logger, NotFoundException, BadRequestException, Inject, forwardRef } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  BadRequestException,
+  Inject,
+  forwardRef,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Between, LessThanOrEqual, MoreThanOrEqual, In } from 'typeorm';
-import { Appointment, AppointmentStatus, AppointmentPriority, AppointmentType } from './appointment.entity';
+import {
+  Repository,
+  Between,
+  LessThanOrEqual,
+  MoreThanOrEqual,
+  In,
+} from 'typeorm';
+import { RedisCacheService } from '../cache/redis-cache.service';
+import {
+  Appointment,
+  AppointmentStatus,
+  AppointmentPriority,
+  AppointmentType,
+} from './appointment.entity';
 import { RecurringSchedule } from './recurring-schedule.entity';
 import { ScheduleException, ExceptionType } from './schedule-exception.entity';
 import { CreateAppointmentDto } from './dto/create-appointment.dto';
-import { UpdateAppointmentDto, CancelAppointmentDto, RescheduleAppointmentDto } from './dto/update-appointment.dto';
-import { GetAppointmentsDto, GetAvailableSlotsDto } from './dto/get-appointments.dto';
-import { CreateRecurringScheduleDto, UpdateRecurringScheduleDto, CreateScheduleExceptionDto } from './dto/schedule.dto';
+import {
+  UpdateAppointmentDto,
+  CancelAppointmentDto,
+  RescheduleAppointmentDto,
+} from './dto/update-appointment.dto';
+import {
+  GetAppointmentsDto,
+  GetAvailableSlotsDto,
+} from './dto/get-appointments.dto';
+import {
+  CreateRecurringScheduleDto,
+  UpdateRecurringScheduleDto,
+  CreateScheduleExceptionDto,
+} from './dto/schedule.dto';
 import { Patient } from '../patient/patient.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { Department } from '../department/department.entity';
 import { NotificationService } from '../notification/notification.service';
-import { NotificationType, NotificationPriority } from '../notification/notification.entity';
-import { WaitingQueue, QueueStatus, QueuePriority } from '../waiting-queue/waiting-queue.entity';
+import {
+  NotificationType,
+  NotificationPriority,
+} from '../notification/notification.entity';
+import {
+  WaitingQueue,
+  QueueStatus,
+  QueuePriority,
+} from '../waiting-queue/waiting-queue.entity';
 
 interface SlotInfo {
   date: string;
@@ -45,13 +82,18 @@ export class AppointmentService {
     private readonly waitingQueueRepo: Repository<WaitingQueue>,
     @Inject(forwardRef(() => NotificationService))
     private readonly notificationService: NotificationService,
+    private readonly cache: RedisCacheService,
   ) {}
 
   // ==================== CRUD Appointments ====================
 
-  async create(dto: CreateAppointmentDto, userId: number, membership: StaffMembership): Promise<Appointment> {
+  async create(
+    dto: CreateAppointmentDto,
+    userId: number,
+    membership: StaffMembership,
+  ): Promise<Appointment> {
     // Vérifier que le patient existe
-    const patient = await this.patientRepo.findOne({ 
+    const patient = await this.patientRepo.findOne({
       where: { id: dto.patientId },
       relations: ['user'],
     });
@@ -60,34 +102,41 @@ export class AppointmentService {
     }
 
     // ✅ Vérifier que le membership existe et appartient à la structure
-    const staffMembership = await this.membershipRepo.findOne({ 
-      where: { 
+    const staffMembership = await this.membershipRepo.findOne({
+      where: {
         id: dto.staffMembershipId,
         structureId: membership.structureId, // ✅ Isolation tenant stricte
       },
-      relations: ['identity', 'roles']
+      relations: ['identity', 'roles'],
     });
     if (!staffMembership) {
-      throw new NotFoundException(`Médecin membership avec ID "${dto.staffMembershipId}" non trouvé ou n'appartient pas à votre structure`);
+      throw new NotFoundException(
+        `Médecin membership avec ID "${dto.staffMembershipId}" non trouvé ou n'appartient pas à votre structure`,
+      );
     }
 
     // ✅ Vérifier que le membership est actif
     if (!staffMembership.isCurrentlyActive()) {
-      throw new BadRequestException('Le membership du médecin n\'est pas actif');
+      throw new BadRequestException("Le membership du médecin n'est pas actif");
     }
 
     // Vérifier le département si fourni
     let department: Department | null = null;
     if (dto.departmentId) {
-      department = await this.departmentRepo.findOne({ where: { id: dto.departmentId } });
+      department = await this.departmentRepo.findOne({
+        where: { id: dto.departmentId },
+      });
       if (!department) {
-        throw new NotFoundException(`Département #${dto.departmentId} non trouvé`);
+        throw new NotFoundException(
+          `Département #${dto.departmentId} non trouvé`,
+        );
       }
     }
 
     // Calculer l'heure de fin si non fournie
     const durationMinutes = dto.durationMinutes || 30;
-    const endTime = dto.endTime || this.calculateEndTime(dto.startTime, durationMinutes);
+    const endTime =
+      dto.endTime || this.calculateEndTime(dto.startTime, durationMinutes);
 
     // ✅ Permettre plusieurs rendez-vous au même créneau (même heure et jour)
     // La vérification de conflit est désactivée pour permettre les rendez-vous simultanés
@@ -142,13 +191,28 @@ export class AppointmentService {
       this.logger.error(`Erreur notification RDV: ${e}`);
     }
 
-    this.logger.log(`RDV #${saved.id} créé pour patient #${patient.id} avec médecin membership ${staffMembership.id}`);
+    this.logger.log(
+      `RDV #${saved.id} créé pour patient #${patient.id} avec médecin membership ${staffMembership.id}`,
+    );
+    await this.invalidateUserCaches(userId);
     return this.getById(saved.id, userId);
   }
 
-  async getAll(dto: GetAppointmentsDto, userId: number): Promise<{ items: Appointment[]; total: number; hasMore: boolean }> {
+  async getAll(
+    dto: GetAppointmentsDto,
+    userId: number,
+  ): Promise<{ items: Appointment[]; total: number; hasMore: boolean }> {
+    const ck = `apts:list:${userId}:${dto.today ?? ''}:${dto.upcoming ?? ''}:${dto.startDate ?? ''}:${dto.endDate ?? ''}:${dto.status ?? ''}:${dto.staffMembershipId ?? ''}:${dto.patientId ?? ''}:${dto.cursor ?? ''}:${dto.limit ?? 50}:${dto.sort ?? ''}:${dto.includeArchived ?? false}:${dto.search ?? ''}`;
+    const cachedList = await this.cache.get<{
+      items: Appointment[];
+      total: number;
+      hasMore: boolean;
+    }>(ck);
+    if (cachedList) return cachedList;
+
     const limit = dto.limit || 50;
-    const qb = this.appointmentRepo.createQueryBuilder('apt')
+    const qb = this.appointmentRepo
+      .createQueryBuilder('apt')
       .leftJoinAndSelect('apt.patient', 'patient')
       .leftJoinAndSelect('apt.staffMembership', 'staffMembership')
       .leftJoinAndSelect('apt.department', 'department')
@@ -165,10 +229,14 @@ export class AppointmentService {
       qb.andWhere('apt.patientId = :patientId', { patientId: dto.patientId });
     }
     if (dto.staffMembershipId) {
-      qb.andWhere('apt.staffMembershipId = :staffMembershipId', { staffMembershipId: dto.staffMembershipId });
+      qb.andWhere('apt.staffMembershipId = :staffMembershipId', {
+        staffMembershipId: dto.staffMembershipId,
+      });
     }
     if (dto.departmentId) {
-      qb.andWhere('apt.departmentId = :departmentId', { departmentId: dto.departmentId });
+      qb.andWhere('apt.departmentId = :departmentId', {
+        departmentId: dto.departmentId,
+      });
     }
     if (dto.status) {
       qb.andWhere('apt.status = :status', { status: dto.status });
@@ -187,15 +255,23 @@ export class AppointmentService {
     } else if (dto.upcoming) {
       const today = new Date().toISOString().split('T')[0];
       qb.andWhere('apt.appointmentDate >= :today', { today });
-      qb.andWhere('apt.status NOT IN (:...statuses)', { 
-        statuses: [AppointmentStatus.COMPLETED, AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW] 
+      qb.andWhere('apt.status NOT IN (:...statuses)', {
+        statuses: [
+          AppointmentStatus.COMPLETED,
+          AppointmentStatus.CANCELLED,
+          AppointmentStatus.NO_SHOW,
+        ],
       });
     } else {
       if (dto.startDate) {
-        qb.andWhere('apt.appointmentDate >= :startDate', { startDate: dto.startDate });
+        qb.andWhere('apt.appointmentDate >= :startDate', {
+          startDate: dto.startDate,
+        });
       }
       if (dto.endDate) {
-        qb.andWhere('apt.appointmentDate <= :endDate', { endDate: dto.endDate });
+        qb.andWhere('apt.appointmentDate <= :endDate', {
+          endDate: dto.endDate,
+        });
       }
     }
 
@@ -211,11 +287,15 @@ export class AppointmentService {
     if (dto.cursor) {
       const [cursorDate, cursorId] = dto.cursor.split('_');
       if (cursorId && dto.sort === 'DESC') {
-        qb.andWhere('(apt.appointmentDate < :cursorDate OR (apt.appointmentDate = :cursorDate AND apt.id < :cursorId))', 
-          { cursorDate, cursorId: parseInt(cursorId) });
+        qb.andWhere(
+          '(apt.appointmentDate < :cursorDate OR (apt.appointmentDate = :cursorDate AND apt.id < :cursorId))',
+          { cursorDate, cursorId: parseInt(cursorId) },
+        );
       } else if (cursorId) {
-        qb.andWhere('(apt.appointmentDate > :cursorDate OR (apt.appointmentDate = :cursorDate AND apt.id > :cursorId))', 
-          { cursorDate, cursorId: parseInt(cursorId) });
+        qb.andWhere(
+          '(apt.appointmentDate > :cursorDate OR (apt.appointmentDate = :cursorDate AND apt.id > :cursorId))',
+          { cursorDate, cursorId: parseInt(cursorId) },
+        );
       }
     }
 
@@ -226,18 +306,21 @@ export class AppointmentService {
       .addOrderBy('apt.id', order)
       .take(limit + 1);
 
-    const [items, total] = await Promise.all([
-      qb.getMany(),
-      qb.getCount(),
-    ]);
+    const [items, total] = await Promise.all([qb.getMany(), qb.getCount()]);
 
     const hasMore = items.length > limit;
     if (hasMore) items.pop();
 
-    return { items, total, hasMore };
+    const result = { items, total, hasMore };
+    await this.cache.set(ck, result, { ttl: 15 });
+    return result;
   }
 
   async getById(id: number, userId: number): Promise<Appointment> {
+    const cacheKey = `apts:item:${userId}:${id}`;
+    const cached = await this.cache.get<Appointment>(cacheKey);
+    if (cached) return cached;
+
     const apt = await this.appointmentRepo.findOne({
       where: { id, userId },
       relations: ['patient', 'staffMembership', 'department', 'consultation'],
@@ -245,10 +328,15 @@ export class AppointmentService {
     if (!apt) {
       throw new NotFoundException(`RDV #${id} non trouvé`);
     }
+    await this.cache.set(cacheKey, apt, { ttl: 30 });
     return apt;
   }
 
-  async update(id: number, dto: UpdateAppointmentDto, userId: number): Promise<Appointment> {
+  async update(
+    id: number,
+    dto: UpdateAppointmentDto,
+    userId: number,
+  ): Promise<Appointment> {
     const apt = await this.getById(id, userId);
 
     // ✅ Permettre plusieurs rendez-vous au même créneau (même heure et jour)
@@ -276,20 +364,28 @@ export class AppointmentService {
 
     Object.assign(apt, dto);
     await this.appointmentRepo.save(apt);
+    await this.invalidateUserCaches(userId, id);
     return this.getById(id, userId);
   }
 
-  async confirm(id: number, userId: number, membership: StaffMembership): Promise<Appointment> {
+  async confirm(
+    id: number,
+    userId: number,
+    membership: StaffMembership,
+  ): Promise<Appointment> {
     const apt = await this.getById(id, userId);
-    
+
     if (apt.status !== AppointmentStatus.PENDING) {
-      throw new BadRequestException(`Impossible de confirmer un RDV avec le statut ${apt.status}`);
+      throw new BadRequestException(
+        `Impossible de confirmer un RDV avec le statut ${apt.status}`,
+      );
     }
 
     apt.status = AppointmentStatus.CONFIRMED;
     apt.confirmedAt = new Date();
     apt.confirmedByMembershipId = membership.id; // ✅ Utiliser membership ID
     await this.appointmentRepo.save(apt);
+    await this.invalidateAndRecache(userId, apt);
 
     // Notification
     try {
@@ -311,14 +407,17 @@ export class AppointmentService {
 
   async checkIn(id: number, userId: number): Promise<Appointment> {
     const apt = await this.getById(id, userId);
-    
+
     if (apt.status !== AppointmentStatus.CONFIRMED) {
-      throw new BadRequestException(`Le RDV doit être confirmé avant l'arrivée du patient`);
+      throw new BadRequestException(
+        `Le RDV doit être confirmé avant l'arrivée du patient`,
+      );
     }
 
     apt.status = AppointmentStatus.CHECKED_IN;
     apt.checkedInAt = new Date();
     await this.appointmentRepo.save(apt);
+    await this.invalidateAndRecache(userId, apt);
 
     // Ajouter à la file d'attente
     try {
@@ -347,41 +446,58 @@ export class AppointmentService {
 
   async start(id: number, userId: number): Promise<Appointment> {
     const apt = await this.getById(id, userId);
-    
+
     if (apt.status !== AppointmentStatus.CHECKED_IN) {
-      throw new BadRequestException(`Le patient doit d'abord être marqué comme arrivé`);
+      throw new BadRequestException(
+        `Le patient doit d'abord être marqué comme arrivé`,
+      );
     }
 
     apt.status = AppointmentStatus.IN_PROGRESS;
     apt.startedAt = new Date();
     await this.appointmentRepo.save(apt);
+    await this.invalidateAndRecache(userId, apt);
 
     return apt;
   }
 
-  async complete(id: number, userId: number, consultationId?: number): Promise<Appointment> {
+  async complete(
+    id: number,
+    userId: number,
+    consultationId?: number,
+  ): Promise<Appointment> {
     const apt = await this.getById(id, userId);
-    
+
     apt.status = AppointmentStatus.COMPLETED;
     apt.completedAt = new Date();
     // ✅ Archiver automatiquement les rendez-vous terminés
     apt.isArchived = true;
     apt.archivedAt = new Date();
-    
+
     if (consultationId) {
       apt.consultationId = consultationId;
     }
     await this.appointmentRepo.save(apt);
+    await this.invalidateAndRecache(userId, apt);
 
     this.logger.log(`RDV #${id} terminé et archivé automatiquement`);
 
     return apt;
   }
 
-  async cancel(id: number, dto: CancelAppointmentDto, userId: number, membership: StaffMembership): Promise<Appointment> {
+  async cancel(
+    id: number,
+    dto: CancelAppointmentDto,
+    userId: number,
+    membership: StaffMembership,
+  ): Promise<Appointment> {
     const apt = await this.getById(id, userId);
-    
-    if ([AppointmentStatus.COMPLETED, AppointmentStatus.CANCELLED].includes(apt.status)) {
+
+    if (
+      [AppointmentStatus.COMPLETED, AppointmentStatus.CANCELLED].includes(
+        apt.status,
+      )
+    ) {
       throw new BadRequestException(`Impossible d'annuler ce RDV`);
     }
 
@@ -390,6 +506,7 @@ export class AppointmentService {
     apt.cancelledByMembershipId = membership.id; // ✅ Utiliser membership ID
     apt.cancellationReason = dto.reason;
     await this.appointmentRepo.save(apt);
+    await this.invalidateAndRecache(userId, apt);
 
     // Notification
     try {
@@ -413,12 +530,17 @@ export class AppointmentService {
     const apt = await this.getById(id, userId);
     apt.status = AppointmentStatus.NO_SHOW;
     await this.appointmentRepo.save(apt);
+    await this.invalidateAndRecache(userId, apt);
     return apt;
   }
 
-  async reschedule(id: number, dto: RescheduleAppointmentDto, userId: number): Promise<Appointment> {
+  async reschedule(
+    id: number,
+    dto: RescheduleAppointmentDto,
+    userId: number,
+  ): Promise<Appointment> {
     const oldApt = await this.getById(id, userId);
-    
+
     if (!dto.newDate || !dto.newStartTime) {
       throw new BadRequestException('La nouvelle date et heure sont requises');
     }
@@ -426,35 +548,41 @@ export class AppointmentService {
     // Créer le nouveau RDV
     // ✅ Récupérer le membership du staff de l'ancien RDV
     const oldStaffMembership = await this.membershipRepo.findOne({
-      where: { id: oldApt.staffMembershipId }
+      where: { id: oldApt.staffMembershipId },
     });
     if (!oldStaffMembership) {
-      throw new NotFoundException(`Membership du médecin de l'ancien RDV non trouvé`);
+      throw new NotFoundException(
+        `Membership du médecin de l'ancien RDV non trouvé`,
+      );
     }
 
     // ✅ Récupérer le membership du créateur si disponible
     let creatorMembership = oldStaffMembership; // Par défaut, utiliser le même membership
     if (oldApt.createdByMembershipId) {
       const creator = await this.membershipRepo.findOne({
-        where: { id: oldApt.createdByMembershipId }
+        where: { id: oldApt.createdByMembershipId },
       });
       if (creator) {
         creatorMembership = creator;
       }
     }
 
-    const newApt = await this.create({
-      patientId: oldApt.patientId,
-      staffMembershipId: oldApt.staffMembershipId, // ✅ Utiliser UUID
-      departmentId: oldApt.departmentId,
-      appointmentDate: dto.newDate,
-      startTime: dto.newStartTime,
-      durationMinutes: oldApt.durationMinutes,
-      type: oldApt.type,
-      priority: oldApt.priority,
-      reason: oldApt.reason,
-      notes: oldApt.notes,
-    }, userId, creatorMembership); // ✅ Passer le membership du créateur
+    const newApt = await this.create(
+      {
+        patientId: oldApt.patientId,
+        staffMembershipId: oldApt.staffMembershipId, // ✅ Utiliser UUID
+        departmentId: oldApt.departmentId,
+        appointmentDate: dto.newDate,
+        startTime: dto.newStartTime,
+        durationMinutes: oldApt.durationMinutes,
+        type: oldApt.type,
+        priority: oldApt.priority,
+        reason: oldApt.reason,
+        notes: oldApt.notes,
+      },
+      userId,
+      creatorMembership,
+    ); // ✅ Passer le membership du créateur
 
     // Marquer l'ancien comme reporté
     oldApt.status = AppointmentStatus.RESCHEDULED;
@@ -465,6 +593,7 @@ export class AppointmentService {
     // Lier le nouveau à l'ancien
     newApt.previousAppointmentId = oldApt.id;
     await this.appointmentRepo.save(newApt);
+    await this.invalidateUserCaches(userId, oldApt.id);
 
     // Notification
     try {
@@ -487,16 +616,34 @@ export class AppointmentService {
   async delete(id: number, userId: number): Promise<void> {
     const apt = await this.getById(id, userId);
     await this.appointmentRepo.remove(apt);
+    await this.invalidateUserCaches(userId, id);
   }
 
   // ==================== Disponibilités ====================
 
-  async getAvailableSlots(dto: GetAvailableSlotsDto, userId: number): Promise<SlotInfo[]> {
-    const { staffMembershipId, date, startDate, endDate, durationMinutes = 30 } = dto;
+  async getAvailableSlots(
+    dto: GetAvailableSlotsDto,
+    userId: number,
+  ): Promise<SlotInfo[]> {
+    const {
+      staffMembershipId,
+      date,
+      startDate,
+      endDate,
+      durationMinutes = 30,
+    } = dto;
     const slots: SlotInfo[] = [];
 
-    const fromDate = date ? new Date(date) : (startDate ? new Date(startDate) : new Date());
-    const toDate = date ? new Date(date) : (endDate ? new Date(endDate) : this.addDays(fromDate, 7));
+    const fromDate = date
+      ? new Date(date)
+      : startDate
+        ? new Date(startDate)
+        : new Date();
+    const toDate = date
+      ? new Date(date)
+      : endDate
+        ? new Date(endDate)
+        : this.addDays(fromDate, 7);
 
     // Récupérer les plannings récurrents
     const schedules = await this.scheduleRepo.find({
@@ -523,7 +670,12 @@ export class AppointmentService {
         userId,
         ...(staffMembershipId && { staffMembershipId }),
         appointmentDate: Between(fromDate, toDate),
-        status: In([AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED, AppointmentStatus.CHECKED_IN, AppointmentStatus.IN_PROGRESS]),
+        status: In([
+          AppointmentStatus.PENDING,
+          AppointmentStatus.CONFIRMED,
+          AppointmentStatus.CHECKED_IN,
+          AppointmentStatus.IN_PROGRESS,
+        ]),
       },
     });
 
@@ -534,17 +686,19 @@ export class AppointmentService {
       const dateStr = currentDate.toISOString().split('T')[0];
 
       // Trouver les plannings applicables
-      const daySchedules = schedules.filter(s => 
-        s.dayOfWeek === dayOfWeek &&
-        (!s.validFrom || new Date(s.validFrom) <= currentDate) &&
-        (!s.validUntil || new Date(s.validUntil) >= currentDate)
+      const daySchedules = schedules.filter(
+        (s) =>
+          s.dayOfWeek === dayOfWeek &&
+          (!s.validFrom || new Date(s.validFrom) <= currentDate) &&
+          (!s.validUntil || new Date(s.validUntil) >= currentDate),
       );
 
       for (const schedule of daySchedules) {
         // Vérifier les exceptions
-        const exception = exceptions.find(e => 
-          e.staffMembershipId === schedule.staffMembershipId && 
-          e.date.toISOString().split('T')[0] === dateStr
+        const exception = exceptions.find(
+          (e) =>
+            e.staffMembershipId === schedule.staffMembershipId &&
+            e.date.toISOString().split('T')[0] === dateStr,
         );
 
         if (exception?.type === ExceptionType.BLOCKED && exception.allDay) {
@@ -568,17 +722,26 @@ export class AppointmentService {
 
         for (const slot of daySlots) {
           // Vérifier si le créneau est disponible
-          const isBooked = existingApts.some(apt => {
+          const isBooked = existingApts.some((apt) => {
             let aptDateStr = '';
             const aptDate: any = apt.appointmentDate;
             if (aptDate instanceof Date) {
               aptDateStr = aptDate.toISOString().split('T')[0] || '';
             } else if (typeof aptDate === 'string' && aptDate) {
-              aptDateStr = aptDate.includes('T') ? (aptDate.split('T')[0] || aptDate) : aptDate;
+              aptDateStr = aptDate.includes('T')
+                ? aptDate.split('T')[0] || aptDate
+                : aptDate;
             }
-            return apt.staffMembershipId === schedule.staffMembershipId &&
+            return (
+              apt.staffMembershipId === schedule.staffMembershipId &&
               aptDateStr === dateStr &&
-              this.timesOverlap(apt.startTime || '', apt.endTime || '', slot.start, slot.end);
+              this.timesOverlap(
+                apt.startTime || '',
+                apt.endTime || '',
+                slot.start,
+                slot.end,
+              )
+            );
           });
 
           slots.push({
@@ -600,22 +763,28 @@ export class AppointmentService {
 
   // ==================== Plannings ====================
 
-  async createSchedule(dto: CreateRecurringScheduleDto, userId: number, membership: StaffMembership): Promise<RecurringSchedule> {
+  async createSchedule(
+    dto: CreateRecurringScheduleDto,
+    userId: number,
+    membership: StaffMembership,
+  ): Promise<RecurringSchedule> {
     // ✅ Vérifier que le membership existe et appartient à la structure
-    const staffMembership = await this.membershipRepo.findOne({ 
-      where: { 
+    const staffMembership = await this.membershipRepo.findOne({
+      where: {
         id: dto.staffMembershipId,
         structureId: membership.structureId, // ✅ Isolation tenant stricte
       },
-      relations: ['identity', 'roles']
+      relations: ['identity', 'roles'],
     });
     if (!staffMembership) {
-      throw new NotFoundException(`Médecin membership avec ID "${dto.staffMembershipId}" non trouvé ou n'appartient pas à votre structure`);
+      throw new NotFoundException(
+        `Médecin membership avec ID "${dto.staffMembershipId}" non trouvé ou n'appartient pas à votre structure`,
+      );
     }
 
     // ✅ Vérifier que le membership est actif
     if (!staffMembership.isCurrentlyActive()) {
-      throw new BadRequestException('Le membership du médecin n\'est pas actif');
+      throw new BadRequestException("Le membership du médecin n'est pas actif");
     }
 
     const schedule = this.scheduleRepo.create({
@@ -636,7 +805,10 @@ export class AppointmentService {
     return this.scheduleRepo.save(schedule);
   }
 
-  async getSchedules(staffMembershipId: string | undefined, userId: number): Promise<RecurringSchedule[]> {
+  async getSchedules(
+    staffMembershipId: string | undefined,
+    userId: number,
+  ): Promise<RecurringSchedule[]> {
     return this.scheduleRepo.find({
       where: {
         userId,
@@ -647,7 +819,11 @@ export class AppointmentService {
     });
   }
 
-  async updateSchedule(id: number, dto: UpdateRecurringScheduleDto, userId: number): Promise<RecurringSchedule> {
+  async updateSchedule(
+    id: number,
+    dto: UpdateRecurringScheduleDto,
+    userId: number,
+  ): Promise<RecurringSchedule> {
     const schedule = await this.scheduleRepo.findOne({ where: { id, userId } });
     if (!schedule) {
       throw new NotFoundException(`Planning #${id} non trouvé`);
@@ -667,17 +843,23 @@ export class AppointmentService {
 
   // ==================== Exceptions ====================
 
-  async createException(dto: CreateScheduleExceptionDto, userId: number, membership: StaffMembership): Promise<ScheduleException> {
+  async createException(
+    dto: CreateScheduleExceptionDto,
+    userId: number,
+    membership: StaffMembership,
+  ): Promise<ScheduleException> {
     // ✅ Vérifier que le membership existe et appartient à la structure
-    const staffMembership = await this.membershipRepo.findOne({ 
-      where: { 
+    const staffMembership = await this.membershipRepo.findOne({
+      where: {
         id: dto.staffMembershipId,
         structureId: membership.structureId, // ✅ Isolation tenant stricte
       },
-      relations: ['identity', 'roles']
+      relations: ['identity', 'roles'],
     });
     if (!staffMembership) {
-      throw new NotFoundException(`Médecin membership avec ID "${dto.staffMembershipId}" non trouvé ou n'appartient pas à votre structure`);
+      throw new NotFoundException(
+        `Médecin membership avec ID "${dto.staffMembershipId}" non trouvé ou n'appartient pas à votre structure`,
+      );
     }
 
     const exception = this.exceptionRepo.create({
@@ -695,7 +877,9 @@ export class AppointmentService {
   }
 
   async deleteException(id: number, userId: number): Promise<void> {
-    const exception = await this.exceptionRepo.findOne({ where: { id, userId } });
+    const exception = await this.exceptionRepo.findOne({
+      where: { id, userId },
+    });
     if (!exception) {
       throw new NotFoundException(`Exception #${id} non trouvée`);
     }
@@ -705,79 +889,111 @@ export class AppointmentService {
   // ==================== Statistiques ====================
 
   async getStats(userId: number, startDate?: string, endDate?: string) {
-    const qb = this.appointmentRepo.createQueryBuilder('apt')
-      .where('apt.userId = :userId', { userId })
-      .andWhere('apt.isArchived = :isArchived', { isArchived: false }); // ✅ Exclure les rendez-vous archivés des statistiques
-
-    if (startDate) {
-      qb.andWhere('apt.appointmentDate >= :startDate', { startDate });
-    }
-    if (endDate) {
-      qb.andWhere('apt.appointmentDate <= :endDate', { endDate });
-    }
-
-    const [appointments, total] = await qb.getManyAndCount();
-
-    const stats = {
-      total,
-      byStatus: {} as Record<string, number>,
-      byType: {} as Record<string, number>,
-      byPriority: {} as Record<string, number>,
-      completed: 0,
-      cancelled: 0,
-      noShow: 0,
-      upcoming: 0,
-    };
-
-    const today = new Date().toISOString().split('T')[0];
-    if (!today) {
-      return stats;
-    }
-
-    for (const apt of appointments) {
-      if (!apt || !apt.appointmentDate) continue;
-      // Par statut
-      stats.byStatus[apt.status] = (stats.byStatus[apt.status] || 0) + 1;
-      // Par type
-      stats.byType[apt.type] = (stats.byType[apt.type] || 0) + 1;
-      // Par priorité
-      stats.byPriority[apt.priority] = (stats.byPriority[apt.priority] || 0) + 1;
-
-      if (apt.status === AppointmentStatus.COMPLETED) stats.completed++;
-      if (apt.status === AppointmentStatus.CANCELLED) stats.cancelled++;
-      if (apt.status === AppointmentStatus.NO_SHOW) stats.noShow++;
-      // Convertir appointmentDate en string si c'est un Date, sinon utiliser tel quel
-      let aptDateStr: string | null = null;
-      const aptDate: any = apt.appointmentDate;
-      if (aptDate instanceof Date) {
-        aptDateStr = aptDate.toISOString().split('T')[0] || null;
-      } else if (typeof aptDate === 'string' && aptDate) {
-        aptDateStr = aptDate.includes('T') ? (aptDate.split('T')[0] || aptDate) : aptDate;
-      }
-      if (aptDateStr && aptDateStr >= today &&
-          ![AppointmentStatus.COMPLETED, AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW].includes(apt.status)) {
-        stats.upcoming++;
-      }
-    }
-
-    return stats;
+    const cacheKey = `apts:stats:${userId}:${startDate ?? ''}:${endDate ?? ''}`;
+    return this.cache.getCachedQuery(
+      cacheKey,
+      () => this._computeStats(userId, startDate, endDate),
+      { ttl: 300 },
+    );
   }
 
-  async getTodayAppointments(userId: number, staffMembershipId?: string): Promise<Appointment[]> {
-    const today = new Date().toISOString().split('T')[0];
-    if (!today) {
-      return [];
-    }
-    return this.appointmentRepo.find({
-      where: {
-        userId,
-        appointmentDate: new Date(today),
-        isArchived: false, // ✅ Exclure les rendez-vous archivés
-        ...(staffMembershipId && { staffMembershipId }),
+  private async _computeStats(
+    userId: number,
+    startDate?: string,
+    endDate?: string,
+  ) {
+    const baseQb = this.appointmentRepo
+      .createQueryBuilder('apt')
+      .where('apt.userId = :userId', { userId })
+      .andWhere('apt.isArchived = :isArchived', { isArchived: false });
+
+    if (startDate)
+      baseQb.andWhere('apt.appointmentDate >= :startDate', { startDate });
+    if (endDate)
+      baseQb.andWhere('apt.appointmentDate <= :endDate', { endDate });
+
+    const today = new Date().toISOString().split('T')[0] ?? '';
+
+    const [total, statusRows, typeRows, priorityRows, upcoming] =
+      await Promise.all([
+        baseQb.clone().getCount(),
+        baseQb
+          .clone()
+          .select('apt.status', 'status')
+          .addSelect('COUNT(*)', 'count')
+          .groupBy('apt.status')
+          .getRawMany<{ status: string; count: string }>(),
+        baseQb
+          .clone()
+          .select('apt.type', 'type')
+          .addSelect('COUNT(*)', 'count')
+          .groupBy('apt.type')
+          .getRawMany<{ type: string; count: string }>(),
+        baseQb
+          .clone()
+          .select('apt.priority', 'priority')
+          .addSelect('COUNT(*)', 'count')
+          .groupBy('apt.priority')
+          .getRawMany<{ priority: string; count: string }>(),
+        today
+          ? baseQb
+              .clone()
+              .andWhere('apt.appointmentDate >= :today', { today })
+              .andWhere('apt.status NOT IN (:...upcomingExclude)', {
+                upcomingExclude: [
+                  AppointmentStatus.COMPLETED,
+                  AppointmentStatus.CANCELLED,
+                  AppointmentStatus.NO_SHOW,
+                ],
+              })
+              .getCount()
+          : Promise.resolve(0),
+      ]);
+
+    const byStatus: Record<string, number> = {};
+    for (const row of statusRows)
+      byStatus[row.status] = parseInt(row.count, 10);
+    const byType: Record<string, number> = {};
+    for (const row of typeRows) byType[row.type] = parseInt(row.count, 10);
+    const byPriority: Record<string, number> = {};
+    for (const row of priorityRows)
+      byPriority[row.priority] = parseInt(row.count, 10);
+
+    return {
+      total,
+      byStatus,
+      byType,
+      byPriority,
+      completed: byStatus[AppointmentStatus.COMPLETED] ?? 0,
+      cancelled: byStatus[AppointmentStatus.CANCELLED] ?? 0,
+      noShow: byStatus[AppointmentStatus.NO_SHOW] ?? 0,
+      upcoming,
+    };
+  }
+
+  async getTodayAppointments(
+    userId: number,
+    staffMembershipId?: string,
+  ): Promise<Appointment[]> {
+    const cacheKey = `apts:today:${userId}:${staffMembershipId ?? 'all'}`;
+    return this.cache.getCachedQuery<Appointment[]>(
+      cacheKey,
+      async () => {
+        const today = new Date().toISOString().split('T')[0];
+        if (!today) return [];
+        return this.appointmentRepo.find({
+          where: {
+            userId,
+            appointmentDate: new Date(today),
+            isArchived: false,
+            ...(staffMembershipId && { staffMembershipId }),
+          },
+          relations: ['patient', 'staffMembership', 'department'],
+          order: { startTime: 'ASC' },
+        });
       },
-      relations: ['patient', 'staffMembership', 'department'],
-      order: { startTime: 'ASC' },
-    });
+      { ttl: 15 },
+    );
   }
 
   /**
@@ -785,92 +1001,136 @@ export class AppointmentService {
    * Cette méthode doit être appelée au démarrage de l'app ou périodiquement
    * Évite les doublons en vérifiant si une notification existe déjà pour aujourd'hui
    */
-  async notifyTodayAppointments(userId: number, staffMembershipId?: string): Promise<void> {
+  async notifyTodayAppointments(
+    userId: number,
+    staffMembershipId?: string,
+  ): Promise<void> {
     try {
-      this.logger.log(`[NOTIFY_TODAY] Début notifyTodayAppointments pour userId=${userId}, staffMembershipId=${staffMembershipId}`);
+      this.logger.log(
+        `[NOTIFY_TODAY] Début notifyTodayAppointments pour userId=${userId}, staffMembershipId=${staffMembershipId}`,
+      );
       const today = new Date().toISOString().split('T')[0];
       this.logger.log(`[NOTIFY_TODAY] Date du jour: ${today}`);
-      
+
       // ✅ Utiliser userId directement (pas besoin de conversion)
       const finalUserId = userId;
       this.logger.log(`[NOTIFY_TODAY] finalUserId=${finalUserId}`);
 
       // Vérifier si une notification existe déjà pour aujourd'hui
-      this.logger.log(`[NOTIFY_TODAY] Vérification notifications existantes pour userId=${finalUserId}, staffMembershipId=${staffMembershipId}`);
-      const existingNotifications = await this.notificationService.getNotifications(
-        finalUserId,
-        staffMembershipId || undefined,
-        { limit: 50 }
+      this.logger.log(
+        `[NOTIFY_TODAY] Vérification notifications existantes pour userId=${finalUserId}, staffMembershipId=${staffMembershipId}`,
       );
-      this.logger.log(`[NOTIFY_TODAY] ${existingNotifications.length} notifications existantes trouvées`);
-      
-      const todayNotificationExists = existingNotifications.some(notif => {
-        if (notif.type !== NotificationType.APPOINTMENT_REMINDER_24H) return false;
+      const existingNotifications =
+        await this.notificationService.getNotifications(
+          finalUserId,
+          staffMembershipId || undefined,
+          { limit: 50 },
+        );
+      this.logger.log(
+        `[NOTIFY_TODAY] ${existingNotifications.length} notifications existantes trouvées`,
+      );
+
+      const todayNotificationExists = existingNotifications.some((notif) => {
+        if (notif.type !== NotificationType.APPOINTMENT_REMINDER_24H)
+          return false;
         const notifDate = new Date(notif.createdAt).toISOString().split('T')[0];
         // Vérifier que la notification correspond au même utilisateur/membership
         const matchesUser = notif.userId === finalUserId;
-        const matchesMembership = !staffMembershipId || notif.membershipId === staffMembershipId;
-        const isMatch = (notifDate === today && matchesUser && matchesMembership);
-        this.logger.log(`[NOTIFY_TODAY] Notification ${notif.id}: type=${notif.type}, date=${notifDate}, userId=${notif.userId}, membershipId=${notif.membershipId}, match=${isMatch}`);
+        const matchesMembership =
+          !staffMembershipId || notif.membershipId === staffMembershipId;
+        const isMatch = notifDate === today && matchesUser && matchesMembership;
+        this.logger.log(
+          `[NOTIFY_TODAY] Notification ${notif.id}: type=${notif.type}, date=${notifDate}, userId=${notif.userId}, membershipId=${notif.membershipId}, match=${isMatch}`,
+        );
         return isMatch;
       });
 
       if (todayNotificationExists) {
-        this.logger.log(`[NOTIFY_TODAY] ⚠️ Une notification pour les rendez-vous du jour existe déjà pour aujourd'hui (userId=${finalUserId}, staffMembershipId=${staffMembershipId})`);
+        this.logger.log(
+          `[NOTIFY_TODAY] ⚠️ Une notification pour les rendez-vous du jour existe déjà pour aujourd'hui (userId=${finalUserId}, staffMembershipId=${staffMembershipId})`,
+        );
         // Ne pas créer de doublon
-        const existingTodayNotification = existingNotifications.find(notif => {
-          if (notif.type !== NotificationType.APPOINTMENT_REMINDER_24H) return false;
-          const notifDate = new Date(notif.createdAt).toISOString().split('T')[0];
-          const matchesUser = notif.userId === finalUserId;
-          const matchesMembership = !staffMembershipId || notif.membershipId === staffMembershipId;
-          return (notifDate === today && matchesUser && matchesMembership);
-        });
+        const existingTodayNotification = existingNotifications.find(
+          (notif) => {
+            if (notif.type !== NotificationType.APPOINTMENT_REMINDER_24H)
+              return false;
+            const notifDate = new Date(notif.createdAt)
+              .toISOString()
+              .split('T')[0];
+            const matchesUser = notif.userId === finalUserId;
+            const matchesMembership =
+              !staffMembershipId || notif.membershipId === staffMembershipId;
+            return notifDate === today && matchesUser && matchesMembership;
+          },
+        );
         if (existingTodayNotification) {
-          this.logger.log(`[NOTIFY_TODAY] Notification existante trouvée: id=${existingTodayNotification.id}, userId=${existingTodayNotification.userId}, membershipId=${existingTodayNotification.membershipId}, read=${existingTodayNotification.read}`);
+          this.logger.log(
+            `[NOTIFY_TODAY] Notification existante trouvée: id=${existingTodayNotification.id}, userId=${existingTodayNotification.userId}, membershipId=${existingTodayNotification.membershipId}, read=${existingTodayNotification.read}`,
+          );
         }
         return;
       }
 
-      const todayAppointments = await this.getTodayAppointments(userId, staffMembershipId);
-      
+      const todayAppointments = await this.getTodayAppointments(
+        userId,
+        staffMembershipId,
+      );
+
       // Filtrer seulement les rendez-vous non terminés/annulés
       const activeAppointments = todayAppointments.filter(
-        apt => ![AppointmentStatus.COMPLETED, AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW].includes(apt.status)
+        (apt) =>
+          ![
+            AppointmentStatus.COMPLETED,
+            AppointmentStatus.CANCELLED,
+            AppointmentStatus.NO_SHOW,
+          ].includes(apt.status),
       );
 
       if (activeAppointments.length === 0) {
-        this.logger.log(`Aucun rendez-vous actif aujourd'hui pour userId=${userId}, staffMembershipId=${staffMembershipId}`);
+        this.logger.log(
+          `Aucun rendez-vous actif aujourd'hui pour userId=${userId}, staffMembershipId=${staffMembershipId}`,
+        );
         return;
       }
 
-      this.logger.log(`${activeAppointments.length} rendez-vous actifs trouvés aujourd'hui`);
+      this.logger.log(
+        `${activeAppointments.length} rendez-vous actifs trouvés aujourd'hui`,
+      );
 
       // Créer une notification groupée pour tous les rendez-vous du jour
       const appointmentCount = activeAppointments.length;
       const appointmentsList = activeAppointments
-        .map(apt => {
-          const patientName = `${apt.patient?.firstName || ''} ${apt.patient?.lastName || ''}`.trim();
+        .map((apt) => {
+          const patientName =
+            `${apt.patient?.firstName || ''} ${apt.patient?.lastName || ''}`.trim();
           return `• ${patientName} à ${apt.startTime}`;
         })
         .join('\n');
 
       // ✅ Créer la notification avec userId ET membershipId
       // Le contrôleur de notification utilise GetStaff qui récupère les deux depuis le JWT
-      this.logger.log(`[NOTIFY_TODAY] Création notification pour ${appointmentCount} rendez-vous, userId=${finalUserId}, membershipId=${staffMembershipId}`);
-      
+      this.logger.log(
+        `[NOTIFY_TODAY] Création notification pour ${appointmentCount} rendez-vous, userId=${finalUserId}, membershipId=${staffMembershipId}`,
+      );
+
       const notification = await this.notificationService.createNotification({
         userId: finalUserId, // Toujours inclure userId
         membershipId: staffMembershipId || undefined,
         type: NotificationType.APPOINTMENT_REMINDER_24H,
-        priority: activeAppointments.length > 5 ? NotificationPriority.HIGH : NotificationPriority.MEDIUM,
-        title: appointmentCount === 1 
-          ? `Rendez-vous du jour`
-          : `${appointmentCount} rendez-vous aujourd'hui`,
-        message: appointmentCount === 1 && activeAppointments[0]
-          ? `Vous avez un rendez-vous aujourd'hui avec ${activeAppointments[0].patient?.firstName || ''} ${activeAppointments[0].patient?.lastName || ''} à ${activeAppointments[0].startTime}`
-          : `Vous avez ${appointmentCount} rendez-vous aujourd'hui :\n${appointmentsList}`,
+        priority:
+          activeAppointments.length > 5
+            ? NotificationPriority.HIGH
+            : NotificationPriority.MEDIUM,
+        title:
+          appointmentCount === 1
+            ? `Rendez-vous du jour`
+            : `${appointmentCount} rendez-vous aujourd'hui`,
+        message:
+          appointmentCount === 1 && activeAppointments[0]
+            ? `Vous avez un rendez-vous aujourd'hui avec ${activeAppointments[0].patient?.firstName || ''} ${activeAppointments[0].patient?.lastName || ''} à ${activeAppointments[0].startTime}`
+            : `Vous avez ${appointmentCount} rendez-vous aujourd'hui :\n${appointmentsList}`,
         data: {
-          appointmentIds: activeAppointments.map(apt => apt.id),
+          appointmentIds: activeAppointments.map((apt) => apt.id),
           appointmentCount,
           date: today,
         },
@@ -879,9 +1139,13 @@ export class AppointmentService {
 
       // L'envoi via WebSocket est géré automatiquement par NotificationService.createNotification
 
-      this.logger.log(`[NOTIFY_TODAY] ✅ Notification créée avec succès: id=${notification.id}, userId=${notification.userId}, membershipId=${notification.membershipId}, title="${notification.title}"`);
+      this.logger.log(
+        `[NOTIFY_TODAY] ✅ Notification créée avec succès: id=${notification.id}, userId=${notification.userId}, membershipId=${notification.membershipId}, title="${notification.title}"`,
+      );
     } catch (error) {
-      this.logger.error(`Erreur lors de la création des notifications pour les rendez-vous du jour: ${error}`);
+      this.logger.error(
+        `Erreur lors de la création des notifications pour les rendez-vous du jour: ${error}`,
+      );
     }
   }
 
@@ -901,17 +1165,26 @@ export class AppointmentService {
     if (dateValue instanceof Date) {
       dateStr = dateValue.toISOString().split('T')[0] || '';
     } else if (typeof dateValue === 'string' && dateValue) {
-      dateStr = dateValue.includes('T') ? (dateValue.split('T')[0] || dateValue) : dateValue;
+      dateStr = dateValue.includes('T')
+        ? dateValue.split('T')[0] || dateValue
+        : dateValue;
     } else {
       dateStr = String(dateValue || '');
     }
-    
+
     // Récupérer tous les rendez-vous du même membership à la même date (hors annulés/no-show/rescheduled)
-    const qb = this.appointmentRepo.createQueryBuilder('apt')
+    const qb = this.appointmentRepo
+      .createQueryBuilder('apt')
       .where('apt.userId = :userId', { userId })
-      .andWhere('apt.staffMembershipId = :staffMembershipId', { staffMembershipId })
-      .andWhere('apt.status NOT IN (:...statuses)', { 
-        statuses: [AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW, AppointmentStatus.RESCHEDULED] 
+      .andWhere('apt.staffMembershipId = :staffMembershipId', {
+        staffMembershipId,
+      })
+      .andWhere('apt.status NOT IN (:...statuses)', {
+        statuses: [
+          AppointmentStatus.CANCELLED,
+          AppointmentStatus.NO_SHOW,
+          AppointmentStatus.RESCHEDULED,
+        ],
       });
 
     if (excludeId) {
@@ -919,35 +1192,49 @@ export class AppointmentService {
     }
 
     const existing = await qb.getMany();
-    
+
     // Filtrer pour ne garder que ceux de la même date et vérifier les chevauchements horaires
-    return existing.some(apt => {
+    return existing.some((apt) => {
       // Normaliser la date du rendez-vous existant
       let aptDateStr = '';
       const aptDate: any = apt.appointmentDate;
       if (aptDate instanceof Date) {
         aptDateStr = aptDate.toISOString().split('T')[0] || '';
       } else if (typeof aptDate === 'string' && aptDate) {
-        aptDateStr = aptDate.includes('T') ? (aptDate.split('T')[0] || aptDate) : aptDate;
+        aptDateStr = aptDate.includes('T')
+          ? aptDate.split('T')[0] || aptDate
+          : aptDate;
       }
-      
+
       // Vérifier que c'est le même jour ET que les heures se chevauchent
       if (aptDateStr !== dateStr) {
         return false;
       }
-      
+
       // Vérifier le chevauchement des heures
-      return this.timesOverlap(apt.startTime || '', apt.endTime || '', startTime, endTime);
+      return this.timesOverlap(
+        apt.startTime || '',
+        apt.endTime || '',
+        startTime,
+        endTime,
+      );
     });
   }
 
-  private timesOverlap(start1: string, end1: string, start2: string, end2: string): boolean {
+  private timesOverlap(
+    start1: string,
+    end1: string,
+    start2: string,
+    end2: string,
+  ): boolean {
     const toMinutes = (time: string) => {
       const [h, m] = time.split(':').map(Number);
       return (h || 0) * 60 + (m || 0);
     };
-    const s1 = toMinutes(start1), e1 = toMinutes(end1);
-    const s2 = toMinutes(start2), e2 = toMinutes(end2);
+    const s1 = toMinutes(start1),
+      e1 = toMinutes(end1);
+    const s2 = toMinutes(start2),
+      e2 = toMinutes(end2);
     return s1 < e2 && s2 < e1;
   }
 
@@ -984,7 +1271,7 @@ export class AppointmentService {
 
     while (current + slotDuration <= end) {
       const slotEnd = current + slotDuration;
-      
+
       // Vérifier si le créneau tombe pendant la pause
       if (breakS !== null && breakE !== null) {
         if (current >= breakS && current < breakE) {
@@ -1016,22 +1303,33 @@ export class AppointmentService {
 
   private formatDate(dateStr: string): string {
     const date = new Date(dateStr);
-    return date.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    return date.toLocaleDateString('fr-FR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
   }
 
   private mapToPriority(priority?: AppointmentPriority): NotificationPriority {
     switch (priority) {
-      case AppointmentPriority.URGENT: return NotificationPriority.URGENT;
-      case AppointmentPriority.HIGH: return NotificationPriority.HIGH;
-      case AppointmentPriority.LOW: return NotificationPriority.LOW;
-      default: return NotificationPriority.MEDIUM;
+      case AppointmentPriority.URGENT:
+        return NotificationPriority.URGENT;
+      case AppointmentPriority.HIGH:
+        return NotificationPriority.HIGH;
+      case AppointmentPriority.LOW:
+        return NotificationPriority.LOW;
+      default:
+        return NotificationPriority.MEDIUM;
     }
   }
 
-  private async addToWaitingQueue(apt: Appointment, userId: number): Promise<void> {
+  private async addToWaitingQueue(
+    apt: Appointment,
+    userId: number,
+  ): Promise<void> {
     // Récupérer la dernière position
     const lastInQueue = await this.waitingQueueRepo.findOne({
-      where: { 
+      where: {
         user: { id: userId },
         status: QueueStatus.WAITING,
       },
@@ -1058,11 +1356,40 @@ export class AppointmentService {
 
   private mapQueuePriority(priority: AppointmentPriority): QueuePriority {
     switch (priority) {
-      case AppointmentPriority.URGENT: return QueuePriority.URGENT;
-      case AppointmentPriority.HIGH: return QueuePriority.HIGH;
-      case AppointmentPriority.LOW: return QueuePriority.LOW;
-      default: return QueuePriority.NORMAL;
+      case AppointmentPriority.URGENT:
+        return QueuePriority.URGENT;
+      case AppointmentPriority.HIGH:
+        return QueuePriority.HIGH;
+      case AppointmentPriority.LOW:
+        return QueuePriority.LOW;
+      default:
+        return QueuePriority.NORMAL;
     }
   }
-}
 
+  // ==================== Cache Helpers ====================
+
+  /** Invalide tous les caches listing et stats pour un userId, + l'item spécifique si fourni */
+  private async invalidateUserCaches(
+    userId: number,
+    itemId?: number,
+  ): Promise<void> {
+    await Promise.allSettled([
+      this.cache.delPattern(`apts:list:${userId}:*`),
+      this.cache.delPattern(`apts:stats:${userId}:*`),
+      this.cache.delPattern(`apts:today:${userId}:*`),
+      ...(itemId != null
+        ? [this.cache.del(`apts:item:${userId}:${itemId}`)]
+        : []),
+    ]);
+  }
+
+  /** Invalide les caches puis remet à jour le cache de l'item (write-through) */
+  private async invalidateAndRecache(
+    userId: number,
+    apt: Appointment,
+  ): Promise<void> {
+    await this.invalidateUserCaches(userId, apt.id);
+    await this.cache.set(`apts:item:${userId}:${apt.id}`, apt, { ttl: 30 });
+  }
+}

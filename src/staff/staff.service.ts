@@ -41,6 +41,8 @@ import { Identity } from '../auth/entities/identity.entity'; // ✅ NOUVEAU
 import { EmailService } from '../email/email.service'; // ✅ CORRIGÉ : Import direct pour injection correcte
 import { CloudflareR2Service } from '../cloudflare-r2/cloudflare-r2.service';
 import { QuotaService } from '../quota/services/quota.service';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { Cache } from 'cache-manager';
 
 @Injectable()
 export class StaffService {
@@ -72,6 +74,7 @@ export class StaffService {
     private readonly r2Service?: CloudflareR2Service,
     @Optional()
     private readonly quotaService?: QuotaService,
+    @Inject(CACHE_MANAGER) private readonly cacheManager?: Cache,
   ) {}
 
   /**
@@ -452,6 +455,15 @@ export class StaffService {
   // Workflow: /auth/unified-login → /auth/select-structure
 
   async findAllByUser(userId: number, limit: number = 1000) {
+    const cacheVersion = await this.getStaffCacheVersion(userId);
+    const cacheKey = `staff:v${cacheVersion}:by-user:${userId}:${limit}`;
+    if (this.cacheManager) {
+      const cached = await this.cacheManager.get<any>(cacheKey);
+      if (cached) {
+        return cached;
+      }
+    }
+
     // ✅ ÉLEVÉ #23: Ajouter limite par défaut pour éviter charge mémoire excessive
     const staffList = await this.staffRepo.find({
       where: { user: { id: userId }, isDeleted: false },
@@ -460,12 +472,18 @@ export class StaffService {
       order: { createdAt: 'DESC' },
     });
 
-    return {
+    const response = {
       message: 'Liste des membres du staff',
       data: plainToInstance(StaffResponseDto, staffList, {
         excludeExtraneousValues: true,
       }),
     };
+
+    if (this.cacheManager) {
+      await this.cacheManager.set(cacheKey, response, 60 * 1000);
+    }
+
+    return response;
   }
 
   async findByUserId(userId: number): Promise<Staff | null> {
@@ -597,6 +615,7 @@ export class StaffService {
       }
     });
     const updatedStaff = await this.staffRepo.save(staff);
+    await this.bumpStaffCacheVersion(staff.user.id);
 
     // ✅ MOYEN #37: Logger l'action sensible de modification
     if (this.auditService) {
@@ -645,6 +664,7 @@ export class StaffService {
     staff.isDeleted = true;
     staff.isActive = false;
     await this.staffRepo.save(staff);
+    await this.bumpStaffCacheVersion(userId);
 
     // ✅ MOYEN #37: Logger l'action sensible de suppression
     if (this.auditService) {
@@ -681,6 +701,17 @@ export class StaffService {
    * Récupère la liste des staff avec filtres et recherche
    */
   async findAll(userId: number, query: any = {}) {
+    const page = parseInt(query.page, 10) || 1;
+    const limit = parseInt(query.limit, 10) || 10;
+    const cacheVersion = await this.getStaffCacheVersion(userId);
+    const cacheKey = `staff:v${cacheVersion}:list:${userId}:${page}:${limit}:${query.role || ''}:${query.search || ''}`;
+    if (this.cacheManager) {
+      const cached = await this.cacheManager.get<any>(cacheKey);
+      if (cached) {
+        return cached;
+      }
+    }
+
     const queryBuilder = this.staffRepo
       .createQueryBuilder('staff')
       .leftJoinAndSelect('staff.user', 'user')
@@ -702,9 +733,6 @@ export class StaffService {
 
     // Tri par date de création
     queryBuilder.orderBy('staff.createdAt', 'DESC');
-
-    const page = parseInt(query.page, 10) || 1;
-    const limit = parseInt(query.limit, 10) || 10;
     const skip = (page - 1) * limit;
 
     const [staffList, total] = await queryBuilder
@@ -712,13 +740,19 @@ export class StaffService {
       .take(limit)
       .getManyAndCount();
 
-    return {
+    const response = {
       message: 'Staff members retrieved successfully',
       total,
       data: plainToInstance(StaffResponseDto, staffList, {
         excludeExtraneousValues: true,
       }),
     };
+
+    if (this.cacheManager) {
+      await this.cacheManager.set(cacheKey, response, 60 * 1000);
+    }
+
+    return response;
   }
 
   /**
@@ -794,47 +828,56 @@ export class StaffService {
    * Récupère les statistiques du staff
    */
   async getStatistics(userId: number) {
-    const baseQuery = this.staffRepo
-      .createQueryBuilder('staff')
-      .leftJoin('staff.user', 'user')
-      .where('user.id = :userId', { userId });
+    const cacheVersion = await this.getStaffCacheVersion(userId);
+    const cacheKey = `staff:v${cacheVersion}:stats:${userId}`;
+    if (this.cacheManager) {
+      const cached = await this.cacheManager.get<any>(cacheKey);
+      if (cached) {
+        return cached;
+      }
+    }
 
-    // Total des staff
-    const total = await baseQuery.getCount();
+    const startOfMonth = new Date(
+      new Date().getFullYear(),
+      new Date().getMonth(),
+      1,
+    );
 
-    // Répartition par rôle
-    const byRole = await baseQuery
-      .select('staff.role', 'role')
-      .addSelect('COUNT(*)', 'count')
-      .groupBy('staff.role')
-      .getRawMany();
+    const [total, byRole, activeCount, thisMonth] = await Promise.all([
+      this.staffRepo
+        .createQueryBuilder('staff')
+        .leftJoin('staff.user', 'user')
+        .where('user.id = :userId', { userId })
+        .getCount(),
+      this.staffRepo
+        .createQueryBuilder('staff')
+        .leftJoin('staff.user', 'user')
+        .select('staff.role', 'role')
+        .addSelect('COUNT(*)', 'count')
+        .where('user.id = :userId', { userId })
+        .groupBy('staff.role')
+        .getRawMany<{ role: string; count: string }>(),
+      this.staffRepo
+        .createQueryBuilder('staff')
+        .leftJoin('staff.user', 'user')
+        .where('user.id = :userId', { userId })
+        .andWhere('staff.isActive = :isActive', { isActive: true })
+        .andWhere('staff.isDeleted = :isDeleted', { isDeleted: false })
+        .getCount(),
+      this.staffRepo
+        .createQueryBuilder('staff')
+        .leftJoin('staff.user', 'user')
+        .where('user.id = :userId', { userId })
+        .andWhere('staff.createdAt >= :startOfMonth', { startOfMonth })
+        .getCount(),
+    ]);
 
-    const roleStats = byRole.reduce((acc, item) => {
-      acc[item.role] = parseInt(item.count);
+    const roleStats = byRole.reduce<Record<string, number>>((acc, item) => {
+      acc[item.role] = parseInt(item.count, 10);
       return acc;
     }, {});
 
-    // Staff actifs
-    const activeCount = await this.staffRepo
-      .createQueryBuilder('staff')
-      .leftJoin('staff.user', 'user')
-      .where('user.id = :userId', { userId })
-      .andWhere('staff.isActive = :isActive', { isActive: true })
-      .andWhere('staff.isDeleted = :isDeleted', { isDeleted: false })
-      .getCount();
-
-    // Nouveaux staff ce mois
-    const thisMonth = await baseQuery
-      .andWhere('staff.createdAt >= :startOfMonth', {
-        startOfMonth: new Date(
-          new Date().getFullYear(),
-          new Date().getMonth(),
-          1,
-        ),
-      })
-      .getCount();
-
-    return {
+    const response = {
       message: 'Staff statistics retrieved successfully',
       data: {
         total,
@@ -844,6 +887,12 @@ export class StaffService {
         thisMonth,
       },
     };
+
+    if (this.cacheManager) {
+      await this.cacheManager.set(cacheKey, response, 120 * 1000);
+    }
+
+    return response;
   }
 
   /**
@@ -876,6 +925,7 @@ export class StaffService {
 
     staff.role = legacyRole;
     const updatedStaff = await this.staffRepo.save(staff);
+    await this.bumpStaffCacheVersion(userId);
 
     return {
       message: 'Rôle modifié avec succès',
@@ -901,6 +951,7 @@ export class StaffService {
     staff.isActive = isActive;
 
     const updatedStaff = await this.staffRepo.save(staff);
+    await this.bumpStaffCacheVersion(userId);
 
     return {
       message: 'Statut modifié avec succès',
@@ -1044,6 +1095,7 @@ export class StaffService {
     // Mettre à jour la photo
     staff.photoUrl = photoUrl;
     const updatedStaff = await this.staffRepo.save(staff);
+    await this.bumpStaffCacheVersion(staff.user.id);
 
     return {
       message: 'Photo de profil uploadée avec succès',
@@ -1091,6 +1143,7 @@ export class StaffService {
     // Supprimer la photo (mettre à undefined)
     staff.photoUrl = undefined;
     const updatedStaff = await this.staffRepo.save(staff);
+    await this.bumpStaffCacheVersion(staff.user.id);
 
     return {
       message: 'Photo de profil supprimée avec succès',
@@ -2247,5 +2300,30 @@ export class StaffService {
     }
 
     return result;
+  }
+
+  private async getStaffCacheVersion(userId: number): Promise<number> {
+    if (!this.cacheManager) {
+      return 1;
+    }
+
+    const versionKey = `staff:cache-version:${userId}`;
+    const version = await this.cacheManager.get<number>(versionKey);
+    if (typeof version === 'number' && Number.isFinite(version)) {
+      return version;
+    }
+
+    await this.cacheManager.set(versionKey, 1, 24 * 60 * 60 * 1000);
+    return 1;
+  }
+
+  private async bumpStaffCacheVersion(userId: number): Promise<void> {
+    if (!this.cacheManager) {
+      return;
+    }
+
+    const versionKey = `staff:cache-version:${userId}`;
+    const current = await this.getStaffCacheVersion(userId);
+    await this.cacheManager.set(versionKey, current + 1, 24 * 60 * 60 * 1000);
   }
 }

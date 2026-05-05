@@ -1,5 +1,6 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { CacheModule } from '@nestjs/cache-manager';
 import { DossierMedical } from './dossier-medical.entity';
 import { Patient } from '../patient/patient.entity';
 import { DossierMedicalService } from './dossier-medical.service';
@@ -26,7 +27,8 @@ import { LegacyCompatibilityService } from '../staff/services/legacy-compatibili
       StaffMembership,
     ]),
     forwardRef(() => StaffModule),
-    forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
+    forwardRef(() => SecurityModule),
+    CacheModule.register(),
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: async (configService: ConfigService) => {

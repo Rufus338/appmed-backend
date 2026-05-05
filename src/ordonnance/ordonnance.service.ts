@@ -201,8 +201,9 @@ export class OrdonnanceService {
   ) {
     const { page, limit = 50, search, sort = 'DESC', cursor } = params;
 
-    // ✅ Cache key basé sur tous les paramètres
-    const cacheKey = `ordonnances:${userId}:${getDepartmentScopeCacheKey(membership)}:${cursor || page || 'first'}:${limit}:${search || ''}:${sort}`;
+    // ✅ Cache key versionnée (invalidation fiable sans wildcard)
+    const cacheVersion = await this.getUserCacheVersion(userId);
+    const cacheKey = `ordonnances:v${cacheVersion}:${userId}:${getDepartmentScopeCacheKey(membership)}:${cursor || page || 'first'}:${limit}:${search || ''}:${sort}`;
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
       this.logger.debug(`Cache HIT for ordonnances list: ${cacheKey}`);
@@ -551,6 +552,7 @@ export class OrdonnanceService {
     ) as unknown as OrdonnanceResponseDto | OrdonnanceResponseDto[];
 
     // ✅ Invalider le cache du dashboard après création
+    await this.bumpUserCacheVersion(userId);
     await this.dashboardCacheService.invalidateDashboardCache(userId);
 
     return (Array.isArray(dto) ? dto[0] : dto) as OrdonnanceResponseDto;
@@ -616,6 +618,7 @@ export class OrdonnanceService {
     ) as unknown as OrdonnanceResponseDto | OrdonnanceResponseDto[];
 
     // ✅ Invalider le cache du dashboard après création
+    await this.bumpUserCacheVersion(userId);
     await this.dashboardCacheService.invalidateDashboardCache(userId);
 
     return (Array.isArray(dto) ? dto[0] : dto) as OrdonnanceResponseDto;
@@ -685,10 +688,8 @@ export class OrdonnanceService {
     const updated = await this.ordonnanceRepo.save(ordonnance);
 
     // ✅ Invalider cache après modification
-    await this.cacheManager.del(
-      `ordonnance:${id}:${userId}:${getDepartmentScopeCacheKey(membership)}`,
-    );
-    await this.cacheManager.del(`ordonnances:${userId}:*`);
+    await this.bumpUserCacheVersion(userId);
+    await this.dashboardCacheService.invalidateDashboardCache(userId);
 
     const dto = plainToInstance(
       OrdonnanceResponseDto,
@@ -714,8 +715,9 @@ export class OrdonnanceService {
     userId: number,
     membership?: StaffMembership,
   ): Promise<OrdonnanceResponseDto> {
-    // ✅ Cache key
-    const cacheKey = `ordonnance:${id}:${userId}:${getDepartmentScopeCacheKey(membership)}`;
+    // ✅ Cache key versionnée
+    const cacheVersion = await this.getUserCacheVersion(userId);
+    const cacheKey = `ordonnance:v${cacheVersion}:${id}:${userId}:${getDepartmentScopeCacheKey(membership)}`;
     const cached = await this.cacheManager.get<OrdonnanceResponseDto>(cacheKey);
     if (cached) {
       this.logger.debug(`Cache HIT for ordonnance: ${cacheKey}`);
@@ -838,10 +840,8 @@ export class OrdonnanceService {
     }
 
     // ✅ Invalider cache après suppression
-    await this.cacheManager.del(
-      `ordonnance:${id}:${userId}:${getDepartmentScopeCacheKey(membership)}`,
-    );
-    await this.cacheManager.del(`ordonnances:${userId}:*`);
+    await this.bumpUserCacheVersion(userId);
+    await this.dashboardCacheService.invalidateDashboardCache(userId);
   }
 
   /** 📄 Lister les médicaments d'une ordonnance (pagination in-memory) */
@@ -963,5 +963,22 @@ export class OrdonnanceService {
         prescriberMembership?.id || ordonnance?.createdByMembershipId || null,
       structureName,
     };
+  }
+
+  private async getUserCacheVersion(userId: number): Promise<number> {
+    const versionKey = `ordonnances:cache-version:${userId}`;
+    const version = await this.cacheManager.get<number>(versionKey);
+    if (typeof version === 'number' && Number.isFinite(version)) {
+      return version;
+    }
+
+    await this.cacheManager.set(versionKey, 1, 24 * 60 * 60 * 1000);
+    return 1;
+  }
+
+  private async bumpUserCacheVersion(userId: number): Promise<void> {
+    const versionKey = `ordonnances:cache-version:${userId}`;
+    const current = await this.getUserCacheVersion(userId);
+    await this.cacheManager.set(versionKey, current + 1, 24 * 60 * 60 * 1000);
   }
 }

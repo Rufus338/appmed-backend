@@ -244,6 +244,9 @@ export class ExamenService {
       },
     });
 
+    await this.bumpUserCacheVersion(userId);
+    await this.dashboardCacheService.invalidateDashboardCache(userId);
+
     return result;
   }
 
@@ -455,6 +458,7 @@ export class ExamenService {
     }
 
     // ✅ Invalider le cache du dashboard après création
+    await this.bumpUserCacheVersion(userId);
     await this.dashboardCacheService.invalidateDashboardCache(userId);
 
     return plainToInstance(ExamensResponseDto, enriched, {
@@ -516,6 +520,7 @@ export class ExamenService {
     examen.fichiersResultats.push(fichierResultat);
 
     await this.examenRepo.save(examen);
+    await this.bumpUserCacheVersion(userId);
 
     return {
       message: 'Fichier uploadé avec succès',
@@ -593,13 +598,18 @@ export class ExamenService {
     }
 
     // Supprimer le fichier de R2
-    if (fichier.chemin && fichier.chemin.includes('r2.cloudflarestorage.com') && this.r2Service) {
+    if (
+      fichier.chemin &&
+      fichier.chemin.includes('r2.cloudflarestorage.com') &&
+      this.r2Service
+    ) {
       await this.r2Service.deleteFile(fichier.chemin);
     }
 
     // Supprimer de la liste
     examen.fichiersResultats.splice(fichierIndex, 1);
     await this.examenRepo.save(examen);
+    await this.bumpUserCacheVersion(userId);
 
     return {
       message: 'Fichier supprimé avec succès',
@@ -643,8 +653,9 @@ export class ExamenService {
     userId: number,
     membership?: StaffMembership,
   ) {
-    // ✅ Cache key
-    const cacheKey = `examen:${id}:${userId}:${getDepartmentScopeCacheKey(membership)}`;
+    // ✅ Cache key versionnée (invalidation fiable)
+    const cacheVersion = await this.getUserCacheVersion(userId);
+    const cacheKey = `examen:v${cacheVersion}:${id}:${userId}:${getDepartmentScopeCacheKey(membership)}`;
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
       this.logger.debug(`Cache HIT for examen: ${cacheKey}`);
@@ -751,6 +762,8 @@ export class ExamenService {
     examen.validatedByMembershipId = membership.id;
 
     await this.examenRepo.save(examen);
+    await this.bumpUserCacheVersion(userId);
+    await this.dashboardCacheService.invalidateDashboardCache(userId);
 
     // Création automatique du dossier médical
     await this.examensIntegrationService.createDossierFromExamen(
@@ -802,6 +815,7 @@ export class ExamenService {
     const examen = await this.getExamenById(id, userId, membership);
     examen.interpretationIA = interpretation;
     await this.examenRepo.save(examen);
+    await this.bumpUserCacheVersion(userId);
     return { message: 'Interprétation IA mise à jour.' };
   }
 
@@ -875,10 +889,8 @@ export class ExamenService {
     await this.examenRepo.delete(id);
 
     // ✅ Invalider cache après suppression
-    await this.cacheManager.del(
-      `examen:${id}:${userId}:${getDepartmentScopeCacheKey(membership)}`,
-    );
-    await this.cacheManager.del(`examens:${userId}:*`);
+    await this.bumpUserCacheVersion(userId);
+    await this.dashboardCacheService.invalidateDashboardCache(userId);
 
     return { message: 'Examen supprimé avec succès.' };
   }
@@ -980,10 +992,8 @@ export class ExamenService {
     });
 
     // ✅ Invalider cache après modification
-    await this.cacheManager.del(
-      `examen:${id}:${userId}:${getDepartmentScopeCacheKey(membership)}`,
-    );
-    await this.cacheManager.del(`examens:${userId}:*`);
+    await this.bumpUserCacheVersion(userId);
+    await this.dashboardCacheService.invalidateDashboardCache(userId);
 
     // Audit log pour la mise à jour
     await this.auditService.logAsync({
@@ -1505,7 +1515,8 @@ export class ExamenService {
     membership?: StaffMembership,
   ) {
     const limit = Math.min(dto.limit || 50, 100);
-    const cacheKey = `examens:${userId}:${getDepartmentScopeCacheKey(membership)}:${dto.cursor || 'first'}:${limit}:${dto.patientId || ''}:${dto.consultationId || ''}:${dto.type || ''}:${dto.status || ''}`;
+    const cacheVersion = await this.getUserCacheVersion(userId);
+    const cacheKey = `examens:v${cacheVersion}:${userId}:${getDepartmentScopeCacheKey(membership)}:${dto.cursor || 'first'}:${limit}:${dto.patientId || ''}:${dto.consultationId || ''}:${dto.type || ''}:${dto.status || ''}`;
 
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
@@ -1694,6 +1705,7 @@ export class ExamenService {
     // Sauvegarder l'interprétation
     examen.interpretationIA = interpretationIA;
     await this.examenRepo.save(examen);
+    await this.bumpUserCacheVersion(userId);
 
     return {
       message: 'Interprétation IA contextuelle générée avec succès',
@@ -1746,6 +1758,8 @@ export class ExamenService {
     }
 
     await this.examenRepo.update(id, updateData);
+    await this.bumpUserCacheVersion(userId);
+    await this.dashboardCacheService.invalidateDashboardCache(userId);
 
     // Récupérer l'examen mis à jour
     const examenMisAJour = await this.getExamenById(id, userId, membership);
@@ -1775,6 +1789,8 @@ export class ExamenService {
     };
 
     await this.examenRepo.update(id, updateData);
+    await this.bumpUserCacheVersion(userId);
+    await this.dashboardCacheService.invalidateDashboardCache(userId);
 
     // Récupérer l'examen mis à jour
     const examenMisAJour = await this.getExamenById(id, userId, membership);
@@ -1889,5 +1905,22 @@ export class ExamenService {
       patientLastName,
       patientFullName,
     };
+  }
+
+  private async getUserCacheVersion(userId: number): Promise<number> {
+    const versionKey = `examens:cache-version:${userId}`;
+    const version = await this.cacheManager.get<number>(versionKey);
+    if (typeof version === 'number' && Number.isFinite(version)) {
+      return version;
+    }
+
+    await this.cacheManager.set(versionKey, 1, 24 * 60 * 60 * 1000);
+    return 1;
+  }
+
+  private async bumpUserCacheVersion(userId: number): Promise<void> {
+    const versionKey = `examens:cache-version:${userId}`;
+    const current = await this.getUserCacheVersion(userId);
+    await this.cacheManager.set(versionKey, current + 1, 24 * 60 * 60 * 1000);
   }
 }

@@ -79,8 +79,8 @@ export class PharmacieService {
     });
     const saved = await this.medicamentRepo.save(medicament);
 
-    // ✅ Invalider cache après création
-    await this.cacheManager.del(this.cacheKeys.medicament(userId));
+    // ✅ Invalider cache après création (version bump)
+    await this.bumpUserCacheVersion(userId);
 
     return saved;
   }
@@ -95,9 +95,10 @@ export class PharmacieService {
     search?: string,
     cursor?: string,
   ) {
-    // ✅ Cache key basé sur les paramètres
-    const cacheKey = this.cacheKeys.medicament(userId) + `:${page || 'cursor'}:${limit}:${search || ''}:${cursor || 'first'}`;
-    
+    // ✅ Cache key versionnée (invalidation fiable)
+    const cacheVersion = await this.getUserCacheVersion(userId);
+    const cacheKey = `${this.cacheKeys.medicament(userId)}:v${cacheVersion}:${page || 'cursor'}:${limit}:${search || ''}:${cursor || 'first'}`;
+
     // Vérifier le cache (TTL: 60 secondes)
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
@@ -148,8 +149,12 @@ export class PharmacieService {
     }
 
     // Mettre en cache
-    await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.LIST * 1000);
-    
+    await this.cacheManager.set(
+      cacheKey,
+      result,
+      this.cacheKeys.TTL.LIST * 1000,
+    );
+
     return result;
   }
 
@@ -157,9 +162,10 @@ export class PharmacieService {
    * ✅ OPTIMISÉ: QueryBuilder + Cache Redis + Isolation tenant stricte
    */
   async getMedicament(id: number, userId: number): Promise<Medicament> {
-    // ✅ Cache key
-    const cacheKey = this.cacheKeys.medicament(userId, id);
-    
+    // ✅ Cache key versionnée
+    const cacheVersion = await this.getUserCacheVersion(userId);
+    const cacheKey = `${this.cacheKeys.medicament(userId, id)}:v${cacheVersion}`;
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<Medicament>(cacheKey);
     if (cached) {
@@ -179,8 +185,12 @@ export class PharmacieService {
     }
 
     // Mettre en cache
-    await this.cacheManager.set(cacheKey, medicament, this.cacheKeys.TTL.DETAIL * 1000);
-    
+    await this.cacheManager.set(
+      cacheKey,
+      medicament,
+      this.cacheKeys.TTL.DETAIL * 1000,
+    );
+
     return medicament;
   }
 
@@ -196,9 +206,8 @@ export class PharmacieService {
     Object.assign(medicament, dto);
     const updated = await this.medicamentRepo.save(medicament);
 
-    // ✅ Invalider cache après modification
-    await this.cacheManager.del(this.cacheKeys.medicament(userId, id));
-    await this.cacheManager.del(this.cacheKeys.medicament(userId));
+    // ✅ Invalider cache après modification (version bump)
+    await this.bumpUserCacheVersion(userId);
 
     return updated;
   }
@@ -206,19 +215,25 @@ export class PharmacieService {
   /**
    * ✅ OPTIMISÉ: Vérification ADMIN_LOCAL + Invalidation cache après suppression
    */
-  async deleteMedicament(id: number, userId: number, staffRole: string): Promise<void> {
+  async deleteMedicament(
+    id: number,
+    userId: number,
+    staffRole: string,
+  ): Promise<void> {
     // ✅ SÉCURITÉ: Seul ADMIN_LOCAL peut supprimer
     if (staffRole !== 'ADMIN_LOCAL') {
-      throw new ForbiddenException('Seul l\'administrateur local peut supprimer un médicament');
+      throw new ForbiddenException(
+        "Seul l'administrateur local peut supprimer un médicament",
+      );
     }
 
     const medicament = await this.getMedicament(id, userId);
-    
+
     // Vérifier si le médicament est utilisé dans des stocks, dispensations, etc.
     const stock = await this.stockRepo.findOne({
       where: { medicamentId: id, userId },
     });
-    
+
     if (stock && stock.quantiteDisponible > 0) {
       throw new BadRequestException(
         'Impossible de supprimer un médicament qui a encore du stock disponible',
@@ -229,10 +244,8 @@ export class PharmacieService {
     medicament.isActive = false;
     await this.medicamentRepo.save(medicament);
 
-    // ✅ Invalider cache après suppression
-    await this.cacheManager.del(this.cacheKeys.medicament(userId, id));
-    await this.cacheManager.del(this.cacheKeys.medicament(userId));
-    await this.cacheManager.del(this.cacheKeys.stock(userId, id));
+    // ✅ Invalider cache après suppression (version bump)
+    await this.bumpUserCacheVersion(userId);
   }
 
   // ========== STOCKS ==========
@@ -258,13 +271,14 @@ export class PharmacieService {
         quantiteEnCommande: 0,
       });
       stock = await this.stockRepo.save(stock);
-      
+
       // Charger la relation medicament pour le stock créé
-      stock = await this.stockRepo
-        .createQueryBuilder('stock')
-        .leftJoinAndSelect('stock.medicament', 'medicament')
-        .where('stock.id = :id', { id: stock.id })
-        .getOne() || stock;
+      stock =
+        (await this.stockRepo
+          .createQueryBuilder('stock')
+          .leftJoinAndSelect('stock.medicament', 'medicament')
+          .where('stock.id = :id', { id: stock.id })
+          .getOne()) || stock;
     }
 
     return stock;
@@ -285,11 +299,12 @@ export class PharmacieService {
   ) {
     const page = options?.page || 1;
     const limit = options?.limit || 20;
-    
+    const cacheVersion = await this.getUserCacheVersion(userId);
+
     // ✅ Cache key basé sur les paramètres
     const filters = `${options?.medicamentId || ''}:${options?.stockFaible || false}`;
-    const cacheKey = this.cacheKeys.stocks(userId, filters) + `:${page || 'cursor'}:${limit}:${options?.cursor || 'first'}`;
-    
+    const cacheKey = `${this.cacheKeys.stocks(userId, filters)}:v${cacheVersion}:${page || 'cursor'}:${limit}:${options?.cursor || 'first'}`;
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
@@ -346,8 +361,12 @@ export class PharmacieService {
     }
 
     // Mettre en cache
-    await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.LIST * 1000);
-    
+    await this.cacheManager.set(
+      cacheKey,
+      result,
+      this.cacheKeys.TTL.LIST * 1000,
+    );
+
     return result;
   }
 
@@ -355,8 +374,9 @@ export class PharmacieService {
    * ✅ OPTIMISÉ: Cache Redis + QueryBuilder optimisé
    */
   async getStocksFaibles(userId: number): Promise<Stock[]> {
-    const cacheKey = `stocks:faibles:${userId}`;
-    
+    const cacheVersion = await this.getUserCacheVersion(userId);
+    const cacheKey = `stocks:faibles:${userId}:v${cacheVersion}`;
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<Stock[]>(cacheKey);
     if (cached) {
@@ -375,8 +395,12 @@ export class PharmacieService {
       .getMany();
 
     // Mettre en cache (TTL: 60s car données pouvant changer rapidement)
-    await this.cacheManager.set(cacheKey, stocks, this.cacheKeys.TTL.LIST * 1000);
-    
+    await this.cacheManager.set(
+      cacheKey,
+      stocks,
+      this.cacheKeys.TTL.LIST * 1000,
+    );
+
     return stocks;
   }
 
@@ -402,9 +426,8 @@ export class PharmacieService {
 
     const saved = await this.entreeRepo.save(entree);
 
-    // ✅ Invalider cache après création
-    await this.cacheManager.del(this.cacheKeys.entreeStock(userId));
-    await this.cacheManager.del(this.cacheKeys.stocks(userId));
+    // ✅ Invalider cache après création (version bump)
+    await this.bumpUserCacheVersion(userId);
 
     return saved;
   }
@@ -414,7 +437,7 @@ export class PharmacieService {
     userId: number,
     _staffMembershipId: string,
   ): Promise<EntreeStock> {
-    return await this.dataSource.transaction(async (manager) => {
+    const saved = await this.dataSource.transaction(async (manager) => {
       const entree = await manager.findOne(EntreeStock, {
         where: { id, userId },
         relations: ['lignes', 'lignes.medicament'],
@@ -464,18 +487,12 @@ export class PharmacieService {
       }
 
       entree.statut = StatutEntree.VALIDEE;
-      const saved = await manager.save(entree);
-
-      // ✅ Invalider cache après validation (hors transaction pour éviter les problèmes)
-      setImmediate(async () => {
-        await this.cacheManager.del(this.cacheKeys.entreeStock(userId, id));
-        await this.cacheManager.del(this.cacheKeys.entreeStock(userId));
-        await this.cacheManager.del(this.cacheKeys.stocks(userId));
-        await this.cacheManager.del(`stocks:faibles:${userId}`);
-      });
-
-      return saved;
+      return manager.save(entree);
     });
+
+    // ✅ Invalider cache après validation
+    await this.bumpUserCacheVersion(userId);
+    return saved;
   }
 
   // ========== DISPENSATIONS ==========
@@ -499,7 +516,9 @@ export class PharmacieService {
         .leftJoinAndSelect('ordonnance.hospitalization', 'hospitalization')
         .leftJoinAndSelect('hospitalization.patient', 'hospitalizationPatient')
         .leftJoinAndSelect('hospitalizationPatient.user', 'hospitalizationUser')
-        .where('ordonnance.id = :ordonnanceId', { ordonnanceId: dto.ordonnanceId })
+        .where('ordonnance.id = :ordonnanceId', {
+          ordonnanceId: dto.ordonnanceId,
+        })
         .getOne();
 
       if (!ordonnance) {
@@ -508,9 +527,12 @@ export class PharmacieService {
 
       // ✅ Vérification double de sécurité tenant
       // L'ordonnance doit être liée à une consultation ou une hospitalization du bon tenant
-      const isFromConsultation = ordonnance.consultation && ordonnance.consultation.user?.id === userId;
-      const isFromHospitalization = ordonnance.hospitalization && ordonnance.hospitalization.patient?.user?.id === userId;
-      
+      const isFromConsultation =
+        ordonnance.consultation && ordonnance.consultation.user?.id === userId;
+      const isFromHospitalization =
+        ordonnance.hospitalization &&
+        ordonnance.hospitalization.patient?.user?.id === userId;
+
       if (!isFromConsultation && !isFromHospitalization) {
         throw new NotFoundException('Ordonnance non trouvée');
       }
@@ -555,8 +577,8 @@ export class PharmacieService {
 
     const saved = await this.dispensationRepo.save(dispensation);
 
-    // ✅ Invalider cache après création
-    await this.cacheManager.del(this.cacheKeys.dispensations(userId));
+    // ✅ Invalider cache après création (version bump)
+    await this.bumpUserCacheVersion(userId);
 
     return saved;
   }
@@ -567,7 +589,7 @@ export class PharmacieService {
     userId: number,
     staffMembershipId: string,
   ): Promise<Dispensation> {
-    return await this.dataSource.transaction(async (manager) => {
+    const saved = await this.dataSource.transaction(async (manager) => {
       const dispensation = await manager.findOne(Dispensation, {
         where: { id, userId },
         relations: ['lignes', 'lignes.medicament'],
@@ -622,8 +644,9 @@ export class PharmacieService {
 
         // Calculer la quantité déjà dispensée et restante
         const quantiteDejaDispensée = ligne.quantiteDispensée || 0;
-        const quantiteRestante = ligne.quantitePrescrite - quantiteDejaDispensée;
-        
+        const quantiteRestante =
+          ligne.quantitePrescrite - quantiteDejaDispensée;
+
         // Vérifier qu'il reste quelque chose à dispenser
         if (quantiteRestante <= 0) {
           continue; // Cette ligne est déjà complètement dispensée
@@ -654,7 +677,7 @@ export class PharmacieService {
             quantiteEnCommande: 0,
           });
           stock = await manager.save(stock);
-          
+
           // Si le stock est vide, on ne peut pas dispenser
           if (stock.quantiteDisponible <= 0) {
             throw new BadRequestException(
@@ -685,7 +708,8 @@ export class PharmacieService {
 
         // Mettre à jour les quantités
         ligne.quantiteDispensée = quantiteDejaDispensée + quantiteADispenser;
-        ligne.quantiteEnAttente = ligne.quantitePrescrite - ligne.quantiteDispensée;
+        ligne.quantiteEnAttente =
+          ligne.quantitePrescrite - ligne.quantiteDispensée;
 
         // Vérifier si la dispensation est complète pour cette ligne
         if (ligne.quantiteDispensée < ligne.quantitePrescrite) {
@@ -726,7 +750,7 @@ export class PharmacieService {
       // Vérifier qu'au moins une ligne a été traitée
       if (lignesTraitees === 0) {
         throw new BadRequestException(
-          'Aucune ligne n\'a pu être dispensée. Vérifiez que les quantités sont valides et que le stock est suffisant.',
+          "Aucune ligne n'a pu être dispensée. Vérifiez que les quantités sont valides et que le stock est suffisant.",
         );
       }
 
@@ -744,14 +768,12 @@ export class PharmacieService {
       }
 
       dispensation.dispensateurMembershipId = staffMembershipId;
-      const saved = await manager.save(dispensation);
-
-      // ✅ Invalider cache après modification
-      await this.cacheManager.del(this.cacheKeys.dispensation(userId, id));
-      await this.cacheManager.del(this.cacheKeys.dispensations(userId));
-
-      return saved;
+      return manager.save(dispensation);
     });
+
+    // ✅ Invalider cache après modification
+    await this.bumpUserCacheVersion(userId);
+    return saved;
   }
 
   /**
@@ -805,11 +827,12 @@ export class PharmacieService {
   ) {
     const page = options?.page || 1;
     const limit = options?.limit || 20;
-    
+    const cacheVersion = await this.getUserCacheVersion(userId);
+
     // ✅ Cache key basé sur les paramètres
     const filters = `${options?.patientId || ''}:${options?.ordonnanceId || ''}:${options?.statut || ''}`;
-    const cacheKey = this.cacheKeys.dispensations(userId, filters) + `:${page || 'cursor'}:${limit}:${options?.cursor || 'first'}`;
-    
+    const cacheKey = `${this.cacheKeys.dispensations(userId, filters)}:v${cacheVersion}:${page || 'cursor'}:${limit}:${options?.cursor || 'first'}`;
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
@@ -874,8 +897,12 @@ export class PharmacieService {
     }
 
     // Mettre en cache
-    await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.LIST * 1000);
-    
+    await this.cacheManager.set(
+      cacheKey,
+      result,
+      this.cacheKeys.TTL.LIST * 1000,
+    );
+
     return result;
   }
 
@@ -883,9 +910,10 @@ export class PharmacieService {
    * ✅ OPTIMISÉ: QueryBuilder + Cache Redis + Isolation tenant stricte
    */
   async getDispensation(id: number, userId: number): Promise<Dispensation> {
-    // ✅ Cache key
-    const cacheKey = this.cacheKeys.dispensation(userId, id);
-    
+    // ✅ Cache key versionnée
+    const cacheVersion = await this.getUserCacheVersion(userId);
+    const cacheKey = `${this.cacheKeys.dispensation(userId, id)}:v${cacheVersion}`;
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<Dispensation>(cacheKey);
     if (cached) {
@@ -909,8 +937,12 @@ export class PharmacieService {
     }
 
     // Mettre en cache
-    await this.cacheManager.set(cacheKey, dispensation, this.cacheKeys.TTL.DETAIL * 1000);
-    
+    await this.cacheManager.set(
+      cacheKey,
+      dispensation,
+      this.cacheKeys.TTL.DETAIL * 1000,
+    );
+
     return dispensation;
   }
 
@@ -928,10 +960,11 @@ export class PharmacieService {
   ) {
     const page = options?.page || 1;
     const limit = options?.limit || 20;
-    
+    const cacheVersion = await this.getUserCacheVersion(userId);
+
     // ✅ Cache key basé sur les paramètres
-    const cacheKey = this.cacheKeys.inventaire(userId) + `:${options?.statut || 'all'}:${page || 'cursor'}:${limit}:${options?.cursor || 'first'}`;
-    
+    const cacheKey = `${this.cacheKeys.inventaire(userId)}:v${cacheVersion}:${options?.statut || 'all'}:${page || 'cursor'}:${limit}:${options?.cursor || 'first'}`;
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
@@ -983,8 +1016,12 @@ export class PharmacieService {
     }
 
     // Mettre en cache
-    await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.LIST * 1000);
-    
+    await this.cacheManager.set(
+      cacheKey,
+      result,
+      this.cacheKeys.TTL.LIST * 1000,
+    );
+
     return result;
   }
 
@@ -1003,11 +1040,12 @@ export class PharmacieService {
   ) {
     const page = options?.page || 1;
     const limit = options?.limit || 20;
-    
+    const cacheVersion = await this.getUserCacheVersion(userId);
+
     // ✅ Cache key basé sur les paramètres
     const filters = `${options?.type || ''}:${options?.statut || ''}`;
-    const cacheKey = this.cacheKeys.sortie(userId) + `:${filters}:${page || 'cursor'}:${limit}:${options?.cursor || 'first'}`;
-    
+    const cacheKey = `${this.cacheKeys.sortie(userId)}:v${cacheVersion}:${filters}:${page || 'cursor'}:${limit}:${options?.cursor || 'first'}`;
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
@@ -1061,8 +1099,12 @@ export class PharmacieService {
     }
 
     // Mettre en cache
-    await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.LIST * 1000);
-    
+    await this.cacheManager.set(
+      cacheKey,
+      result,
+      this.cacheKeys.TTL.LIST * 1000,
+    );
+
     return result;
   }
 
@@ -1072,60 +1114,61 @@ export class PharmacieService {
    * Statistiques globales de la pharmacie
    */
   async getPharmacieStats(userId: number) {
-    const cacheKey = this.cacheKeys.dashboardStats(userId, 'pharmacie');
+    const cacheVersion = await this.getUserCacheVersion(userId);
+    const cacheKey = `${this.cacheKeys.dashboardStats(userId, 'pharmacie')}:v${cacheVersion}`;
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
       return cached;
     }
 
-    // Total médicaments
-    const totalMedicaments = await this.medicamentRepo.count({
-      where: { userId },
-    });
-
-    // Valeur totale du stock
-    const stockValue = await this.stockRepo
-      .createQueryBuilder('s')
-      .leftJoin('s.medicament', 'm')
-      .where('m.userId = :userId', { userId })
-      .select('SUM(s.quantiteDisponible * COALESCE(s.prixUnitaire, 0))', 'totalValue')
-      .getRawOne();
-
-    // Ruptures de stock
-    const rupturesStock = await this.stockRepo
-      .createQueryBuilder('s')
-      .leftJoin('s.medicament', 'm')
-      .where('m.userId = :userId', { userId })
-      .andWhere('s.quantiteDisponible <= s.seuilMinimum')
-      .getCount();
-
-    // Péremptions proches (< 30 jours)
     const dateLimit = new Date();
     dateLimit.setDate(dateLimit.getDate() + 30);
-    
-    const peremptionsProches = await this.stockRepo
-      .createQueryBuilder('s')
-      .leftJoin('s.medicament', 'm')
-      .where('m.userId = :userId', { userId })
-      .andWhere('s.datePeremption <= :dateLimit', { dateLimit })
-      .andWhere('s.quantiteDisponible > 0')
-      .getCount();
 
-    // Dispensations du mois
     const startOfMonth = new Date();
     startOfMonth.setDate(1);
     startOfMonth.setHours(0, 0, 0, 0);
 
-    const dispensationsMois = await this.dispensationRepo
-      .createQueryBuilder('d')
-      .where('d.userId = :userId', { userId })
-      .andWhere('d.createdAt >= :startOfMonth', { startOfMonth })
-      .getCount();
+    const [
+      totalMedicaments,
+      stockValue,
+      rupturesStock,
+      peremptionsProches,
+      dispensationsMois,
+    ] = await Promise.all([
+      this.medicamentRepo.count({ where: { userId } }),
+      this.stockRepo
+        .createQueryBuilder('s')
+        .where('s.userId = :userId', { userId })
+        .select(
+          'SUM(s.quantiteDisponible * COALESCE(s.prixUnitaire, 0))',
+          'totalValue',
+        )
+        .getRawOne(),
+      this.stockRepo
+        .createQueryBuilder('s')
+        .where('s.userId = :userId', { userId })
+        .andWhere('s.quantiteDisponible <= s.seuilMinimum')
+        .getCount(),
+      this.stockRepo
+        .createQueryBuilder('s')
+        .where('s.userId = :userId', { userId })
+        .andWhere('s.datePeremption <= :dateLimit', { dateLimit })
+        .andWhere('s.quantiteDisponible > 0')
+        .getCount(),
+      this.dispensationRepo
+        .createQueryBuilder('d')
+        .where('d.userId = :userId', { userId })
+        .andWhere('d.createdAt >= :startOfMonth', { startOfMonth })
+        .getCount(),
+    ]);
 
-    const valeurStock = parseFloat(stockValue?.totalValue || '0');
+    const valeurStock = Number(stockValue?.totalValue || 0);
 
     // ✅ NOUVEAU : Convertir la valeur du stock en toutes devises
-    const valeurStockMultidevises = await this.currencyService.convertToAll(valeurStock, 'FC');
+    const valeurStockMultidevises = await this.currencyService.convertToAll(
+      valeurStock,
+      'FC',
+    );
 
     const result = {
       totalMedicaments,
@@ -1136,7 +1179,11 @@ export class PharmacieService {
       dispensationsMois,
     };
 
-    await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.STATS * 1000);
+    await this.cacheManager.set(
+      cacheKey,
+      result,
+      this.cacheKeys.TTL.STATS * 1000,
+    );
     return result;
   }
 
@@ -1147,7 +1194,7 @@ export class PharmacieService {
     return await this.stockRepo
       .createQueryBuilder('s')
       .leftJoinAndSelect('s.medicament', 'm')
-      .where('m.userId = :userId', { userId })
+      .where('s.userId = :userId', { userId })
       .andWhere('s.quantiteDisponible <= s.seuilMinimum')
       .orderBy('s.quantiteDisponible', 'ASC')
       .limit(20)
@@ -1160,11 +1207,11 @@ export class PharmacieService {
   async getPeremptionsProches(userId: number) {
     const dateLimit = new Date();
     dateLimit.setDate(dateLimit.getDate() + 30);
-    
+
     return await this.stockRepo
       .createQueryBuilder('s')
       .leftJoinAndSelect('s.medicament', 'm')
-      .where('m.userId = :userId', { userId })
+      .where('s.userId = :userId', { userId })
       .andWhere('s.datePeremption <= :dateLimit', { dateLimit })
       .andWhere('s.quantiteDisponible > 0')
       .orderBy('s.datePeremption', 'ASC')
@@ -1184,7 +1231,7 @@ export class PharmacieService {
       .createQueryBuilder('ld')
       .leftJoin('ld.medicament', 'm')
       .leftJoin('ld.dispensation', 'd')
-      .where('m.userId = :userId', { userId })
+      .where('d.userId = :userId', { userId })
       .andWhere('d.createdAt >= :startOfMonth', { startOfMonth })
       .select('m.nomCommercial', 'nomMedicament')
       .addSelect('SUM(ld.quantite)', 'totalQuantite')
@@ -1193,5 +1240,21 @@ export class PharmacieService {
       .limit(10)
       .getRawMany();
   }
-}
 
+  private async getUserCacheVersion(userId: number): Promise<number> {
+    const versionKey = `pharmacie:cache-version:${userId}`;
+    const version = await this.cacheManager.get<number>(versionKey);
+    if (typeof version === 'number' && Number.isFinite(version)) {
+      return version;
+    }
+
+    await this.cacheManager.set(versionKey, 1, 24 * 60 * 60 * 1000);
+    return 1;
+  }
+
+  private async bumpUserCacheVersion(userId: number): Promise<void> {
+    const versionKey = `pharmacie:cache-version:${userId}`;
+    const current = await this.getUserCacheVersion(userId);
+    await this.cacheManager.set(versionKey, current + 1, 24 * 60 * 60 * 1000);
+  }
+}

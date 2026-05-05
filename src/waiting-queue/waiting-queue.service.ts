@@ -1,6 +1,8 @@
 import { Injectable, Logger, Inject, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { Cache } from 'cache-manager';
 import {
   WaitingQueue,
   QueuePriority,
@@ -28,6 +30,8 @@ interface AddPatientToQueueDto {
 export class WaitingQueueService {
   private lastArchiveRunAt = 0;
   private static readonly ARCHIVE_RUN_INTERVAL_MS = 60_000;
+  private static readonly STATS_CACHE_KEY = 'waiting-queue:stats';
+  private static readonly STATS_CACHE_TTL_MS = 5_000;
 
   constructor(
     @InjectRepository(WaitingQueue)
@@ -43,6 +47,7 @@ export class WaitingQueueService {
     @Inject(forwardRef(() => WaitingQueueGateway))
     private waitingQueueGateway: WaitingQueueGateway,
     private readonly logger: Logger,
+    @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
   ) {}
 
   async addPatientToQueue(dto: AddPatientToQueueDto): Promise<WaitingQueue> {
@@ -108,6 +113,7 @@ export class WaitingQueueService {
       queueEntry.position = position;
 
       const savedEntry = await this.waitingQueueRepository.save(queueEntry);
+      await this.invalidateStatsCache();
 
       // Notify clients about the queue update
       this.waitingQueueGateway.notifyQueueUpdate(departmentId, {
@@ -127,6 +133,13 @@ export class WaitingQueueService {
 
   async getStats() {
     try {
+      const cached = await this.cacheManager.get<any>(
+        WaitingQueueService.STATS_CACHE_KEY,
+      );
+      if (cached) {
+        return cached;
+      }
+
       // Totaux par statut et priorités (en attente)
       const now = new Date();
       const startOfDay = new Date(
@@ -277,7 +290,7 @@ export class WaitingQueueService {
         }
       }
 
-      return {
+      const stats = {
         totalWaiting,
         averageWaitTime,
         priorityDistribution,
@@ -285,6 +298,14 @@ export class WaitingQueueService {
         consultationsPerHour,
         departmentStats,
       };
+
+      await this.cacheManager.set(
+        WaitingQueueService.STATS_CACHE_KEY,
+        stats,
+        WaitingQueueService.STATS_CACHE_TTL_MS,
+      );
+
+      return stats;
     } catch (error: any) {
       this.logger.error(
         `Failed to compute queue stats: ${error.message}`,
@@ -309,6 +330,7 @@ export class WaitingQueueService {
       const departmentId = queueEntry.department?.id || 1;
 
       await this.waitingQueueRepository.delete(queueEntryId);
+      await this.invalidateStatsCache();
 
       // Skip reordering in tests
       try {
@@ -373,6 +395,7 @@ export class WaitingQueueService {
       }
 
       const saved = await this.waitingQueueRepository.save(entry);
+      await this.invalidateStatsCache();
 
       // Reorder positions if leaving the queue
       if (dto.status !== QueueStatus.WAITING) {
@@ -451,7 +474,7 @@ export class WaitingQueueService {
   private async archiveOldEntries(beforeDate: Date): Promise<void> {
     try {
       // Mettre à jour les entrées de plus de 24h qui sont encore en attente ou en cours
-      await this.waitingQueueRepository
+      const updateResult = await this.waitingQueueRepository
         .createQueryBuilder()
         .update(WaitingQueue)
         .set({ status: QueueStatus.COMPLETED })
@@ -460,6 +483,10 @@ export class WaitingQueueService {
           statuses: [QueueStatus.WAITING, QueueStatus.IN_PROGRESS],
         })
         .execute();
+
+      if ((updateResult.affected ?? 0) > 0) {
+        await this.invalidateStatsCache();
+      }
     } catch (error: any) {
       this.logger.error(
         `Failed to archive old entries: ${error.message}`,
@@ -540,5 +567,9 @@ export class WaitingQueueService {
       );
       throw error;
     }
+  }
+
+  private async invalidateStatsCache(): Promise<void> {
+    await this.cacheManager.del(WaitingQueueService.STATS_CACHE_KEY);
   }
 }

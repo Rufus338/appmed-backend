@@ -8,7 +8,7 @@ import {
   Inject,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, SelectQueryBuilder } from 'typeorm';
+import { EntityManager, Repository, SelectQueryBuilder } from 'typeorm';
 import { Patient } from './patient.entity';
 import { CreatePatientDto } from './dto/create-patient.dto';
 import { UpdatePatientDto } from './dto/update-patient.dto';
@@ -207,9 +207,16 @@ export class PatientService {
         }
       }
 
-      const transformedData = plainToInstance(PatientResponseDto, result.data, {
-        excludeExtraneousValues: true,
-      });
+      const transformedDataRaw = plainToInstance(
+        PatientResponseDto,
+        result.data,
+        {
+          excludeExtraneousValues: true,
+        },
+      );
+      const transformedData = Array.isArray(transformedDataRaw)
+        ? transformedDataRaw
+        : [transformedDataRaw];
 
       // ✅ Log de debug pour voir si la transformation filtre des données
       if (process.env.NODE_ENV === 'development') {
@@ -249,9 +256,12 @@ export class PatientService {
 
       const total = await queryBuilder.getCount();
 
-      const transformedData = plainToInstance(PatientResponseDto, patients, {
+      const transformedDataRaw = plainToInstance(PatientResponseDto, patients, {
         excludeExtraneousValues: true,
       });
+      const transformedData = Array.isArray(transformedDataRaw)
+        ? transformedDataRaw
+        : [transformedDataRaw];
 
       // ✅ Log de debug pour voir si la transformation filtre des données
       if (process.env.NODE_ENV === 'development') {
@@ -333,7 +343,7 @@ export class PatientService {
   async update(id: number, updatePatientDto: UpdatePatientDto, staff: Staff) {
     // ✅ ÉLEVÉ #24: Utiliser transaction pour opération multi-étapes
     return await this.patientRepo.manager.transaction(
-      async (transactionalEntityManager) => {
+      async (transactionalEntityManager: EntityManager) => {
         const patient = await transactionalEntityManager.findOne(Patient, {
           where: { id, user: { id: staff.user.id }, isArchived: false },
         });
@@ -700,7 +710,7 @@ export class PatientService {
       'Date de création',
     ];
 
-    const csvRows = patients.map((patient) => [
+    const csvRows = patients.map((patient: Patient) => [
       patient.id,
       patient.lastName,
       patient.firstName,
@@ -713,7 +723,14 @@ export class PatientService {
     ]);
 
     const csvContent = [csvHeaders, ...csvRows]
-      .map((row) => row.map((field) => `"${field}"`).join(','))
+      .map((row) =>
+        row
+          .map(
+            (field: string | number | Date | null | undefined) =>
+              `"${field ?? ''}"`,
+          )
+          .join(','),
+      )
       .join('\n');
 
     // Dans un vrai système, vous sauvegarderiez le fichier et retourneriez l'URL
@@ -749,64 +766,101 @@ export class PatientService {
    * ✅ MOYEN #25: SELECT optimisé - ne charge que les colonnes nécessaires
    */
   private async calculateStatistics(userId: number) {
-    const baseQuery = this.patientRepo
-      .createQueryBuilder('patient')
-      .where('patient.userId = :userId', { userId });
-
-    // Total des patients - ✅ MOYEN #25: Utiliser COUNT() au lieu de charger toutes les données
-    const total = await baseQuery.getCount();
-
-    // Patients actifs (non archivés)
-    const active = await baseQuery
-      .andWhere('patient.isArchived = false')
-      .getCount();
-
-    // Patients archivés
-    const archived = total - active;
-
-    // Répartition par sexe - ✅ MOYEN #25: SELECT optimisé avec seulement gender et COUNT
-    const byGender = await baseQuery
-      .select('patient.gender', 'gender')
-      .addSelect('COUNT(*)', 'count')
-      .andWhere('patient.isArchived = false')
-      .groupBy('patient.gender')
-      .getRawMany();
-
-    const genderStats = byGender.reduce((acc, item) => {
-      acc[item.gender] = parseInt(item.count);
-      return acc;
-    }, {});
-
-    // Nouveaux patients ce mois
-    const thisMonth = await baseQuery
-      .andWhere('patient.createdAt >= :startOfMonth', {
-        startOfMonth: new Date(
-          new Date().getFullYear(),
-          new Date().getMonth(),
-          1,
-        ),
-      })
-      .andWhere('patient.isArchived = false')
-      .getCount();
-
-    // Nouveaux patients cette semaine
-    const startOfWeek = new Date();
+    const now = new Date();
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const startOfWeek = new Date(now);
     startOfWeek.setDate(startOfWeek.getDate() - startOfWeek.getDay());
     startOfWeek.setHours(0, 0, 0, 0);
 
-    const thisWeek = await baseQuery
-      .andWhere('patient.createdAt >= :startOfWeek', { startOfWeek })
-      .andWhere('patient.isArchived = false')
-      .getCount();
+    // ✅ OPTIMISÉ: 5 requêtes SQL parallèles au lieu de 5 séquentielles
+    const [total, active, byGender, thisMonth, thisWeek, byAgeGroup]: [
+      number,
+      number,
+      Array<{ gender: string; count: string }>,
+      number,
+      number,
+      Array<{ age_group: string; count: string }>,
+    ] = await Promise.all([
+      // Total
+      this.patientRepo
+        .createQueryBuilder('patient')
+        .where('patient.userId = :userId', { userId })
+        .getCount(),
+      // Actifs
+      this.patientRepo
+        .createQueryBuilder('patient')
+        .where('patient.userId = :userId AND patient.isArchived = false', {
+          userId,
+        })
+        .getCount(),
+      // Par sexe (SQL GROUP BY)
+      this.patientRepo
+        .createQueryBuilder('patient')
+        .select('patient.gender', 'gender')
+        .addSelect('COUNT(*)', 'count')
+        .where('patient.userId = :userId AND patient.isArchived = false', {
+          userId,
+        })
+        .groupBy('patient.gender')
+        .getRawMany<{ gender: string; count: string }>(),
+      // Ce mois
+      this.patientRepo
+        .createQueryBuilder('patient')
+        .where(
+          'patient.userId = :userId AND patient.isArchived = false AND patient.createdAt >= :startOfMonth',
+          { userId, startOfMonth },
+        )
+        .getCount(),
+      // Cette semaine
+      this.patientRepo
+        .createQueryBuilder('patient')
+        .where(
+          'patient.userId = :userId AND patient.isArchived = false AND patient.createdAt >= :startOfWeek',
+          { userId, startOfWeek },
+        )
+        .getCount(),
+      // Par tranche d'âge (SQL CASE)
+      this.patientRepo
+        .createQueryBuilder('patient')
+        .select(
+          `CASE 
+              WHEN EXTRACT(YEAR FROM AGE(patient.dateOfBirth)) <= 18 THEN '0-18'
+              WHEN EXTRACT(YEAR FROM AGE(patient.dateOfBirth)) <= 65 THEN '19-65'
+              ELSE '65+'
+            END`,
+          'age_group',
+        )
+        .addSelect('COUNT(*)', 'count')
+        .where('patient.userId = :userId AND patient.isArchived = false', {
+          userId,
+        })
+        .groupBy('age_group')
+        .getRawMany<{ age_group: string; count: string }>(),
+    ]);
+
+    const genderStats = byGender.reduce<Record<string, number>>((acc, row) => {
+      acc[row.gender] = parseInt(row.count, 10);
+      return acc;
+    }, {});
+
+    const ageGroupStats: Record<string, number> = {
+      '0-18': 0,
+      '19-65': 0,
+      '65+': 0,
+    };
+    byAgeGroup.forEach((row) => {
+      if (row.age_group in ageGroupStats)
+        ageGroupStats[row.age_group] = parseInt(row.count, 10);
+    });
 
     return {
       message: 'Patient statistics',
       data: {
         total,
         active,
-        archived,
+        archived: total - active,
         byGender: genderStats,
-        byAgeGroup: await this.getAgeGroupStats(userId),
+        byAgeGroup: ageGroupStats,
         thisMonth,
         thisWeek,
       },
@@ -966,13 +1020,13 @@ export class PatientService {
         });
     }
 
-    const patients = await query.getMany();
+    const patients: Patient[] = await query.getMany();
 
     return {
       message: 'Advanced search results',
       criteria: searchCriteria,
       count: patients.length,
-      data: patients.map((patient) => ({
+      data: patients.map((patient: Patient) => ({
         id: patient.id,
         firstName: patient.firstName,
         lastName: patient.lastName,
@@ -1006,43 +1060,6 @@ export class PatientService {
     }
 
     return await queryBuilder.getMany();
-  }
-
-  /**
-   * Calcule les statistiques par tranche d'âge
-   * ✅ 4.1: Optimisé avec QueryBuilder pour éviter N+1 - calcul SQL direct
-   */
-  private async getAgeGroupStats(userId: number) {
-    // ✅ Utiliser QueryBuilder avec calcul SQL pour éviter de charger tous les patients
-    const ageGroups = await this.patientRepo
-      .createQueryBuilder('patient')
-      .select(
-        `CASE 
-          WHEN EXTRACT(YEAR FROM AGE(patient.dateOfBirth)) <= 18 THEN '0-18'
-          WHEN EXTRACT(YEAR FROM AGE(patient.dateOfBirth)) <= 65 THEN '19-65'
-          ELSE '65+'
-        END`,
-        'age_group',
-      )
-      .addSelect('COUNT(*)', 'count')
-      .where('patient.userId = :userId', { userId })
-      .andWhere('patient.isArchived = false')
-      .groupBy('age_group')
-      .getRawMany();
-
-    // Initialiser les groupes
-    const result = { '0-18': 0, '19-65': 0, '65+': 0 };
-
-    // Mapper les résultats
-    ageGroups.forEach((row: any) => {
-      const group = row.age_group;
-      const count = parseInt(row.count, 10);
-      if (group in result) {
-        result[group as keyof typeof result] = count;
-      }
-    });
-
-    return result;
   }
 
   /**

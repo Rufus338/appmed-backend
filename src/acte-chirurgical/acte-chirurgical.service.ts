@@ -1,4 +1,11 @@
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException, Inject, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+  Inject,
+  Logger,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository, MoreThanOrEqual } from 'typeorm';
 import { SubscriptionLimitsService } from '../subscription/subscription-limits.service';
@@ -48,13 +55,18 @@ export class ActeChirurgicalService {
 
   private formatStaffName(membership: StaffMembership): string {
     if (!membership) return 'Staff inconnu';
-    return membership.identity?.email || `Membership #${membership.id ?? 'unknown'}`;
+    return (
+      membership.identity?.email || `Membership #${membership.id ?? 'unknown'}`
+    );
   }
 
   /**
    * Vérifie qu'un membership appartient bien à la structure.
    */
-  private async ensureMembershipInStructure(membershipId: string, structureId: string): Promise<StaffMembership> {
+  private async ensureMembershipInStructure(
+    membershipId: string,
+    structureId: string,
+  ): Promise<StaffMembership> {
     const membership = await this.membershipRepo.findOne({
       where: { id: membershipId, structureId },
       relations: ['identity', 'roles'],
@@ -67,7 +79,11 @@ export class ActeChirurgicalService {
     return membership;
   }
 
-  async create(createDto: CreateActeChirurgicalDto, membership: StaffMembership, userId: number) {
+  async create(
+    createDto: CreateActeChirurgicalDto,
+    membership: StaffMembership,
+    userId: number,
+  ) {
     const structureId = membership.structureId;
 
     if (!structureId) {
@@ -93,8 +109,13 @@ export class ActeChirurgicalService {
         createdAt: MoreThanOrEqual(startOfMonth),
       },
     });
-    await this.subscriptionLimitsService.checkSurgeryLimit(user.id, monthlySurgeryCount);
-    this.logger.log(`✅ Limite abonnement vérifiée: ${monthlySurgeryCount} actes chirurgicaux ce mois`);
+    await this.subscriptionLimitsService.checkSurgeryLimit(
+      user.id,
+      monthlySurgeryCount,
+    );
+    this.logger.log(
+      `✅ Limite abonnement vérifiée: ${monthlySurgeryCount} actes chirurgicaux ce mois`,
+    );
 
     const patient = await this.patientRepo.findOne({
       where: { id: createDto.patientId, user: { id: user.id } },
@@ -111,8 +132,12 @@ export class ActeChirurgicalService {
 
     // NOTE: validations regarding assistant/anesthesiste lists moved AFTER consultation lookup
 
-    const uniqueAssistantMembershipIds = Array.from(new Set(createDto.assistantMembershipIds));
-    const uniqueAnesthesisteMembershipIds = Array.from(new Set(createDto.anesthesisteMembershipIds));
+    const uniqueAssistantMembershipIds = Array.from(
+      new Set(createDto.assistantMembershipIds),
+    );
+    const uniqueAnesthesisteMembershipIds = Array.from(
+      new Set(createDto.anesthesisteMembershipIds),
+    );
 
     const consultation = await this.consultationRepo.findOne({
       where: whereCondition,
@@ -126,15 +151,22 @@ export class ActeChirurgicalService {
     const chirurgienMembership = membership;
 
     // Exclure le chirurgien des listes d'assistants/anesthésistes s'il y figure
-    const filteredAnesthesisteMembershipIds = uniqueAnesthesisteMembershipIds.filter((id) => id !== chirurgienMembership.id);
-    const filteredAssistantMembershipIds = uniqueAssistantMembershipIds.filter((id) => id !== chirurgienMembership.id);
+    const filteredAnesthesisteMembershipIds =
+      uniqueAnesthesisteMembershipIds.filter(
+        (id) => id !== chirurgienMembership.id,
+      );
+    const filteredAssistantMembershipIds = uniqueAssistantMembershipIds.filter(
+      (id) => id !== chirurgienMembership.id,
+    );
 
     if (filteredAnesthesisteMembershipIds.includes(chirurgienMembership.id)) {
-      throw new BadRequestException('Le chirurgien ne peut pas être anesthésiste');
+      throw new BadRequestException(
+        'Le chirurgien ne peut pas être anesthésiste',
+      );
     }
 
     if (filteredAssistantMembershipIds.includes(chirurgienMembership.id)) {
-      throw new BadRequestException("Le chirurgien ne peut pas être assistant");
+      throw new BadRequestException('Le chirurgien ne peut pas être assistant');
     }
 
     const anesthesistes = await this.membershipRepo.find({
@@ -146,11 +178,19 @@ export class ActeChirurgicalService {
     });
 
     if (anesthesistes.length !== filteredAnesthesisteMembershipIds.length) {
-      throw new NotFoundException('Certains anesthésistes sont introuvables dans la structure');
+      throw new NotFoundException(
+        'Certains anesthésistes sont introuvables dans la structure',
+      );
     }
 
-    if (uniqueAssistantMembershipIds.some((id) => uniqueAnesthesisteMembershipIds.includes(id))) {
-      throw new BadRequestException("Un anesthésiste ne peut pas être assistant");
+    if (
+      uniqueAssistantMembershipIds.some((id) =>
+        uniqueAnesthesisteMembershipIds.includes(id),
+      )
+    ) {
+      throw new BadRequestException(
+        'Un anesthésiste ne peut pas être assistant',
+      );
     }
 
     const assistants = await this.membershipRepo.find({
@@ -162,9 +202,10 @@ export class ActeChirurgicalService {
     });
 
     if (assistants.length !== filteredAssistantMembershipIds.length) {
-      throw new NotFoundException('Certains assistants sont introuvables dans la structure');
+      throw new NotFoundException(
+        'Certains assistants sont introuvables dans la structure',
+      );
     }
-
 
     const acte = new ActeChirurgical();
     acte.patient = patient;
@@ -204,8 +245,11 @@ export class ActeChirurgicalService {
     if (createDto.dureeMinutes !== undefined) {
       acte.dureeMinutes = createDto.dureeMinutes;
     } else if (acte.heureDebut && acte.heureFin) {
-      const delta = Math.floor((acte.heureFin.getTime() - acte.heureDebut.getTime()) / 60000);
-      acte.dureeMinutes = Number.isFinite(delta) && delta >= 0 ? delta : undefined;
+      const delta = Math.floor(
+        (acte.heureFin.getTime() - acte.heureDebut.getTime()) / 60000,
+      );
+      acte.dureeMinutes =
+        Number.isFinite(delta) && delta >= 0 ? delta : undefined;
     }
 
     acte.diagnosticPostOp = createDto.diagnosticPostOp;
@@ -229,6 +273,8 @@ export class ActeChirurgicalService {
         message: 'Protocole opératoire créé',
       },
     });
+
+    await this.bumpUserCacheVersion(userId);
 
     return saved;
   }
@@ -254,8 +300,9 @@ export class ActeChirurgicalService {
       throw new BadRequestException('Structure inconnue');
     }
 
-    // ✅ Cache key
-    const cacheKey = `actes:${structureId}:${cursor || page || 'first'}:${limit}:${patientId || ''}:${startDate || ''}:${endDate || ''}`;
+    // ✅ Cache key versionnée (invalidation fiable)
+    const cacheVersion = await this.getUserCacheVersion(structureId);
+    const cacheKey = `actes:v${cacheVersion}:${structureId}:${cursor || page || 'first'}:${limit}:${patientId || ''}:${startDate || ''}:${endDate || ''}`;
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
       this.logger.debug(`Cache HIT for actes list: ${cacheKey}`);
@@ -334,8 +381,9 @@ export class ActeChirurgicalService {
       throw new BadRequestException('Structure inconnue');
     }
 
-    // ✅ Cache key
-    const cacheKey = `acte:${id}:${structureId}`;
+    // ✅ Cache key versionnée (invalidation fiable)
+    const cacheVersion = await this.getUserCacheVersion(structureId);
+    const cacheKey = `acte:v${cacheVersion}:${id}:${structureId}`;
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
       this.logger.debug(`Cache HIT for acte: ${cacheKey}`);
@@ -354,7 +402,9 @@ export class ActeChirurgicalService {
       .getOne();
 
     if (!acte) {
-      throw new NotFoundException('Acte chirurgical introuvable ou accès refusé');
+      throw new NotFoundException(
+        'Acte chirurgical introuvable ou accès refusé',
+      );
     }
 
     // ✅ Mettre en cache (TTL: 300s = 5 minutes)
@@ -363,7 +413,12 @@ export class ActeChirurgicalService {
     return acte;
   }
 
-  async update(id: number, dto: UpdateActeChirurgicalDto, membership: StaffMembership, userId: number) {
+  async update(
+    id: number,
+    dto: UpdateActeChirurgicalDto,
+    membership: StaffMembership,
+    userId: number,
+  ) {
     const acte = await this.findOne(id, { user: { id: userId } });
 
     // structureId (UUID publicId) pour les requêtes StaffMembership
@@ -372,19 +427,27 @@ export class ActeChirurgicalService {
     const updatePayload: Partial<ActeChirurgical> = {};
 
     // ✅ SÉCURITÉ CRÉATEUR-ONLY: Vérifier que seul le créateur peut modifier
-    const isCreator = acte.createdByMembershipId === membership.id || acte.medecinMembershipId === membership.id;
+    const isCreator =
+      acte.createdByMembershipId === membership.id ||
+      acte.medecinMembershipId === membership.id;
     const isAdmin = membership.hasAdminRoles();
     if (!isCreator && !isAdmin) {
-      throw new ForbiddenException('Seul le membership ayant créé le protocole peut le modifier.');
+      throw new ForbiddenException(
+        'Seul le membership ayant créé le protocole peut le modifier.',
+      );
     }
 
     if (dto.patientId && dto.patientId !== acte.patient?.id) {
-      throw new BadRequestException('Le patient associé à ce protocole ne peut pas être modifié.');
+      throw new BadRequestException(
+        'Le patient associé à ce protocole ne peut pas être modifié.',
+      );
     }
 
-      if (dto.patientId !== undefined && dto.patientId !== acte.patient.id) {
+    if (dto.patientId !== undefined && dto.patientId !== acte.patient.id) {
       if (!isAdmin) {
-        throw new ForbiddenException('Modification du patient réservée à l’administrateur local.');
+        throw new ForbiddenException(
+          'Modification du patient réservée à l’administrateur local.',
+        );
       }
 
       const newPatient = await this.patientRepo.findOne({
@@ -392,7 +455,9 @@ export class ActeChirurgicalService {
       });
 
       if (!newPatient) {
-        throw new NotFoundException('Nouveau patient introuvable dans la structure');
+        throw new NotFoundException(
+          'Nouveau patient introuvable dans la structure',
+        );
       }
 
       updatePayload.patient = newPatient;
@@ -416,7 +481,9 @@ export class ActeChirurgicalService {
         });
 
         if (!consultation) {
-          throw new NotFoundException('Consultation liée introuvable pour ce patient');
+          throw new NotFoundException(
+            'Consultation liée introuvable pour ce patient',
+          );
         }
 
         updatePayload.consultation = consultation;
@@ -428,13 +495,18 @@ export class ActeChirurgicalService {
     }
 
     if (dto.indication !== undefined) {
-      updatePayload.indication = dto.indication === '' ? acte.indication : dto.indication;
+      updatePayload.indication =
+        dto.indication === '' ? acte.indication : dto.indication;
     }
     if (dto.diagnosticPreOp !== undefined) {
-      updatePayload.diagnosticPreOp = dto.diagnosticPreOp === '' ? acte.diagnosticPreOp : dto.diagnosticPreOp;
+      updatePayload.diagnosticPreOp =
+        dto.diagnosticPreOp === '' ? acte.diagnosticPreOp : dto.diagnosticPreOp;
     }
     if (dto.typeIntervention !== undefined) {
-      updatePayload.typeIntervention = dto.typeIntervention === '' ? acte.typeIntervention : dto.typeIntervention;
+      updatePayload.typeIntervention =
+        dto.typeIntervention === ''
+          ? acte.typeIntervention
+          : dto.typeIntervention;
     }
     if (dto.deroulement !== undefined) {
       updatePayload.deroulement = dto.deroulement;
@@ -457,10 +529,18 @@ export class ActeChirurgicalService {
         throw new BadRequestException('Au moins un anesthésiste est requis');
       }
 
-      const uniqueAnesthesisteMembershipIds = Array.from(new Set(dto.anesthesisteMembershipIds));
+      const uniqueAnesthesisteMembershipIds = Array.from(
+        new Set(dto.anesthesisteMembershipIds),
+      );
 
-      if (uniqueAnesthesisteMembershipIds.includes(acte.chirurgienMembershipId ?? '')) {
-        throw new BadRequestException('Le chirurgien ne peut pas être anesthésiste');
+      if (
+        uniqueAnesthesisteMembershipIds.includes(
+          acte.chirurgienMembershipId ?? '',
+        )
+      ) {
+        throw new BadRequestException(
+          'Le chirurgien ne peut pas être anesthésiste',
+        );
       }
 
       const anesthesistes = await this.membershipRepo.find({
@@ -472,27 +552,46 @@ export class ActeChirurgicalService {
       });
 
       if (anesthesistes.length !== uniqueAnesthesisteMembershipIds.length) {
-        throw new NotFoundException('Certains anesthésistes sont introuvables dans la structure');
+        throw new NotFoundException(
+          'Certains anesthésistes sont introuvables dans la structure',
+        );
       }
 
       updatePayload.anesthesisteMembershipIds = anesthesistes.map((a) => a.id);
-      updatePayload.anesthesistes = anesthesistes.map((a) => this.formatStaffName(a));
+      updatePayload.anesthesistes = anesthesistes.map((a) =>
+        this.formatStaffName(a),
+      );
     }
 
     if (dto.assistantMembershipIds !== undefined) {
       if (dto.assistantMembershipIds.length === 0) {
-        throw new BadRequestException("L'équipe chirurgicale doit comporter au moins un assistant");
+        throw new BadRequestException(
+          "L'équipe chirurgicale doit comporter au moins un assistant",
+        );
       }
 
-      const uniqueAssistantMembershipIds = Array.from(new Set(dto.assistantMembershipIds));
+      const uniqueAssistantMembershipIds = Array.from(
+        new Set(dto.assistantMembershipIds),
+      );
 
-      if (uniqueAssistantMembershipIds.includes(acte.chirurgienMembershipId ?? '')) {
-        throw new BadRequestException("Le chirurgien ne peut pas être assistant");
+      if (
+        uniqueAssistantMembershipIds.includes(acte.chirurgienMembershipId ?? '')
+      ) {
+        throw new BadRequestException(
+          'Le chirurgien ne peut pas être assistant',
+        );
       }
 
-      const anesthesisteRefs = dto.anesthesisteMembershipIds ?? acte.anesthesisteMembershipIds ?? [];
-      if (anesthesisteRefs.some((id: string) => uniqueAssistantMembershipIds.includes(id))) {
-        throw new BadRequestException("Un anesthésiste ne peut pas être assistant");
+      const anesthesisteRefs =
+        dto.anesthesisteMembershipIds ?? acte.anesthesisteMembershipIds ?? [];
+      if (
+        anesthesisteRefs.some((id: string) =>
+          uniqueAssistantMembershipIds.includes(id),
+        )
+      ) {
+        throw new BadRequestException(
+          'Un anesthésiste ne peut pas être assistant',
+        );
       }
 
       const assistants = await this.membershipRepo.find({
@@ -504,7 +603,9 @@ export class ActeChirurgicalService {
       });
 
       if (assistants.length !== uniqueAssistantMembershipIds.length) {
-        throw new NotFoundException('Certains assistants sont introuvables dans la structure');
+        throw new NotFoundException(
+          'Certains assistants sont introuvables dans la structure',
+        );
       }
 
       updatePayload.assistantMembershipIds = assistants.map((a) => a.id);
@@ -512,19 +613,25 @@ export class ActeChirurgicalService {
     }
 
     if (dto.typeAnesthesie !== undefined) {
-      updatePayload.typeAnesthesie = dto.typeAnesthesie === '' ? acte.typeAnesthesie : dto.typeAnesthesie;
+      updatePayload.typeAnesthesie =
+        dto.typeAnesthesie === '' ? acte.typeAnesthesie : dto.typeAnesthesie;
     }
 
     if (dto.scoreAsa !== undefined) {
-      updatePayload.scoreAsa = dto.scoreAsa === '' ? acte.scoreAsa : dto.scoreAsa;
+      updatePayload.scoreAsa =
+        dto.scoreAsa === '' ? acte.scoreAsa : dto.scoreAsa;
     }
 
     if (dto.heureDebut !== undefined) {
-      updatePayload.heureDebut = dto.heureDebut ? new Date(dto.heureDebut) : undefined;
+      updatePayload.heureDebut = dto.heureDebut
+        ? new Date(dto.heureDebut)
+        : undefined;
     }
 
     if (dto.heureFin !== undefined) {
-      updatePayload.heureFin = dto.heureFin ? new Date(dto.heureFin) : undefined;
+      updatePayload.heureFin = dto.heureFin
+        ? new Date(dto.heureFin)
+        : undefined;
     }
 
     if (dto.dureeMinutes !== undefined) {
@@ -537,15 +644,20 @@ export class ActeChirurgicalService {
       const debut = (updatePayload.heureDebut ?? acte.heureDebut) as Date;
       const fin = (updatePayload.heureFin ?? acte.heureFin) as Date;
       const delta = Math.floor((fin.getTime() - debut.getTime()) / 60000);
-      updatePayload.dureeMinutes = Number.isFinite(delta) && delta >= 0 ? delta : acte.dureeMinutes;
+      updatePayload.dureeMinutes =
+        Number.isFinite(delta) && delta >= 0 ? delta : acte.dureeMinutes;
     }
 
     if (dto.diagnosticPostOp !== undefined) {
-      updatePayload.diagnosticPostOp = dto.diagnosticPostOp === '' ? acte.diagnosticPostOp : dto.diagnosticPostOp;
+      updatePayload.diagnosticPostOp =
+        dto.diagnosticPostOp === ''
+          ? acte.diagnosticPostOp
+          : dto.diagnosticPostOp;
     }
 
     if (dto.remarques !== undefined) {
-      updatePayload.remarques = dto.remarques === '' ? acte.remarques : dto.remarques;
+      updatePayload.remarques =
+        dto.remarques === '' ? acte.remarques : dto.remarques;
     }
 
     const previous = JSON.parse(JSON.stringify(acte));
@@ -553,9 +665,8 @@ export class ActeChirurgicalService {
     Object.assign(acte, updatePayload);
     const saved = await this.acteRepo.save(acte);
 
-    // ✅ Invalider cache après modification
-    await this.cacheManager.del(`acte:${id}:${userId}`);
-    await this.cacheManager.del(`actes:${userId}:*`);
+    // ✅ Invalider cache après modification (version bump)
+    await this.bumpUserCacheVersion(userId);
 
     await this.auditService.logAsync({
       action: AuditAction.UPDATE,
@@ -578,7 +689,9 @@ export class ActeChirurgicalService {
   async remove(id: number, membership: StaffMembership, userId: number) {
     // ✅ Utiliser les nouveaux rôles
     if (!membership.hasAdminRoles()) {
-      throw new ForbiddenException('Seul un administrateur peut supprimer un protocole opératoire.');
+      throw new ForbiddenException(
+        'Seul un administrateur peut supprimer un protocole opératoire.',
+      );
     }
 
     const acte = await this.findOne(id, { user: { id: userId } });
@@ -586,9 +699,8 @@ export class ActeChirurgicalService {
 
     await this.acteRepo.remove(acte);
 
-    // ✅ Invalider cache après suppression
-    await this.cacheManager.del(`acte:${id}:${userId}`);
-    await this.cacheManager.del(`actes:${userId}:*`);
+    // ✅ Invalider cache après suppression (version bump)
+    await this.bumpUserCacheVersion(userId);
 
     await this.auditService.logAsync({
       action: AuditAction.DELETE,
@@ -613,16 +725,17 @@ export class ActeChirurgicalService {
 
     // ✅ CRITIQUE: Vérifier que le dossier appartient au même tenant via le patient
     let dossier = await this.dossierRepo.findOne({
-      where: { 
-        patient: { 
+      where: {
+        patient: {
           id: acte.patient.id,
-          user: { id: structureId } // ✅ Isolation tenant stricte
-        } 
+          user: { id: structureId }, // ✅ Isolation tenant stricte
+        },
       },
-      relations: ['user', 'patient']
+      relations: ['user', 'patient'],
     });
 
-  const resumeValue = `${acte.indication ?? ''} - ${acte.typeIntervention ?? ''}`.trim() || '-';
+    const resumeValue =
+      `${acte.indication ?? ''} - ${acte.typeIntervention ?? ''}`.trim() || '-';
 
     if (!dossier) {
       dossier = this.dossierRepo.create({
@@ -675,8 +788,14 @@ export class ActeChirurgicalService {
     acte.validatedByMembershipId = membership.id;
     acte.validatedAt = new Date();
 
-    const dateStr = acte.dateOperation ? acte.dateOperation.toLocaleDateString() : 'date inconnue';
-    const chirurgien = acte.chirurgienPrincipal ?? (acte.medecinMembership ? this.formatStaffName(acte.medecinMembership) : 'Chirurgien inconnu');
+    const dateStr = acte.dateOperation
+      ? acte.dateOperation.toLocaleDateString()
+      : 'date inconnue';
+    const chirurgien =
+      acte.chirurgienPrincipal ??
+      (acte.medecinMembership
+        ? this.formatStaffName(acte.medecinMembership)
+        : 'Chirurgien inconnu');
 
     const dossier = this.dossierRepo.create({
       patient: { id: acte.patient.id } as Patient,
@@ -688,6 +807,25 @@ export class ActeChirurgicalService {
     });
 
     await this.dossierRepo.save(dossier);
-    return this.acteRepo.save(acte);
+    const savedActe = await this.acteRepo.save(acte);
+    await this.bumpUserCacheVersion(userId);
+    return savedActe;
+  }
+
+  private async getUserCacheVersion(userId: number): Promise<number> {
+    const versionKey = `actes:cache-version:${userId}`;
+    const version = await this.cacheManager.get<number>(versionKey);
+    if (typeof version === 'number' && Number.isFinite(version)) {
+      return version;
+    }
+
+    await this.cacheManager.set(versionKey, 1, 24 * 60 * 60 * 1000);
+    return 1;
+  }
+
+  private async bumpUserCacheVersion(userId: number): Promise<void> {
+    const versionKey = `actes:cache-version:${userId}`;
+    const current = await this.getUserCacheVersion(userId);
+    await this.cacheManager.set(versionKey, current + 1, 24 * 60 * 60 * 1000);
   }
 }

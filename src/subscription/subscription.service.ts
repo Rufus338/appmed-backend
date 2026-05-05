@@ -515,17 +515,18 @@ export class SubscriptionService {
       };
     }
 
-    let downgraded = 0;
     for (const subscription of candidates) {
       subscription.status = SubscriptionStatus.EXPIRED;
       subscription.canceledAt = now;
-      await this.subscriptionRepo.save(subscription);
-      downgraded += 1;
+    }
+
+    if (candidates.length > 0) {
+      await this.subscriptionRepo.save(candidates);
     }
 
     return {
       checked: candidates.length,
-      downgraded,
+      downgraded: candidates.length,
     };
   }
 
@@ -861,8 +862,7 @@ export class SubscriptionService {
 
     return this.acteChirurgicalRepo
       .createQueryBuilder('acte')
-      .leftJoin('acte.user', 'user')
-      .where('user.id = :userId', { userId })
+      .where('acte.userId = :userId', { userId })
       .andWhere('acte.createdAt BETWEEN :monthStart AND :monthEnd', {
         monthStart,
         monthEnd,

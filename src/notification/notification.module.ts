@@ -1,6 +1,7 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtModule } from '@nestjs/jwt';
+import { CacheModule } from '@nestjs/cache-manager';
 import { Notification } from './notification.entity';
 import { NotificationService } from './notification.service';
 import { NotificationController } from './notification.controller';
@@ -16,6 +17,7 @@ import { LegacyCompatibilityService } from '../staff/services/legacy-compatibili
   imports: [
     TypeOrmModule.forFeature([Notification, User, Identity, StaffMembership]),
     JwtModule,
+    CacheModule.register(),
     forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard (forwardRef pour éviter dépendance circulaire)
     forwardRef(() => StaffModule),
   ],

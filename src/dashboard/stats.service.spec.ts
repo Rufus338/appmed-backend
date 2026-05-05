@@ -96,12 +96,16 @@ describe('StatsService', () => {
       andWhere: jest.fn().mockReturnThis(),
       getRawOne: jest.fn().mockResolvedValue({ count: '5' }),
     };
-    jest.spyOn(consultationRepo, 'createQueryBuilder').mockReturnValue(mockQueryBuilder as any);
+    jest
+      .spyOn(consultationRepo, 'createQueryBuilder')
+      .mockReturnValue(mockQueryBuilder as any);
 
     const result = await service.getConsultationStats(1);
     expect(result).toEqual(mockResult);
     expect(consultationRepo.createQueryBuilder).toHaveBeenCalled();
-    expect(mockQueryBuilder.where).toHaveBeenCalledWith('u.id = :userId', { userId: 1 });
+    expect(mockQueryBuilder.where).toHaveBeenCalledWith('c.userId = :userId', {
+      userId: 1,
+    });
   });
 
   it('getPatientStats retourne le bon count', async () => {
@@ -113,12 +117,16 @@ describe('StatsService', () => {
       andWhere: jest.fn().mockReturnThis(),
       getRawOne: jest.fn().mockResolvedValue({ count: '3' }),
     };
-    jest.spyOn(patientRepo, 'createQueryBuilder').mockReturnValue(mockQueryBuilder as any);
+    jest
+      .spyOn(patientRepo, 'createQueryBuilder')
+      .mockReturnValue(mockQueryBuilder as any);
 
     const result = await service.getPatientStats(1);
     expect(result).toEqual(mockResult);
     expect(patientRepo.createQueryBuilder).toHaveBeenCalled();
-    expect(mockQueryBuilder.where).toHaveBeenCalledWith('u.id = :userId', { userId: 1 });
+    expect(mockQueryBuilder.where).toHaveBeenCalledWith('p.userId = :userId', {
+      userId: 1,
+    });
   });
 
   it('getExamStats retourne le bon count', async () => {
@@ -130,12 +138,16 @@ describe('StatsService', () => {
       andWhere: jest.fn().mockReturnThis(),
       getRawOne: jest.fn().mockResolvedValue({ count: '7' }),
     };
-    jest.spyOn(examenRepo, 'createQueryBuilder').mockReturnValue(mockQueryBuilder as any);
+    jest
+      .spyOn(examenRepo, 'createQueryBuilder')
+      .mockReturnValue(mockQueryBuilder as any);
 
     const result = await service.getExamStats(1);
     expect(result).toEqual(mockResult);
     expect(examenRepo.createQueryBuilder).toHaveBeenCalled();
-    expect(mockQueryBuilder.where).toHaveBeenCalledWith('u.id = :userId', { userId: 1 });
+    expect(mockQueryBuilder.where).toHaveBeenCalledWith('e.userId = :userId', {
+      userId: 1,
+    });
   });
 
   it('getOrdonnanceStats retourne le bon count', async () => {
@@ -147,11 +159,15 @@ describe('StatsService', () => {
       andWhere: jest.fn().mockReturnThis(),
       getRawOne: jest.fn().mockResolvedValue({ count: '4' }),
     };
-    jest.spyOn(ordonnanceRepo, 'createQueryBuilder').mockReturnValue(mockQueryBuilder as any);
+    jest
+      .spyOn(ordonnanceRepo, 'createQueryBuilder')
+      .mockReturnValue(mockQueryBuilder as any);
 
     const result = await service.getOrdonnanceStats(1);
     expect(result).toEqual(mockResult);
     expect(ordonnanceRepo.createQueryBuilder).toHaveBeenCalled();
-    expect(mockQueryBuilder.where).toHaveBeenCalledWith('u.id = :userId', { userId: 1 });
+    expect(mockQueryBuilder.where).toHaveBeenCalledWith('o.userId = :userId', {
+      userId: 1,
+    });
   });
 });

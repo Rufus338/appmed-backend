@@ -54,11 +54,13 @@ export class StatsService {
    * Helper to calculate week number
    */
   private getWeek(date: Date): number {
-    const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+    const d = new Date(
+      Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()),
+    );
     const dayNum = d.getUTCDay() || 7;
     d.setUTCDate(d.getUTCDate() + 4 - dayNum);
     const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
-    return Math.ceil((((d.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+    return Math.ceil(((d.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
   }
 
   /**
@@ -69,9 +71,15 @@ export class StatsService {
    */
   async getConsultationStats(userId: number, startDate?: Date, endDate?: Date) {
     // ✅ Cache key
-    const period = startDate && endDate ? `${startDate.toISOString()}:${endDate.toISOString()}` : 'all';
-    const cacheKey = this.cacheKeys.dashboardStats(userId, `consultations:${period}`);
-    
+    const period =
+      startDate && endDate
+        ? `${startDate.toISOString()}:${endDate.toISOString()}`
+        : 'all';
+    const cacheKey = this.cacheKeys.dashboardStats(
+      userId,
+      `consultations:${period}`,
+    );
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
@@ -82,21 +90,27 @@ export class StatsService {
     try {
       const qb = this.consultationRepo
         .createQueryBuilder('c')
-        .leftJoin('c.user', 'u')
         .select('COUNT(*)', 'count')
-        .where('u.id = :userId', { userId });
+        .where('c.userId = :userId', { userId });
 
       this.applyDateFilter(qb, 'c', startDate, endDate);
-      
+
       const result = await qb.getRawOne();
       const stats = { count: parseInt(result?.count) || 0 };
-      
+
       // Mettre en cache
-      await this.cacheManager.set(cacheKey, stats, this.cacheKeys.TTL.STATS * 1000);
-      
+      await this.cacheManager.set(
+        cacheKey,
+        stats,
+        this.cacheKeys.TTL.STATS * 1000,
+      );
+
       return stats;
     } catch (error) {
-      this.logger.error('Error in getConsultationStats:', error instanceof Error ? error.stack : error);
+      this.logger.error(
+        'Error in getConsultationStats:',
+        error instanceof Error ? error.stack : error,
+      );
       return { count: 0 };
     }
   }
@@ -109,9 +123,15 @@ export class StatsService {
    */
   async getPatientStats(userId: number, startDate?: Date, endDate?: Date) {
     // ✅ Cache key
-    const period = startDate && endDate ? `${startDate.toISOString()}:${endDate.toISOString()}` : 'all';
-    const cacheKey = this.cacheKeys.dashboardStats(userId, `patients:${period}`);
-    
+    const period =
+      startDate && endDate
+        ? `${startDate.toISOString()}:${endDate.toISOString()}`
+        : 'all';
+    const cacheKey = this.cacheKeys.dashboardStats(
+      userId,
+      `patients:${period}`,
+    );
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
@@ -122,21 +142,27 @@ export class StatsService {
     try {
       const qb = this.patientRepo
         .createQueryBuilder('p')
-        .leftJoin('p.user', 'u')
         .select('COUNT(*)', 'count')
-        .where('u.id = :userId', { userId });
+        .where('p.userId = :userId', { userId });
 
       this.applyDateFilter(qb, 'p', startDate, endDate);
-      
+
       const result = await qb.getRawOne();
       const stats = { count: parseInt(result?.count) || 0 };
-      
+
       // Mettre en cache
-      await this.cacheManager.set(cacheKey, stats, this.cacheKeys.TTL.STATS * 1000);
-      
+      await this.cacheManager.set(
+        cacheKey,
+        stats,
+        this.cacheKeys.TTL.STATS * 1000,
+      );
+
       return stats;
     } catch (error) {
-      this.logger.error('Error in getPatientStats:', error instanceof Error ? error.stack : error);
+      this.logger.error(
+        'Error in getPatientStats:',
+        error instanceof Error ? error.stack : error,
+      );
       return { count: 0 };
     }
   }
@@ -149,9 +175,12 @@ export class StatsService {
    */
   async getExamStats(userId: number, startDate?: Date, endDate?: Date) {
     // ✅ Cache key
-    const period = startDate && endDate ? `${startDate.toISOString()}:${endDate.toISOString()}` : 'all';
+    const period =
+      startDate && endDate
+        ? `${startDate.toISOString()}:${endDate.toISOString()}`
+        : 'all';
     const cacheKey = this.cacheKeys.dashboardStats(userId, `examens:${period}`);
-    
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
@@ -162,22 +191,27 @@ export class StatsService {
     try {
       const qb = this.examenRepo
         .createQueryBuilder('e')
-        .leftJoin('e.consultation', 'c')
-        .leftJoin('c.user', 'u')
         .select('COUNT(*)', 'count')
-        .where('u.id = :userId', { userId });
+        .where('e.userId = :userId', { userId });
 
       this.applyDateFilter(qb, 'e', startDate, endDate);
-      
+
       const result = await qb.getRawOne();
       const stats = { count: parseInt(result?.count) || 0 };
-      
+
       // Mettre en cache
-      await this.cacheManager.set(cacheKey, stats, this.cacheKeys.TTL.STATS * 1000);
-      
+      await this.cacheManager.set(
+        cacheKey,
+        stats,
+        this.cacheKeys.TTL.STATS * 1000,
+      );
+
       return stats;
     } catch (error) {
-      this.logger.error('Error in getExamStats:', error instanceof Error ? error.stack : error);
+      this.logger.error(
+        'Error in getExamStats:',
+        error instanceof Error ? error.stack : error,
+      );
       return { count: 0 };
     }
   }
@@ -190,9 +224,15 @@ export class StatsService {
    */
   async getOrdonnanceStats(userId: number, startDate?: Date, endDate?: Date) {
     // ✅ Cache key
-    const period = startDate && endDate ? `${startDate.toISOString()}:${endDate.toISOString()}` : 'all';
-    const cacheKey = this.cacheKeys.dashboardStats(userId, `ordonnances:${period}`);
-    
+    const period =
+      startDate && endDate
+        ? `${startDate.toISOString()}:${endDate.toISOString()}`
+        : 'all';
+    const cacheKey = this.cacheKeys.dashboardStats(
+      userId,
+      `ordonnances:${period}`,
+    );
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
@@ -203,22 +243,27 @@ export class StatsService {
     try {
       const qb = this.ordonnanceRepo
         .createQueryBuilder('o')
-        .leftJoin('o.consultation', 'c')
-        .leftJoin('c.user', 'u')
         .select('COUNT(*)', 'count')
-        .where('u.id = :userId', { userId });
+        .where('o.userId = :userId', { userId });
 
       this.applyDateFilter(qb, 'o', startDate, endDate);
-      
+
       const result = await qb.getRawOne();
       const stats = { count: parseInt(result?.count) || 0 };
-      
+
       // Mettre en cache
-      await this.cacheManager.set(cacheKey, stats, this.cacheKeys.TTL.STATS * 1000);
-      
+      await this.cacheManager.set(
+        cacheKey,
+        stats,
+        this.cacheKeys.TTL.STATS * 1000,
+      );
+
       return stats;
     } catch (error) {
-      this.logger.error('Error in getOrdonnanceStats:', error instanceof Error ? error.stack : error);
+      this.logger.error(
+        'Error in getOrdonnanceStats:',
+        error instanceof Error ? error.stack : error,
+      );
       return { count: 0 };
     }
   }
@@ -233,11 +278,15 @@ export class StatsService {
     endDate?: Date,
     groupBy: 'day' | 'week' | 'month' = 'day',
   ) {
-    const period = startDate && endDate 
-      ? `${startDate.toISOString()}:${endDate.toISOString()}:${groupBy}` 
-      : `all:${groupBy}`;
-    const cacheKey = this.cacheKeys.dashboardStats(userId, `timeseries:${period}`);
-    
+    const period =
+      startDate && endDate
+        ? `${startDate.toISOString()}:${endDate.toISOString()}:${groupBy}`
+        : `all:${groupBy}`;
+    const cacheKey = this.cacheKeys.dashboardStats(
+      userId,
+      `timeseries:${period}`,
+    );
+
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
       this.logger.debug(`Cache HIT for time series stats: ${cacheKey}`);
@@ -246,61 +295,60 @@ export class StatsService {
 
     try {
       // Use PostgreSQL DATE_TRUNC for grouping
-      const truncFormat = groupBy === 'day' ? 'day' : groupBy === 'week' ? 'week' : 'month';
-      
+      const truncFormat =
+        groupBy === 'day' ? 'day' : groupBy === 'week' ? 'week' : 'month';
+
       // Consultations time series
       const consultationsQb = this.consultationRepo
         .createQueryBuilder('c')
-        .leftJoin('c.user', 'u')
         .select(`DATE_TRUNC('${truncFormat}', c.createdAt)`, 'date')
         .addSelect('COUNT(*)', 'count')
-        .where('u.id = :userId', { userId })
+        .where('c.userId = :userId', { userId })
         .groupBy('date')
         .orderBy('date', 'ASC');
 
       this.applyDateFilter(consultationsQb, 'c', startDate, endDate);
-      const consultationsRaw = await consultationsQb.getRawMany();
 
       // Patients time series
       const patientsQb = this.patientRepo
         .createQueryBuilder('p')
-        .leftJoin('p.user', 'u')
         .select(`DATE_TRUNC('${truncFormat}', p.createdAt)`, 'date')
         .addSelect('COUNT(*)', 'count')
-        .where('u.id = :userId', { userId })
+        .where('p.userId = :userId', { userId })
         .groupBy('date')
         .orderBy('date', 'ASC');
 
       this.applyDateFilter(patientsQb, 'p', startDate, endDate);
-      const patientsRaw = await patientsQb.getRawMany();
 
       // Examens time series
       const examensQb = this.examenRepo
         .createQueryBuilder('e')
-        .leftJoin('e.consultation', 'c')
-        .leftJoin('c.user', 'u')
         .select(`DATE_TRUNC('${truncFormat}', e.createdAt)`, 'date')
         .addSelect('COUNT(*)', 'count')
-        .where('u.id = :userId', { userId })
+        .where('e.userId = :userId', { userId })
         .groupBy('date')
         .orderBy('date', 'ASC');
 
       this.applyDateFilter(examensQb, 'e', startDate, endDate);
-      const examensRaw = await examensQb.getRawMany();
 
       // Ordonnances time series
       const ordonnancesQb = this.ordonnanceRepo
         .createQueryBuilder('o')
-        .leftJoin('o.consultation', 'c')
-        .leftJoin('c.user', 'u')
         .select(`DATE_TRUNC('${truncFormat}', o.createdAt)`, 'date')
         .addSelect('COUNT(*)', 'count')
-        .where('u.id = :userId', { userId })
+        .where('o.userId = :userId', { userId })
         .groupBy('date')
         .orderBy('date', 'ASC');
 
       this.applyDateFilter(ordonnancesQb, 'o', startDate, endDate);
-      const ordonnancesRaw = await ordonnancesQb.getRawMany();
+
+      const [consultationsRaw, patientsRaw, examensRaw, ordonnancesRaw] =
+        await Promise.all([
+          consultationsQb.getRawMany(),
+          patientsQb.getRawMany(),
+          examensQb.getRawMany(),
+          ordonnancesQb.getRawMany(),
+        ]);
 
       // Format dates to ISO string for consistency
       const formatDate = (date: any) => {
@@ -314,21 +362,21 @@ export class StatsService {
         return `${d.getFullYear()}-${(d.getMonth() + 1).toString().padStart(2, '0')}`;
       };
 
-      const consultations = consultationsRaw.map((r: any) => ({ 
-        date: formatDate(r.date), 
-        count: parseInt(r.count) || 0 
+      const consultations = consultationsRaw.map((r: any) => ({
+        date: formatDate(r.date),
+        count: parseInt(r.count) || 0,
       }));
-      const patients = patientsRaw.map((r: any) => ({ 
-        date: formatDate(r.date), 
-        count: parseInt(r.count) || 0 
+      const patients = patientsRaw.map((r: any) => ({
+        date: formatDate(r.date),
+        count: parseInt(r.count) || 0,
       }));
-      const examens = examensRaw.map((r: any) => ({ 
-        date: formatDate(r.date), 
-        count: parseInt(r.count) || 0 
+      const examens = examensRaw.map((r: any) => ({
+        date: formatDate(r.date),
+        count: parseInt(r.count) || 0,
       }));
-      const ordonnances = ordonnancesRaw.map((r: any) => ({ 
-        date: formatDate(r.date), 
-        count: parseInt(r.count) || 0 
+      const ordonnances = ordonnancesRaw.map((r: any) => ({
+        date: formatDate(r.date),
+        count: parseInt(r.count) || 0,
       }));
 
       const result = {
@@ -338,10 +386,17 @@ export class StatsService {
         ordonnances,
       };
 
-      await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.STATS * 1000);
+      await this.cacheManager.set(
+        cacheKey,
+        result,
+        this.cacheKeys.TTL.STATS * 1000,
+      );
       return result;
     } catch (error) {
-      this.logger.error('Error in getTimeSeriesStats:', error instanceof Error ? error.stack : error);
+      this.logger.error(
+        'Error in getTimeSeriesStats:',
+        error instanceof Error ? error.stack : error,
+      );
       return {
         consultations: [],
         patients: [],
@@ -355,11 +410,15 @@ export class StatsService {
    * Distribution statistics for diagnosis, exam types, etc.
    */
   async getDistributionStats(userId: number, startDate?: Date, endDate?: Date) {
-    const period = startDate && endDate 
-      ? `${startDate.toISOString()}:${endDate.toISOString()}` 
-      : 'all';
-    const cacheKey = this.cacheKeys.dashboardStats(userId, `distributions:${period}`);
-    
+    const period =
+      startDate && endDate
+        ? `${startDate.toISOString()}:${endDate.toISOString()}`
+        : 'all';
+    const cacheKey = this.cacheKeys.dashboardStats(
+      userId,
+      `distributions:${period}`,
+    );
+
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
       this.logger.debug(`Cache HIT for distribution stats: ${cacheKey}`);
@@ -371,10 +430,9 @@ export class StatsService {
       // Note: hypotheseDiagnostique is a text field, so we'll extract common patterns
       const diagnosisQb = this.consultationRepo
         .createQueryBuilder('c')
-        .leftJoin('c.user', 'u')
         .select('c.hypotheseDiagnostique', 'diagnosis')
         .addSelect('COUNT(*)', 'count')
-        .where('u.id = :userId', { userId })
+        .where('c.userId = :userId', { userId })
         .andWhere('c.hypotheseDiagnostique IS NOT NULL')
         .andWhere("c.hypotheseDiagnostique != ''")
         .groupBy('c.hypotheseDiagnostique')
@@ -410,10 +468,17 @@ export class StatsService {
         })),
       };
 
-      await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.STATS * 1000);
+      await this.cacheManager.set(
+        cacheKey,
+        result,
+        this.cacheKeys.TTL.STATS * 1000,
+      );
       return result;
     } catch (error) {
-      this.logger.error('Error in getDistributionStats:', error instanceof Error ? error.stack : error);
+      this.logger.error(
+        'Error in getDistributionStats:',
+        error instanceof Error ? error.stack : error,
+      );
       return {
         diagnoses: [],
         examTypes: [],
@@ -425,11 +490,15 @@ export class StatsService {
    * Overview statistics combining multiple metrics
    */
   async getOverviewStats(userId: number, startDate?: Date, endDate?: Date) {
-    const period = startDate && endDate 
-      ? `${startDate.toISOString()}:${endDate.toISOString()}` 
-      : 'all';
-    const cacheKey = this.cacheKeys.dashboardStats(userId, `overview:${period}`);
-    
+    const period =
+      startDate && endDate
+        ? `${startDate.toISOString()}:${endDate.toISOString()}`
+        : 'all';
+    const cacheKey = this.cacheKeys.dashboardStats(
+      userId,
+      `overview:${period}`,
+    );
+
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
       this.logger.debug(`Cache HIT for overview stats: ${cacheKey}`);
@@ -437,24 +506,23 @@ export class StatsService {
     }
 
     try {
-      const [
-        consultations,
-        patients,
-        examens,
-        ordonnances,
-      ] = await Promise.all([
-        this.getConsultationStats(userId, startDate, endDate),
-        this.getPatientStats(userId, startDate, endDate),
-        this.getExamStats(userId, startDate, endDate),
-        this.getOrdonnanceStats(userId, startDate, endDate),
-      ]);
+      const [consultations, patients, examens, ordonnances] = await Promise.all(
+        [
+          this.getConsultationStats(userId, startDate, endDate),
+          this.getPatientStats(userId, startDate, endDate),
+          this.getExamStats(userId, startDate, endDate),
+          this.getOrdonnanceStats(userId, startDate, endDate),
+        ],
+      );
 
       // Calculate previous period for comparison
       let previousStart: Date | undefined;
       let previousEnd: Date | undefined;
-      
+
       if (startDate && endDate) {
-        const periodDays = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
+        const periodDays = Math.ceil(
+          (endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24),
+        );
         previousEnd = new Date(startDate);
         previousEnd.setDate(previousEnd.getDate() - 1);
         previousStart = new Date(previousEnd);
@@ -466,12 +534,15 @@ export class StatsService {
         previousPatients,
         previousExamens,
         previousOrdonnances,
-      ] = previousStart && previousEnd ? await Promise.all([
-        this.getConsultationStats(userId, previousStart, previousEnd),
-        this.getPatientStats(userId, previousStart, previousEnd),
-        this.getExamStats(userId, previousStart, previousEnd),
-        this.getOrdonnanceStats(userId, previousStart, previousEnd),
-      ]) : [{ count: 0 }, { count: 0 }, { count: 0 }, { count: 0 }];
+      ] =
+        previousStart && previousEnd
+          ? await Promise.all([
+              this.getConsultationStats(userId, previousStart, previousEnd),
+              this.getPatientStats(userId, previousStart, previousEnd),
+              this.getExamStats(userId, previousStart, previousEnd),
+              this.getOrdonnanceStats(userId, previousStart, previousEnd),
+            ])
+          : [{ count: 0 }, { count: 0 }, { count: 0 }, { count: 0 }];
 
       const calculateChange = (current: number, previous: number) => {
         if (previous === 0) return current > 0 ? 100 : 0;
@@ -482,7 +553,10 @@ export class StatsService {
         consultations: {
           current: consultations.count,
           previous: previousConsultations.count,
-          change: calculateChange(consultations.count, previousConsultations.count),
+          change: calculateChange(
+            consultations.count,
+            previousConsultations.count,
+          ),
         },
         patients: {
           current: patients.count,
@@ -501,10 +575,17 @@ export class StatsService {
         },
       };
 
-      await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.STATS * 1000);
+      await this.cacheManager.set(
+        cacheKey,
+        result,
+        this.cacheKeys.TTL.STATS * 1000,
+      );
       return result;
     } catch (error) {
-      this.logger.error('Error in getOverviewStats:', error instanceof Error ? error.stack : error);
+      this.logger.error(
+        'Error in getOverviewStats:',
+        error instanceof Error ? error.stack : error,
+      );
       return {
         consultations: { current: 0, previous: 0, change: 0 },
         patients: { current: 0, previous: 0, change: 0 },

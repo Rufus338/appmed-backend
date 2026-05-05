@@ -1,5 +1,6 @@
 // src/message-interstructure/message-interstructure.module.ts
 
+import { CacheModule } from '@nestjs/cache-manager';
 import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { MessageInterStructure } from './message-interstructure.entity';
@@ -52,6 +53,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     forwardRef(() => StaffModule),
     forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
     NotificationModule,
+    CacheModule.register(),
   ],
   controllers: [MessageInterStructureController],
   providers: [MessageInterStructureService],

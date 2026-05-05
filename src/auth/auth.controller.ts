@@ -18,7 +18,6 @@ import {
 } from '@nestjs/common';
 import { Request as ExpressRequest } from 'express';
 import * as crypto from 'crypto';
-import * as fs from 'fs';
 import * as path from 'path';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
@@ -36,6 +35,7 @@ import { validateFileMagicBytes } from '../common/utils/file-validation.util';
 import { AuthService } from './auth.service';
 import { AuthSecureService } from './services/auth-secure.service';
 import { UserService } from '../user/user.service';
+import { UploadService } from '../upload/upload.service';
 import { CreateUserDto } from '../user/dto/create-user.dto';
 import { UpdateStructureDto } from '../user/dto/update-structure.dto';
 import { LoginDto } from './dto/login.dto';
@@ -58,6 +58,7 @@ export class AuthController {
     private readonly authSecure: AuthSecureService,
     private readonly jwtService: JwtService,
     private readonly userService: UserService,
+    private readonly uploadService: UploadService,
     private readonly configService: ConfigService,
   ) {}
 
@@ -1069,25 +1070,8 @@ export class AuthController {
     // ✅ SÉCURITÉ: Validation réelle des magic bytes avant écriture disque
     validateFileMagicBytes(file.buffer, file.mimetype);
 
-    const uploadsDir = path.join(process.cwd(), 'uploads', 'profile-photos');
-    fs.mkdirSync(uploadsDir, { recursive: true });
-
-    const extensionByMime: Record<string, string> = {
-      'image/jpeg': '.jpg',
-      'image/jpg': '.jpg',
-      'image/png': '.png',
-      'image/webp': '.webp',
-    };
-    const ext =
-      extensionByMime[file.mimetype] ||
-      path.extname(file.originalname).toLowerCase() ||
-      '.bin';
-    const filename = `profile-${Date.now()}-${crypto.randomUUID()}${ext}`;
-    const filePath = path.join(uploadsDir, filename);
-
-    await fs.promises.writeFile(filePath, file.buffer);
-
-    const photoUrl = `/uploads/profile-photos/${filename}`;
+    // ✅ Upload sur Cloudflare R2 (pas de stockage local)
+    const photoUrl = await this.uploadService.uploadProfilePhoto(file);
     return this.userService.updateProfilePhoto(userId, photoUrl);
   }
 }

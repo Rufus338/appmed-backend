@@ -30,29 +30,29 @@ describe('SubscriptionExpirationScheduler', () => {
               where: jest.fn().mockReturnThis(),
               andWhere: jest.fn().mockReturnThis(),
               orderBy: jest.fn().mockReturnThis(),
-              getMany: jest.fn().mockResolvedValue([]),
+              getMany: jest.fn(async () => []),
             })),
           },
         },
         {
           provide: getRepositoryToken(NotificationLog),
           useValue: {
-            findOne: jest.fn().mockResolvedValue(null),
+            find: jest.fn(async () => []),
             create: jest.fn((payload: any) => payload),
-            save: jest.fn().mockResolvedValue(undefined),
+            save: jest.fn(async () => undefined),
           },
         },
         {
           provide: NotificationService,
           useValue: {
-            createNotification: jest.fn().mockResolvedValue(undefined),
+            createNotification: jest.fn(async () => undefined),
           },
         },
         {
           provide: TrackingService,
           useValue: {
-            record: jest.fn().mockResolvedValue(undefined),
-            recordSubscriptionExpired: jest.fn().mockResolvedValue(undefined),
+            record: jest.fn(async () => undefined),
+            recordSubscriptionExpired: jest.fn(async () => undefined),
           },
         },
       ],

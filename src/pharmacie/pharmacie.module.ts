@@ -1,5 +1,6 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { CacheModule } from '@nestjs/cache-manager';
 import { PharmacieController } from './pharmacie.controller';
 import { PharmacieService } from './pharmacie.service';
 import { Medicament } from './medicament.entity';
@@ -45,10 +46,10 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     AuditModule,
     PaginationModule,
     CurrencyModule,
+    CacheModule.register(),
   ],
   controllers: [PharmacieController],
   providers: [PharmacieService],
   exports: [PharmacieService],
 })
 export class PharmacieModule {}
-

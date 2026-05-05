@@ -1,12 +1,16 @@
 // src/message-interstructure/message-interstructure.service.ts
 
 import {
+  Inject,
   Injectable,
-  NotFoundException,
   BadRequestException,
+  Logger,
+  NotFoundException,
 } from '@nestjs/common';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Not } from 'typeorm';
+import { Cache } from 'cache-manager';
 import {
   MessageInterStructure,
   MessageStatus,
@@ -29,6 +33,11 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
 
 @Injectable()
 export class MessageInterStructureService {
+  private readonly logger = new Logger(MessageInterStructureService.name);
+  private readonly listCacheTtlMs = 60 * 1000;
+  private readonly structuresCacheTtlMs = 5 * 60 * 1000;
+  private readonly cacheVersionTtlMs = 24 * 60 * 60 * 1000;
+
   constructor(
     @InjectRepository(MessageInterStructure)
     private messageRepo: Repository<MessageInterStructure>,
@@ -47,18 +56,23 @@ export class MessageInterStructureService {
     @InjectRepository(Hospitalization)
     private hospitalizationRepo: Repository<Hospitalization>,
     private notificationService: NotificationService,
+    @Inject(CACHE_MANAGER)
+    private readonly cacheManager: Cache,
   ) {}
 
   async create(senderUserId: number, dto: CreateMessageDto) {
     const [senderUser, receiverUser, patient] = await Promise.all([
       this.userRepo.findOne({
         where: { id: senderUserId },
+        select: ['id'],
       }),
       this.userRepo.findOne({
         where: { id: dto.receiverUserId },
+        select: ['id', 'publicId'],
       }),
       this.patientRepo.findOne({
         where: { id: dto.patientId },
+        select: ['id'],
       }),
     ]);
 
@@ -70,6 +84,7 @@ export class MessageInterStructureService {
     if (dto.receiverStaffMembershipId) {
       receiverStaffMembership = await this.membershipRepo.findOne({
         where: { id: dto.receiverStaffMembershipId },
+        select: ['id', 'structureId'],
       });
       // Sécurité: le membership ciblé doit appartenir à la structure receveuse
       if (
@@ -102,13 +117,25 @@ export class MessageInterStructureService {
     await this.messageRepo.save(message);
 
     // Notifier staff cible
-    await this.notificationService.notifyTransferMessage(message);
+    await Promise.all([
+      this.notificationService.notifyTransferMessage(message),
+      this.invalidateUsersMessageCache(senderUser.id, receiverUser.id),
+    ]);
 
     return message;
   }
 
   async getIncomingMessages(receiverUserId: number) {
-    return this.messageRepo.find({
+    const cacheKey = await this.getVersionedUserCacheKey(
+      'message-inter-structure:incoming',
+      receiverUserId,
+    );
+    const cached = await this.cacheManager.get<MessageInterStructure[]>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const messages = await this.messageRepo.find({
       where: { receiverUser: { id: receiverUserId } },
       relations: [
         'senderUser',
@@ -119,10 +146,22 @@ export class MessageInterStructureService {
       ],
       order: { createdAt: 'DESC' },
     });
+
+    await this.cacheManager.set(cacheKey, messages, this.listCacheTtlMs);
+    return messages;
   }
 
   async getOutgoingMessages(senderUserId: number) {
-    return this.messageRepo.find({
+    const cacheKey = await this.getVersionedUserCacheKey(
+      'message-inter-structure:outgoing',
+      senderUserId,
+    );
+    const cached = await this.cacheManager.get<MessageInterStructure[]>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const messages = await this.messageRepo.find({
       where: { senderUser: { id: senderUserId } },
       relations: [
         'senderUser',
@@ -133,6 +172,9 @@ export class MessageInterStructureService {
       ],
       order: { createdAt: 'DESC' },
     });
+
+    await this.cacheManager.set(cacheKey, messages, this.listCacheTtlMs);
+    return messages;
   }
 
   async findAll(userId: number) {
@@ -181,14 +223,15 @@ export class MessageInterStructureService {
         staffMembershipId,
       );
 
-      await this.notificationService.notifyStatusUpdate(transferResult.message);
-
       return transferResult.message;
     }
 
     // ✅ Pour les autres cas (AVIS, INFORMATION, REJECTED, etc.)
     await this.messageRepo.save(message);
-    await this.notificationService.notifyStatusUpdate(message);
+    await Promise.all([
+      this.notificationService.notifyStatusUpdate(message),
+      this.invalidateUsersMessageCache(message.senderUser.id, message.receiverUser.id),
+    ]);
 
     return message;
   }
@@ -196,6 +239,12 @@ export class MessageInterStructureService {
   async getAvailableStructures(
     currentUserId: number,
   ): Promise<StructureResponseDto[]> {
+    const cacheKey = `message-inter-structure:available-structures:${currentUserId}`;
+    const cached = await this.cacheManager.get<StructureResponseDto[]>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     // Récupérer toutes les structures actives sauf la structure actuelle
     const structures = await this.userRepo.find({
       where: {
@@ -220,7 +269,7 @@ export class MessageInterStructureService {
     });
 
     // Mapper vers le DTO de réponse
-    return structures.map((structure) => ({
+    const payload = structures.map((structure) => ({
       id: structure.id,
       legalName: structure.legalName,
       structureType: structure.structureType,
@@ -233,10 +282,22 @@ export class MessageInterStructureService {
       specialties: structure.specialties,
       services: structure.services,
     }));
+
+    await this.cacheManager.set(cacheKey, payload, this.structuresCacheTtlMs);
+    return payload;
   }
 
   // ✅ RÉCUPÉRER LA LISTE DES PATIENTS DE LA STRUCTURE
   async getPatientsOfStructure(structureUserId: number) {
+    const cacheKey = await this.getVersionedUserCacheKey(
+      'message-inter-structure:patients',
+      structureUserId,
+    );
+    const cached = await this.cacheManager.get<any[]>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const patients = await this.patientRepo.find({
       where: {
         user: { id: structureUserId },
@@ -254,7 +315,7 @@ export class MessageInterStructureService {
       order: { lastName: 'ASC', firstName: 'ASC' },
     });
 
-    return patients.map((patient) => ({
+    const payload = patients.map((patient) => ({
       id: patient.id,
       firstName: patient.firstName,
       lastName: patient.lastName,
@@ -264,6 +325,9 @@ export class MessageInterStructureService {
       phone: patient.phone,
       email: patient.email,
     }));
+
+    await this.cacheManager.set(cacheKey, payload, this.listCacheTtlMs);
+    return payload;
   }
 
   // ✅ GÉNÉRER LE RÉSUMÉ MÉDICAL (pour AVIS)
@@ -271,6 +335,14 @@ export class MessageInterStructureService {
     try {
       const patient = await this.patientRepo.findOne({
         where: { id: patientId },
+        select: [
+          'id',
+          'dateOfBirth',
+          'bloodType',
+          'allergies',
+          'antecedentsMedicaux',
+          'antecedentsChirurgicaux',
+        ],
       });
 
       if (!patient) {
@@ -292,6 +364,23 @@ export class MessageInterStructureService {
           where: {
             patient: { id: patientId },
           },
+          select: [
+            'id',
+            'createdAt',
+            'motifEtPlaintes',
+            'histoireMaladie',
+            'etatGeneral',
+            'signesVitaux',
+            'teteEtCou',
+            'thorax',
+            'abdomen',
+            'membreSuperieur',
+            'membreInferieur',
+            'autresParticularites',
+            'hypotheseDiagnostique',
+            'priseEnCharge',
+            'niveauUrgence',
+          ],
           order: { createdAt: 'DESC' },
           take: 10,
         }),
@@ -299,16 +388,29 @@ export class MessageInterStructureService {
           where: {
             patient: { id: patientId },
           },
+          select: [
+            'id',
+            'createdAt',
+            'type',
+            'nature',
+            'resultats',
+            'interpretationIA',
+          ],
           order: { createdAt: 'DESC' },
           take: 10,
         }),
-        this.ordonnanceRepo.find({
-          where: {
-            consultation: { patient: { id: patientId } },
-          },
-          order: { createdAt: 'DESC' },
-          take: 5,
-        }),
+        this.ordonnanceRepo
+          .createQueryBuilder('ordonnance')
+          .leftJoin('ordonnance.consultation', 'consultation')
+          .where('consultation.patientId = :patientId', { patientId })
+          .select([
+            'ordonnance.id',
+            'ordonnance.createdAt',
+            'ordonnance.medicaments',
+          ])
+          .orderBy('ordonnance.createdAt', 'DESC')
+          .limit(5)
+          .getMany(),
         this.hospitalizationRepo.find({
           where: {
             patient: { id: patientId },
@@ -332,20 +434,20 @@ export class MessageInterStructureService {
           : [];
 
       if (examensResult.status === 'rejected') {
-        console.error(
-          'Erreur lors du chargement des examens:',
+        this.logger.warn(
+          'Erreur lors du chargement des examens',
           examensResult.reason,
         );
       }
       if (ordonnancesResult.status === 'rejected') {
-        console.error(
-          'Erreur lors du chargement des ordonnances:',
+        this.logger.warn(
+          'Erreur lors du chargement des ordonnances',
           ordonnancesResult.reason,
         );
       }
       if (hospitalisationsResult.status === 'rejected') {
-        console.error(
-          'Erreur lors du chargement des hospitalisations:',
+        this.logger.warn(
+          'Erreur lors du chargement des hospitalisations',
           hospitalisationsResult.reason,
         );
       }
@@ -435,7 +537,11 @@ export class MessageInterStructureService {
         })),
       };
     } catch (error) {
-      console.error('Erreur génération résumé médical:', error);
+      const loggerPayload =
+        error instanceof Error
+          ? `${error.message}\n${error.stack ?? ''}`
+          : String(error);
+      this.logger.error('Erreur génération résumé médical', loggerPayload);
       const errorMessage =
         error instanceof Error ? error.message : 'Erreur inconnue';
       throw new BadRequestException(
@@ -474,7 +580,10 @@ export class MessageInterStructureService {
     await this.messageRepo.save(message);
 
     // Notifier l'émetteur
-    await this.notificationService.notifyStatusUpdate(message);
+    await Promise.all([
+      this.notificationService.notifyStatusUpdate(message),
+      this.invalidateUsersMessageCache(message.senderUser.id, message.receiverUser.id),
+    ]);
 
     return message;
   }
@@ -484,166 +593,234 @@ export class MessageInterStructureService {
     messageId: number,
     staffMembershipId: string,
   ): Promise<{ message: MessageInterStructure; newPatient: Patient }> {
-    const message = await this.messageRepo.findOne({
-      where: { id: messageId, type: MessageType.TRANSFERT },
-      relations: ['senderUser', 'receiverUser', 'patient'],
-    });
+    const transferResult = await this.messageRepo.manager.transaction(
+      async (transactionalEntityManager) => {
+        const messageRepo =
+          transactionalEntityManager.getRepository(MessageInterStructure);
+        const patientRepo = transactionalEntityManager.getRepository(Patient);
+        const consultationRepo =
+          transactionalEntityManager.getRepository(Consultation);
+        const examenRepo = transactionalEntityManager.getRepository(Examen);
+        const ordonnanceRepo = transactionalEntityManager.getRepository(Ordonnance);
+        const hospitalizationRepo =
+          transactionalEntityManager.getRepository(Hospitalization);
 
-    if (!message) {
-      throw new NotFoundException('Message TRANSFERT introuvable');
+        const message = await messageRepo.findOne({
+          where: { id: messageId, type: MessageType.TRANSFERT },
+          relations: ['senderUser', 'receiverUser', 'patient'],
+        });
+
+        if (!message) {
+          throw new NotFoundException('Message TRANSFERT introuvable');
+        }
+
+        if (message.status !== MessageStatus.ACCEPTED) {
+          throw new BadRequestException(
+            'Le transfert doit être accepté avant la copie des données',
+          );
+        }
+
+        if (message.transferredPatientId) {
+          throw new BadRequestException('Le transfert a déjà été effectué');
+        }
+
+        const originalPatient = message.patient;
+
+        // 1. Créer une copie du patient dans la nouvelle structure
+        const newPatient = patientRepo.create({
+          firstName: originalPatient.firstName,
+          lastName: originalPatient.lastName,
+          dateOfBirth: originalPatient.dateOfBirth,
+          gender: originalPatient.gender,
+          phone: originalPatient.phone,
+          email: originalPatient.email,
+          address: originalPatient.address,
+          profession: originalPatient.profession,
+          bloodType: originalPatient.bloodType,
+          antecedentsMedicaux: originalPatient.antecedentsMedicaux,
+          antecedentsChirurgicaux: originalPatient.antecedentsChirurgicaux,
+          antecedentsFamiliaux: originalPatient.antecedentsFamiliaux,
+          allergies: originalPatient.allergies,
+          emergencyContactName: originalPatient.emergencyContactName,
+          emergencyContactPhone: originalPatient.emergencyContactPhone,
+          emergencyContactRelationship:
+            originalPatient.emergencyContactRelationship,
+          notes: originalPatient.notes,
+          user: message.receiverUser,
+          transferredFromStructure: message.senderUser.id,
+          originalPatientId: originalPatient.id,
+          transferMessageId: messageId,
+          isTransferred: false, // C'est une copie, pas un transfert
+        });
+
+        await patientRepo.save(newPatient);
+
+        const [consultations, examens, ordonnances, hospitalisations] =
+          await Promise.all([
+            consultationRepo.find({
+              where: { patient: { id: originalPatient.id } },
+              // ❌ PAS de relations: ['staff', 'department'] pour confidentialité
+              order: { createdAt: 'DESC' },
+              take: 20,
+            }),
+            examenRepo.find({
+              where: { patient: { id: originalPatient.id } },
+              order: { createdAt: 'DESC' },
+              take: 20,
+            }),
+            ordonnanceRepo
+              .createQueryBuilder('ordonnance')
+              .leftJoin('ordonnance.consultation', 'consultation')
+              .where('consultation.patientId = :patientId', {
+                patientId: originalPatient.id,
+              })
+              .orderBy('ordonnance.createdAt', 'DESC')
+              .limit(10)
+              .getMany(),
+            hospitalizationRepo.find({
+              where: { patient: { id: originalPatient.id } },
+              order: { admissionDate: 'DESC' },
+              take: 5,
+            }),
+          ]);
+
+        const consultationsToSave = consultations.map((c) =>
+          consultationRepo.create({
+            patient: newPatient,
+            motifEtPlaintes: c.motifEtPlaintes,
+            hypotheseDiagnostique: c.hypotheseDiagnostique,
+            priseEnCharge: c.priseEnCharge,
+            suiviConsultation: c.suiviConsultation,
+            // ✅ SÉCURITÉ : Le staff et le département ne sont JAMAIS copiés
+            // La structure receveuse ne doit JAMAIS voir les employés de l'autre structure
+          }),
+        );
+
+        const examensToSave = examens.map((e) =>
+          examenRepo.create({
+            patient: newPatient,
+            type: e.type,
+            nature: e.nature,
+            resultats: e.resultats,
+            interpretationIA: e.interpretationIA,
+            fichiersResultats: e.fichiersResultats,
+          }),
+        );
+
+        const ordonnancesToSave = ordonnances.map((o) =>
+          ordonnanceRepo.create({
+            medicaments: o.medicaments,
+            remarques: o.remarques,
+          }),
+        );
+
+        const hospitalizationsToSave = hospitalisations.map((h) =>
+          hospitalizationRepo.create({
+            patient: newPatient,
+            admissionDate: h.admissionDate,
+            dischargeDate: h.dischargeDate,
+            admissionReason: h.admissionReason,
+            status: h.status,
+          }),
+        );
+
+        const [
+          copiedConsultations,
+          copiedExamens,
+          copiedOrdonnances,
+          copiedHospitalizations,
+        ] = await Promise.all([
+          consultationsToSave.length
+            ? consultationRepo.save(consultationsToSave)
+            : Promise.resolve([] as Consultation[]),
+          examensToSave.length
+            ? examenRepo.save(examensToSave)
+            : Promise.resolve([] as Examen[]),
+          ordonnancesToSave.length
+            ? ordonnanceRepo.save(ordonnancesToSave)
+            : Promise.resolve([] as Ordonnance[]),
+          hospitalizationsToSave.length
+            ? hospitalizationRepo.save(hospitalizationsToSave)
+            : Promise.resolve([] as Hospitalization[]),
+        ]);
+
+        // 6. Marquer le patient d'origine comme transféré
+        originalPatient.isTransferred = true;
+        originalPatient.transferredToStructure = message.receiverUser.id;
+        originalPatient.lastTransferDate = new Date();
+        originalPatient.lastTransferByMembershipId = staffMembershipId;
+        originalPatient.transferMessageId = messageId;
+
+        // 7. Mettre à jour le message avec les métadonnées
+        message.transferredPatientId = newPatient.id;
+        message.originalPatientId = originalPatient.id;
+        message.transferMetadata = {
+          copiedConsultations: copiedConsultations.length,
+          copiedExamens: copiedExamens.length,
+          copiedOrdonnances: copiedOrdonnances.length,
+          copiedHospitalizations: copiedHospitalizations.length,
+          transferReason: message.subject,
+        };
+        message.status = MessageStatus.COMPLETED;
+        message.transferredAt = new Date();
+
+        await Promise.all([patientRepo.save(originalPatient), messageRepo.save(message)]);
+
+        return { message, newPatient };
+      },
+    );
+
+    await Promise.all([
+      this.notificationService.notifyStatusUpdate(transferResult.message),
+      this.invalidateUsersMessageCache(
+        transferResult.message.senderUser.id,
+        transferResult.message.receiverUser.id,
+      ),
+    ]);
+
+    return transferResult;
+  }
+
+  private async getUserCacheVersion(userId: number): Promise<number> {
+    const versionKey = this.getUserCacheVersionKey(userId);
+    const version = await this.cacheManager.get<number | string>(versionKey);
+    const numericVersion = Number(version);
+
+    if (Number.isFinite(numericVersion) && numericVersion >= 1) {
+      return Math.floor(numericVersion);
     }
 
-    if (message.status !== MessageStatus.ACCEPTED) {
-      throw new BadRequestException(
-        'Le transfert doit être accepté avant la copie des données',
-      );
+    await this.cacheManager.set(versionKey, 1, this.cacheVersionTtlMs);
+    return 1;
+  }
+
+  private async bumpUserCacheVersion(userId: number): Promise<void> {
+    const versionKey = this.getUserCacheVersionKey(userId);
+    const current = await this.getUserCacheVersion(userId);
+    await this.cacheManager.set(versionKey, current + 1, this.cacheVersionTtlMs);
+  }
+
+  private getUserCacheVersionKey(userId: number): string {
+    return `message-inter-structure:cache-version:${userId}`;
+  }
+
+  private async getVersionedUserCacheKey(
+    prefix: string,
+    userId: number,
+  ): Promise<string> {
+    const version = await this.getUserCacheVersion(userId);
+    return `${prefix}:u:${userId}:v:${version}`;
+  }
+
+  private async invalidateUsersMessageCache(...userIds: number[]): Promise<void> {
+    const uniqueUserIds = Array.from(
+      new Set(userIds.filter((id) => Number.isFinite(id) && id > 0)),
+    );
+
+    if (!uniqueUserIds.length) {
+      return;
     }
 
-    if (message.transferredPatientId) {
-      throw new BadRequestException('Le transfert a déjà été effectué');
-    }
-
-    const originalPatient = message.patient;
-
-    // 1. Créer une copie du patient dans la nouvelle structure
-    const newPatient = this.patientRepo.create({
-      firstName: originalPatient.firstName,
-      lastName: originalPatient.lastName,
-      dateOfBirth: originalPatient.dateOfBirth,
-      gender: originalPatient.gender,
-      phone: originalPatient.phone,
-      email: originalPatient.email,
-      address: originalPatient.address,
-      profession: originalPatient.profession,
-      bloodType: originalPatient.bloodType,
-      antecedentsMedicaux: originalPatient.antecedentsMedicaux,
-      antecedentsChirurgicaux: originalPatient.antecedentsChirurgicaux,
-      antecedentsFamiliaux: originalPatient.antecedentsFamiliaux,
-      allergies: originalPatient.allergies,
-      emergencyContactName: originalPatient.emergencyContactName,
-      emergencyContactPhone: originalPatient.emergencyContactPhone,
-      emergencyContactRelationship:
-        originalPatient.emergencyContactRelationship,
-      notes: originalPatient.notes,
-      user: message.receiverUser,
-      transferredFromStructure: message.senderUser.id,
-      originalPatientId: originalPatient.id,
-      transferMessageId: messageId,
-      isTransferred: false, // C'est une copie, pas un transfert
-    });
-
-    await this.patientRepo.save(newPatient);
-
-    // 2. Copier les consultations récentes (6 derniers mois)
-    // ⚠️ SÉCURITÉ : Les relations staff et department ne sont PAS chargées
-    // pour protéger la confidentialité des employés de la structure d'origine
-    const consultations = await this.consultationRepo.find({
-      where: { patient: { id: originalPatient.id } },
-      // ❌ PAS de relations: ['staff', 'department'] pour confidentialité
-      order: { createdAt: 'DESC' },
-      take: 20,
-    });
-
-    const consultationsToSave = consultations.map((c) =>
-      this.consultationRepo.create({
-        patient: newPatient,
-        motifEtPlaintes: c.motifEtPlaintes,
-        hypotheseDiagnostique: c.hypotheseDiagnostique,
-        priseEnCharge: c.priseEnCharge,
-        suiviConsultation: c.suiviConsultation,
-        // ✅ SÉCURITÉ : Le staff et le département ne sont JAMAIS copiés
-        // La structure receveuse ne doit JAMAIS voir les employés de l'autre structure
-      }),
-    );
-    const copiedConsultations = consultationsToSave.length
-      ? await this.consultationRepo.save(consultationsToSave)
-      : [];
-
-    // 3. Copier les examens
-    const examens = await this.examenRepo.find({
-      where: { patient: { id: originalPatient.id } },
-      order: { createdAt: 'DESC' },
-      take: 20,
-    });
-
-    const examensToSave = examens.map((e) =>
-      this.examenRepo.create({
-        patient: newPatient,
-        type: e.type,
-        nature: e.nature,
-        resultats: e.resultats,
-        interpretationIA: e.interpretationIA,
-        fichiersResultats: e.fichiersResultats,
-      }),
-    );
-    const copiedExamens = examensToSave.length
-      ? await this.examenRepo.save(examensToSave)
-      : [];
-
-    // 4. Copier les ordonnances
-    const ordonnances = await this.ordonnanceRepo.find({
-      where: { consultation: { patient: { id: originalPatient.id } } },
-      relations: ['consultation'],
-      order: { createdAt: 'DESC' },
-      take: 10,
-    });
-
-    const ordonnancesToSave = ordonnances.map((o) =>
-      this.ordonnanceRepo.create({
-        medicaments: o.medicaments,
-        remarques: o.remarques,
-      }),
-    );
-    const copiedOrdonnances = ordonnancesToSave.length
-      ? await this.ordonnanceRepo.save(ordonnancesToSave)
-      : [];
-
-    // 5. Copier les hospitalisations
-    const hospitalisations = await this.hospitalizationRepo.find({
-      where: { patient: { id: originalPatient.id } },
-      order: { admissionDate: 'DESC' },
-      take: 5,
-    });
-
-    const hospitalizationsToSave = hospitalisations.map((h) =>
-      this.hospitalizationRepo.create({
-        patient: newPatient,
-        admissionDate: h.admissionDate,
-        dischargeDate: h.dischargeDate,
-        admissionReason: h.admissionReason,
-        status: h.status,
-      }),
-    );
-    const copiedHospitalizations = hospitalizationsToSave.length
-      ? await this.hospitalizationRepo.save(hospitalizationsToSave)
-      : [];
-
-    // 6. Marquer le patient d'origine comme transféré
-    originalPatient.isTransferred = true;
-    originalPatient.transferredToStructure = message.receiverUser.id;
-    originalPatient.lastTransferDate = new Date();
-    originalPatient.lastTransferByMembershipId = staffMembershipId;
-    originalPatient.transferMessageId = messageId;
-    await this.patientRepo.save(originalPatient);
-
-    // 7. Mettre à jour le message avec les métadonnées
-    message.transferredPatientId = newPatient.id;
-    message.originalPatientId = originalPatient.id;
-    message.transferMetadata = {
-      copiedConsultations: copiedConsultations.length,
-      copiedExamens: copiedExamens.length,
-      copiedOrdonnances: copiedOrdonnances.length,
-      copiedHospitalizations: copiedHospitalizations.length,
-      transferReason: message.subject,
-    };
-    message.status = MessageStatus.COMPLETED;
-    message.transferredAt = new Date();
-
-    await this.messageRepo.save(message);
-
-    // 8. Notifier
-    await this.notificationService.notifyStatusUpdate(message);
-
-    return { message, newPatient };
+    await Promise.all(uniqueUserIds.map((userId) => this.bumpUserCacheVersion(userId)));
   }
 }

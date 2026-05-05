@@ -98,21 +98,26 @@ export class FacturationService {
     const finalFacture = await this.factureRepo.save(savedFacture);
 
     // ✅ AUDIT EXPLICIT: Création de facture
-    this.auditService.logAsync({
-      userId,
-      membershipId,
-      action: AuditAction.CREATE,
-      resourceType: AuditResourceType.FACTURE,
-      resourceId: finalFacture.id,
-      endpoint: '/facturation/factures', // Endpoint approx ou passer via les params si possible
-      httpMethod: 'POST',
-      metadata: { numeroFacture: finalFacture.numeroFacture, total: finalFacture.montantNet },
-      success: true,
-      containsSensitiveData: true, // Contient des infos financières/patientes
-    }).catch(err => this.logger.error('Audit failure', err));
+    this.auditService
+      .logAsync({
+        userId,
+        membershipId,
+        action: AuditAction.CREATE,
+        resourceType: AuditResourceType.FACTURE,
+        resourceId: finalFacture.id,
+        endpoint: '/facturation/factures', // Endpoint approx ou passer via les params si possible
+        httpMethod: 'POST',
+        metadata: {
+          numeroFacture: finalFacture.numeroFacture,
+          total: finalFacture.montantNet,
+        },
+        success: true,
+        containsSensitiveData: true, // Contient des infos financières/patientes
+      })
+      .catch((err) => this.logger.error('Audit failure', err));
 
     // ✅ Invalider cache après création
-    await this.cacheManager.del(this.cacheKeys.factures(userId));
+    await this.invalidateFacturationCache(userId);
 
     return finalFacture;
   }
@@ -130,8 +135,9 @@ export class FacturationService {
   ) {
     // ✅ Cache key basé sur les paramètres
     const filters = `${patientId || ''}:${statut || ''}`;
-    const cacheKey = this.cacheKeys.factures(userId, filters) + `:${page || 'cursor'}:${limit}:${cursor || 'first'}`;
-    
+    const cacheVersion = await this.getFacturationCacheVersion(userId);
+    const cacheKey = `${this.cacheKeys.factures(userId, filters)}:v${cacheVersion}:${page || 'cursor'}:${limit}:${cursor || 'first'}`;
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
@@ -184,8 +190,12 @@ export class FacturationService {
     }
 
     // Mettre en cache
-    await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.LIST * 1000);
-    
+    await this.cacheManager.set(
+      cacheKey,
+      result,
+      this.cacheKeys.TTL.LIST * 1000,
+    );
+
     return result;
   }
 
@@ -194,8 +204,9 @@ export class FacturationService {
    */
   async getFacture(id: number, userId: number): Promise<Facture> {
     // ✅ Cache key
-    const cacheKey = this.cacheKeys.facture(userId, id);
-    
+    const cacheVersion = await this.getFacturationCacheVersion(userId);
+    const cacheKey = `${this.cacheKeys.facture(userId, id)}:v${cacheVersion}`;
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<Facture>(cacheKey);
     if (cached) {
@@ -222,8 +233,12 @@ export class FacturationService {
     }
 
     // Mettre en cache
-    await this.cacheManager.set(cacheKey, facture, this.cacheKeys.TTL.DETAIL * 1000);
-    
+    await this.cacheManager.set(
+      cacheKey,
+      facture,
+      this.cacheKeys.TTL.DETAIL * 1000,
+    );
+
     return facture;
   }
 
@@ -251,7 +266,9 @@ export class FacturationService {
       facture.creeParMembershipId !== membershipId &&
       staffRole !== StaffRole.ADMIN_HOPITAL
     ) {
-      throw new ForbiddenException('Vous ne pouvez modifier que les factures que vous avez créées');
+      throw new ForbiddenException(
+        'Vous ne pouvez modifier que les factures que vous avez créées',
+      );
     }
 
     // Mettre à jour les lignes si fournies
@@ -281,16 +298,23 @@ export class FacturationService {
 
     // Mettre à jour les autres champs
     if (dto.patientId) facture.patientId = dto.patientId;
-    if (dto.dateFacture) facture.dateFacture = typeof dto.dateFacture === 'string' ? new Date(dto.dateFacture) : dto.dateFacture;
-    if (dto.dateEcheance) facture.dateEcheance = typeof dto.dateEcheance === 'string' ? new Date(dto.dateEcheance) : dto.dateEcheance;
+    if (dto.dateFacture)
+      facture.dateFacture =
+        typeof dto.dateFacture === 'string'
+          ? new Date(dto.dateFacture)
+          : dto.dateFacture;
+    if (dto.dateEcheance)
+      facture.dateEcheance =
+        typeof dto.dateEcheance === 'string'
+          ? new Date(dto.dateEcheance)
+          : dto.dateEcheance;
     if (dto.notes) facture.notes = dto.notes;
 
     facture.calculerMontants();
     const updated = await this.factureRepo.save(facture);
 
     // ✅ Invalider cache après modification
-    await this.cacheManager.del(this.cacheKeys.facture(userId, id));
-    await this.cacheManager.del(this.cacheKeys.factures(userId));
+    await this.invalidateFacturationCache(userId, id);
 
     return updated;
   }
@@ -298,10 +322,17 @@ export class FacturationService {
   /**
    * ✅ OPTIMISÉ: Vérification ADMIN_HOPITAL + Invalidation cache
    */
-  async deleteFacture(id: number, userId: number, membershipId: string, staffRole: StaffRole): Promise<void> {
+  async deleteFacture(
+    id: number,
+    userId: number,
+    membershipId: string,
+    staffRole: StaffRole,
+  ): Promise<void> {
     // ✅ SÉCURITÉ: Seul ADMIN_HOPITAL peut supprimer
     if (staffRole !== StaffRole.ADMIN_HOPITAL) {
-      throw new ForbiddenException('Seul l\'administrateur hôpital peut supprimer une facture');
+      throw new ForbiddenException(
+        "Seul l'administrateur hôpital peut supprimer une facture",
+      );
     }
 
     const facture = await this.getFacture(id, userId);
@@ -319,21 +350,22 @@ export class FacturationService {
     await this.factureRepo.remove(facture);
 
     // ✅ AUDIT EXPLICIT: Suppression de facture
-    this.auditService.logAsync({
-      userId,
-      membershipId,
-      action: AuditAction.DELETE,
-      resourceType: AuditResourceType.FACTURE,
-      resourceId: id,
-      endpoint: `/facturation/factures/${id}`,
-      httpMethod: 'DELETE',
-      metadata: { numeroFacture: facture.numeroFacture },
-      success: true,
-    }).catch(err => this.logger.error('Audit failure', err));
+    this.auditService
+      .logAsync({
+        userId,
+        membershipId,
+        action: AuditAction.DELETE,
+        resourceType: AuditResourceType.FACTURE,
+        resourceId: id,
+        endpoint: `/facturation/factures/${id}`,
+        httpMethod: 'DELETE',
+        metadata: { numeroFacture: facture.numeroFacture },
+        success: true,
+      })
+      .catch((err) => this.logger.error('Audit failure', err));
 
     // ✅ Invalider cache après suppression
-    await this.cacheManager.del(this.cacheKeys.facture(userId, id));
-    await this.cacheManager.del(this.cacheKeys.factures(userId));
+    await this.invalidateFacturationCache(userId, id);
   }
 
   async validerFacture(
@@ -362,21 +394,22 @@ export class FacturationService {
     const saved = await this.factureRepo.save(facture);
 
     // ✅ AUDIT EXPLICIT: Validation de facture
-    this.auditService.logAsync({
-      userId,
-      membershipId,
-      action: AuditAction.VALIDATE,
-      resourceType: AuditResourceType.FACTURE,
-      resourceId: id,
-      endpoint: `/facturation/factures/${id}/valider`,
-      httpMethod: 'PATCH',
-      metadata: { numeroFacture: facture.numeroFacture },
-      success: true,
-    }).catch(err => this.logger.error('Audit failure', err));
+    this.auditService
+      .logAsync({
+        userId,
+        membershipId,
+        action: AuditAction.VALIDATE,
+        resourceType: AuditResourceType.FACTURE,
+        resourceId: id,
+        endpoint: `/facturation/factures/${id}/valider`,
+        httpMethod: 'PATCH',
+        metadata: { numeroFacture: facture.numeroFacture },
+        success: true,
+      })
+      .catch((err) => this.logger.error('Audit failure', err));
 
     // ✅ Invalider cache après validation
-    await this.cacheManager.del(this.cacheKeys.facture(userId, id));
-    await this.cacheManager.del(this.cacheKeys.factures(userId));
+    await this.invalidateFacturationCache(userId, id);
 
     return saved;
   }
@@ -459,7 +492,9 @@ export class FacturationService {
 
     const savedFacture = await this.factureRepo.save(facture);
     savedFacture.calculerMontants();
-    return await this.factureRepo.save(savedFacture);
+    const finalFacture = await this.factureRepo.save(savedFacture);
+    await this.invalidateFacturationCache(userId, finalFacture.id);
+    return finalFacture;
   }
 
   // ========== PAIEMENTS ==========
@@ -480,7 +515,9 @@ export class FacturationService {
       }
 
       if (facture.statut === StatutFacture.ANNULEE) {
-        throw new BadRequestException('Impossible de payer une facture annulée');
+        throw new BadRequestException(
+          'Impossible de payer une facture annulée',
+        );
       }
 
       if (dto.montant > facture.montantRestant) {
@@ -514,11 +551,8 @@ export class FacturationService {
 
       await manager.save(facture);
 
-      // ✅ Invalider cache après paiement (hors transaction)
-      setImmediate(async () => {
-        await this.cacheManager.del(this.cacheKeys.facture(userId, dto.factureId));
-        await this.cacheManager.del(this.cacheKeys.factures(userId));
-      });
+      // ✅ Invalider cache après paiement
+      await this.invalidateFacturationCache(userId, dto.factureId);
 
       return savedPaiement;
     });
@@ -543,7 +577,10 @@ export class FacturationService {
     // ✅ QueryBuilder optimisé avec leftJoinAndSelect (anti N+1)
     return await this.paiementRepo
       .createQueryBuilder('paiement')
-      .leftJoinAndSelect('paiement.encaisseParMembership', 'encaisseParMembership')
+      .leftJoinAndSelect(
+        'paiement.encaisseParMembership',
+        'encaisseParMembership',
+      )
       .leftJoinAndSelect('encaisseParMembership.identity', 'identity')
       .where('paiement.factureId = :factureId', { factureId })
       .andWhere('paiement.userId = :userId', { userId })
@@ -572,7 +609,7 @@ export class FacturationService {
 
       if (facture.statut !== StatutFacture.BROUILLON) {
         throw new BadRequestException(
-          'Les remises ne peuvent être appliquées qu\'aux factures en brouillon',
+          "Les remises ne peuvent être appliquées qu'aux factures en brouillon",
         );
       }
 
@@ -605,11 +642,8 @@ export class FacturationService {
       facture.calculerMontants();
       await manager.save(facture);
 
-      // ✅ Invalider cache après remise (hors transaction)
-      setImmediate(async () => {
-        await this.cacheManager.del(this.cacheKeys.facture(userId, factureId));
-        await this.cacheManager.del(this.cacheKeys.factures(userId));
-      });
+      // ✅ Invalider cache après remise
+      await this.invalidateFacturationCache(userId, factureId);
 
       return savedRemise;
     });
@@ -632,11 +666,13 @@ export class FacturationService {
   ) {
     const page = options?.page || 1;
     const limit = options?.limit || 20;
-    
+
     // ✅ Cache key basé sur les paramètres
     const filters = `${options?.type || ''}:${options?.isActive || ''}`;
-    const cacheKey = this.cacheKeys.tarif(userId, filters) + `:${page || 'cursor'}:${limit}:${options?.cursor || 'first'}`;
-    
+    const cacheKey =
+      this.cacheKeys.tarif(userId, filters) +
+      `:${page || 'cursor'}:${limit}:${options?.cursor || 'first'}`;
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
@@ -694,8 +730,12 @@ export class FacturationService {
     }
 
     // Mettre en cache
-    await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.LIST * 1000);
-    
+    await this.cacheManager.set(
+      cacheKey,
+      result,
+      this.cacheKeys.TTL.LIST * 1000,
+    );
+
     return result;
   }
 
@@ -713,11 +753,13 @@ export class FacturationService {
   ) {
     const page = options?.page || 1;
     const limit = options?.limit || 20;
-    
+
     // ✅ Cache key basé sur les paramètres
     const filters = `${options?.isActive || ''}`;
-    const cacheKey = this.cacheKeys.assurance(userId, filters) + `:${page || 'cursor'}:${limit}:${options?.cursor || 'first'}`;
-    
+    const cacheKey =
+      this.cacheKeys.assurance(userId, filters) +
+      `:${page || 'cursor'}:${limit}:${options?.cursor || 'first'}`;
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
@@ -771,8 +813,12 @@ export class FacturationService {
     }
 
     // Mettre en cache
-    await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.LIST * 1000);
-    
+    await this.cacheManager.set(
+      cacheKey,
+      result,
+      this.cacheKeys.TTL.LIST * 1000,
+    );
+
     return result;
   }
 
@@ -784,7 +830,7 @@ export class FacturationService {
     // Utiliser une boucle pour garantir l'unicité du numéro
     let attempts = 0;
     const maxAttempts = 100;
-    
+
     while (attempts < maxAttempts) {
       // Compter les factures existantes pour cette année
       const count = await this.factureRepo.count({
@@ -811,7 +857,7 @@ export class FacturationService {
 
       attempts++;
       // Attendre un peu avant de réessayer (pour éviter les collisions en cas de création simultanée)
-      await new Promise(resolve => setTimeout(resolve, 10));
+      await new Promise((resolve) => setTimeout(resolve, 10));
     }
 
     // Si on n'a pas trouvé de numéro unique après maxAttempts tentatives, utiliser un timestamp
@@ -844,7 +890,9 @@ export class FacturationService {
       doc.moveDown(0.5);
       doc.fontSize(10);
       if (facture.patient) {
-        doc.text(`Nom: ${facture.patient.firstName} ${facture.patient.lastName}`);
+        doc.text(
+          `Nom: ${facture.patient.firstName} ${facture.patient.lastName}`,
+        );
         if (facture.patient.phone) {
           doc.text(`Téléphone: ${facture.patient.phone}`);
         }
@@ -858,13 +906,19 @@ export class FacturationService {
       doc.fontSize(14).text('INFORMATIONS FACTURE', { underline: true });
       doc.moveDown(0.5);
       doc.fontSize(10);
-      doc.text(`Date: ${new Date(facture.dateFacture).toLocaleDateString('fr-FR')}`);
+      doc.text(
+        `Date: ${new Date(facture.dateFacture).toLocaleDateString('fr-FR')}`,
+      );
       if (facture.dateEcheance) {
-        doc.text(`Date d'échéance: ${new Date(facture.dateEcheance).toLocaleDateString('fr-FR')}`);
+        doc.text(
+          `Date d'échéance: ${new Date(facture.dateEcheance).toLocaleDateString('fr-FR')}`,
+        );
       }
       doc.text(`Statut: ${facture.statut}`);
       if (facture.assurance) {
-        doc.text(`Assurance: ${facture.assurance.nom} (${facture.assurance.tauxPriseEnCharge}%)`);
+        doc.text(
+          `Assurance: ${facture.assurance.nom} (${facture.assurance.tauxPriseEnCharge}%)`,
+        );
       }
       doc.moveDown();
 
@@ -900,7 +954,10 @@ export class FacturationService {
         doc.text(ligne.quantite.toString(), 300, currentY);
         doc.text(`${ligne.prixUnitaire} FC`, 350, currentY);
         doc.text(`${ligne.tauxTVA || 0}%`, 400, currentY);
-        doc.text(`${ligne.montantTTC} FC`, 450, currentY, { width: 100, align: 'right' });
+        doc.text(`${ligne.montantTTC} FC`, 450, currentY, {
+          width: 100,
+          align: 'right',
+        });
         currentY += itemHeight;
       });
 
@@ -910,11 +967,20 @@ export class FacturationService {
 
       // Totaux
       doc.fontSize(10);
-      doc.text(`Montant HT: ${facture.montantHT} FC`, 400, currentY, { width: 150, align: 'right' });
+      doc.text(`Montant HT: ${facture.montantHT} FC`, 400, currentY, {
+        width: 150,
+        align: 'right',
+      });
       currentY += 15;
-      doc.text(`TVA: ${facture.montantTVA} FC`, 400, currentY, { width: 150, align: 'right' });
+      doc.text(`TVA: ${facture.montantTVA} FC`, 400, currentY, {
+        width: 150,
+        align: 'right',
+      });
       currentY += 15;
-      doc.text(`Montant TTC: ${facture.montantTTC} FC`, 400, currentY, { width: 150, align: 'right' });
+      doc.text(`Montant TTC: ${facture.montantTTC} FC`, 400, currentY, {
+        width: 150,
+        align: 'right',
+      });
       currentY += 15;
 
       if (facture.montantRemise > 0) {
@@ -934,15 +1000,25 @@ export class FacturationService {
 
       if (facture.assurance) {
         doc.fontSize(10).font('Helvetica');
-        doc.text(`Prise en charge Assurance: ${facture.montantAssurance} FC`, 400, currentY, {
-          width: 150,
-          align: 'right',
-        });
+        doc.text(
+          `Prise en charge Assurance: ${facture.montantAssurance} FC`,
+          400,
+          currentY,
+          {
+            width: 150,
+            align: 'right',
+          },
+        );
         currentY += 15;
-        doc.text(`Montant Patient: ${facture.montantPatient} FC`, 400, currentY, {
-          width: 150,
-          align: 'right',
-        });
+        doc.text(
+          `Montant Patient: ${facture.montantPatient} FC`,
+          400,
+          currentY,
+          {
+            width: 150,
+            align: 'right',
+          },
+        );
         currentY += 20;
       }
 
@@ -1002,12 +1078,9 @@ export class FacturationService {
     startDate?: Date,
     endDate?: Date,
   ) {
-    // ✅ Cache key basé sur la période
-    const period = startDate && endDate 
-      ? `${startDate.toISOString()}:${endDate.toISOString()}`
-      : 'all';
-    const cacheKey = this.cacheKeys.statsFacturation(userId, startDate?.toISOString(), endDate?.toISOString());
-    
+    const cacheVersion = await this.getFacturationCacheVersion(userId);
+    const cacheKey = `${this.cacheKeys.statsFacturation(userId, startDate?.toISOString(), endDate?.toISOString())}:global:v${cacheVersion}`;
+
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
@@ -1015,74 +1088,126 @@ export class FacturationService {
       return cached;
     }
 
-    // ✅ QueryBuilder optimisé
-    const query = this.factureRepo
+    const baseQb = this.factureRepo
       .createQueryBuilder('facture')
       .where('facture.userId = :userId', { userId });
 
     if (startDate) {
-      query.andWhere('facture.dateFacture >= :startDate', { startDate });
+      baseQb.andWhere('facture.dateFacture >= :startDate', { startDate });
     }
     if (endDate) {
-      query.andWhere('facture.dateFacture <= :endDate', { endDate });
+      baseQb.andWhere('facture.dateFacture <= :endDate', { endDate });
     }
 
-    const factures = await query.getMany();
+    const [summaryRaw, monthlyRaw] = await Promise.all([
+      baseQb
+        .clone()
+        .select('COUNT(*)', 'totalFactures')
+        .addSelect(
+          `SUM(CASE WHEN facture.statut = :statutPayee OR facture.montantRestant <= 0 THEN 1 ELSE 0 END)`,
+          'facturesPayees',
+        )
+        .addSelect(
+          `SUM(CASE WHEN facture.montantRestant > 0 THEN 1 ELSE 0 END)`,
+          'facturesNonPayees',
+        )
+        .addSelect(
+          `SUM(CASE WHEN facture.statut = :statutValidee THEN 1 ELSE 0 END)`,
+          'facturesValidees',
+        )
+        .addSelect(
+          `SUM(CASE WHEN facture.statut = :statutBrouillon THEN 1 ELSE 0 END)`,
+          'facturesBrouillon',
+        )
+        .addSelect(
+          `SUM(CASE WHEN facture.statut = :statutAnnulee THEN 1 ELSE 0 END)`,
+          'facturesAnnulees',
+        )
+        .addSelect('COALESCE(SUM(facture.montantHT), 0)', 'montantTotalHT')
+        .addSelect('COALESCE(SUM(facture.montantTTC), 0)', 'montantTotalTTC')
+        .addSelect('COALESCE(SUM(facture.montantNet), 0)', 'montantTotalNet')
+        .addSelect('COALESCE(SUM(facture.montantPaye), 0)', 'montantTotalPaye')
+        .addSelect(
+          'COALESCE(SUM(facture.montantRestant), 0)',
+          'montantTotalRestant',
+        )
+        .addSelect(
+          'COALESCE(SUM(facture.montantRemise), 0)',
+          'montantTotalRemises',
+        )
+        .addSelect(
+          `COALESCE(SUM(CASE WHEN facture.statut = :statutPayee OR facture.montantRestant <= 0 THEN facture.montantNet ELSE 0 END), 0)`,
+          'montantPaye',
+        )
+        .addSelect(
+          `COALESCE(SUM(CASE WHEN facture.montantRestant > 0 THEN facture.montantRestant ELSE 0 END), 0)`,
+          'montantNonPaye',
+        )
+        .setParameters({
+          statutPayee: StatutFacture.PAYEE,
+          statutValidee: StatutFacture.VALIDEE,
+          statutBrouillon: StatutFacture.BROUILLON,
+          statutAnnulee: StatutFacture.ANNULEE,
+        })
+        .getRawOne(),
+      baseQb
+        .clone()
+        .select(`TO_CHAR(facture.dateFacture, 'YYYY-MM')`, 'mois')
+        .addSelect('COUNT(*)', 'total')
+        .addSelect(
+          `SUM(CASE WHEN facture.montantRestant <= 0 THEN 1 ELSE 0 END)`,
+          'payees',
+        )
+        .addSelect(
+          `SUM(CASE WHEN facture.montantRestant > 0 THEN 1 ELSE 0 END)`,
+          'nonPayees',
+        )
+        .addSelect(
+          `COALESCE(SUM(CASE WHEN facture.montantRestant <= 0 THEN facture.montantNet ELSE 0 END), 0)`,
+          'montantPaye',
+        )
+        .addSelect(
+          `COALESCE(SUM(CASE WHEN facture.montantRestant > 0 THEN facture.montantRestant ELSE 0 END), 0)`,
+          'montantNonPaye',
+        )
+        .groupBy('mois')
+        .orderBy('mois', 'ASC')
+        .getRawMany<{
+          mois: string;
+          total: string;
+          payees: string;
+          nonPayees: string;
+          montantPaye: string;
+          montantNonPaye: string;
+        }>(),
+    ]);
 
-    // Calculer les statistiques
-    const totalFactures = factures.length;
-    const facturesPayees = factures.filter((f) => f.statut === StatutFacture.PAYEE || f.montantRestant <= 0);
-    const facturesNonPayees = factures.filter((f) => f.montantRestant > 0);
-    const facturesValidees = factures.filter((f) => f.statut === StatutFacture.VALIDEE);
-    const facturesBrouillon = factures.filter((f) => f.statut === StatutFacture.BROUILLON);
-    const facturesAnnulees = factures.filter((f) => f.statut === StatutFacture.ANNULEE);
+    const totalFactures = Number(summaryRaw?.totalFactures || 0);
+    const facturesPayees = Number(summaryRaw?.facturesPayees || 0);
+    const facturesNonPayees = Number(summaryRaw?.facturesNonPayees || 0);
+    const facturesValidees = Number(summaryRaw?.facturesValidees || 0);
+    const facturesBrouillon = Number(summaryRaw?.facturesBrouillon || 0);
+    const facturesAnnulees = Number(summaryRaw?.facturesAnnulees || 0);
 
-    // Montants
-    const montantTotalHT = factures.reduce((sum, f) => sum + Number(f.montantHT || 0), 0);
-    const montantTotalTTC = factures.reduce((sum, f) => sum + Number(f.montantTTC || 0), 0);
-    const montantTotalNet = factures.reduce((sum, f) => sum + Number(f.montantNet || 0), 0);
-    const montantTotalPaye = factures.reduce((sum, f) => sum + Number(f.montantPaye || 0), 0);
-    const montantTotalRestant = factures.reduce((sum, f) => sum + Number(f.montantRestant || 0), 0);
-    const montantTotalRemises = factures.reduce((sum, f) => sum + Number(f.montantRemise || 0), 0);
-
-    // Montants par statut
-    const montantPaye = facturesPayees.reduce((sum, f) => sum + Number(f.montantNet || 0), 0);
-    const montantNonPaye = facturesNonPayees.reduce((sum, f) => sum + Number(f.montantRestant || 0), 0);
-
-    // Statistiques par mois
-    const statsParMois: Record<string, {
-      total: number;
-      payees: number;
-      nonPayees: number;
-      montantPaye: number;
-      montantNonPaye: number;
-    }> = {};
-
-    factures.forEach((facture) => {
-      const mois = new Date(facture.dateFacture).toISOString().substring(0, 7); // YYYY-MM
-      if (!statsParMois[mois]) {
-        statsParMois[mois] = {
-          total: 0,
-          payees: 0,
-          nonPayees: 0,
-          montantPaye: 0,
-          montantNonPaye: 0,
-        };
-      }
-      statsParMois[mois].total++;
-      if (facture.montantRestant <= 0) {
-        statsParMois[mois].payees++;
-        statsParMois[mois].montantPaye += Number(facture.montantNet || 0);
-      } else {
-        statsParMois[mois].nonPayees++;
-        statsParMois[mois].montantNonPaye += Number(facture.montantRestant || 0);
-      }
-    });
+    const montantTotalHT = Number(summaryRaw?.montantTotalHT || 0);
+    const montantTotalTTC = Number(summaryRaw?.montantTotalTTC || 0);
+    const montantTotalNet = Number(summaryRaw?.montantTotalNet || 0);
+    const montantTotalPaye = Number(summaryRaw?.montantTotalPaye || 0);
+    const montantTotalRestant = Number(summaryRaw?.montantTotalRestant || 0);
+    const montantTotalRemises = Number(summaryRaw?.montantTotalRemises || 0);
+    const montantPaye = Number(summaryRaw?.montantPaye || 0);
+    const montantNonPaye = Number(summaryRaw?.montantNonPaye || 0);
 
     // ✅ NOUVEAU : Convertir les montants principaux en toutes devises
     const montantsMultidevises = {
-      totalPaye: await this.currencyService.convertToAll(montantTotalPaye, 'FC'),
-      totalRestant: await this.currencyService.convertToAll(montantTotalRestant, 'FC'),
+      totalPaye: await this.currencyService.convertToAll(
+        montantTotalPaye,
+        'FC',
+      ),
+      totalRestant: await this.currencyService.convertToAll(
+        montantTotalRestant,
+        'FC',
+      ),
       totalNet: await this.currencyService.convertToAll(montantTotalNet, 'FC'),
     };
 
@@ -1093,11 +1218,11 @@ export class FacturationService {
       },
       resume: {
         totalFactures,
-        facturesPayees: facturesPayees.length,
-        facturesNonPayees: facturesNonPayees.length,
-        facturesValidees: facturesValidees.length,
-        facturesBrouillon: facturesBrouillon.length,
-        facturesAnnulees: facturesAnnulees.length,
+        facturesPayees,
+        facturesNonPayees,
+        facturesValidees,
+        facturesBrouillon,
+        facturesAnnulees,
       },
       montants: {
         totalHT: montantTotalHT,
@@ -1110,27 +1235,40 @@ export class FacturationService {
         montantNonPaye,
       },
       montantsMultidevises, // ✅ NOUVEAU : Montants dans toutes les devises
-      statsParMois: Object.entries(statsParMois).map(([mois, stats]) => ({
-        mois,
-        ...stats,
+      statsParMois: monthlyRaw.map((row) => ({
+        mois: row.mois,
+        total: Number(row.total || 0),
+        payees: Number(row.payees || 0),
+        nonPayees: Number(row.nonPayees || 0),
+        montantPaye: Number(row.montantPaye || 0),
+        montantNonPaye: Number(row.montantNonPaye || 0),
       })),
     };
 
     // Mettre en cache (TTL: 5 minutes pour les stats)
-    await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.STATS * 1000);
-    
+    await this.cacheManager.set(
+      cacheKey,
+      result,
+      this.cacheKeys.TTL.STATS * 1000,
+    );
+
     return result;
   }
 
   /**
    * Statistiques des moyens de paiement
    */
-  async getStatsMoyensPaiement(userId: number, startDate?: Date, endDate?: Date) {
-    const cacheKey = this.cacheKeys.statsFacturation(
+  async getStatsMoyensPaiement(
+    userId: number,
+    startDate?: Date,
+    endDate?: Date,
+  ) {
+    const cacheVersion = await this.getFacturationCacheVersion(userId);
+    const cacheKey = `${this.cacheKeys.statsFacturation(
       userId,
       startDate?.toISOString(),
-      endDate?.toISOString()
-    );
+      endDate?.toISOString(),
+    )}:payments:v${cacheVersion}`;
 
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
@@ -1140,6 +1278,9 @@ export class FacturationService {
     const query = this.paiementRepo
       .createQueryBuilder('p')
       .leftJoin('p.facture', 'f')
+      .select('p.modePaiement', 'moyen')
+      .addSelect('COUNT(*)', 'nombre')
+      .addSelect('COALESCE(SUM(p.montant), 0)', 'montant')
       .where('f.userId = :userId', { userId })
       .andWhere('p.statut = :statut', { statut: StatutPaiement.VALIDE });
 
@@ -1150,35 +1291,69 @@ export class FacturationService {
       query.andWhere('p.datePaiement <= :endDate', { endDate });
     }
 
-    const paiements = await query.getMany();
+    const rows = await query.groupBy('p.modePaiement').getRawMany<{
+      moyen: string;
+      nombre: string;
+      montant: string;
+    }>();
 
-    // Grouper par moyen de paiement
-    const stats = paiements.reduce((acc, p) => {
-      const moyen = p.modePaiement;
-      if (!acc[moyen]) {
-        acc[moyen] = {
-          nombre: 0,
-          montant: 0,
-        };
-      }
-      acc[moyen].nombre++;
-      acc[moyen].montant += Number(p.montant || 0);
-      return acc;
-    }, {} as Record<string, { nombre: number; montant: number }>);
+    const totalPaiements = rows.reduce(
+      (sum, row) => sum + Number(row.nombre || 0),
+      0,
+    );
+    const montantTotal = rows.reduce(
+      (sum, row) => sum + Number(row.montant || 0),
+      0,
+    );
 
     const result = {
-      moyensPaiement: Object.entries(stats).map(([moyen, data]) => ({
-        moyen,
-        nombre: data.nombre,
-        montant: data.montant,
-        pourcentage: paiements.length > 0 ? (data.nombre / paiements.length) * 100 : 0,
-      })),
-      totalPaiements: paiements.length,
-      montantTotal: paiements.reduce((sum, p) => sum + Number(p.montant || 0), 0),
+      moyensPaiement: rows.map((row) => {
+        const nombre = Number(row.nombre || 0);
+        const montant = Number(row.montant || 0);
+        return {
+          moyen: row.moyen,
+          nombre,
+          montant,
+          pourcentage: totalPaiements > 0 ? (nombre / totalPaiements) * 100 : 0,
+        };
+      }),
+      totalPaiements,
+      montantTotal,
     };
 
-    await this.cacheManager.set(cacheKey, result, this.cacheKeys.TTL.STATS * 1000);
+    await this.cacheManager.set(
+      cacheKey,
+      result,
+      this.cacheKeys.TTL.STATS * 1000,
+    );
     return result;
   }
-}
 
+  private async getFacturationCacheVersion(userId: number): Promise<number> {
+    const versionKey = `facturation:cache-version:${userId}`;
+    const version = await this.cacheManager.get<number>(versionKey);
+    if (typeof version === 'number' && Number.isFinite(version)) {
+      return version;
+    }
+
+    await this.cacheManager.set(versionKey, 1, 24 * 60 * 60 * 1000);
+    return 1;
+  }
+
+  private async bumpFacturationCacheVersion(userId: number): Promise<void> {
+    const versionKey = `facturation:cache-version:${userId}`;
+    const current = await this.getFacturationCacheVersion(userId);
+    await this.cacheManager.set(versionKey, current + 1, 24 * 60 * 60 * 1000);
+  }
+
+  private async invalidateFacturationCache(
+    userId: number,
+    factureId?: number,
+  ): Promise<void> {
+    await this.bumpFacturationCacheVersion(userId);
+    if (factureId) {
+      await this.cacheManager.del(this.cacheKeys.facture(userId, factureId));
+    }
+    await this.cacheManager.del(this.cacheKeys.factures(userId));
+  }
+}

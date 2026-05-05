@@ -31,6 +31,7 @@ import { AuditModule } from '../audit/audit.module';
 import { AppLogger } from '../common/logger/logger.service';
 import { JwtRotationService } from '../security/jwt-rotation.service'; // ✅ CRITIQUE #2
 import { RedisCacheModule } from '../cache/redis-cache.module';
+import { UploadModule } from '../upload/upload.module';
 
 @Module({
   imports: [
@@ -78,6 +79,7 @@ import { RedisCacheModule } from '../cache/redis-cache.module';
     EmailModule,
     NotificationModule,
     AuditModule,
+    UploadModule,
     LoggerModule,
     RedisCacheModule, // ✅ Pour blacklist tokens
   ],

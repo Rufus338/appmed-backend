@@ -535,6 +535,9 @@ export const HOSPITALIZATION_DELETE_ROLES = CLINICAL_DELETE_ROLES;
  * ✅ Inclut : pharmaciens, infirmiers seniors, admin.
  */
 export const MEDICATION_CREATE_ROLES = [
+  // Admin
+  StaffRole.ADMIN_HOPITAL,
+
   // Direction
   StaffRole.MEDECIN_DIRECTEUR,
 
@@ -557,6 +560,9 @@ export const MEDICATION_READ_ROLES = CLINICAL_READ_ROLES;
  * ✅ Inclut : pharmaciens, admin, direction.
  */
 export const MEDICATION_UPDATE_ROLES = [
+  // Admin
+  StaffRole.ADMIN_HOPITAL,
+
   // Direction
   StaffRole.MEDECIN_DIRECTEUR,
 

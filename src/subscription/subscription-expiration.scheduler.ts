@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
-import { MoreThanOrEqual, Repository } from 'typeorm';
+import { In, MoreThanOrEqual, Repository } from 'typeorm';
 import { SubscriptionService } from './subscription.service';
 import { Subscription, PlanType, SubscriptionStatus } from './subscription.entity';
 import { NotificationService } from '../notification/notification.service';
@@ -104,77 +104,133 @@ export class SubscriptionExpirationScheduler {
 
     let sent = 0;
 
-    for (const subscription of candidates) {
-      const reminderType = this.resolveReminderType(subscription, now);
+    const remindersToProcess = candidates
+      .map((subscription) => ({
+        subscription,
+        reminderType: this.resolveReminderType(subscription, now),
+      }))
+      .filter(
+        (
+          item,
+        ): item is {
+          subscription: Subscription;
+          reminderType: SubscriptionReminderEventType;
+        } => Boolean(item.reminderType),
+      );
 
-      if (!reminderType) {
-        continue;
-      }
+    if (!remindersToProcess.length) {
+      return {
+        checked: candidates.length,
+        sent,
+      };
+    }
 
-      const alreadySent = await this.notificationLogRepository.findOne({
-        where: {
-          userId: subscription.userId,
-          type: reminderType,
-          sentAt: MoreThanOrEqual(
-            subscription.currentPeriodStart || subscription.createdAt,
-          ),
-        },
-      });
+    const firstReminder = remindersToProcess[0];
+    if (!firstReminder) {
+      return {
+        checked: candidates.length,
+        sent,
+      };
+    }
+
+    const minWindowStart = remindersToProcess.reduce(
+      (minDate, { subscription }) => {
+        const periodStart =
+          subscription.currentPeriodStart || subscription.createdAt;
+        return periodStart < minDate ? periodStart : minDate;
+      },
+      firstReminder.subscription.currentPeriodStart ||
+        firstReminder.subscription.createdAt,
+    );
+
+    const targetUserIds = Array.from(
+      new Set(remindersToProcess.map(({ subscription }) => subscription.userId)),
+    );
+    const targetTypes = Array.from(
+      new Set(remindersToProcess.map(({ reminderType }) => reminderType)),
+    );
+
+    const existingLogs = await this.notificationLogRepository.find({
+      where: {
+        userId: In(targetUserIds),
+        type: In(targetTypes),
+        sentAt: MoreThanOrEqual(minWindowStart),
+      },
+      select: ['id', 'userId', 'type', 'sentAt'],
+    });
+
+    for (const { subscription, reminderType } of remindersToProcess) {
+      const periodStart = subscription.currentPeriodStart || subscription.createdAt;
+      const alreadySent = existingLogs.some(
+        (log) =>
+          log.userId === subscription.userId &&
+          log.type === reminderType &&
+          log.sentAt >= periodStart,
+      );
 
       if (alreadySent) {
         continue;
       }
 
+      const structureName =
+        subscription.user?.legalName ||
+        subscription.user?.name ||
+        `Structure ${subscription.userId}`;
       const content = this.buildReminderContent(subscription, reminderType);
 
-      await this.notificationService.createNotification({
-        userId: subscription.userId,
-        type: NotificationType.REMINDER,
-        priority: content.priority,
-        title: content.title,
-        message: content.message,
-        data: {
-          reminderType,
-          daysRemaining: subscription.getDaysRemaining(),
-          planType: subscription.planType,
-          billingCycle: subscription.billingCycle,
-          structureName:
-            subscription.user?.legalName ||
-            subscription.user?.name ||
-            `Structure ${subscription.userId}`,
-        },
-        link: '/subscription/manage',
-      });
-
-      await this.notificationLogRepository.save(
-        this.notificationLogRepository.create({
-          userId: subscription.userId,
-          type: reminderType,
-        }),
-      );
-
-      await this.trackingService.record(reminderType, {
+      const baseTrackingPayload = {
         userId: subscription.userId,
         planType: subscription.planType,
         billingCycle: subscription.billingCycle,
         daysRemaining: subscription.getDaysRemaining(),
-        structureName:
-          subscription.user?.legalName ||
-          subscription.user?.name ||
-          `Structure ${subscription.userId}`,
-      });
+        structureName,
+      };
 
-      if (reminderType === SubscriptionReminderEventType.SUBSCRIPTION_EXPIRED) {
-        await this.trackingService.recordSubscriptionExpired(subscription.userId, {
-          planType: subscription.planType,
-          billingCycle: subscription.billingCycle,
-          daysRemaining: 0,
-          structureName:
-            subscription.user?.legalName ||
-            subscription.user?.name ||
-            `Structure ${subscription.userId}`,
-        });
-      }
+      await Promise.all([
+        this.notificationService.createNotification({
+          userId: subscription.userId,
+          type: NotificationType.REMINDER,
+          priority: content.priority,
+          title: content.title,
+          message: content.message,
+          data: {
+            reminderType,
+            daysRemaining: subscription.getDaysRemaining(),
+            planType: subscription.planType,
+            billingCycle: subscription.billingCycle,
+            structureName,
+          },
+          link: '/subscription/manage',
+        }),
+        this.notificationLogRepository.save(
+          this.notificationLogRepository.create({
+            userId: subscription.userId,
+            type: reminderType,
+          }),
+        ),
+        this.trackingService.record(reminderType, baseTrackingPayload),
+        ...(reminderType ===
+        SubscriptionReminderEventType.SUBSCRIPTION_EXPIRED
+          ? [
+              this.trackingService.recordSubscriptionExpired(
+                subscription.userId,
+                {
+                  planType: subscription.planType,
+                  billingCycle: subscription.billingCycle,
+                  daysRemaining: 0,
+                  structureName,
+                },
+              ),
+            ]
+          : []),
+      ]);
+
+      existingLogs.push({
+        id: 0,
+        userId: subscription.userId,
+        type: reminderType,
+        sentAt: new Date(),
+      } as NotificationLog);
 
       sent += 1;
     }

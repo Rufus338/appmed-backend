@@ -77,6 +77,7 @@ import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { AppLogger } from './common/logger/logger.service';
 import { ResponseTransformInterceptor } from './common/interceptors/response-transform.interceptor';
+import { PerformanceInterceptor } from './common/interceptors/performance.interceptor';
 import { TrimPipe } from './common/pipes/trim.pipe'; // ✅ MOYEN #18
 import { LowercaseEmailPipe } from './common/pipes/lowercase-email.pipe'; // ✅ MOYEN #18
 import { isAllowedCorsOrigin } from './config/cors.util';
@@ -454,7 +455,10 @@ async function bootstrap() {
     );
 
     // Global interceptors and filters
-    app.useGlobalInterceptors(new ResponseTransformInterceptor());
+    app.useGlobalInterceptors(
+      new ResponseTransformInterceptor(),
+      new PerformanceInterceptor(),
+    );
     // ✅ HAUTE #8: AllExceptionsFilter avec ConfigService requis
     app.useGlobalFilters(new AllExceptionsFilter(configService));
 

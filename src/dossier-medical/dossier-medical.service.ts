@@ -2,9 +2,12 @@ import {
   Injectable,
   NotFoundException,
   ForbiddenException,
+  Inject,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { Cache } from 'cache-manager';
 import { DossierMedical } from './dossier-medical.entity';
 import { Patient } from '../patient/patient.entity';
 import { User } from '../user/user.entity';
@@ -24,6 +27,7 @@ export class DossierMedicalService {
     private readonly patientRepo: Repository<Patient>,
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
+    @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
   ) {}
 
   /**
@@ -58,6 +62,9 @@ export class DossierMedicalService {
 
     const dossier = this.dossierRepo.create(dossierData);
     const saved = await this.dossierRepo.save(dossier);
+    await this.cacheManager.del(`dossiers:user:${userId}`);
+    if (dto.patientId)
+      await this.cacheManager.del(`dossiers:patient:${dto.patientId}`);
     return {
       message: 'Dossier médical créé avec succès',
       data: plainToInstance(DossierMedicalResponseDto, saved, {
@@ -170,18 +177,24 @@ export class DossierMedicalService {
    * Détail d'un dossier pour un utilisateur (hors archives)
    */
   async findOneSecure(id: number, userId: number) {
+    const ck = `dossier:${id}`;
+    const cached = await this.cacheManager.get(ck);
+    if (cached) return cached;
+
     const dossier = await this.dossierRepo.findOne({
       where: { id, user: { id: userId }, isArchived: false },
       relations: ['patient'],
     });
     if (!dossier) throw new NotFoundException('Dossier médical introuvable');
 
-    return {
+    const result = {
       message: 'Détail du dossier médical',
       data: plainToInstance(DossierMedicalResponseDto, dossier, {
         excludeExtraneousValues: true,
       }),
     };
+    await this.cacheManager.set(ck, result, 120_000); // 2 min
+    return result;
   }
 
   /**
@@ -196,6 +209,9 @@ export class DossierMedicalService {
 
     dossier.isArchived = true;
     await this.dossierRepo.save(dossier);
+    await this.cacheManager.del(`dossier:${id}`);
+    await this.cacheManager.del(`dossiers:user:${dossier.user?.id ?? userId}`);
+    await this.cacheManager.del(`dossiers:patient:${dossier.patient?.id}`);
     return { message: 'Dossier médical archivé avec succès' };
   }
 
@@ -203,14 +219,14 @@ export class DossierMedicalService {
    * Méthodes internes pour usage IA, Examens, etc.
    * ⚠️ ATTENTION: Cette méthode est utilisée en interne par d'autres services
    * qui ont déjà vérifié le tenant. Pour un usage externe, utiliser findOneSecure().
-   * 
+   *
    * Pour plus de sécurité, on pourrait ajouter un paramètre userId optionnel :
    * async findOne(id: number, userId?: number): Promise<DossierMedical>
    */
   async findOne(id: number): Promise<DossierMedical> {
-    const dossier = await this.dossierRepo.findOne({ 
+    const dossier = await this.dossierRepo.findOne({
       where: { id },
-      relations: ['user', 'patient'] // ✅ Charger les relations pour vérification si nécessaire
+      relations: ['user', 'patient'], // ✅ Charger les relations pour vérification si nécessaire
     });
     if (!dossier) throw new NotFoundException('Dossier médical introuvable');
     return dossier;

@@ -1,16 +1,24 @@
 import { Injectable, Logger, Inject, forwardRef } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { Cache } from 'cache-manager';
 import { MessageInterStructure } from '../message-interstructure/message-interstructure.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { StaffRole } from '../staff/entities/membership-role.entity';
 import { User } from '../user/user.entity';
-import { Notification, NotificationType, NotificationPriority } from './notification.entity';
+import {
+  Notification,
+  NotificationType,
+  NotificationPriority,
+} from './notification.entity';
 import { NotificationGateway } from './notification.gateway';
 
 @Injectable()
 export class NotificationService {
   private readonly logger = new Logger(NotificationService.name);
+  private static readonly LIST_TTL_MS = 15_000;
+  private static readonly COUNT_TTL_MS = 10_000;
 
   constructor(
     @InjectRepository(Notification)
@@ -21,6 +29,7 @@ export class NotificationService {
     private userRepo: Repository<User>,
     @Inject(forwardRef(() => NotificationGateway))
     private notificationGateway: NotificationGateway,
+    @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
   ) {}
 
   /**
@@ -49,19 +58,31 @@ export class NotificationService {
     });
 
     const saved = await this.notificationRepo.save(notification);
-    this.logger.log(`[NOTIFICATION] Notification créée: id=${saved.id}, userId=${saved.userId}, membershipId=${saved.membershipId}, title="${saved.title}"`);
-    
+    await this.invalidateNotificationCaches(
+      saved.userId ?? undefined,
+      saved.membershipId ?? undefined,
+    );
+    this.logger.log(
+      `[NOTIFICATION] Notification créée: id=${saved.id}, userId=${saved.userId}, membershipId=${saved.membershipId}, title="${saved.title}"`,
+    );
+
     // Envoyer via WebSocket après sauvegarde
     if (data.membershipId && data.userId) {
-      this.logger.log(`[NOTIFICATION] Envoi WebSocket: userId=${data.userId}, membershipId=${data.membershipId}`);
+      this.logger.log(
+        `[NOTIFICATION] Envoi WebSocket: userId=${data.userId}, membershipId=${data.membershipId}`,
+      );
       this.notificationGateway.notify(data.userId, data.membershipId, saved);
     } else if (data.userId) {
-      this.logger.log(`[NOTIFICATION] Envoi WebSocket: userId=${data.userId} seulement`);
+      this.logger.log(
+        `[NOTIFICATION] Envoi WebSocket: userId=${data.userId} seulement`,
+      );
       this.notificationGateway.notifyUser(data.userId, saved);
     } else {
-      this.logger.warn(`[NOTIFICATION] ⚠️ Aucun userId ni membershipId pour envoyer la notification`);
+      this.logger.warn(
+        `[NOTIFICATION] ⚠️ Aucun userId ni membershipId pour envoyer la notification`,
+      );
     }
-    
+
     return saved;
   }
 
@@ -91,8 +112,15 @@ export class NotificationService {
       });
 
       // Filtrer pour ne garder que les membres avec rôles ADMIN ou MEDECIN
-      membershipsToNotify = membershipsToNotify.filter(m => 
-        m.roles.some(r => r.role === StaffRole.ADMIN_HOPITAL || r.role === StaffRole.MEDECIN_DIRECTEUR || r.role === StaffRole.MEDECIN_CHEF_SERVICE || r.role === StaffRole.MEDECIN_SUPERVISEUR || r.role === StaffRole.MEDECIN_SIMPLE)
+      membershipsToNotify = membershipsToNotify.filter((m) =>
+        m.roles.some(
+          (r) =>
+            r.role === StaffRole.ADMIN_HOPITAL ||
+            r.role === StaffRole.MEDECIN_DIRECTEUR ||
+            r.role === StaffRole.MEDECIN_CHEF_SERVICE ||
+            r.role === StaffRole.MEDECIN_SUPERVISEUR ||
+            r.role === StaffRole.MEDECIN_SIMPLE,
+        ),
       );
     }
 
@@ -115,11 +143,17 @@ export class NotificationService {
         link: `/transfers/${message.id}`,
       });
       notifications.push(notification);
-      
+
       // Envoyer via WebSocket
-      this.notificationGateway.notify(message.receiverUser?.id, membership.id, notification);
-      
-      this.logger.log(`Notification envoyée à : ${membership.identity?.email || membership.id}`);
+      this.notificationGateway.notify(
+        message.receiverUser?.id,
+        membership.id,
+        notification,
+      );
+
+      this.logger.log(
+        `Notification envoyée à : ${membership.identity?.email || membership.id}`,
+      );
     }
 
     return notifications;
@@ -143,7 +177,7 @@ export class NotificationService {
         },
         link: `/transfers/${message.id}`,
       });
-      
+
       // Envoyer via WebSocket
       this.notificationGateway.notifyUser(message.senderUser.id, notification);
     }
@@ -183,15 +217,28 @@ export class NotificationService {
     membershipId?: string,
     options?: { limit?: number; unreadOnly?: boolean },
   ): Promise<Notification[]> {
+    const scope = this.getScopeKey(userId, membershipId);
+    const version = await this.getScopeCacheVersion(scope);
+    const cacheKey = `notifications:v${version}:${scope}:list:${options?.limit || 50}:${options?.unreadOnly ? 1 : 0}`;
+    const cached = await this.cacheManager.get<Notification[]>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const query = this.notificationRepo.createQueryBuilder('notification');
 
     // Rechercher par userId ET/OU membershipId si les deux sont fournis
     if (userId && membershipId) {
-      query.where('(notification.userId = :userId OR notification.membershipId = :membershipId)', { userId, membershipId });
+      query.where(
+        '(notification.userId = :userId OR notification.membershipId = :membershipId)',
+        { userId, membershipId },
+      );
     } else if (userId) {
       query.where('notification.userId = :userId', { userId });
     } else if (membershipId) {
-      query.where('notification.membershipId = :membershipId', { membershipId });
+      query.where('notification.membershipId = :membershipId', {
+        membershipId,
+      });
     } else {
       return [];
     }
@@ -200,23 +247,36 @@ export class NotificationService {
       query.andWhere('notification.read = false');
     }
 
-    query
-      .orderBy('notification.createdAt', 'DESC')
-      .limit(options?.limit || 50);
+    query.orderBy('notification.createdAt', 'DESC').limit(options?.limit || 50);
 
     const notifications = await query.getMany();
-    this.logger.log(`[GET_NOTIFICATIONS] Recherche: userId=${userId}, membershipId=${membershipId}, found=${notifications.length}, unreadOnly=${options?.unreadOnly}`);
+    this.logger.log(
+      `[GET_NOTIFICATIONS] Recherche: userId=${userId}, membershipId=${membershipId}, found=${notifications.length}, unreadOnly=${options?.unreadOnly}`,
+    );
     if (notifications.length > 0 && notifications[0]) {
       const first = notifications[0];
-      this.logger.log(`[GET_NOTIFICATIONS] Première notification: id=${first.id}, type=${first.type}, userId=${first.userId}, membershipId=${first.membershipId}`);
+      this.logger.log(
+        `[GET_NOTIFICATIONS] Première notification: id=${first.id}, type=${first.type}, userId=${first.userId}, membershipId=${first.membershipId}`,
+      );
     }
+
+    await this.cacheManager.set(
+      cacheKey,
+      notifications,
+      NotificationService.LIST_TTL_MS,
+    );
+
     return notifications;
   }
 
   /**
    * Marquer une notification comme lue
    */
-  async markAsRead(notificationId: number, userId?: number, membershipId?: string): Promise<Notification> {
+  async markAsRead(
+    notificationId: number,
+    userId?: number,
+    membershipId?: string,
+  ): Promise<Notification> {
     const notification = await this.notificationRepo.findOne({
       where: { id: notificationId },
     });
@@ -229,26 +289,41 @@ export class NotificationService {
     // Une notification peut avoir userId ET/OU membershipId
     // L'utilisateur peut y accéder si l'un ou l'autre correspond
     let hasAccess = false;
-    
+
     // Si la notification a un userId, vérifier que le userId fourni correspond
-    if (notification.userId !== null && userId && notification.userId === userId) {
+    if (
+      notification.userId !== null &&
+      userId &&
+      notification.userId === userId
+    ) {
       hasAccess = true;
     }
-    
+
     // Si la notification a un membershipId, vérifier que le membershipId fourni correspond
-    if (notification.membershipId !== null && membershipId && notification.membershipId === membershipId) {
+    if (
+      notification.membershipId !== null &&
+      membershipId &&
+      notification.membershipId === membershipId
+    ) {
       hasAccess = true;
     }
-    
+
     // Si aucun des deux ne correspond, refuser l'accès
     if (!hasAccess) {
-      this.logger.warn(`Accès refusé pour notification ${notificationId}: userId=${userId}, membershipId=${membershipId}, notif.userId=${notification.userId}, notif.membershipId=${notification.membershipId}`);
+      this.logger.warn(
+        `Accès refusé pour notification ${notificationId}: userId=${userId}, membershipId=${membershipId}, notif.userId=${notification.userId}, notif.membershipId=${notification.membershipId}`,
+      );
       throw new Error('Accès refusé');
     }
 
     notification.read = true;
     notification.readAt = new Date();
-    return this.notificationRepo.save(notification);
+    const saved = await this.notificationRepo.save(notification);
+    await this.invalidateNotificationCaches(
+      saved.userId ?? undefined,
+      saved.membershipId ?? undefined,
+    );
+    return saved;
   }
 
   /**
@@ -260,7 +335,9 @@ export class NotificationService {
     if (userId) {
       query.where('notification.userId = :userId', { userId });
     } else if (membershipId) {
-      query.where('notification.membershipId = :membershipId', { membershipId });
+      query.where('notification.membershipId = :membershipId', {
+        membershipId,
+      });
     } else {
       return 0;
     }
@@ -275,13 +352,19 @@ export class NotificationService {
       })
       .execute();
 
+    await this.invalidateNotificationCaches(userId, membershipId);
+
     return result.affected || 0;
   }
 
   /**
    * Supprimer une notification
    */
-  async deleteNotification(notificationId: number, userId?: number, membershipId?: string): Promise<void> {
+  async deleteNotification(
+    notificationId: number,
+    userId?: number,
+    membershipId?: string,
+  ): Promise<void> {
     const notification = await this.notificationRepo.findOne({
       where: { id: notificationId },
     });
@@ -292,7 +375,7 @@ export class NotificationService {
 
     // Vérifier que l'utilisateur/membership a le droit de supprimer cette notification
     // Autoriser si soit userId correspond, soit membershipId correspond
-    const isAuthorized = 
+    const isAuthorized =
       (userId && notification.userId === userId) ||
       (membershipId && notification.membershipId === membershipId);
 
@@ -301,21 +384,38 @@ export class NotificationService {
     }
 
     await this.notificationRepo.remove(notification);
+    await this.invalidateNotificationCaches(
+      notification.userId ?? undefined,
+      notification.membershipId ?? undefined,
+    );
   }
 
   /**
    * Compter les notifications non lues
    */
   async countUnread(userId?: number, membershipId?: string): Promise<number> {
+    const scope = this.getScopeKey(userId, membershipId);
+    const version = await this.getScopeCacheVersion(scope);
+    const cacheKey = `notifications:v${version}:${scope}:count-unread`;
+    const cached = await this.cacheManager.get<number>(cacheKey);
+    if (typeof cached === 'number') {
+      return cached;
+    }
+
     const query = this.notificationRepo.createQueryBuilder('notification');
 
     // Rechercher par userId ET/OU membershipId si les deux sont fournis
     if (userId && membershipId) {
-      query.where('(notification.userId = :userId OR notification.membershipId = :membershipId)', { userId, membershipId });
+      query.where(
+        '(notification.userId = :userId OR notification.membershipId = :membershipId)',
+        { userId, membershipId },
+      );
     } else if (userId) {
       query.where('notification.userId = :userId', { userId });
     } else if (membershipId) {
-      query.where('notification.membershipId = :membershipId', { membershipId });
+      query.where('notification.membershipId = :membershipId', {
+        membershipId,
+      });
     } else {
       return 0;
     }
@@ -323,7 +423,58 @@ export class NotificationService {
     query.andWhere('notification.read = false');
 
     const count = await query.getCount();
-    this.logger.log(`[COUNT_UNREAD] userId=${userId}, membershipId=${membershipId}, count=${count}`);
+    this.logger.log(
+      `[COUNT_UNREAD] userId=${userId}, membershipId=${membershipId}, count=${count}`,
+    );
+
+    await this.cacheManager.set(
+      cacheKey,
+      count,
+      NotificationService.COUNT_TTL_MS,
+    );
+
     return count;
+  }
+
+  private getScopeKey(userId?: number, membershipId?: string): string {
+    return `u:${userId ?? '-'}:m:${membershipId ?? '-'}`;
+  }
+
+  private async getScopeCacheVersion(scopeKey: string): Promise<number> {
+    const versionKey = `notifications:cache-version:${scopeKey}`;
+    const version = await this.cacheManager.get<number>(versionKey);
+    if (typeof version === 'number' && Number.isFinite(version)) {
+      return version;
+    }
+
+    await this.cacheManager.set(versionKey, 1, 24 * 60 * 60 * 1000);
+    return 1;
+  }
+
+  private async bumpScopeCacheVersion(scopeKey: string): Promise<void> {
+    const versionKey = `notifications:cache-version:${scopeKey}`;
+    const current = await this.getScopeCacheVersion(scopeKey);
+    await this.cacheManager.set(versionKey, current + 1, 24 * 60 * 60 * 1000);
+  }
+
+  private async invalidateNotificationCaches(
+    userId?: number,
+    membershipId?: string,
+  ): Promise<void> {
+    const scopes = new Set<string>();
+
+    if (userId !== undefined && membershipId !== undefined) {
+      scopes.add(this.getScopeKey(userId, membershipId));
+      scopes.add(this.getScopeKey(userId, undefined));
+      scopes.add(this.getScopeKey(undefined, membershipId));
+    } else if (userId !== undefined) {
+      scopes.add(this.getScopeKey(userId, undefined));
+    } else if (membershipId !== undefined) {
+      scopes.add(this.getScopeKey(undefined, membershipId));
+    }
+
+    await Promise.all(
+      Array.from(scopes).map((scope) => this.bumpScopeCacheVersion(scope)),
+    );
   }
 }

@@ -4,13 +4,23 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  Inject,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In, Between } from 'typeorm';
-import { Department, DepartmentType, DepartmentName } from './department.entity';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { Cache } from 'cache-manager';
+import {
+  Department,
+  DepartmentType,
+  DepartmentName,
+} from './department.entity';
 import { CreateDepartmentDto } from './dto/create-department.dto';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
-import { Hospitalization, HospitalizationStatus } from '../hospitalization/hospitalization.entity';
+import {
+  Hospitalization,
+  HospitalizationStatus,
+} from '../hospitalization/hospitalization.entity';
 import { Consultation } from './../consultation/consultation.entity';
 import { WaitingQueue } from '../waiting-queue/waiting-queue.entity';
 
@@ -29,16 +39,22 @@ export class DepartmentService {
     private consultationRepository: Repository<Consultation>,
     @InjectRepository(WaitingQueue)
     private waitingQueueRepository: Repository<WaitingQueue>,
+    @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
   ) {}
 
-  async create(createDepartmentDto: CreateDepartmentDto, actor: any): Promise<Department> {
+  async create(
+    createDepartmentDto: CreateDepartmentDto,
+    actor: any,
+  ): Promise<Department> {
     // Vérifier si le code est déjà utilisé
     const existingDepartment = await this.departmentRepository.findOne({
       where: { code: createDepartmentDto.code },
     });
 
     if (existingDepartment) {
-      throw new ConflictException(`Un département avec le code ${createDepartmentDto.code} existe déjà`);
+      throw new ConflictException(
+        `Un département avec le code ${createDepartmentDto.code} existe déjà`,
+      );
     }
 
     const department = this.departmentRepository.create({
@@ -47,7 +63,10 @@ export class DepartmentService {
       type: createDepartmentDto.type || DepartmentType.BOTH,
       description: createDepartmentDto.description || '',
       capacity: createDepartmentDto.capacity || 0,
-      isActive: createDepartmentDto.isActive !== undefined ? createDepartmentDto.isActive : true,
+      isActive:
+        createDepartmentDto.isActive !== undefined
+          ? createDepartmentDto.isActive
+          : true,
     });
 
     // Ajouter les memberships associés si spécifié
@@ -59,7 +78,10 @@ export class DepartmentService {
         where: { id: In(createDepartmentDto.staffMembershipIds) },
       });
 
-      if (staffMemberships.length !== createDepartmentDto.staffMembershipIds.length) {
+      if (
+        staffMemberships.length !==
+        createDepartmentDto.staffMembershipIds.length
+      ) {
         throw new BadRequestException(
           "Certains membres du personnel spécifiés n'existent pas",
         );
@@ -69,16 +91,28 @@ export class DepartmentService {
     }
 
     await this.departmentRepository.save(department);
-    this.logger.log(`Département créé: ${department.name} (${department.code})`);
-    
+    await this.invalidateDepartmentCache();
+    this.logger.log(
+      `Département créé: ${department.name} (${department.code})`,
+    );
+
     return department;
   }
 
   async findAll(): Promise<Department[]> {
-    return this.departmentRepository.find({
+    const ck = 'departments:all';
+    const cached = await this.cacheManager.get<Department[]>(ck);
+    if (cached) return cached;
+    const result = await this.departmentRepository.find({
       where: { isActive: true },
       order: { name: 'ASC' },
     });
+    await this.cacheManager.set(ck, result, 300_000); // 5 min
+    return result;
+  }
+
+  private async invalidateDepartmentCache(): Promise<void> {
+    await this.cacheManager.del('departments:all');
   }
 
   /**
@@ -123,23 +157,33 @@ export class DepartmentService {
     });
 
     if (!department) {
-      throw new NotFoundException(`Département avec le code ${code} non trouvé`);
+      throw new NotFoundException(
+        `Département avec le code ${code} non trouvé`,
+      );
     }
 
     return department;
   }
 
-  async update(id: number, updateDepartmentDto: Partial<CreateDepartmentDto>): Promise<Department> {
+  async update(
+    id: number,
+    updateDepartmentDto: Partial<CreateDepartmentDto>,
+  ): Promise<Department> {
     const department = await this.findOne(id);
 
     // Vérifier si le nouveau code est déjà utilisé par un autre département
-    if (updateDepartmentDto.code && updateDepartmentDto.code !== department.code) {
+    if (
+      updateDepartmentDto.code &&
+      updateDepartmentDto.code !== department.code
+    ) {
       const existingDepartment = await this.departmentRepository.findOne({
         where: { code: updateDepartmentDto.code },
       });
 
       if (existingDepartment) {
-        throw new ConflictException(`Un département avec le code ${updateDepartmentDto.code} existe déjà`);
+        throw new ConflictException(
+          `Un département avec le code ${updateDepartmentDto.code} existe déjà`,
+        );
       }
     }
 
@@ -152,7 +196,10 @@ export class DepartmentService {
         where: { id: In(updateDepartmentDto.staffMembershipIds) },
       });
 
-      if (staffMemberships.length !== updateDepartmentDto.staffMembershipIds.length) {
+      if (
+        staffMemberships.length !==
+        updateDepartmentDto.staffMembershipIds.length
+      ) {
         throw new BadRequestException(
           "Certains membres du personnel spécifiés n'existent pas",
         );
@@ -162,18 +209,27 @@ export class DepartmentService {
     }
 
     await this.departmentRepository.save(department);
-    this.logger.log(`Département mis à jour: ${department.name} (${department.code})`);
-    
+    await this.invalidateDepartmentCache();
+    this.logger.log(
+      `Département mis à jour: ${department.name} (${department.code})`,
+    );
+
     return department;
   }
 
   async remove(id: number): Promise<void> {
     const department = await this.findOne(id);
     await this.departmentRepository.remove(department);
-    this.logger.log(`Département supprimé: ${department.name} (${department.code})`);
+    await this.invalidateDepartmentCache();
+    this.logger.log(
+      `Département supprimé: ${department.name} (${department.code})`,
+    );
   }
 
-  async assignStaffToDepartment(departmentId: number, staffMembershipId: string): Promise<Department> {
+  async assignStaffToDepartment(
+    departmentId: number,
+    staffMembershipId: string,
+  ): Promise<Department> {
     const department = await this.findOne(departmentId);
     const staff = await this.staffMembershipRepository.findOne({
       where: { id: staffMembershipId },
@@ -186,35 +242,55 @@ export class DepartmentService {
     }
 
     // Vérifier si le membre du personnel est déjà associé au département
-    const isAlreadyAssigned = department.staff.some((s) => s.id === staffMembershipId);
-    
+    const isAlreadyAssigned = department.staff.some(
+      (s) => s.id === staffMembershipId,
+    );
+
     if (!isAlreadyAssigned) {
       department.staff.push(staff);
       await this.departmentRepository.save(department);
-      this.logger.log(`Personnel ${staff.id} assigné au département ${department.name}`);
+      await this.invalidateDepartmentCache();
+      this.logger.log(
+        `Personnel ${staff.id} assigné au département ${department.name}`,
+      );
     }
 
     return department;
   }
 
-  async removeStaffFromDepartment(departmentId: number, staffMembershipId: string): Promise<Department> {
+  async removeStaffFromDepartment(
+    departmentId: number,
+    staffMembershipId: string,
+  ): Promise<Department> {
     const department = await this.findOne(departmentId);
-    
-    department.staff = department.staff.filter((s) => s.id !== staffMembershipId);
+
+    department.staff = department.staff.filter(
+      (s) => s.id !== staffMembershipId,
+    );
     await this.departmentRepository.save(department);
-    this.logger.log(`Personnel ${staffMembershipId} retiré du département ${department.name}`);
-    
+    await this.invalidateDepartmentCache();
+    this.logger.log(
+      `Personnel ${staffMembershipId} retiré du département ${department.name}`,
+    );
+
     return department;
   }
 
   /**
    * Obtenir les statistiques d'hospitalisation par département
    */
-  async getHospitalizationStatsByDepartment(actor: any, startDate?: string, endDate?: string) {
+  async getHospitalizationStatsByDepartment(
+    actor: any,
+    startDate?: string,
+    endDate?: string,
+  ) {
     const dateFilter: any = {};
-    
+
     if (startDate && endDate) {
-      dateFilter.admissionDate = Between(new Date(startDate), new Date(endDate));
+      dateFilter.admissionDate = Between(
+        new Date(startDate),
+        new Date(endDate),
+      );
     }
 
     const stats = await this.hospitalizationRepository
@@ -224,13 +300,34 @@ export class DepartmentService {
       .addSelect('d.name', 'departmentName')
       .addSelect('d.code', 'departmentCode')
       .addSelect('COUNT(*)', 'totalHospitalizations')
-      .addSelect('SUM(CASE WHEN h.status = :admitted THEN 1 ELSE 0 END)', 'admitted')
-      .addSelect('SUM(CASE WHEN h.status = :inTreatment THEN 1 ELSE 0 END)', 'inTreatment')
-      .addSelect('SUM(CASE WHEN h.status = :stable THEN 1 ELSE 0 END)', 'stable')
-      .addSelect('SUM(CASE WHEN h.status = :critical THEN 1 ELSE 0 END)', 'critical')
-      .addSelect('SUM(CASE WHEN h.status = :pendingDischarge THEN 1 ELSE 0 END)', 'pendingDischarge')
-      .addSelect('SUM(CASE WHEN h.status = :discharged THEN 1 ELSE 0 END)', 'discharged')
-      .addSelect('SUM(CASE WHEN h.status = :transferred THEN 1 ELSE 0 END)', 'transferred')
+      .addSelect(
+        'SUM(CASE WHEN h.status = :admitted THEN 1 ELSE 0 END)',
+        'admitted',
+      )
+      .addSelect(
+        'SUM(CASE WHEN h.status = :inTreatment THEN 1 ELSE 0 END)',
+        'inTreatment',
+      )
+      .addSelect(
+        'SUM(CASE WHEN h.status = :stable THEN 1 ELSE 0 END)',
+        'stable',
+      )
+      .addSelect(
+        'SUM(CASE WHEN h.status = :critical THEN 1 ELSE 0 END)',
+        'critical',
+      )
+      .addSelect(
+        'SUM(CASE WHEN h.status = :pendingDischarge THEN 1 ELSE 0 END)',
+        'pendingDischarge',
+      )
+      .addSelect(
+        'SUM(CASE WHEN h.status = :discharged THEN 1 ELSE 0 END)',
+        'discharged',
+      )
+      .addSelect(
+        'SUM(CASE WHEN h.status = :transferred THEN 1 ELSE 0 END)',
+        'transferred',
+      )
       .where(dateFilter)
       .setParameters({
         admitted: HospitalizationStatus.ADMITTED,
@@ -248,8 +345,14 @@ export class DepartmentService {
     const totalStats = await this.hospitalizationRepository
       .createQueryBuilder('h')
       .select('COUNT(*)', 'totalHospitalizations')
-      .addSelect('SUM(CASE WHEN h.status IN (:...activeStatuses) THEN 1 ELSE 0 END)', 'activeHospitalizations')
-      .addSelect('SUM(CASE WHEN h.status = :discharged THEN 1 ELSE 0 END)', 'dischargedHospitalizations')
+      .addSelect(
+        'SUM(CASE WHEN h.status IN (:...activeStatuses) THEN 1 ELSE 0 END)',
+        'activeHospitalizations',
+      )
+      .addSelect(
+        'SUM(CASE WHEN h.status = :discharged THEN 1 ELSE 0 END)',
+        'dischargedHospitalizations',
+      )
       .where(dateFilter)
       .setParameters({
         activeStatuses: [
@@ -264,7 +367,7 @@ export class DepartmentService {
       .getRawOne();
 
     return {
-      message: 'Statistiques d\'hospitalisation par département',
+      message: "Statistiques d'hospitalisation par département",
       period: {
         startDate: startDate || 'Toutes les dates',
         endDate: endDate || 'Toutes les dates',
@@ -275,7 +378,7 @@ export class DepartmentService {
         activeHospitalizations: totalStats?.activeHospitalizations || 0,
         dischargedHospitalizations: totalStats?.dischargedHospitalizations || 0,
       },
-      data: stats.map(stat => ({
+      data: stats.map((stat) => ({
         departmentId: stat.departmentId,
         departmentName: stat.departmentName,
         departmentCode: stat.departmentCode,
@@ -294,9 +397,13 @@ export class DepartmentService {
   /**
    * Obtenir les statistiques de consultations par département
    */
-  async getConsultationStatsByDepartment(actor: any, startDate?: string, endDate?: string) {
+  async getConsultationStatsByDepartment(
+    actor: any,
+    startDate?: string,
+    endDate?: string,
+  ) {
     const dateFilter: any = {};
-    
+
     if (startDate && endDate) {
       dateFilter.createdAt = Between(new Date(startDate), new Date(endDate));
     }
@@ -309,10 +416,22 @@ export class DepartmentService {
       .addSelect('d.name', 'departmentName')
       .addSelect('d.code', 'departmentCode')
       .addSelect('COUNT(*)', 'totalConsultations')
-      .addSelect('SUM(CASE WHEN c.status = :registered THEN 1 ELSE 0 END)', 'registered')
-      .addSelect('SUM(CASE WHEN c.status = :inProgress THEN 1 ELSE 0 END)', 'inProgress')
-      .addSelect('SUM(CASE WHEN c.status = :completed THEN 1 ELSE 0 END)', 'completed')
-      .addSelect('SUM(CASE WHEN c.status = :cancelled THEN 1 ELSE 0 END)', 'cancelled')
+      .addSelect(
+        'SUM(CASE WHEN c.status = :registered THEN 1 ELSE 0 END)',
+        'registered',
+      )
+      .addSelect(
+        'SUM(CASE WHEN c.status = :inProgress THEN 1 ELSE 0 END)',
+        'inProgress',
+      )
+      .addSelect(
+        'SUM(CASE WHEN c.status = :completed THEN 1 ELSE 0 END)',
+        'completed',
+      )
+      .addSelect(
+        'SUM(CASE WHEN c.status = :cancelled THEN 1 ELSE 0 END)',
+        'cancelled',
+      )
       .where(dateFilter)
       .setParameters({
         registered: 'REGISTERED',
@@ -330,7 +449,7 @@ export class DepartmentService {
         startDate: startDate || 'Toutes les dates',
         endDate: endDate || 'Toutes les dates',
       },
-      data: stats.map(stat => ({
+      data: stats.map((stat) => ({
         departmentId: stat.departmentId,
         departmentName: stat.departmentName,
         departmentCode: stat.departmentCode,
@@ -354,9 +473,15 @@ export class DepartmentService {
       .addSelect('d.name', 'departmentName')
       .addSelect('d.code', 'departmentCode')
       .addSelect('COUNT(*)', 'totalPatients')
-      .addSelect('SUM(CASE WHEN wq.priority = :urgent THEN 1 ELSE 0 END)', 'urgent')
+      .addSelect(
+        'SUM(CASE WHEN wq.priority = :urgent THEN 1 ELSE 0 END)',
+        'urgent',
+      )
       .addSelect('SUM(CASE WHEN wq.priority = :high THEN 1 ELSE 0 END)', 'high')
-      .addSelect('SUM(CASE WHEN wq.priority = :normal THEN 1 ELSE 0 END)', 'normal')
+      .addSelect(
+        'SUM(CASE WHEN wq.priority = :normal THEN 1 ELSE 0 END)',
+        'normal',
+      )
       .addSelect('SUM(CASE WHEN wq.priority = :low THEN 1 ELSE 0 END)', 'low')
       .setParameters({
         urgent: 'URGENT',
@@ -369,8 +494,8 @@ export class DepartmentService {
       .getRawMany();
 
     return {
-      message: 'Statistiques de la file d\'attente par département',
-      data: stats.map(stat => ({
+      message: "Statistiques de la file d'attente par département",
+      data: stats.map((stat) => ({
         departmentId: stat.departmentId,
         departmentName: stat.departmentName,
         departmentCode: stat.departmentCode,
@@ -386,55 +511,76 @@ export class DepartmentService {
   /**
    * Obtenir les consultations par département via les médecins
    */
-  async getConsultationsByDepartment(departmentId: number, actor: any, startDate?: string, endDate?: string) {
+  async getConsultationsByDepartment(
+    departmentId: number,
+    actor: any,
+    startDate?: string,
+    endDate?: string,
+  ) {
     const department = await this.findOne(departmentId);
-    
-    const dateFilter: any = {};
+
+    const qb = this.consultationRepository
+      .createQueryBuilder('c')
+      .leftJoin('c.medecin', 'm')
+      .leftJoin('m.department', 'd')
+      .where('d.id = :departmentId', { departmentId });
+
     if (startDate && endDate) {
-      dateFilter.createdAt = Between(new Date(startDate), new Date(endDate));
+      qb.andWhere('c.createdAt BETWEEN :startDate AND :endDate', {
+        startDate: new Date(startDate),
+        endDate: new Date(endDate),
+      });
     }
 
-    // Récupérer les consultations via les médecins du département
-    const consultations = await this.consultationRepository
-      .createQueryBuilder('c')
-      .leftJoinAndSelect('c.patient', 'p')
-      .leftJoinAndSelect('c.medecin', 'm')
-      .leftJoinAndSelect('m.department', 'd')
-      .where('d.id = :departmentId', { departmentId })
-      .andWhere(dateFilter)
-      .orderBy('c.createdAt', 'DESC')
-      .getMany();
+    // Parallel SQL aggregations — no in-memory iteration
+    const [total, validated, byUrgency, byDoctor, consultations] =
+      await Promise.all([
+        qb.clone().getCount(),
+        qb.clone().andWhere('c.isValidated = true').getCount(),
+        qb
+          .clone()
+          .select('c.niveauUrgence', 'urgence')
+          .addSelect('COUNT(*)', 'cnt')
+          .groupBy('c.niveauUrgence')
+          .getRawMany<{ urgence: string; cnt: string }>(),
+        qb
+          .clone()
+          .select(
+            "COALESCE(m.identity->>'fullName', m.identity->>'email', m.id::text)",
+            'doctor',
+          )
+          .addSelect('COUNT(*)', 'cnt')
+          .groupBy('doctor')
+          .getRawMany<{ doctor: string; cnt: string }>(),
+        qb
+          .clone()
+          .leftJoinAndSelect('c.patient', 'p')
+          .leftJoinAndSelect('c.medecin', 'md')
+          .orderBy('c.createdAt', 'DESC')
+          .getMany(),
+      ]);
 
-    // Statistiques des consultations
-    const stats = {
-      total: consultations.length,
-      parStatus: {
-        VALIDEES: consultations.filter(c => c.isValidated).length,
-        NON_VALIDEES: consultations.filter(c => !c.isValidated).length,
-      },
-      parUrgence: {
-        FAIBLE: consultations.filter(c => c.niveauUrgence === 'FAIBLE').length,
-        MODEREE: consultations.filter(c => c.niveauUrgence === 'MODEREE').length,
-        ELEVEE: consultations.filter(c => c.niveauUrgence === 'ELEVEE').length,
-        CRITIQUE: consultations.filter(c => c.niveauUrgence === 'CRITIQUE').length,
-      },
-      parMédecin: {} as Record<string, number>
+    const parUrgence: Record<string, number> = {
+      FAIBLE: 0,
+      MODEREE: 0,
+      ELEVEE: 0,
+      CRITIQUE: 0,
     };
-
-    // Compter par médecin
-    consultations.forEach(consultation => {
-      const medecinName = consultation.medecin
-        ? (consultation.medecin.identity?.fullName ||
-            consultation.medecin.identity?.email ||
-            consultation.medecin.id)
-        :
-        'Médecin inconnu';
-      
-      if (!stats.parMédecin[medecinName]) {
-        stats.parMédecin[medecinName] = 0;
-      }
-      stats.parMédecin[medecinName]++;
+    byUrgency.forEach((r) => {
+      if (r.urgence in parUrgence) parUrgence[r.urgence] = parseInt(r.cnt, 10);
     });
+
+    const parMédecin: Record<string, number> = {};
+    byDoctor.forEach((r) => {
+      parMédecin[r.doctor ?? 'Médecin inconnu'] = parseInt(r.cnt, 10);
+    });
+
+    const stats = {
+      total,
+      parStatus: { VALIDEES: validated, NON_VALIDEES: total - validated },
+      parUrgence,
+      parMédecin,
+    };
 
     return {
       message: `Consultations du département ${department.name}`,
@@ -448,13 +594,15 @@ export class DepartmentService {
         endDate: endDate || 'Toutes les dates',
       },
       statistics: stats,
-      consultations: consultations.map(c => ({
+      consultations: consultations.map((c) => ({
         id: c.id,
-        patient: c.patient ? `${c.patient.firstName} ${c.patient.lastName}` : 'Patient inconnu',
+        patient: c.patient
+          ? `${c.patient.firstName} ${c.patient.lastName}`
+          : 'Patient inconnu',
         medecin: c.medecin
-          ? (c.medecin.identity?.fullName ||
-              c.medecin.identity?.email ||
-              c.medecin.id)
+          ? c.medecin.identity?.fullName ||
+            c.medecin.identity?.email ||
+            c.medecin.id
           : 'Médecin inconnu',
         date: c.createdAt,
         status: c.isValidated ? 'VALIDEE' : 'NON_VALIDEE',
@@ -468,7 +616,11 @@ export class DepartmentService {
   /**
    * Obtenir toutes les consultations par département (vue d'ensemble)
    */
-  async getAllConsultationsByDepartment(actor: any, startDate?: string, endDate?: string) {
+  async getAllConsultationsByDepartment(
+    actor: any,
+    startDate?: string,
+    endDate?: string,
+  ) {
     const dateFilter: any = {};
     if (startDate && endDate) {
       dateFilter.createdAt = Between(new Date(startDate), new Date(endDate));
@@ -483,14 +635,38 @@ export class DepartmentService {
       .addSelect('d.name', 'departmentName')
       .addSelect('d.code', 'departmentCode')
       .addSelect('COUNT(*)', 'totalConsultations')
-      .addSelect('SUM(CASE WHEN c.status = :registered THEN 1 ELSE 0 END)', 'registered')
-      .addSelect('SUM(CASE WHEN c.status = :inProgress THEN 1 ELSE 0 END)', 'inProgress')
-      .addSelect('SUM(CASE WHEN c.status = :completed THEN 1 ELSE 0 END)', 'completed')
-      .addSelect('SUM(CASE WHEN c.status = :cancelled THEN 1 ELSE 0 END)', 'cancelled')
-      .addSelect('SUM(CASE WHEN c.niveauUrgence = :faible THEN 1 ELSE 0 END)', 'faible')
-      .addSelect('SUM(CASE WHEN c.niveauUrgence = :moderee THEN 1 ELSE 0 END)', 'moderee')
-      .addSelect('SUM(CASE WHEN c.niveauUrgence = :elevee THEN 1 ELSE 0 END)', 'elevee')
-      .addSelect('SUM(CASE WHEN c.niveauUrgence = :critique THEN 1 ELSE 0 END)', 'critique')
+      .addSelect(
+        'SUM(CASE WHEN c.status = :registered THEN 1 ELSE 0 END)',
+        'registered',
+      )
+      .addSelect(
+        'SUM(CASE WHEN c.status = :inProgress THEN 1 ELSE 0 END)',
+        'inProgress',
+      )
+      .addSelect(
+        'SUM(CASE WHEN c.status = :completed THEN 1 ELSE 0 END)',
+        'completed',
+      )
+      .addSelect(
+        'SUM(CASE WHEN c.status = :cancelled THEN 1 ELSE 0 END)',
+        'cancelled',
+      )
+      .addSelect(
+        'SUM(CASE WHEN c.niveauUrgence = :faible THEN 1 ELSE 0 END)',
+        'faible',
+      )
+      .addSelect(
+        'SUM(CASE WHEN c.niveauUrgence = :moderee THEN 1 ELSE 0 END)',
+        'moderee',
+      )
+      .addSelect(
+        'SUM(CASE WHEN c.niveauUrgence = :elevee THEN 1 ELSE 0 END)',
+        'elevee',
+      )
+      .addSelect(
+        'SUM(CASE WHEN c.niveauUrgence = :critique THEN 1 ELSE 0 END)',
+        'critique',
+      )
       .where(dateFilter)
       .setParameters({
         registered: 'REGISTERED',
@@ -512,7 +688,7 @@ export class DepartmentService {
         startDate: startDate || 'Toutes les dates',
         endDate: endDate || 'Toutes les dates',
       },
-      data: stats.map(stat => ({
+      data: stats.map((stat) => ({
         departmentId: stat.departmentId,
         departmentName: stat.departmentName,
         departmentCode: stat.departmentCode,
@@ -536,9 +712,14 @@ export class DepartmentService {
   /**
    * Obtenir les statistiques complètes d'un département
    */
-  async getDepartmentStats(departmentId: number, actor: any, startDate?: string, endDate?: string) {
+  async getDepartmentStats(
+    departmentId: number,
+    actor: any,
+    startDate?: string,
+    endDate?: string,
+  ) {
     const department = await this.findOne(departmentId);
-    
+
     const dateFilter: any = {};
     if (startDate && endDate) {
       dateFilter.createdAt = Between(new Date(startDate), new Date(endDate));
@@ -548,7 +729,10 @@ export class DepartmentService {
     const hospitalizationStats = await this.hospitalizationRepository
       .createQueryBuilder('h')
       .select('COUNT(*)', 'totalHospitalizations')
-      .addSelect('SUM(CASE WHEN h.status IN (:...activeStatuses) THEN 1 ELSE 0 END)', 'activeHospitalizations')
+      .addSelect(
+        'SUM(CASE WHEN h.status IN (:...activeStatuses) THEN 1 ELSE 0 END)',
+        'activeHospitalizations',
+      )
       .where({ department: { id: departmentId }, ...dateFilter })
       .setParameters({
         activeStatuses: [
@@ -567,7 +751,10 @@ export class DepartmentService {
       .leftJoin('c.medecin', 'm')
       .leftJoin('m.departments', 'd')
       .select('COUNT(*)', 'totalConsultations')
-      .addSelect('SUM(CASE WHEN c.status = :completed THEN 1 ELSE 0 END)', 'completedConsultations')
+      .addSelect(
+        'SUM(CASE WHEN c.status = :completed THEN 1 ELSE 0 END)',
+        'completedConsultations',
+      )
       .where({ ...dateFilter })
       .andWhere('d.id = :departmentId', { departmentId })
       .setParameters({
@@ -579,7 +766,10 @@ export class DepartmentService {
     const waitingQueueStats = await this.waitingQueueRepository
       .createQueryBuilder('wq')
       .select('COUNT(*)', 'totalPatients')
-      .addSelect('SUM(CASE WHEN wq.priority = :urgent THEN 1 ELSE 0 END)', 'urgentPatients')
+      .addSelect(
+        'SUM(CASE WHEN wq.priority = :urgent THEN 1 ELSE 0 END)',
+        'urgentPatients',
+      )
       .where({ department: { id: departmentId } })
       .setParameters({
         urgent: 'URGENT',
@@ -616,4 +806,4 @@ export class DepartmentService {
       },
     };
   }
-} 
+}

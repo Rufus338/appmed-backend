@@ -265,6 +265,8 @@ export class ConsultationService {
       }
     }
 
+    await this.bumpUserCacheVersion(userId);
+
     // ✅ Invalider le cache du dashboard après création
     await this.dashboardCacheService.invalidateDashboardCache(userId);
 
@@ -286,17 +288,15 @@ export class ConsultationService {
     hasMore: boolean;
     limit: number;
   }> {
-    // ✅ Cache key basé sur les paramètres de la requête (inclure TOUS les filtres)
-    const cacheKey = `consultations:${userId}:${getDepartmentScopeCacheKey(membership)}:${dto.cursor || 'first'}:${dto.limit || 50}:${dto.search || ''}:${dto.patientId || ''}:${dto.medecinMembershipId || ''}:${dto.status || ''}:${dto.startDate || ''}:${dto.endDate || ''}:${dto.niveauUrgence || ''}:${dto.departmentId || ''}`;
+    // ✅ Cache key versionnée (invalidation fiable sans wildcard)
+    const cacheVersion = await this.getUserCacheVersion(userId);
+    const cacheKey = `consultations:v${cacheVersion}:${userId}:${getDepartmentScopeCacheKey(membership)}:${dto.cursor || 'first'}:${dto.limit || 50}:${dto.search || ''}:${dto.patientId || ''}:${dto.medecinMembershipId || ''}:${dto.status || ''}:${dto.startDate || ''}:${dto.endDate || ''}:${dto.niveauUrgence || ''}:${dto.departmentId || ''}`;
 
-    // Bypass cache temporaire pour débogage
-    /*
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
       this.logger.debug(`Cache HIT for consultations list: ${cacheKey}`);
       return cached;
     }
-    */
 
     this.logger.log(
       `🔍 FETCHING consultations for userId: ${userId}, filters: ${JSON.stringify(dto)}`,
@@ -420,8 +420,9 @@ export class ConsultationService {
    * ✅ OPTIMISÉ: QueryBuilder + Cache Redis + Isolation tenant stricte
    */
   async findOne(id: number, userId: number, membership?: StaffMembership) {
-    // ✅ Cache key
-    const cacheKey = `consultation:${id}:${userId}:${getDepartmentScopeCacheKey(membership)}`;
+    // ✅ Cache key versionnée (invalidation fiable)
+    const cacheVersion = await this.getUserCacheVersion(userId);
+    const cacheKey = `consultation:v${cacheVersion}:${id}:${userId}:${getDepartmentScopeCacheKey(membership)}`;
 
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
@@ -539,12 +540,6 @@ export class ConsultationService {
       );
     }
 
-    // ✅ Invalider le cache après modification
-    const cacheKey = `consultation:${id}:${userId}:${getDepartmentScopeCacheKey(membership)}`;
-    await this.cacheManager.del(cacheKey);
-    // Invalider aussi le cache de la liste
-    await this.cacheManager.del(`consultations:${userId}:*`);
-
     const previous = JSON.parse(JSON.stringify(consultation));
 
     // Mise à jour des champs
@@ -553,6 +548,8 @@ export class ConsultationService {
     consultation.updateCount = (consultation.updateCount ?? 0) + 1;
 
     const updatedConsultation = await this.consultationRepo.save(consultation);
+    await this.bumpUserCacheVersion(userId);
+    await this.dashboardCacheService.invalidateDashboardCache(userId);
 
     const response = {
       message: 'Consultation successfully updated',
@@ -602,6 +599,8 @@ export class ConsultationService {
     );
 
     await this.consultationRepo.remove(consultation);
+    await this.bumpUserCacheVersion(userId);
+    await this.dashboardCacheService.invalidateDashboardCache(userId);
 
     await this.auditService.logAsync({
       action: AuditAction.DELETE,
@@ -659,6 +658,8 @@ export class ConsultationService {
     }
 
     const updatedConsultation = await this.consultationRepo.save(consultation);
+    await this.bumpUserCacheVersion(userId);
+    await this.dashboardCacheService.invalidateDashboardCache(userId);
 
     const response = {
       message: 'Consultation successfully validated',
@@ -904,5 +905,23 @@ Histoire: ${consultation.histoireMaladie || 'N/A'}
 Date: ${consultation.createdAt}`;
 
     return Buffer.from(pdfContent, 'utf-8');
+  }
+
+  private async getUserCacheVersion(userId: number): Promise<number> {
+    const versionKey = `consultations:cache-version:${userId}`;
+    const version = await this.cacheManager.get<number>(versionKey);
+
+    if (typeof version === 'number' && Number.isFinite(version)) {
+      return version;
+    }
+
+    await this.cacheManager.set(versionKey, 1, 24 * 60 * 60 * 1000);
+    return 1;
+  }
+
+  private async bumpUserCacheVersion(userId: number): Promise<void> {
+    const versionKey = `consultations:cache-version:${userId}`;
+    const current = await this.getUserCacheVersion(userId);
+    await this.cacheManager.set(versionKey, current + 1, 24 * 60 * 60 * 1000);
   }
 }

@@ -1,5 +1,6 @@
 import { Module, Logger, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { CacheModule } from '@nestjs/cache-manager';
 import { WaitingQueueController } from './waiting-queue.controller';
 import { WaitingQueueService } from './waiting-queue.service';
 import { WaitingQueueGateway } from './waiting-queue.gateway';
@@ -40,6 +41,7 @@ import { LegacyCompatibilityService } from '../staff/services/legacy-compatibili
     }),
     forwardRef(() => StaffModule),
     forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
+    CacheModule.register(),
   ],
   controllers: [WaitingQueueController],
   providers: [

@@ -487,7 +487,19 @@ describe('SubscriptionService - activatePlanForUser', () => {
       const result = await service.processExpiredManualSubscriptions(500);
 
       expect(subscriptionRepo.createQueryBuilder).toHaveBeenCalledWith('s');
-      expect(subscriptionRepo.save).toHaveBeenCalledTimes(2);
+      expect(subscriptionRepo.save).toHaveBeenCalledTimes(1);
+      expect(subscriptionRepo.save).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 1,
+            status: SubscriptionStatus.EXPIRED,
+          }),
+          expect.objectContaining({
+            id: 2,
+            status: SubscriptionStatus.EXPIRED,
+          }),
+        ]),
+      );
       expect(result.checked).toBe(2);
       expect(result.downgraded).toBe(2);
     });

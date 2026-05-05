@@ -364,6 +364,8 @@ export class HospitalizationService {
         }
       }
 
+      await this.bumpUserCacheVersion(userId);
+
       // ✅ Invalider le cache du dashboard après création
       await this.dashboardCacheService.invalidateDashboardCache(userId);
 
@@ -388,8 +390,18 @@ export class HospitalizationService {
   ): Promise<Hospitalization[]> {
     const ownerUserId = this.resolveOwnerUserId(actor);
     const accessibleDepartmentIds = getAccessibleDepartmentIds(membership);
+    const cacheVersion = await this.getUserCacheVersion(ownerUserId);
+    const deptScope =
+      accessibleDepartmentIds === null
+        ? 'all'
+        : accessibleDepartmentIds.join(',') || 'none';
+    const cacheKey = `hospitalizations:v${cacheVersion}:all:${ownerUserId}:${getDepartmentScopeCacheKey(membership)}:${deptScope}`;
+    const cached = await this.cacheManager.get<Hospitalization[]>(cacheKey);
+    if (cached) {
+      return cached;
+    }
 
-    return this.hospitalizationRepository.find({
+    const result = await this.hospitalizationRepository.find({
       where:
         accessibleDepartmentIds === null
           ? { user: { id: ownerUserId } }
@@ -406,6 +418,9 @@ export class HospitalizationService {
       ],
       order: { admissionDate: 'DESC' },
     });
+
+    await this.cacheManager.set(cacheKey, result, 60 * 1000);
+    return result;
   }
 
   async findByDepartment(
@@ -421,7 +436,15 @@ export class HospitalizationService {
         `le département ${departmentId}`,
       );
     }
-    return this.hospitalizationRepository.find({
+
+    const cacheVersion = await this.getUserCacheVersion(ownerUserId);
+    const cacheKey = `hospitalizations:v${cacheVersion}:department:${departmentId}:${ownerUserId}:${getDepartmentScopeCacheKey(membership)}`;
+    const cached = await this.cacheManager.get<Hospitalization[]>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const result = await this.hospitalizationRepository.find({
       where: {
         department: { id: departmentId },
         user: { id: ownerUserId },
@@ -434,6 +457,9 @@ export class HospitalizationService {
       ],
       order: { admissionDate: 'DESC' },
     });
+
+    await this.cacheManager.set(cacheKey, result, 60 * 1000);
+    return result;
   }
 
   async findActive(
@@ -442,6 +468,17 @@ export class HospitalizationService {
   ): Promise<Hospitalization[]> {
     const ownerUserId = this.resolveOwnerUserId(actor);
     const accessibleDepartmentIds = getAccessibleDepartmentIds(membership);
+    const cacheVersion = await this.getUserCacheVersion(ownerUserId);
+    const deptScope =
+      accessibleDepartmentIds === null
+        ? 'all'
+        : accessibleDepartmentIds.join(',') || 'none';
+    const cacheKey = `hospitalizations:v${cacheVersion}:active:${ownerUserId}:${getDepartmentScopeCacheKey(membership)}:${deptScope}`;
+    const cached = await this.cacheManager.get<Hospitalization[]>(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
     const baseWhere =
       accessibleDepartmentIds === null
         ? { user: { id: ownerUserId } }
@@ -450,7 +487,7 @@ export class HospitalizationService {
             department: { id: In(accessibleDepartmentIds) },
           };
 
-    return this.hospitalizationRepository.find({
+    const result = await this.hospitalizationRepository.find({
       where: [
         { ...baseWhere, status: HospitalizationStatus.ADMITTED },
         { ...baseWhere, status: HospitalizationStatus.IN_TREATMENT },
@@ -466,6 +503,9 @@ export class HospitalizationService {
       ],
       order: { admissionDate: 'DESC' },
     });
+
+    await this.cacheManager.set(cacheKey, result, 60 * 1000);
+    return result;
   }
 
   /**
@@ -481,8 +521,9 @@ export class HospitalizationService {
   ): Promise<Hospitalization> {
     const ownerUserId = this.resolveOwnerUserId(actor);
 
-    // ✅ Cache key
-    const cacheKey = `hospitalization:${id}:${ownerUserId}:${getDepartmentScopeCacheKey(membership)}`;
+    // ✅ Cache key versionnée (invalidation fiable)
+    const cacheVersion = await this.getUserCacheVersion(ownerUserId);
+    const cacheKey = `hospitalization:v${cacheVersion}:${id}:${ownerUserId}:${getDepartmentScopeCacheKey(membership)}`;
     const cached = await this.cacheManager.get<Hospitalization>(cacheKey);
     if (cached) {
       this.logger.debug(`Cache HIT for hospitalization: ${cacheKey}`);
@@ -531,8 +572,18 @@ export class HospitalizationService {
   ): Promise<Hospitalization[]> {
     const ownerUserId = this.resolveOwnerUserId(actor);
     const accessibleDepartmentIds = getAccessibleDepartmentIds(membership);
+    const cacheVersion = await this.getUserCacheVersion(ownerUserId);
+    const deptScope =
+      accessibleDepartmentIds === null
+        ? 'all'
+        : accessibleDepartmentIds.join(',') || 'none';
+    const cacheKey = `hospitalizations:v${cacheVersion}:patient:${patientId}:${ownerUserId}:${getDepartmentScopeCacheKey(membership)}:${deptScope}`;
+    const cached = await this.cacheManager.get<Hospitalization[]>(cacheKey);
+    if (cached) {
+      return cached;
+    }
 
-    return this.hospitalizationRepository.find({
+    const result = await this.hospitalizationRepository.find({
       where:
         accessibleDepartmentIds === null
           ? { patient: { id: patientId }, user: { id: ownerUserId } }
@@ -548,6 +599,9 @@ export class HospitalizationService {
       ],
       order: { admissionDate: 'DESC' },
     });
+
+    await this.cacheManager.set(cacheKey, result, 60 * 1000);
+    return result;
   }
 
   async updateStatus(
@@ -570,8 +624,8 @@ export class HospitalizationService {
 
     // ✅ Invalider cache après modification
     const ownerUserId = this.resolveOwnerUserId(actor);
-    await this.cacheManager.del(`hospitalization:${id}:${ownerUserId}`);
-    await this.cacheManager.del(`hospitalizations:${ownerUserId}:*`);
+    await this.bumpUserCacheVersion(ownerUserId);
+    await this.dashboardCacheService.invalidateDashboardCache(ownerUserId);
 
     this.logger.log(
       `Statut de l'hospitalisation ${id} mis à jour: ${oldStatus} -> ${status}`,
@@ -623,8 +677,8 @@ export class HospitalizationService {
 
     // ✅ Invalider cache après modification
     const ownerUserId = this.resolveOwnerUserId(actor);
-    await this.cacheManager.del(`hospitalization:${id}:${ownerUserId}`);
-    await this.cacheManager.del(`hospitalizations:${ownerUserId}:*`);
+    await this.bumpUserCacheVersion(ownerUserId);
+    await this.dashboardCacheService.invalidateDashboardCache(ownerUserId);
 
     this.logger.log(
       `Patient ${hospitalization.patient.id} libéré de l'hospitalisation ${id}`,
@@ -896,10 +950,8 @@ export class HospitalizationService {
     );
 
     // ✅ Invalider cache après modification
-    await this.cacheManager.del(
-      `hospitalization:${id}:${userId}:${getDepartmentScopeCacheKey(membership)}`,
-    );
-    await this.cacheManager.del(`hospitalizations:${userId}:*`);
+    await this.bumpUserCacheVersion(userId);
+    await this.dashboardCacheService.invalidateDashboardCache(userId);
 
     this.logger.log(`✅ Hospitalisation ${id} mise à jour avec succès`);
 
@@ -1212,6 +1264,8 @@ export class HospitalizationService {
 
     // Supprimer l'hospitalisation
     await this.hospitalizationRepository.remove(hospitalization);
+    await this.bumpUserCacheVersion(userId);
+    await this.dashboardCacheService.invalidateDashboardCache(userId);
     this.logger.log(
       `Hospitalisation ${id} supprimée par le membership ${membership.id}`,
     );
@@ -1288,5 +1342,22 @@ export class HospitalizationService {
     applyDepartmentScopeToQuery(queryBuilder, membership, ['h.departmentId']);
 
     return await queryBuilder.getMany();
+  }
+
+  private async getUserCacheVersion(userId: number): Promise<number> {
+    const versionKey = `hospitalizations:cache-version:${userId}`;
+    const version = await this.cacheManager.get<number>(versionKey);
+    if (typeof version === 'number' && Number.isFinite(version)) {
+      return version;
+    }
+
+    await this.cacheManager.set(versionKey, 1, 24 * 60 * 60 * 1000);
+    return 1;
+  }
+
+  private async bumpUserCacheVersion(userId: number): Promise<void> {
+    const versionKey = `hospitalizations:cache-version:${userId}`;
+    const current = await this.getUserCacheVersion(userId);
+    await this.cacheManager.set(versionKey, current + 1, 24 * 60 * 60 * 1000);
   }
 }

@@ -13,6 +13,7 @@ import { WaitingQueue } from '../waiting-queue/waiting-queue.entity';
 import { NotificationModule } from '../notification/notification.module';
 import { SecurityModule } from '../security/security.module';
 import { StaffModule } from '../staff/staff.module';
+import { RedisCacheModule } from '../cache/redis-cache.module';
 
 @Module({
   imports: [
@@ -29,10 +30,10 @@ import { StaffModule } from '../staff/staff.module';
     forwardRef(() => NotificationModule),
     forwardRef(() => SecurityModule), // ✅ Pour SecureAuthGuard
     forwardRef(() => StaffModule), // ✅ Pour MembershipGuard
+    RedisCacheModule,
   ],
   controllers: [AppointmentController],
   providers: [AppointmentService],
   exports: [AppointmentService],
 })
 export class AppointmentModule {}
-

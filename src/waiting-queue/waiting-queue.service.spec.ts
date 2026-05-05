@@ -13,6 +13,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { Department } from '../department/department.entity';
 import { WaitingQueueGateway } from './waiting-queue.gateway';
 import { Logger } from '@nestjs/common';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { User } from '../user/user.entity';
 
 describe('WaitingQueueService', () => {
@@ -49,6 +50,12 @@ describe('WaitingQueueService', () => {
   const mockGateway = {
     notifyQueueUpdate: jest.fn((departmentId, data) => {}),
     notifyPatientCalled: jest.fn(),
+  };
+
+  const mockCacheManager = {
+    get: jest.fn(),
+    set: jest.fn(),
+    del: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -90,6 +97,10 @@ describe('WaitingQueueService', () => {
             error: jest.fn(),
             warn: jest.fn(),
           },
+        },
+        {
+          provide: CACHE_MANAGER,
+          useValue: mockCacheManager,
         },
       ],
     }).compile();
