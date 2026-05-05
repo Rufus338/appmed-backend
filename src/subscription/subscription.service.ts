@@ -206,15 +206,9 @@ export class SubscriptionService {
     ] = await Promise.all([
       this.quotaService.getQuotaState(userId, QuotaModuleType.PATIENTS),
       this.quotaService.getQuotaState(userId, QuotaModuleType.CONSULTATIONS),
-      this.quotaService.getQuotaState(
-        userId,
-        QuotaModuleType.HOSPITALIZATIONS,
-      ),
+      this.quotaService.getQuotaState(userId, QuotaModuleType.HOSPITALIZATIONS),
       this.quotaService.getQuotaState(userId, QuotaModuleType.STAFF),
-      this.quotaService.getQuotaState(
-        userId,
-        QuotaModuleType.IA_CONSULTATIONS,
-      ),
+      this.quotaService.getQuotaState(userId, QuotaModuleType.IA_CONSULTATIONS),
       this.quotaService.getQuotaState(userId, QuotaModuleType.IA_FOLLOWUPS),
       this.resolveMonthlySurgeriesCount(userId, monthStart, monthEnd),
     ]);

@@ -306,8 +306,10 @@ export class EmailService {
       const senderEmailMatch = fromAddress.match(/<([^>]+)>/);
       const senderEmail = senderEmailMatch?.[1] ?? fromAddress;
       const senderName =
-        fromAddress.split('<')[0]?.trim().replace(/^['\"]|['\"]$/g, '') ||
-        'MediQora';
+        fromAddress
+          .split('<')[0]
+          ?.trim()
+          .replace(/^['\"]|['\"]$/g, '') || 'MediQora';
 
       // 1. Priorité: RESEND (Très populaire, Node-native)
       if (resendApiKey) {

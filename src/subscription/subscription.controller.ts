@@ -59,7 +59,7 @@ export class SubscriptionController {
   @Get('usage')
   @RequiredRoles(...SUBSCRIPTION_READ_ROLES)
   @ApiOperation({
-    summary: "Récupérer les quotas utilisateur alignés sur la source admin",
+    summary: 'Récupérer les quotas utilisateur alignés sur la source admin',
   })
   async getQuotaUsage(@Req() req: any) {
     return this.subscriptionService.getQuotaUsageSummary(req.user.userId);

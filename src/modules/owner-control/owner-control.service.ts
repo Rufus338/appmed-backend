@@ -222,7 +222,12 @@ export class OwnerControlService {
         [QuotaModuleType.STAFF]: 0,
         [QuotaModuleType.PATIENTS]: 0,
         [QuotaModuleType.CONSULTATIONS]: 0,
-      } as Record<QuotaModuleType.STAFF | QuotaModuleType.PATIENTS | QuotaModuleType.CONSULTATIONS, number>,
+      } as Record<
+        | QuotaModuleType.STAFF
+        | QuotaModuleType.PATIENTS
+        | QuotaModuleType.CONSULTATIONS,
+        number
+      >,
     );
 
     return {
@@ -242,8 +247,16 @@ export class OwnerControlService {
         accessDenied24h,
       },
       usage: {
-        staff: this.buildLimitMetric(null, totalUsageByModule[QuotaModuleType.STAFF], 80),
-        patients: this.buildLimitMetric(null, totalUsageByModule[QuotaModuleType.PATIENTS], 80),
+        staff: this.buildLimitMetric(
+          null,
+          totalUsageByModule[QuotaModuleType.STAFF],
+          80,
+        ),
+        patients: this.buildLimitMetric(
+          null,
+          totalUsageByModule[QuotaModuleType.PATIENTS],
+          80,
+        ),
         consultations: this.buildLimitMetric(
           null,
           totalUsageByModule[QuotaModuleType.CONSULTATIONS],
@@ -2620,50 +2633,46 @@ export class OwnerControlService {
     );
     const periodMonth = toDate.toISOString().slice(0, 7);
 
-    const [
-      structure,
-      rawSubscription,
-      surgeries,
-      quotaUsages,
-    ] = await Promise.all([
-      this.userRepository.findOne({
-        where: { id: structureId },
-        select: [
-          'id',
-          'publicId',
-          'legalName',
-          'name',
-          'email',
-          'isActive',
-          'isDeleted',
-        ],
-      }),
-      this.subscriptionRepository.findOne({ where: { userId: structureId } }),
-      this.getGroupedCountByProp(
-        this.acteChirurgicalRepository,
-        'a',
-        'user',
-        'createdAt',
-        fromDate,
-        toDate,
-        [structureId],
-      ),
-      this.quotaUsageRepository.find({
-        where: {
-          userId: structureId,
-          module: In([
-            QuotaModuleType.STAFF,
-            QuotaModuleType.PATIENTS,
-            QuotaModuleType.CONSULTATIONS,
-            QuotaModuleType.HOSPITALIZATIONS,
-            QuotaModuleType.IA_CONSULTATIONS,
-            QuotaModuleType.IA_FOLLOWUPS,
-          ]),
-          periodMonth,
-        },
-        order: { module: 'ASC' },
-      }),
-    ]);
+    const [structure, rawSubscription, surgeries, quotaUsages] =
+      await Promise.all([
+        this.userRepository.findOne({
+          where: { id: structureId },
+          select: [
+            'id',
+            'publicId',
+            'legalName',
+            'name',
+            'email',
+            'isActive',
+            'isDeleted',
+          ],
+        }),
+        this.subscriptionRepository.findOne({ where: { userId: structureId } }),
+        this.getGroupedCountByProp(
+          this.acteChirurgicalRepository,
+          'a',
+          'user',
+          'createdAt',
+          fromDate,
+          toDate,
+          [structureId],
+        ),
+        this.quotaUsageRepository.find({
+          where: {
+            userId: structureId,
+            module: In([
+              QuotaModuleType.STAFF,
+              QuotaModuleType.PATIENTS,
+              QuotaModuleType.CONSULTATIONS,
+              QuotaModuleType.HOSPITALIZATIONS,
+              QuotaModuleType.IA_CONSULTATIONS,
+              QuotaModuleType.IA_FOLLOWUPS,
+            ]),
+            periodMonth,
+          },
+          order: { module: 'ASC' },
+        }),
+      ]);
 
     if (!structure) {
       throw new ForbiddenException('Structure introuvable.');

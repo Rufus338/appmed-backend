@@ -199,7 +199,11 @@ try {
         SMTP_PORT: Joi.number().empty('').optional().default(587),
         SMTP_USER: Joi.string().empty('').optional().default('dev-smtp-user'),
         SMTP_PASS: Joi.string().empty('').optional().default('dev-smtp-pass'),
-        APP_URL: Joi.string().uri().empty('').optional().default('http://localhost:3000'),
+        APP_URL: Joi.string()
+          .uri()
+          .empty('')
+          .optional()
+          .default('http://localhost:3000'),
 
         // Rate limiting
         THROTTLE_TTL: Joi.number().empty('').default(900),

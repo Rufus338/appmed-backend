@@ -257,7 +257,9 @@ describe('SubscriptionService - activatePlanForUser', () => {
       jest
         .spyOn(subscriptionRepo, 'findOne')
         .mockResolvedValue(activeSubscription);
-      jest.spyOn(subscriptionRepo, 'save').mockResolvedValue(activeSubscription);
+      jest
+        .spyOn(subscriptionRepo, 'save')
+        .mockResolvedValue(activeSubscription);
 
       const result = await service.activatePlanForUser(1, 'starter');
 

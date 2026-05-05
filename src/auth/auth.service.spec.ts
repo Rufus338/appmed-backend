@@ -115,7 +115,9 @@ describe('AuthService', () => {
     userService = module.get(UserService) as jest.Mocked<UserService>;
     hashService = module.get(HashService) as jest.Mocked<HashService>;
     emailService = module.get(EmailService) as jest.Mocked<EmailService>;
-    notificationService = module.get(NotificationService) as jest.Mocked<NotificationService>;
+    notificationService = module.get(
+      NotificationService,
+    ) as jest.Mocked<NotificationService>;
     auditService = module.get(AuditService) as jest.Mocked<AuditService>;
     configService = module.get(ConfigService) as jest.Mocked<ConfigService>;
   });
@@ -142,14 +144,18 @@ describe('AuthService', () => {
 
       userService.create.mockResolvedValue(mockUser as any);
       emailService.sendVerificationEmail.mockResolvedValue(undefined);
-      notificationService.createNotification.mockResolvedValue(undefined as any);
+      notificationService.createNotification.mockResolvedValue(
+        undefined as any,
+      );
       auditService.logAsync.mockResolvedValue({} as any);
 
       const result = await service.signup(createUserDto);
 
       expect(result).toEqual(mockUser);
       expect(userService.create).toHaveBeenCalledWith(createUserDto);
-      expect(emailService.sendVerificationEmail).toHaveBeenCalledWith(mockUser.email);
+      expect(emailService.sendVerificationEmail).toHaveBeenCalledWith(
+        mockUser.email,
+      );
       expect(notificationService.createNotification).toHaveBeenCalled();
       expect(auditService.logAsync).toHaveBeenCalled();
     });
@@ -170,7 +176,9 @@ describe('AuthService', () => {
       };
 
       userService.create.mockResolvedValue(mockUser as any);
-      emailService.sendVerificationEmail.mockRejectedValue(new Error('Email failed'));
+      emailService.sendVerificationEmail.mockRejectedValue(
+        new Error('Email failed'),
+      );
 
       const result = await service.signup(createUserDto);
 
@@ -192,7 +200,10 @@ describe('AuthService', () => {
       expect(result).toHaveProperty('accessToken');
       expect(result).toHaveProperty('refreshToken');
       expect(userService.findByEmail).toHaveBeenCalledWith(loginDto.email);
-      expect(hashService.compare).toHaveBeenCalledWith(loginDto.password, mockUser.hashedPassword);
+      expect(hashService.compare).toHaveBeenCalledWith(
+        loginDto.password,
+        mockUser.hashedPassword,
+      );
     });
 
     it('should throw UnauthorizedException for invalid credentials', async () => {
@@ -201,7 +212,9 @@ describe('AuthService', () => {
       userService.findByEmail.mockResolvedValue(mockUser as any);
       hashService.compare.mockResolvedValue(false);
 
-      await expect(service.login(loginDto)).rejects.toThrow(UnauthorizedException);
+      await expect(service.login(loginDto)).rejects.toThrow(
+        UnauthorizedException,
+      );
     });
 
     it('should throw UnauthorizedException for inactive user', async () => {
@@ -211,7 +224,9 @@ describe('AuthService', () => {
       userService.findByEmail.mockResolvedValue(inactiveUser as any);
       hashService.compare.mockResolvedValue(true);
 
-      await expect(service.login(loginDto)).rejects.toThrow(UnauthorizedException);
+      await expect(service.login(loginDto)).rejects.toThrow(
+        UnauthorizedException,
+      );
     });
 
     it('should throw UnauthorizedException if email not verified and REQUIRE_EMAIL_VERIFICATION is true', async () => {
@@ -265,12 +280,18 @@ describe('AuthService', () => {
 
       userService.changePassword.mockResolvedValue(undefined);
       userService.findUserById.mockResolvedValue(mockUser as any);
-      notificationService.createNotification.mockResolvedValue(undefined as any);
+      notificationService.createNotification.mockResolvedValue(
+        undefined as any,
+      );
       auditService.logAsync.mockResolvedValue({} as any);
 
       await service.changePassword(userId, oldPassword, newPassword);
 
-      expect(userService.changePassword).toHaveBeenCalledWith(userId, oldPassword, newPassword);
+      expect(userService.changePassword).toHaveBeenCalledWith(
+        userId,
+        oldPassword,
+        newPassword,
+      );
       expect(notificationService.createNotification).toHaveBeenCalled();
       expect(auditService.logAsync).toHaveBeenCalled();
     });
@@ -286,7 +307,10 @@ describe('AuthService', () => {
       const result = await service.resetPassword(token, newPassword);
 
       expect(result).toBe(true);
-      expect(userService.resetPassword).toHaveBeenCalledWith(token, newPassword);
+      expect(userService.resetPassword).toHaveBeenCalledWith(
+        token,
+        newPassword,
+      );
     });
   });
 
@@ -300,8 +324,13 @@ describe('AuthService', () => {
 
       await service.forgotPassword(email);
 
-      expect(userService.generatePasswordResetToken).toHaveBeenCalledWith(email);
-      expect(emailService.sendPasswordResetEmail).toHaveBeenCalledWith(email, resetToken);
+      expect(userService.generatePasswordResetToken).toHaveBeenCalledWith(
+        email,
+      );
+      expect(emailService.sendPasswordResetEmail).toHaveBeenCalledWith(
+        email,
+        resetToken,
+      );
     });
 
     it('should not reveal if email does not exist', async () => {
@@ -311,9 +340,10 @@ describe('AuthService', () => {
 
       await service.forgotPassword(email);
 
-      expect(userService.generatePasswordResetToken).toHaveBeenCalledWith(email);
+      expect(userService.generatePasswordResetToken).toHaveBeenCalledWith(
+        email,
+      );
       expect(emailService.sendPasswordResetEmail).not.toHaveBeenCalled();
     });
   });
 });
-

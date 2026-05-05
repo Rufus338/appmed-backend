@@ -91,8 +91,10 @@ export function isAllowedCorsOrigin(
   // In non-production only: allow dev origins and private LAN
   // ✅ CRIT-01: Never allow LAN/private ranges in production (cloud multi-tenant risk)
   if (nodeEnv !== 'production') {
-    return matchesAnyConfiguredOrigin(origin, devOrigins) ||
-      isPrivateLanOrigin(origin);
+    return (
+      matchesAnyConfiguredOrigin(origin, devOrigins) ||
+      isPrivateLanOrigin(origin)
+    );
   }
 
   return false;

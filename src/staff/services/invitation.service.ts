@@ -432,9 +432,7 @@ export class InvitationService {
       }
 
       if (!identity) {
-        throw new NotFoundException(
-          'Identité liée à l’invitation introuvable',
-        );
+        throw new NotFoundException('Identité liée à l’invitation introuvable');
       }
 
       // 3. Créer ou activer membership — dans une transaction avec vérification de la limite
@@ -498,18 +496,19 @@ export class InvitationService {
         return m;
       };
 
-      membership = this.quotaService && structureOwner
-        ? await this.quotaService.executeWithQuota(
-            structureOwner.id,
-            QuotaModuleType.STAFF,
-            persistMembership,
-            {
-              metadata: {
-                endpoint: '/staff/accept-invitation',
+      membership =
+        this.quotaService && structureOwner
+          ? await this.quotaService.executeWithQuota(
+              structureOwner.id,
+              QuotaModuleType.STAFF,
+              persistMembership,
+              {
+                metadata: {
+                  endpoint: '/staff/accept-invitation',
+                },
               },
-            },
-          )
-        : await this.dataSource.transaction(persistMembership);
+            )
+          : await this.dataSource.transaction(persistMembership);
 
       // 5. Marquer invitation comme acceptée
       await this.redisStore.update(invitation.id, {

@@ -467,15 +467,23 @@ async function bootstrap() {
         app.use('/api/docs', (req: any, res: any, next: any) => {
           const authHeader: string | undefined = req.headers['authorization'];
           if (!authHeader || !authHeader.startsWith('Basic ')) {
-            res.setHeader('WWW-Authenticate', 'Basic realm="MediQora API Docs"');
+            res.setHeader(
+              'WWW-Authenticate',
+              'Basic realm="MediQora API Docs"',
+            );
             return res.status(401).send('Authentication required');
           }
-          const decoded = Buffer.from(authHeader.slice(6), 'base64').toString('utf8');
+          const decoded = Buffer.from(authHeader.slice(6), 'base64').toString(
+            'utf8',
+          );
           const colonIdx = decoded.indexOf(':');
           const user = decoded.slice(0, colonIdx);
           const pass = decoded.slice(colonIdx + 1);
           if (user !== swaggerUser || pass !== swaggerPass) {
-            res.setHeader('WWW-Authenticate', 'Basic realm="MediQora API Docs"');
+            res.setHeader(
+              'WWW-Authenticate',
+              'Basic realm="MediQora API Docs"',
+            );
             return res.status(401).send('Invalid credentials');
           }
           next();
