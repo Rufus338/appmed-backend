@@ -74,6 +74,13 @@ export class EmailService {
     const rawPass = stripOuterQuotes(this.config.get<any>('SMTP_PASS')) || '';
     const rawFrom = stripOuterQuotes(this.config.get<any>('SMTP_FROM')) || '';
 
+    this.smtpFrom =
+      rawFrom ||
+      rawUser ||
+      this.config.get<string>('RESEND_FROM') ||
+      this.config.get<string>('EMAIL_FROM') ||
+      'MediQora <contact@mediqora.org>';
+
     // Utiliser le hostname tel quel (Railway résout le DNS correctement)
     const host = rawHost;
     const smtpPort = Number(rawPort || 0);
@@ -114,8 +121,6 @@ export class EmailService {
         `ℹ️ Configuration ${normalizedHost}:465 détectée - SSL actif`,
       );
     }
-
-    this.smtpFrom = rawFrom || normalizedUser;
 
     this.transporter = nodemailer.createTransport({
       host: normalizedHost,
@@ -269,7 +274,7 @@ export class EmailService {
   }
 
   /** Envoie un email générique */
-  async sendEmail(options: EmailOptions): Promise<void> {
+  async sendEmail(options: EmailOptions): Promise<boolean> {
     try {
       let content = options.html || options.text || '';
 
@@ -287,17 +292,34 @@ export class EmailService {
       // ✅ SOLUTION ANTI-BLOCAGE RAILWAY (Port 465/587 bloqué)
       // On utilise les API HTTP natives sur le port 443 qui ne sont jamais bloquées
 
+      const resendApiKey =
+        this.config.get<string>('RESEND_API_KEY') || process.env.RESEND_API_KEY;
+      const brevoApiKey =
+        this.config.get<string>('BREVO_API_KEY') || process.env.BREVO_API_KEY;
+      const fromAddress =
+        this.smtpFrom ||
+        this.config.get<string>('RESEND_FROM') ||
+        this.config.get<string>('EMAIL_FROM') ||
+        process.env.RESEND_FROM ||
+        process.env.SMTP_FROM ||
+        'MediQora <contact@mediqora.org>';
+      const senderEmailMatch = fromAddress.match(/<([^>]+)>/);
+      const senderEmail = senderEmailMatch?.[1] ?? fromAddress;
+      const senderName =
+        fromAddress.split('<')[0]?.trim().replace(/^['\"]|['\"]$/g, '') ||
+        'MediQora';
+
       // 1. Priorité: RESEND (Très populaire, Node-native)
-      if (process.env.RESEND_API_KEY) {
+      if (resendApiKey) {
         this.logger.debug(`Envoi via API Resend (HTTP) à ${options.to}`);
         const res = await fetch('https://api.resend.com/emails', {
           method: 'POST',
           headers: {
-            Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+            Authorization: `Bearer ${resendApiKey}`,
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            from: process.env.SMTP_FROM || 'MediQora <onboarding@resend.dev>',
+            from: fromAddress,
             to: [options.to],
             subject: options.subject,
             html: content,
@@ -309,23 +331,23 @@ export class EmailService {
           this.logger.error(`Resend API Error: ${JSON.stringify(errData)}`);
           throw new Error('Resend rejected the request');
         }
-        return;
+        return true;
       }
 
       // 2. Alternative: BREVO (Très utilisé en Europe, ex-Sendinblue)
-      if (process.env.BREVO_API_KEY) {
+      if (brevoApiKey) {
         this.logger.debug(`Envoi via API Brevo (HTTP) à ${options.to}`);
         const res = await fetch('https://api.brevo.com/v3/smtp/email', {
           method: 'POST',
           headers: {
-            'api-key': process.env.BREVO_API_KEY,
+            'api-key': brevoApiKey,
             'Content-Type': 'application/json',
             Accept: 'application/json',
           },
           body: JSON.stringify({
             sender: {
-              name: 'MediQora',
-              email: process.env.SMTP_FROM || 'noreply@mediqora.com',
+              name: senderName,
+              email: senderEmail,
             },
             to: [{ email: options.to }],
             subject: options.subject,
@@ -338,7 +360,7 @@ export class EmailService {
           this.logger.error(`Brevo API Error: ${JSON.stringify(errData)}`);
           throw new Error('Brevo rejected the request');
         }
-        return;
+        return true;
       }
 
       // 3. Fallback: SMTP Legacy (Nodemailer - Risque d'être bloqué par Railway)
@@ -346,18 +368,19 @@ export class EmailService {
         this.logger.warn(
           "⚠️ Envoi d'email ignoré (Aucune API ni SMTP configuré)",
         );
-        return;
+        return false;
       }
 
       this.logger.debug(
         `Envoi via SMTP Legacy (Risque de timeout) à ${options.to}`,
       );
       await this.transporter.sendMail({
-        from: this.smtpFrom || '',
+        from: fromAddress,
         to: options.to,
         subject: options.subject,
         html: content,
       });
+      return true;
     } catch (err) {
       this.logger.error(`Failed to send email: ${err}`);
       throw new InternalServerErrorException("Échec de l'envoi de l'e-mail");
@@ -404,19 +427,18 @@ export class EmailService {
     });
 
     try {
-      if (!this.transporter) {
-        this.logger.warn(
-          `⚠️ Impossible d'envoyer l'e-mail de vérification à ${user.email} (SMTP non configuré)`,
-        );
-        return;
-      }
-
-      await this.transporter.sendMail({
-        from: this.smtpFrom || '',
+      const emailSent = await this.sendEmail({
         to: user.email,
         subject: 'Vérifiez votre compte MediQora',
         html: htmlContent,
       });
+
+      if (!emailSent) {
+        this.logger.warn(
+          `⚠️ Impossible d'envoyer l'e-mail de vérification à ${user.email} (aucun provider email actif)`,
+        );
+        return;
+      }
 
       this.logger.log(`Email de vérification envoyé à ${user.email}`);
 
@@ -505,16 +527,15 @@ export class EmailService {
         appUrl: frontendUrl,
       });
 
-      if (!this.transporter) return;
-
-      await this.transporter.sendMail({
-        from: this.smtpFrom || '',
+      const emailSent = await this.sendEmail({
         to: userEmail,
         subject: 'Bienvenue sur MediQora !',
         html: welcomeHtml,
       });
 
-      this.logger.log(`Email de bienvenue envoyé à ${userEmail}`);
+      if (emailSent) {
+        this.logger.log(`Email de bienvenue envoyé à ${userEmail}`);
+      }
     } catch (emailError) {
       this.logger.warn('Erreur envoi email de bienvenue:', emailError);
     }
@@ -562,19 +583,18 @@ export class EmailService {
     });
 
     try {
-      if (!this.transporter) {
-        this.logger.error(
-          `⚠️ Impossible d'envoyer l'email reset à ${email} (SMTP non configuré)`,
-        );
-        return;
-      }
-
-      await this.transporter.sendMail({
-        from: this.smtpFrom || '',
+      const emailSent = await this.sendEmail({
         to: email,
         subject: 'Réinitialisation de votre mot de passe - MediQora',
         html: htmlContent,
       });
+
+      if (!emailSent) {
+        this.logger.error(
+          `⚠️ Impossible d'envoyer l'email reset à ${email} (aucun provider email actif)`,
+        );
+        return;
+      }
 
       this.logger.log(`Email de réinitialisation envoyé à ${email}`);
 
@@ -851,11 +871,15 @@ export class EmailService {
     });
 
     try {
-      await this.sendEmail({
+      const emailSent = await this.sendEmail({
         to: email,
         subject: "📧 Invitation - Rejoins l'équipe MediQora",
         html: htmlContent,
       });
+
+      if (!emailSent) {
+        throw new Error('No email provider configured');
+      }
 
       this.logger.log(`✅ Email d'invitation envoyé à ${email}`);
     } catch (err) {

@@ -9,7 +9,7 @@ import { TwoFactorAuthService } from './2fa/2fa.service';
 import { EmailService } from '../email/email.service';
 import { NotificationService } from '../notification/notification.service';
 import { AuditService } from '../audit/audit.service';
-import { UnauthorizedException, ForbiddenException } from '@nestjs/common';
+import { UnauthorizedException } from '@nestjs/common';
 
 describe('AuthService', () => {
   let service: AuthService;
@@ -227,18 +227,15 @@ describe('AuthService', () => {
 
       userService.findByEmail.mockResolvedValue(unverifiedUser as any);
       hashService.compare.mockResolvedValue(true);
-      userService.updateRefreshTokens.mockResolvedValue(undefined);
 
-      // Note: Le service actuel permet la connexion même si l'email n'est pas vérifié.
-      // La vérification email est loggée mais pas bloquante.
-      const result = await service.login(loginDto);
-      
-      expect(result).toHaveProperty('accessToken');
-      expect(result).toHaveProperty('refreshToken');
-      expect(userService.findByEmail).toHaveBeenCalledWith(loginDto.email);
+      await expect(service.login(loginDto)).rejects.toThrow(
+        new UnauthorizedException(
+          'Veuillez vérifier votre adresse email avant de vous connecter. Consultez votre boîte mail.',
+        ),
+      );
     });
 
-    it('should allow login if email not verified and REQUIRE_EMAIL_VERIFICATION is false', async () => {
+    it('should still reject login if email not verified and REQUIRE_EMAIL_VERIFICATION is false', async () => {
       const loginDto = { email: 'test@example.com', password: 'password123' };
       const unverifiedUser = { ...mockUser, emailVerified: false };
 
@@ -251,12 +248,12 @@ describe('AuthService', () => {
 
       userService.findByEmail.mockResolvedValue(unverifiedUser as any);
       hashService.compare.mockResolvedValue(true);
-      userService.updateRefreshTokens.mockResolvedValue(undefined);
 
-      const result = await service.login(loginDto);
-
-      expect(result).toHaveProperty('accessToken');
-      expect(result).toHaveProperty('refreshToken');
+      await expect(service.login(loginDto)).rejects.toThrow(
+        new UnauthorizedException(
+          'Veuillez vérifier votre adresse email avant de vous connecter. Consultez votre boîte mail.',
+        ),
+      );
     });
   });
 
