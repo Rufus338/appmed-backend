@@ -62,7 +62,7 @@ export class JwtRotationEnhancedService implements OnModuleInit {
     };
   }
 
-  async onModuleInit() {
+  onModuleInit() {
     const currentSecret = this.configService.get<string>('JWT_SECRET');
     if (!currentSecret) {
       const nodeEnv = this.configService.get<string>('NODE_ENV', 'development');
@@ -72,11 +72,11 @@ export class JwtRotationEnhancedService implements OnModuleInit {
       this.logger.warn(
         '⚠️ JWT_SECRET non défini - utilisation d\'un secret de développement temporaire',
       );
-      await this.initializeWithDevSecret();
+      this.initializeWithDevSecret();
       return;
     }
 
-    await this.initializeWithSecret(currentSecret);
+    this.initializeWithSecret(currentSecret);
     this.logger.log('JWT Rotation Enhanced Service initialized');
     this.logger.log(
       `Configuration: Rotation tous les ${this.config.rotationIntervalDays} jours, période de grâce: ${this.config.gracePeriodDays} jours`,
@@ -86,15 +86,15 @@ export class JwtRotationEnhancedService implements OnModuleInit {
   /**
    * Initialiser avec un secret de développement
    */
-  private async initializeWithDevSecret(): Promise<void> {
+  private initializeWithDevSecret(): void {
     const devSecret = crypto.randomBytes(64).toString('hex');
-    await this.initializeWithSecret(devSecret);
+    this.initializeWithSecret(devSecret);
   }
 
   /**
    * Initialiser avec un secret existant
    */
-  private async initializeWithSecret(secret: string): Promise<void> {
+  private initializeWithSecret(secret: string): void {
     const now = new Date();
     const secretId = this.generateSecretId();
     const expiresAt = new Date(now);
@@ -114,19 +114,25 @@ export class JwtRotationEnhancedService implements OnModuleInit {
     this.secrets.set(secretId, metadata);
     this.activeSecretId = secretId;
 
-    // Logger l'initialisation
-    await this.auditService.logAsync({
-      action: AuditAction.CREATE,
-      resourceType: AuditResourceType.SYSTEM,
-      endpoint: 'system/jwt-rotation/init',
-      httpMethod: 'SYSTEM',
-      metadata: {
-        description: 'Initialisation du service de rotation JWT',
-        secretId,
-        rotationIntervalDays: this.config.rotationIntervalDays,
-        gracePeriodDays: this.config.gracePeriodDays,
-      },
-    });
+    // ✅ L'audit de démarrage est utile, mais ne doit pas bloquer le bootstrap.
+    void this.auditService
+      .logAsync({
+        action: AuditAction.CREATE,
+        resourceType: AuditResourceType.SYSTEM,
+        endpoint: 'system/jwt-rotation/init',
+        httpMethod: 'SYSTEM',
+        metadata: {
+          description: 'Initialisation du service de rotation JWT',
+          secretId,
+          rotationIntervalDays: this.config.rotationIntervalDays,
+          gracePeriodDays: this.config.gracePeriodDays,
+        },
+      })
+      .catch((error) => {
+        this.logger.warn(
+          `Audit log skipped during JWT rotation startup: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
   }
 
   /**

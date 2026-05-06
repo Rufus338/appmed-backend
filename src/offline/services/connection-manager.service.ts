@@ -48,12 +48,17 @@ export class ConnectionManagerService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   async onModuleInit() {
-    // Vérification initiale
-    await this.checkConnection();
-    
-    // Démarrer les vérifications périodiques
+    // ✅ Ne pas bloquer app.init() avec une vérification DB supplémentaire.
+    // TypeORM a déjà validé la connexion principale ; ce service peut faire
+    // son premier contrôle en arrière-plan.
     this.startPeriodicCheck();
-    
+
+    void this.checkConnection().catch((error) => {
+      this.logger.warn(
+        `Initial background connection check failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+
     this.logger.log('ConnectionManagerService initialized');
   }
 

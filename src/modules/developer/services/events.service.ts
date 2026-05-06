@@ -13,7 +13,13 @@ export class EventsService implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    await this.seedDefaultEvents();
+    // ✅ Les seeds d'événements ne doivent pas retarder le démarrage global.
+    void this.seedDefaultEvents().catch((error) => {
+      // eslint-disable-next-line no-console
+      console.warn(
+        `[EventsService] Default event seeding skipped during bootstrap: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
   }
 
   async seedDefaultEvents(): Promise<void> {
