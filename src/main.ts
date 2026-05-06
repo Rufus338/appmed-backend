@@ -178,32 +178,24 @@ async function bootstrap() {
       },
     );
 
-    // Use Promise.allSettled to ensure we always proceed
-    let createTimeout: NodeJS.Timeout | undefined;
-    const appCreationResult = await Promise.race([
-      createPromise,
-      new Promise((resolve) => {
-        createTimeout = setTimeout(() => {
-          console.error(
-            '[BOOTSTRAP] ⚠️ NestFactory.create timeout (150s) - proceeding with Express-only mode',
-          );
-          resolve({ _isTimedOut: true });
-        }, 150000); // 150 secondes timeout (proche des 180s de Railway)
-      }),
-    ]);
-    if (createTimeout) {
-      clearTimeout(createTimeout);
-    }
-
-    // Check if we timed out
-    if ((appCreationResult as any)?._isTimedOut) {
+    // ✅ En mode Cloud Run, on ne doit JAMAIS quitter définitivement en mode
+    // health-only juste parce que Nest met du temps à initialiser. On garde
+    // les endpoints de santé actifs et on attend la fin réelle de l'init.
+    let createWarnTimeout: NodeJS.Timeout | undefined;
+    createWarnTimeout = setTimeout(() => {
       console.warn(
-        '[BOOTSTRAP] Application initialized in Express-only mode (NestJS timeout). Health endpoint active.',
+        '[BOOTSTRAP] NestFactory.create dépasse 150s. Les endpoints de santé restent actifs et les routes métier resteront en 503 jusqu’à la fin complète de l’initialisation.',
       );
-      return; // Exit early - Express server is already serving health
-    }
+    }, 150000);
 
-    const tempApp = appCreationResult as any;
+    let tempApp: any;
+    try {
+      tempApp = await createPromise;
+    } finally {
+      if (createWarnTimeout) {
+        clearTimeout(createWarnTimeout);
+      }
+    }
 
     console.log('🚀🚀🚀 [MEDIQORA-API] VERSION 0.1.5-SHERLOCK (BOOT) 🚀🚀🚀');
     console.log('--- ✅ NestFactory.create completed ---');
@@ -529,30 +521,32 @@ async function bootstrap() {
     }
 
     // Finish configuration and initialize app logic since port is already bound
+    let initWarnTimeout: NodeJS.Timeout | undefined;
     try {
       const initPromise = app.init();
-      let initTimeout: NodeJS.Timeout | undefined;
-      await Promise.race([
-        initPromise,
-        new Promise((_, reject) => {
-          initTimeout = setTimeout(() => {
-            reject(new Error('app.init() timeout (60s) - proceeding'));
-          }, 60000);
-        }),
-      ]);
-      if (initTimeout) {
-        clearTimeout(initTimeout);
+      initWarnTimeout = setTimeout(() => {
+        console.warn(
+          '[BOOTSTRAP] app.init() dépasse 60s. La startup gate reste active jusqu’à la fin complète de l’initialisation NestJS.',
+        );
+      }, 60000);
+      await initPromise;
+      if (initWarnTimeout) {
+        clearTimeout(initWarnTimeout);
+        initWarnTimeout = undefined;
       }
       appReady = true;
       console.log(`✅ Application NestJS fully initialized on 0.0.0.0:${port}`);
       console.log(`📚 Documentation API: http://0.0.0.0:${port}/api/docs`);
     } catch (listenError) {
+      if (initWarnTimeout) {
+        clearTimeout(initWarnTimeout);
+      }
       console.error(
         '[BOOTSTRAP] Error during app.init():',
         listenError instanceof Error ? listenError.message : listenError,
       );
       console.warn(
-        '[BOOTSTRAP] Continuing with partially initialized app (health endpoint remains active)',
+        '[BOOTSTRAP] Keeping startup gate active because NestJS initialization did not complete.',
       );
     }
   } catch (error) {
