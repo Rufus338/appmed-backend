@@ -46,7 +46,7 @@ export const PLAN_CONFIGS: Record<PlanType, SubscriptionPlanConfig> = {
     hasAdvancedReports: false,
     hasMultiDepartment: false,
     hasApiAccess: false,
-    hasScheduleAccess: false,
+    hasScheduleAccess: true,
   },
   [PlanType.STARTER]: {
     monthlyPriceCents: 3000,

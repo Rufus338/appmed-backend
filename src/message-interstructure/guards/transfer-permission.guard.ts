@@ -34,7 +34,13 @@ export class TransferPermissionGuard implements CanActivate {
     }
 
     const request = context.switchToHttp().getRequest();
-    
+
+    // ✅ BYPASS pour propriétaires de structure (comptes user/structure)
+    if (request.user?.isOwner) {
+      this.logger.log('[TransferPermissionGuard] ✅ OWNER BYPASS - accès propriétaire');
+      return true;
+    }
+
     // ✅ Utiliser le nouveau système : membership depuis SecureAuthGuard
     const membership: StaffMembership = request.user?.membership;
 
