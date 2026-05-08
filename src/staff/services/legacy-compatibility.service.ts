@@ -354,6 +354,9 @@ export class LegacyCompatibilityService {
       isDeleted: false,
       createdAt: new Date(),
       updatedAt: new Date(),
+      // Flag explicite : ce staff est le propriétaire de la structure
+      // Utilisé par les services pour bypasser quota/restrictions
+      isOwner: true,
       // Toutes les permissions accordées pour le propriétaire
       getDisplayName: () => user?.legalName ?? `Propriétaire ${userId}`,
       canManageStaff: () => true,

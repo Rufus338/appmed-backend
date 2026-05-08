@@ -64,22 +64,35 @@ export class PatientService {
     PatientDomain.validate(createPatientDto);
     const dto = PatientDomain.filterFieldsByRole(staff.role, createPatientDto);
     const tenantUserId = staff.user.id;
+    const isOwner = !!(staff as any).isOwner;
 
     // EXECUTE WITH QUOTA — quota check + patient creation in ONE atomic transaction.
     // Guarantees: no quota consumed without patient created, no patient created without quota consumed.
-    const savedPatient = await this.quotaService.executeWithQuota(
-      tenantUserId,
-      QuotaModuleType.PATIENTS,
-      async (tx) => {
-        const patient = tx.getRepository(Patient).create({
-          ...dto,
-          user: { id: tenantUserId },
-          createdByStaffId: staff.id,
-        });
-        const _saved = await tx.getRepository(Patient).save(patient);
-        return Array.isArray(_saved) ? _saved[0] : _saved;
-      },
-    );
+    // ✅ OWNER BYPASS: les propriétaires de structure ne sont pas soumis aux quotas
+    let savedPatient: any;
+    if (isOwner) {
+      const patient = this.patientRepo.create({
+        ...dto,
+        user: { id: tenantUserId },
+        createdByStaffId: undefined,
+      });
+      const _saved = await this.patientRepo.save(patient);
+      savedPatient = Array.isArray(_saved) ? _saved[0] : _saved;
+    } else {
+      savedPatient = await this.quotaService.executeWithQuota(
+        tenantUserId,
+        QuotaModuleType.PATIENTS,
+        async (tx) => {
+          const patient = tx.getRepository(Patient).create({
+            ...dto,
+            user: { id: tenantUserId },
+            createdByStaffId: staff.id,
+          });
+          const _saved = await tx.getRepository(Patient).save(patient);
+          return Array.isArray(_saved) ? _saved[0] : _saved;
+        },
+      );
+    }
     if (!savedPatient) {
       this.logger.error('Failed to save patient', {
         staffId: staff.id,
@@ -91,30 +104,38 @@ export class PatientService {
       );
     }
 
-    // Audit log pour la création
-    await this.auditService.logAsync({
-      action: AuditAction.CREATE,
-      resourceType: AuditResourceType.PATIENT,
-      resourceId: savedPatient.id,
-      staffId: staff.id,
-      userId: staff.user.id,
-      endpoint: '/api/patients',
-      httpMethod: 'POST',
-      newValues: {
-        id: savedPatient.id,
-        firstName: savedPatient.firstName,
-        lastName: savedPatient.lastName,
-        dateOfBirth: savedPatient.dateOfBirth,
-        gender: savedPatient.gender,
-      },
-      metadata: {
-        message: 'Patient créé',
-      },
-    });
+    // Audit log pour la création (non-bloquant)
+    try {
+      await this.auditService.logAsync({
+        action: AuditAction.CREATE,
+        resourceType: AuditResourceType.PATIENT,
+        resourceId: savedPatient.id,
+        staffId: staff.id,
+        userId: staff.user.id,
+        endpoint: '/api/patients',
+        httpMethod: 'POST',
+        newValues: {
+          id: savedPatient.id,
+          firstName: savedPatient.firstName,
+          lastName: savedPatient.lastName,
+          dateOfBirth: savedPatient.dateOfBirth,
+          gender: savedPatient.gender,
+        },
+        metadata: {
+          message: 'Patient créé',
+        },
+      });
+    } catch (auditErr) {
+      this.logger.error('[PatientService] Audit log failed for patient creation, ignoring', auditErr instanceof Error ? auditErr.message : String(auditErr));
+    }
 
-    // ✅ Invalider le cache du dashboard et des statistiques après création
+    // ✅ Invalider le cache du dashboard et des statistiques après création (non-bloquant)
     const userId = tenantUserId;
-    await this.invalidateDashboardCache(userId);
+    try {
+      await this.invalidateDashboardCache(userId);
+    } catch (cacheErr) {
+      this.logger.warn('[PatientService] Cache invalidation failed, ignoring', cacheErr instanceof Error ? cacheErr.message : String(cacheErr));
+    }
 
     return {
       message: 'Patient successfully created',
