@@ -6,6 +6,7 @@ import {
   Logger,
   InternalServerErrorException,
   Inject,
+  HttpException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository, SelectQueryBuilder } from 'typeorm';
@@ -61,7 +62,20 @@ export class PatientService {
 
   async create(createPatientDto: CreatePatientDto, staff: Staff) {
     // ✅ MOYEN #11: Utiliser domain logic pour validation et filtrage
-    PatientDomain.validate(createPatientDto);
+    try {
+      PatientDomain.validate(createPatientDto);
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+
+      throw new BadRequestException(
+        error instanceof Error
+          ? error.message
+          : 'Données patient invalides',
+      );
+    }
+
     const dto = PatientDomain.filterFieldsByRole(staff.role, createPatientDto);
     const tenantUserId = staff.user.id;
     const isOwner = !!(staff as any).isOwner;

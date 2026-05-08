@@ -3,6 +3,7 @@ import {
   NestInterceptor,
   ExecutionContext,
   CallHandler,
+  Logger,
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
@@ -14,6 +15,8 @@ import { PrometheusMetricsService } from '../../../observability/prometheus-metr
 
 @Injectable()
 export class ApiLoggingInterceptor implements NestInterceptor {
+  private readonly logger = new Logger(ApiLoggingInterceptor.name);
+
   constructor(
     private readonly apiLogsService: ApiLogsService,
     private readonly usageService: UsageService,
@@ -80,60 +83,76 @@ export class ApiLoggingInterceptor implements NestInterceptor {
     req.traceId = traceId;
 
     return next.handle().pipe(
-      tap(async (responseBody) => {
-        const latencyMs = Date.now() - start;
-        const environment =
-          req.headers['x-mediqora-env'] === 'production'
-            ? DeveloperEnvironment.PRODUCTION
-            : DeveloperEnvironment.SANDBOX;
+      tap((responseBody) => {
+        void this.logRequestSafely(req, res, start, traceId, responseBody);
+      }),
+    );
+  }
 
-        const statusCode = Number(res.statusCode || 200);
-        const apiKeyId = req.apiKey?.id;
-        const authSystem = this.resolveAuthSystem(req);
-        const actorType = this.resolveActorType(req);
-        const actorId = this.resolveActorId(req);
+  private async logRequestSafely(
+    req: any,
+    res: any,
+    start: number,
+    traceId: string,
+    responseBody: unknown,
+  ): Promise<void> {
+    try {
+      const latencyMs = Date.now() - start;
+      const environment =
+        req.headers['x-mediqora-env'] === 'production'
+          ? DeveloperEnvironment.PRODUCTION
+          : DeveloperEnvironment.SANDBOX;
 
-        await this.apiLogsService.logRequest({
-          endpoint: req.originalUrl || req.url,
+      const statusCode = Number(res.statusCode || 200);
+      const apiKeyId = req.apiKey?.id;
+      const authSystem = this.resolveAuthSystem(req);
+      const actorType = this.resolveActorType(req);
+      const actorId = this.resolveActorId(req);
+
+      await this.apiLogsService.logRequest({
+        endpoint: req.originalUrl || req.url,
+        method: req.method,
+        statusCode,
+        latencyMs,
+        traceId,
+        apiKeyId,
+        ipAddress: req.ip,
+        userAgent: req.headers['user-agent'],
+        requestBody: req.body,
+        responseBody: responseBody as Record<string, any> | undefined,
+        environment,
+        metadata: {
+          authSystem,
+          actorType,
+          actorId,
+          userType: req?.user?.type || req?.user_type || null,
+          userEmail: req?.user?.email || null,
+        },
+      });
+
+      await this.usageService.trackRequest({
+        apiKeyId,
+        environment,
+        latencyMs,
+        statusCode,
+      });
+
+      const endpoint = req.originalUrl || req.url || '';
+      if (endpoint.includes('/developer')) {
+        this.prometheusMetrics.recordDeveloperApiRequest({
+          endpoint,
           method: req.method,
           statusCode,
           latencyMs,
-          traceId,
-          apiKeyId,
-          ipAddress: req.ip,
-          userAgent: req.headers['user-agent'],
-          requestBody: req.body,
-          responseBody,
           environment,
-          metadata: {
-            authSystem,
-            actorType,
-            actorId,
-            userType: req?.user?.type || req?.user_type || null,
-            userEmail: req?.user?.email || null,
-          },
+          authSystem,
+          actorType,
         });
-
-        await this.usageService.trackRequest({
-          apiKeyId,
-          environment,
-          latencyMs,
-          statusCode,
-        });
-
-        const endpoint = req.originalUrl || req.url || '';
-        if (endpoint.includes('/developer')) {
-          this.prometheusMetrics.recordDeveloperApiRequest({
-            endpoint,
-            method: req.method,
-            statusCode,
-            latencyMs,
-            environment,
-            authSystem,
-            actorType,
-          });
-        }
-      }),
-    );
+      }
+    } catch (error) {
+      this.logger.error(
+        `[ApiLoggingInterceptor] Non-fatal logging failure on ${req?.method || 'UNKNOWN'} ${req?.originalUrl || req?.url || ''}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 }
