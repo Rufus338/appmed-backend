@@ -275,44 +275,41 @@ export class EmailService {
 
   /** Envoie un email générique */
   async sendEmail(options: EmailOptions): Promise<boolean> {
-    try {
-      let content = options.html || options.text || '';
+    let content = options.html || options.text || '';
 
-      // Simple template replacement
-      if (options.template && options.context) {
-        Object.keys(options.context).forEach((key) => {
-          const value = options.context![key];
-          content = content.replace(
-            new RegExp(`{{${key}}}`, 'g'),
-            String(value),
-          );
-        });
-      }
+    // Simple template replacement
+    if (options.template && options.context) {
+      Object.keys(options.context).forEach((key) => {
+        const value = options.context![key];
+        content = content.replace(
+          new RegExp(`{{${key}}}`, 'g'),
+          String(value),
+        );
+      });
+    }
 
-      // ✅ SOLUTION ANTI-BLOCAGE RAILWAY (Port 465/587 bloqué)
-      // On utilise les API HTTP natives sur le port 443 qui ne sont jamais bloquées
+    const resendApiKey =
+      this.config.get<string>('RESEND_API_KEY') || process.env.RESEND_API_KEY;
+    const brevoApiKey =
+      this.config.get<string>('BREVO_API_KEY') || process.env.BREVO_API_KEY;
+    const fromAddress =
+      this.smtpFrom ||
+      this.config.get<string>('RESEND_FROM') ||
+      this.config.get<string>('EMAIL_FROM') ||
+      process.env.RESEND_FROM ||
+      process.env.SMTP_FROM ||
+      'MediQora <contact@mediqora.org>';
+    const senderEmailMatch = fromAddress.match(/<([^>]+)>/);
+    const senderEmail = senderEmailMatch?.[1] ?? fromAddress;
+    const senderName =
+      fromAddress
+        .split('<')[0]
+        ?.trim()
+        .replace(/^['\"]|['\"]$/g, '') || 'MediQora';
 
-      const resendApiKey =
-        this.config.get<string>('RESEND_API_KEY') || process.env.RESEND_API_KEY;
-      const brevoApiKey =
-        this.config.get<string>('BREVO_API_KEY') || process.env.BREVO_API_KEY;
-      const fromAddress =
-        this.smtpFrom ||
-        this.config.get<string>('RESEND_FROM') ||
-        this.config.get<string>('EMAIL_FROM') ||
-        process.env.RESEND_FROM ||
-        process.env.SMTP_FROM ||
-        'MediQora <contact@mediqora.org>';
-      const senderEmailMatch = fromAddress.match(/<([^>]+)>/);
-      const senderEmail = senderEmailMatch?.[1] ?? fromAddress;
-      const senderName =
-        fromAddress
-          .split('<')[0]
-          ?.trim()
-          .replace(/^['\"]|['\"]$/g, '') || 'MediQora';
-
-      // 1. Priorité: RESEND (Très populaire, Node-native)
-      if (resendApiKey) {
+    // 1. Priorité: RESEND (HTTP/443 - jamais bloqué par Railway)
+    if (resendApiKey) {
+      try {
         this.logger.debug(`Envoi via API Resend (HTTP) à ${options.to}`);
         const res = await fetch('https://api.resend.com/emails', {
           method: 'POST',
@@ -330,14 +327,24 @@ export class EmailService {
 
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
-          this.logger.error(`Resend API Error: ${JSON.stringify(errData)}`);
-          throw new Error('Resend rejected the request');
+          this.logger.warn(
+            `⚠️ Resend a rejeté l'email (${res.status}): ${JSON.stringify(errData)} — tentative avec le provider suivant`,
+          );
+          // Fall through to next provider
+        } else {
+          this.logger.log(`✅ Email envoyé via Resend à ${options.to}`);
+          return true;
         }
-        return true;
+      } catch (resendErr) {
+        this.logger.warn(
+          `⚠️ Resend indisponible: ${resendErr instanceof Error ? resendErr.message : resendErr} — tentative avec le provider suivant`,
+        );
       }
+    }
 
-      // 2. Alternative: BREVO (Très utilisé en Europe, ex-Sendinblue)
-      if (brevoApiKey) {
+    // 2. Alternative: BREVO (ex-Sendinblue, HTTP/443)
+    if (brevoApiKey) {
+      try {
         this.logger.debug(`Envoi via API Brevo (HTTP) à ${options.to}`);
         const res = await fetch('https://api.brevo.com/v3/smtp/email', {
           method: 'POST',
@@ -347,10 +354,7 @@ export class EmailService {
             Accept: 'application/json',
           },
           body: JSON.stringify({
-            sender: {
-              name: senderName,
-              email: senderEmail,
-            },
+            sender: { name: senderName, email: senderEmail },
             to: [{ email: options.to }],
             subject: options.subject,
             htmlContent: content,
@@ -359,22 +363,34 @@ export class EmailService {
 
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
-          this.logger.error(`Brevo API Error: ${JSON.stringify(errData)}`);
-          throw new Error('Brevo rejected the request');
+          this.logger.warn(
+            `⚠️ Brevo a rejeté l'email (${res.status}): ${JSON.stringify(errData)} — tentative avec le provider suivant`,
+          );
+          // Fall through to SMTP
+        } else {
+          this.logger.log(`✅ Email envoyé via Brevo à ${options.to}`);
+          return true;
         }
-        return true;
-      }
-
-      // 3. Fallback: SMTP Legacy (Nodemailer - Risque d'être bloqué par Railway)
-      if (!this.transporter) {
+      } catch (brevoErr) {
         this.logger.warn(
-          "⚠️ Envoi d'email ignoré (Aucune API ni SMTP configuré)",
+          `⚠️ Brevo indisponible: ${brevoErr instanceof Error ? brevoErr.message : brevoErr} — tentative avec le provider suivant`,
         );
-        return false;
       }
+    }
 
+    // 3. Fallback: SMTP Legacy (Nodemailer - port 465/587 peut être bloqué sur Railway)
+    if (!this.transporter) {
+      this.logger.error(
+        `❌ Impossible d'envoyer l'email à ${options.to}: aucun provider email configuré (RESEND_API_KEY, BREVO_API_KEY ou variables SMTP manquantes/invalides)`,
+      );
+      throw new InternalServerErrorException(
+        "Échec de l'envoi de l'e-mail: aucun provider email disponible",
+      );
+    }
+
+    try {
       this.logger.debug(
-        `Envoi via SMTP Legacy (Risque de timeout) à ${options.to}`,
+        `Envoi via SMTP Legacy à ${options.to} (attention: peut être bloqué par Railway)`,
       );
       await this.transporter.sendMail({
         from: fromAddress,
@@ -382,9 +398,12 @@ export class EmailService {
         subject: options.subject,
         html: content,
       });
+      this.logger.log(`✅ Email envoyé via SMTP à ${options.to}`);
       return true;
-    } catch (err) {
-      this.logger.error(`Failed to send email: ${err}`);
+    } catch (smtpErr) {
+      this.logger.error(
+        `❌ SMTP a échoué pour ${options.to}: ${smtpErr instanceof Error ? smtpErr.message : smtpErr}`,
+      );
       throw new InternalServerErrorException("Échec de l'envoi de l'e-mail");
     }
   }
