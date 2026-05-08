@@ -186,6 +186,15 @@ export class LegacyCompatibilityService {
       // Récupérer l'ID utilisateur
       const userId = await this.getUserIdFromStructureId(membership.structureId);
 
+      // ✅ BYPASS propriétaire (compte user/structure) : pas de membershipId réel
+      if (!membership.id) {
+        this.logger.log(
+          `[convertMembershipToLegacyStaff] OWNER BYPASS - structureId: ${membership.structureId}`,
+        );
+        const user = await this.userRepository.findOne({ where: { id: userId } });
+        return this.createOwnerStaffAdapter(userId, user);
+      }
+
       // ✅ Migration-safe: résolution tolérante centralisée
       const legacyStaffId = await this.getLegacyStaffIdFromMembership(
         membership.id,
@@ -321,6 +330,37 @@ export class LegacyCompatibilityService {
         membership.hasNursingRoles() || membership.hasRole('PHARMACIEN'),
       canManageStock: () =>
         membership.hasRole('PHARMACIEN') || membership.hasAdminRoles(),
+    };
+  }
+
+  /**
+   * 🏥 Crée un adaptateur Staff "super admin" pour les propriétaires de structure.
+   * Toutes les permissions sont accordées (isOwner bypass).
+   */
+  private createOwnerStaffAdapter(userId: number, user: User | null): any {
+    return {
+      id: 0,
+      publicId: `owner-${userId}`,
+      user: user ?? { id: userId },
+      role: StaffRole.ADMIN_HOPITAL,
+      nom: user?.legalName ?? 'Structure',
+      prenom: 'Propriétaire',
+      email: user?.email ?? `owner-${userId}@system.local`,
+      password: '**OWNER**',
+      telephone: 'N/A',
+      positionTitle: 'Propriétaire Hôpital',
+      matricule: `OWNER-${userId}`,
+      isActive: true,
+      isDeleted: false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      // Toutes les permissions accordées pour le propriétaire
+      getDisplayName: () => user?.legalName ?? `Propriétaire ${userId}`,
+      canManageStaff: () => true,
+      canAccessPatientData: () => true,
+      canPrescribe: () => true,
+      canDispense: () => true,
+      canManageStock: () => true,
     };
   }
 
