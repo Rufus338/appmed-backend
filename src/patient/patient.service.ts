@@ -110,7 +110,7 @@ export class PatientService {
         action: AuditAction.CREATE,
         resourceType: AuditResourceType.PATIENT,
         resourceId: savedPatient.id,
-        staffId: staff.id,
+        staffId: isOwner ? undefined : staff.id,
         userId: staff.user.id,
         endpoint: '/api/patients',
         httpMethod: 'POST',

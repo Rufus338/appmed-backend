@@ -2,6 +2,7 @@ import {
   CanActivate,
   ExecutionContext,
   Injectable,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
@@ -10,6 +11,8 @@ import { QUOTA_MODULE_METADATA_KEY, QuotaModuleType } from '../quota.types';
 
 @Injectable()
 export class QuotaGuard implements CanActivate {
+  private readonly logger = new Logger(QuotaGuard.name);
+
   constructor(
     private readonly reflector: Reflector,
     private readonly quotaService: QuotaService,
@@ -26,6 +29,14 @@ export class QuotaGuard implements CanActivate {
     }
 
     const request = context.switchToHttp().getRequest();
+
+    if (request?.user?.isOwner) {
+      this.logger.log(
+        `[QuotaGuard] ✅ OWNER BYPASS - module ${quotaModule} ignoré pour le propriétaire`,
+      );
+      return true;
+    }
+
     const userId =
       Number(request?.user?.sub) ||
       Number(request?.user?.id) ||

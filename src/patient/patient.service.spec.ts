@@ -22,10 +22,14 @@ import { CursorPaginationService } from '../common/pagination/cursor-pagination.
 import { AuditService } from '../audit/audit.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { DashboardCacheService } from '../dashboard/dashboard-cache.service';
+import { QuotaService } from '../quota/services/quota.service';
 
 describe('PatientService', () => {
   let service: PatientService;
   let patientRepo: Repository<Patient>;
+  let auditService: { logAsync: jest.Mock };
+  let dashboardCacheService: { invalidateDashboardCache: jest.Mock };
+  let quotaService: { executeWithQuota: jest.Mock };
 
   const mockUser: User = {
     id: 1,
@@ -139,6 +143,19 @@ describe('PatientService', () => {
     },
   };
 
+  const mockAuditService = {
+    logAsync: jest.fn().mockResolvedValue(undefined),
+  };
+
+  const mockDashboardCacheService = {
+    invalidateStats: jest.fn(),
+    invalidateDashboardCache: jest.fn().mockResolvedValue(undefined),
+  };
+
+  const mockQuotaService = {
+    executeWithQuota: jest.fn(),
+  };
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -183,9 +200,7 @@ describe('PatientService', () => {
         },
         {
           provide: AuditService,
-          useValue: {
-            logAsync: jest.fn(),
-          },
+          useValue: mockAuditService,
         },
         {
           provide: CACHE_MANAGER,
@@ -198,16 +213,20 @@ describe('PatientService', () => {
         },
         {
           provide: DashboardCacheService,
-          useValue: {
-            invalidateStats: jest.fn(),
-            invalidateDashboardCache: jest.fn().mockResolvedValue(undefined),
-          },
+          useValue: mockDashboardCacheService,
+        },
+        {
+          provide: QuotaService,
+          useValue: mockQuotaService,
         },
       ],
     }).compile();
 
     service = module.get<PatientService>(PatientService);
     patientRepo = module.get<Repository<Patient>>(getRepositoryToken(Patient));
+    auditService = module.get(AuditService);
+    dashboardCacheService = module.get(DashboardCacheService);
+    quotaService = module.get(QuotaService);
   });
 
   afterEach(() => {
@@ -232,15 +251,124 @@ describe('PatientService', () => {
         createdByStaffId: mockStaff.id,
       };
       const savedPatient = { id: 1, ...patientData };
+      const transactionalRepo = {
+        create: jest.fn().mockReturnValue(patientData as any),
+        save: jest.fn().mockResolvedValue(savedPatient as any),
+      };
+      const transactionalManager = {
+        getRepository: jest.fn().mockReturnValue(transactionalRepo),
+      };
+
+      mockQuotaService.executeWithQuota.mockImplementation(
+        async (_userId: number, _module: unknown, callback: (tx: any) => Promise<any>) =>
+          callback(transactionalManager),
+      );
+
+      const result = await service.create(createDto, mockStaff);
+
+      expect(quotaService.executeWithQuota).toHaveBeenCalledWith(
+        mockStaff.user.id,
+        'patients',
+        expect.any(Function),
+      );
+      expect(transactionalRepo.create).toHaveBeenCalledWith(patientData);
+      expect(transactionalRepo.save).toHaveBeenCalledWith(patientData);
+      expect(auditService.logAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resourceId: savedPatient.id,
+          staffId: mockStaff.id,
+          userId: mockStaff.user.id,
+        }),
+      );
+      expect(dashboardCacheService.invalidateDashboardCache).toHaveBeenCalledWith(
+        mockStaff.user.id,
+      );
+      expect((result.data as any)?.firstName).toEqual(createDto.firstName);
+    });
+
+    it('should bypass quota for owner accounts and avoid legacy staffId in audit', async () => {
+      const ownerStaff = {
+        ...mockStaff,
+        id: 0,
+        role: 'ADMIN_HOPITAL',
+        isOwner: true,
+      } as any;
+
+      const createDto: CreatePatientDto = {
+        firstName: 'Owner',
+        lastName: 'Patient',
+        dateOfBirth: '1990-01-01',
+        address: 'Kinshasa',
+        phone: '555123456',
+        gender: Gender.MALE,
+      };
+
+      const patientData = {
+        ...createDto,
+        user: { id: mockStaff.user.id },
+        createdByStaffId: undefined,
+      };
+      const savedPatient = { id: 77, ...patientData };
 
       mockPatientRepo.create.mockReturnValue(patientData as any);
       mockPatientRepo.save.mockResolvedValue(savedPatient as any);
 
-      const result = await service.create(createDto, mockStaff);
+      const result = await service.create(createDto, ownerStaff);
 
+      expect(quotaService.executeWithQuota).not.toHaveBeenCalled();
       expect(mockPatientRepo.create).toHaveBeenCalledWith(patientData);
       expect(mockPatientRepo.save).toHaveBeenCalledWith(patientData);
-      expect((result.data as any)?.firstName).toEqual(createDto.firstName);
+      expect(auditService.logAsync).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resourceId: savedPatient.id,
+          staffId: undefined,
+          userId: mockStaff.user.id,
+        }),
+      );
+      expect((result.data as any)?.id).toEqual(savedPatient.id);
+    });
+
+    it('should keep patient creation successful when audit and cache invalidation fail', async () => {
+      const createDto: CreatePatientDto = {
+        firstName: 'Grace',
+        lastName: 'Hopper',
+        dateOfBirth: '1990-01-01',
+        address: 'Paris',
+        phone: '555123456',
+        gender: Gender.FEMALE,
+      };
+
+      const patientData = {
+        ...createDto,
+        user: { id: mockStaff.user.id },
+        createdByStaffId: mockStaff.id,
+      };
+      const savedPatient = { id: 5, ...patientData };
+      const transactionalRepo = {
+        create: jest.fn().mockReturnValue(patientData as any),
+        save: jest.fn().mockResolvedValue(savedPatient as any),
+      };
+      const transactionalManager = {
+        getRepository: jest.fn().mockReturnValue(transactionalRepo),
+      };
+
+      mockQuotaService.executeWithQuota.mockImplementation(
+        async (_userId: number, _module: unknown, callback: (tx: any) => Promise<any>) =>
+          callback(transactionalManager),
+      );
+      mockAuditService.logAsync.mockRejectedValueOnce(new Error('audit failed'));
+      mockDashboardCacheService.invalidateDashboardCache.mockRejectedValueOnce(
+        new Error('cache failed'),
+      );
+
+      const result = await service.create(createDto, mockStaff);
+
+      expect(result.data).toEqual(
+        expect.objectContaining({
+          id: savedPatient.id,
+          firstName: savedPatient.firstName,
+        }),
+      );
     });
   });
 
