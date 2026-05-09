@@ -37,7 +37,9 @@ export class TransferPermissionGuard implements CanActivate {
 
     // ✅ BYPASS pour propriétaires de structure (comptes user/structure)
     if (request.user?.isOwner) {
-      this.logger.log('[TransferPermissionGuard] ✅ OWNER BYPASS - accès propriétaire');
+      this.logger.log(
+        '[TransferPermissionGuard] ✅ OWNER BYPASS - accès propriétaire',
+      );
       return true;
     }
 
@@ -45,22 +47,28 @@ export class TransferPermissionGuard implements CanActivate {
     const membership: StaffMembership = request.user?.membership;
 
     if (!membership) {
-      this.logger.warn(`[TransferPermissionGuard] Membership manquant pour ${request.url}`);
-      throw new ForbiddenException('Informations du membership non disponibles');
+      this.logger.warn(
+        `[TransferPermissionGuard] Membership manquant pour ${request.url}`,
+      );
+      throw new ForbiddenException(
+        'Informations du membership non disponibles',
+      );
     }
 
     // ✅ Obtenir les rôles actifs du membership
     const activeRoles = membership.getActiveRoles();
-    const userRoles = activeRoles.map(role => role.role as StaffRole);
+    const userRoles = activeRoles.map((role) => role.role as StaffRole);
 
     const allowedRoles = TRANSFER_PERMISSIONS[requiredAction];
 
     // ✅ Vérifier si l'utilisateur a au moins un des rôles autorisés
-    const hasRequiredRole = userRoles.some(role => allowedRoles.includes(role));
+    const hasRequiredRole = userRoles.some((role) =>
+      allowedRoles.includes(role),
+    );
 
     if (!hasRequiredRole) {
       this.logger.warn(
-        `[TransferPermissionGuard] Accès refusé - Action: ${requiredAction}, Rôles autorisés: [${allowedRoles.join(', ')}], Rôles utilisateur: [${userRoles.join(', ')}]`
+        `[TransferPermissionGuard] Accès refusé - Action: ${requiredAction}, Rôles autorisés: [${allowedRoles.join(', ')}], Rôles utilisateur: [${userRoles.join(', ')}]`,
       );
       throw new ForbiddenException(
         `Action non autorisée. Rôles autorisés : ${allowedRoles.join(', ')}. Vos rôles : ${userRoles.join(', ')}`,
@@ -70,5 +78,3 @@ export class TransferPermissionGuard implements CanActivate {
     return true;
   }
 }
-
-

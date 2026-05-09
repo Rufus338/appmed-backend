@@ -85,13 +85,29 @@ export class PatientService {
     // ✅ OWNER BYPASS: les propriétaires de structure ne sont pas soumis aux quotas
     let savedPatient: any;
     if (isOwner) {
-      const patient = this.patientRepo.create({
-        ...dto,
-        user: { id: tenantUserId },
-        createdByStaffId: undefined,
-      });
-      const _saved = await this.patientRepo.save(patient);
-      savedPatient = Array.isArray(_saved) ? _saved[0] : _saved;
+      try {
+        // ✅ Utiliser une transaction pour la cohérence (identique au chemin staff)
+        savedPatient = await this.patientRepo.manager.transaction(
+          async (tx) => {
+            const patientData: any = {
+              ...dto,
+              user: { id: tenantUserId } as any,
+            };
+            // ✅ Ne PAS passer createdByStaffId: undefined explicitement
+            // Laisser TypeORM/PostgreSQL utiliser la valeur par défaut (NULL) de la colonne nullable
+            const patient = tx.getRepository(Patient).create(patientData);
+            const _saved = await tx.getRepository(Patient).save(patient);
+            return Array.isArray(_saved) ? _saved[0] : _saved;
+          },
+        );
+      } catch (ownerSaveError) {
+        // ✅ Logging détaillé pour diagnostiquer les erreurs de création par le propriétaire
+        this.logger.error(
+          `[PatientService] ❌ OWNER patient creation FAILED - userId: ${tenantUserId}, error: ${ownerSaveError instanceof Error ? ownerSaveError.message : String(ownerSaveError)}`,
+          ownerSaveError instanceof Error ? ownerSaveError.stack : undefined,
+        );
+        throw ownerSaveError;
+      }
     } else {
       savedPatient = await this.quotaService.executeWithQuota(
         tenantUserId,

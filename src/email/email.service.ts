@@ -281,10 +281,7 @@ export class EmailService {
     if (options.template && options.context) {
       Object.keys(options.context).forEach((key) => {
         const value = options.context![key];
-        content = content.replace(
-          new RegExp(`{{${key}}}`, 'g'),
-          String(value),
-        );
+        content = content.replace(new RegExp(`{{${key}}}`, 'g'), String(value));
       });
     }
 
