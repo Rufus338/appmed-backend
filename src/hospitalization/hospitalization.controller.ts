@@ -152,7 +152,6 @@ export class HospitalizationController {
   @ApiOperation({ summary: 'Create a new hospitalization' })
   async create(
     @Body() createHospitalizationDto: CreateHospitalizationDto,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(
@@ -194,7 +193,6 @@ export class HospitalizationController {
   @ApiOperation({ summary: 'Delete a hospitalization' })
   async delete(
     @Param('id', ParseIntPipe) id: number,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(

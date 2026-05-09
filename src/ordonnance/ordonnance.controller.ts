@@ -167,7 +167,6 @@ export class OrdonnanceController {
   @ApiBody({ type: CreateOrdonnanceDto })
   async create(
     @Body() createDto: CreateOrdonnanceDto,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(
@@ -194,7 +193,6 @@ export class OrdonnanceController {
   async createForFollowUp(
     @Param('followUpId', ParseIntPipe) followUpId: number,
     @Body() createDto: CreateOrdonnanceDto,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(
@@ -220,7 +218,6 @@ export class OrdonnanceController {
   async update(
     @Param('id', ParseIntPipe) id: number,
     @Body() updateDto: UpdateOrdonnanceDto,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(
@@ -257,7 +254,6 @@ export class OrdonnanceController {
   @ApiOperation({ summary: 'Supprimer une ordonnance' })
   async remove(
     @Param('id', ParseIntPipe) id: number,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(

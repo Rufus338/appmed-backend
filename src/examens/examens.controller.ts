@@ -73,7 +73,6 @@ export class ExamensController {
   @ApiOperation({ summary: 'Créer un examen pour une consultation' })
   async createExamen(
     @Body() dto: CreateExamenDto,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     // ✅ SÉCURITÉ: Ne plus avaler les erreurs en 200 OK (fuite d'info + masquage d'erreurs)
@@ -97,7 +96,6 @@ export class ExamensController {
   async createExamenForFollowUp(
     @Param('followUpId', ParseIntPipe) followUpId: number,
     @Body() dto: CreateExamenDto,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     // ✅ SÉCURITÉ: Ne plus avaler les erreurs en 200 OK
@@ -122,7 +120,6 @@ export class ExamensController {
   async updateExamen(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateExamenDto,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(
@@ -834,7 +831,6 @@ export class ExamensController {
   @ApiOperation({ summary: 'Supprimer un examen' })
   async deleteExamen(
     @Param('id', ParseIntPipe) id: number,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(

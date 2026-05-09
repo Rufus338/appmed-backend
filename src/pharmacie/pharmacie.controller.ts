@@ -119,7 +119,6 @@ export class PharmacieController {
   @ApiOperation({ summary: 'Supprimer un médicament (ADMIN_LOCAL uniquement)' })
   async deleteMedicament(
     @Param('id', ParseIntPipe) id: number,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
@@ -188,7 +187,6 @@ export class PharmacieController {
   @ApiOperation({ summary: 'Créer une entrée de stock' })
   async createEntree(
     @Body() dto: CreateEntreeDto,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
@@ -204,7 +202,6 @@ export class PharmacieController {
   @ApiOperation({ summary: 'Valider une entrée de stock' })
   async validerEntree(
     @Param('id', ParseIntPipe) id: number,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
@@ -223,7 +220,6 @@ export class PharmacieController {
   @ApiOperation({ summary: 'Créer une dispensation' })
   async creerDispensation(
     @Body() dto: CreateDispensationDto,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
@@ -240,7 +236,6 @@ export class PharmacieController {
   async dispenser(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: DispenserDto,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);

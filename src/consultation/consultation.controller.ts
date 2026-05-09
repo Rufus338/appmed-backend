@@ -80,7 +80,6 @@ export class ConsultationController {
   })
   @ApiResponse({ status: 403, description: 'Accès refusé' })
   async create(
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
     @Body() dto: CreateConsultationDto,
   ) {
@@ -207,7 +206,6 @@ export class ConsultationController {
   async update(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateConsultationDto,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(
@@ -239,7 +237,6 @@ export class ConsultationController {
   @ApiResponse({ status: 403, description: 'Accès refusé' })
   async remove(
     @Param('id', ParseIntPipe) id: number,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(
@@ -270,7 +267,6 @@ export class ConsultationController {
   @ApiResponse({ status: 404, description: 'Consultation non trouvée' })
   async validerConsultation(
     @Param('id', ParseIntPipe) id: number,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
     @Body() dto: ValiderConsultationDto,
   ) {

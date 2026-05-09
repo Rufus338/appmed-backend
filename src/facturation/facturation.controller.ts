@@ -59,7 +59,6 @@ export class FacturationController {
   @ApiOperation({ summary: 'Créer une facture manuelle' })
   async createFacture(
     @Body() dto: CreateFactureDto,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(
@@ -123,7 +122,6 @@ export class FacturationController {
   async updateFacture(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: Partial<CreateFactureDto>,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(
@@ -144,7 +142,6 @@ export class FacturationController {
   @ApiOperation({ summary: 'Supprimer une facture (brouillon uniquement)' })
   async deleteFacture(
     @Param('id', ParseIntPipe) id: number,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(
@@ -161,7 +158,6 @@ export class FacturationController {
   @ApiOperation({ summary: 'Valider une facture' })
   async validerFacture(
     @Param('id', ParseIntPipe) id: number,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(
@@ -181,7 +177,6 @@ export class FacturationController {
   @ApiOperation({ summary: 'Générer facture depuis dispensation' })
   async genererFactureDispensation(
     @Param('dispensationId', ParseIntPipe) dispensationId: number,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(
@@ -201,7 +196,6 @@ export class FacturationController {
   @ApiOperation({ summary: 'Enregistrer un paiement' })
   async enregistrerPaiement(
     @Body() dto: CreatePaiementDto,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(
@@ -238,7 +232,6 @@ export class FacturationController {
   async appliquerRemise(
     @Param('factureId', ParseIntPipe) factureId: number,
     @Body() dto: CreateRemiseDto,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(
