@@ -86,7 +86,6 @@ export class PatientController {
   })
   @ApiResponse({ status: 403, description: 'Accès refusé' })
   async create(
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
     @Body() dto: CreatePatientDto,
   ) {
@@ -227,7 +226,6 @@ export class PatientController {
   @ApiResponse({ status: 404, description: 'Patient non trouvé' })
   async findOne(
     @Param('id', ParseIntPipe) id: number,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const staff =
@@ -263,7 +261,6 @@ export class PatientController {
   async update(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdatePatientDto,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const staff =
@@ -302,7 +299,6 @@ export class PatientController {
   })
   async remove(
     @Param('id', ParseIntPipe) id: number,
-    @GetIdentity() identity: Identity,
     @GetMembership() membership: StaffMembership,
   ) {
     const staff =
