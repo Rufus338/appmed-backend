@@ -21,10 +21,12 @@ import { CursorPaginationService } from '../common/pagination/cursor-pagination.
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { DashboardCacheService } from '../dashboard/dashboard-cache.service';
 import { NotificationService } from '../notification/notification.service';
+import { QuotaService } from '../quota/services/quota.service';
 
 describe('ConsultationService', () => {
   let service: ConsultationService;
   let consultationRepo: any;
+  let membershipRepo: any;
   let patientRepo: any;
   let examenRepo: any;
   let ordonnanceRepo: any;
@@ -35,6 +37,7 @@ describe('ConsultationService', () => {
   let departmentRepo: any;
   let module: TestingModule;
   let cursorPaginationService: any;
+  let quotaService: any;
 
   beforeEach(async () => {
     // Créer des mocks plus simples avec les méthodes nécessaires
@@ -89,6 +92,21 @@ describe('ConsultationService', () => {
 
     configService = {
       get: jest.fn().mockReturnValue('test-value'),
+    };
+
+    quotaService = {
+      executeWithQuota: jest.fn(
+        async (
+          _userId: number,
+          _module: unknown,
+          callback: (manager: {
+            getRepository: (entity: unknown) => typeof consultationRepo;
+          }) => Promise<unknown>,
+        ) =>
+          callback({
+            getRepository: () => consultationRepo,
+          }),
+      ),
     };
 
     module = await Test.createTestingModule({
@@ -202,11 +220,23 @@ describe('ConsultationService', () => {
             createNotification: jest.fn(),
           },
         },
+        {
+          provide: QuotaService,
+          useValue: quotaService,
+        },
       ],
     }).compile();
 
     service = module.get(ConsultationService);
     cursorPaginationService = module.get(CursorPaginationService);
+    membershipRepo = module.get(getRepositoryToken(StaffMembership));
+  });
+
+  const buildConsultationQueryBuilder = (consultation: any) => ({
+    leftJoinAndSelect: jest.fn().mockReturnThis(),
+    where: jest.fn().mockReturnThis(),
+    andWhere: jest.fn().mockReturnThis(),
+    getOne: jest.fn().mockResolvedValue(consultation),
   });
 
   it('doit lever ForbiddenException si accès interdit', async () => {
@@ -440,6 +470,11 @@ describe('ConsultationService', () => {
     const result = await service.getExamensByConsultationId(1, 2);
     expect(result.data).toEqual(mockExamens);
     expect(result.message).toMatch(/Examens liés/);
+    expect(examenRepo.find).toHaveBeenCalledWith({
+      where: { consultationId: 1 },
+      relations: ['patient', 'prescripteurMembership'],
+      order: { createdAt: 'DESC' },
+    });
   });
 
   it("doit récupérer les ordonnances d'une consultation", async () => {
@@ -459,5 +494,91 @@ describe('ConsultationService', () => {
     const result = await service.getOrdonnancesByConsultationId(1, 2);
     expect(result.data).toEqual(mockOrdonnances);
     expect(result.message).toMatch(/Ordonnances liées/);
+  });
+
+  it('autorise la 3e modification si le même créateur revient avec un autre membership de la même identité', async () => {
+    const consultation = {
+      id: 1,
+      createdByMembershipId: 'membership-createur-1',
+      createdByMembership: {
+        id: 'membership-createur-1',
+        identityId: 'identity-createur',
+      },
+      updateCount: 2,
+      motifEtPlaintes: 'Ancien motif',
+      user: { id: 2 },
+    } as any;
+    const queryBuilder = buildConsultationQueryBuilder(consultation);
+    consultationRepo.createQueryBuilder.mockReturnValue(queryBuilder as any);
+    consultationRepo.save.mockImplementation(async (entity: any) => entity);
+
+    const membership = {
+      id: 'membership-createur-2',
+      identityId: 'identity-createur',
+    } as any;
+
+    const result = await service.update(
+      1,
+      { motifEtPlaintes: 'Nouveau motif' } as any,
+      membership,
+      2,
+    );
+
+    expect(consultationRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        motifEtPlaintes: 'Nouveau motif',
+        updateCount: 3,
+      }),
+    );
+    expect(result.data.updateCount).toBe(3);
+  });
+
+  it("refuse la modification si l'identité authentifiée est différente, même pour un admin", async () => {
+    const consultation = {
+      id: 1,
+      createdByMembershipId: 'membership-createur-1',
+      createdByMembership: {
+        id: 'membership-createur-1',
+        identityId: 'identity-createur',
+      },
+      updateCount: 1,
+      user: { id: 2 },
+    } as any;
+    const queryBuilder = buildConsultationQueryBuilder(consultation);
+    consultationRepo.createQueryBuilder.mockReturnValue(queryBuilder as any);
+
+    const membership = {
+      id: 'membership-admin',
+      identityId: 'identity-admin',
+      hasAdminRoles: () => true,
+    } as any;
+
+    await expect(
+      service.update(1, { motifEtPlaintes: 'Interdit' } as any, membership, 2),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('refuse toute 4e modification', async () => {
+    const consultation = {
+      id: 1,
+      createdByMembershipId: 'membership-createur-1',
+      createdByMembership: {
+        id: 'membership-createur-1',
+        identityId: 'identity-createur',
+      },
+      updateCount: 3,
+      user: { id: 2 },
+    } as any;
+    const queryBuilder = buildConsultationQueryBuilder(consultation);
+    consultationRepo.createQueryBuilder.mockReturnValue(queryBuilder as any);
+
+    const membership = {
+      id: 'membership-createur-2',
+      identityId: 'identity-createur',
+    } as any;
+
+    await expect(
+      service.update(1, { motifEtPlaintes: 'Trop tard' } as any, membership, 2),
+    ).rejects.toThrow(ForbiddenException);
   });
 });

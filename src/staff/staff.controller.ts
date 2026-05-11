@@ -524,6 +524,47 @@ export class StaffController {
   }
 
   /**
+   * 🔐 DELETE /staff/membership/:membershipId - Révoquer un membre dans cette structure
+   * Archive uniquement le membership de la structure courante.
+   * ✅ L'identité globale du compte est conservée pour les autres structures/hôpitaux.
+   */
+  @Delete('membership/:membershipId')
+  @RequiredRoles(...STAFF_MANAGEMENT_ROLES)
+  @ApiOperation({
+    summary: "Révoquer un membre du staff dans cet hôpital",
+    description:
+      "Archive uniquement le StaffMembership de la structure courante. L'identité globale du compte et les autres memberships éventuels restent actifs.",
+  })
+  @ApiParam({
+    name: 'membershipId',
+    type: String,
+    description:
+      "UUID du StaffMembership à archiver sans supprimer l'identité globale",
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Membership archivé avec succès, identité globale conservée',
+  })
+  async archiveMembership(
+    @Param('membershipId') membershipId: string,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const structureId = membership?.structureId;
+    if (!structureId) {
+      throw new UnauthorizedException('Contexte structure manquant');
+    }
+
+    const userId = await this.getUserIdFromStructureId(structureId);
+    return this.staffService.archiveMembership(
+      membershipId,
+      userId,
+      structureId,
+      membership,
+    );
+  }
+
+  /**
    * 🔐 POST /staff/memberships/:membershipId/roles - Assigner un rôle à un membership
    * Permet à un administrateur d'assigner un rôle avec scope et tempolarité
    * Réservé aux administrateurs système et directeurs médicaux
@@ -746,21 +787,28 @@ export class StaffController {
   })
   @ApiParam({
     name: 'id',
-    type: Number,
-    description: 'ID du membre du staff à archiver',
+    type: String,
+    description:
+      'Identifiant du staff à archiver (ID numérique legacy, UUID membership ou UUID identity)',
   })
   @ApiResponse({
     status: 200,
-    description: 'Staff archivé avec succès',
+    description:
+      'Staff archivé avec succès (UUID = membership archivé, identité conservée)',
   })
   @ApiResponse({ status: 404, description: 'Staff non trouvé' })
   @ApiResponse({ status: 403, description: 'Accès refusé - Admin requis' })
   async remove(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id') id: string,
     @GetMembership() membership: StaffMembership,
   ) {
-    const userId = await this.getUserIdFromStructureId(membership.structureId);
-    return this.staffService.remove(id, userId);
+    const structureId = membership?.structureId;
+    if (!structureId) {
+      throw new UnauthorizedException('Contexte structure manquant');
+    }
+
+    const userId = await this.getUserIdFromStructureId(structureId);
+    return this.staffService.removeByIdentifier(id, userId, structureId, membership);
   }
 
   // ✅ STATISTIQUES - Direction médicale uniquement

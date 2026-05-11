@@ -12,7 +12,7 @@ export class PasswordHistory {
   @PrimaryGeneratedColumn()
   id!: number;
 
-  @ManyToOne(() => User, (user) => user.passwordHistory, {
+  @ManyToOne(() => User, (user: User) => user.passwordHistory, {
     onDelete: 'CASCADE',
   })
   user!: User;

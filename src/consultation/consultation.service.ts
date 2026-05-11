@@ -9,7 +9,7 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, SelectQueryBuilder } from 'typeorm';
 import { Consultation } from './consultation.entity';
 import { CreateConsultationDto } from './dto/create-consultation.dto';
 import { UpdateConsultationDto } from './dto/update-consultation.dto';
@@ -303,17 +303,7 @@ export class ConsultationService {
     );
 
     // ✅ OPTIMISATION SQL: QueryBuilder avec joins optimisés pour éviter N+1
-    const queryBuilder = this.consultationRepo
-      .createQueryBuilder('consultation')
-      .leftJoinAndSelect('consultation.patient', 'patient')
-      .leftJoinAndSelect('consultation.medecin', 'medecin')
-      .leftJoinAndSelect('medecin.identity', 'medecinIdentity')
-      .leftJoinAndSelect('consultation.user', 'user')
-      .where('consultation.userId = :userId', { userId }); // ✅ Utilise idx_consultation_user_id
-
-    applyDepartmentScopeToQuery(queryBuilder, membership, [
-      'consultation.departmentId',
-    ]);
+    const queryBuilder = this.buildScopedConsultationQuery(userId, membership);
 
     // ✅ Filtres avec index
     if (dto.search) {
@@ -432,18 +422,8 @@ export class ConsultationService {
     }
 
     // ✅ QueryBuilder optimisé avec joins pour éviter N+1
-    const queryBuilder = this.consultationRepo
-      .createQueryBuilder('consultation')
-      .leftJoinAndSelect('consultation.patient', 'patient')
-      .leftJoinAndSelect('consultation.medecin', 'medecin')
-      .leftJoinAndSelect('medecin.identity', 'medecinIdentity')
-      .leftJoinAndSelect('consultation.user', 'user')
-      .where('consultation.id = :id', { id })
-      .andWhere('consultation.userId = :userId', { userId }); // ✅ Isolation tenant stricte
-
-    applyDepartmentScopeToQuery(queryBuilder, membership, [
-      'consultation.departmentId',
-    ]);
+    const queryBuilder = this.buildScopedConsultationQuery(userId, membership)
+      .andWhere('consultation.id = :id', { id });
 
     const consultation = await queryBuilder.getOne();
 
@@ -476,18 +456,8 @@ export class ConsultationService {
     userId: number,
   ) {
     // ✅ QueryBuilder optimisé
-    const queryBuilder = this.consultationRepo
-      .createQueryBuilder('consultation')
-      .leftJoinAndSelect('consultation.patient', 'patient')
-      .leftJoinAndSelect('consultation.medecin', 'medecin')
-      .leftJoinAndSelect('medecin.identity', 'medecinIdentity')
-      .leftJoinAndSelect('consultation.user', 'user')
-      .where('consultation.id = :id', { id })
-      .andWhere('consultation.userId = :userId', { userId });
-
-    applyDepartmentScopeToQuery(queryBuilder, membership, [
-      'consultation.departmentId',
-    ]);
+    const queryBuilder = this.buildScopedConsultationQuery(userId, membership)
+      .andWhere('consultation.id = :id', { id });
 
     const consultation = await queryBuilder.getOne();
 
@@ -502,41 +472,38 @@ export class ConsultationService {
       );
     }
 
-    const isCreator = consultation.createdByMembershipId === membership.id;
-    const isAdminLocal = membership.hasAdminRoles();
+    const creatorIdentityId =
+      await this.resolveConsultationCreatorIdentityId(consultation);
+    const requesterIdentityId =
+      membership.identityId ?? membership.identity?.id ?? null;
 
-    // Hybride: permettre aux admins d'overrider uniquement si ils appartiennent
-    // à la même structure que le créateur de la consultation.
-    let isSameStructure = false;
-    if (isAdminLocal) {
-      try {
-        const creatorMembership = await this.membershipRepo.findOne({
-          where: { id: consultation.createdByMembershipId },
-        });
-        isSameStructure =
-          !!creatorMembership &&
-          creatorMembership.structureId === membership.structureId;
-      } catch (e) {
-        this.logger.debug(
-          'Impossible de récupérer le membership du créateur pour vérification de structure',
-          e instanceof Error ? e.message : String(e),
-        );
-      }
+    if (!creatorIdentityId) {
+      throw new BadRequestException(
+        'Consultation invalide: identité du créateur introuvable',
+      );
     }
 
-    if (!isCreator && !(isAdminLocal && isSameStructure)) {
+    if (!requesterIdentityId) {
+      throw new ForbiddenException(
+        "Identité du membre authentifié introuvable. Accès refusé.",
+      );
+    }
+
+    const isCreator = creatorIdentityId === requesterIdentityId;
+
+    if (!isCreator) {
       this.logger.warn(
-        `Tentative de modification non autorisée: consultation ${id} par membership ${membership.id} (créateur: ${consultation.createdByMembershipId})`,
+        `Tentative de modification non autorisée: consultation ${id} par membership ${membership.id} (identity ${requesterIdentityId}) - créateur membership ${consultation.createdByMembershipId} (identity ${creatorIdentityId})`,
       );
       throw new ForbiddenException(
-        'Vous ne pouvez modifier que les consultations que vous avez créées.',
+        "Seul l'utilisateur ayant créé cette consultation peut la modifier.",
       );
     }
 
-    // ✅ LIMITE 2 MODIFICATIONS PAR CONSULTATION
-    if ((consultation.updateCount ?? 0) >= 2) {
+    // ✅ LIMITE 3 MODIFICATIONS PAR CONSULTATION
+    if ((consultation.updateCount ?? 0) >= 3) {
       throw new ForbiddenException(
-        "Cette consultation a déjà atteint la limite de 2 modifications. Aucune modification supplémentaire n'est possible.",
+        "Cette consultation a déjà atteint la limite de 3 modifications. Aucune modification supplémentaire n'est possible.",
       );
     }
 
@@ -726,7 +693,7 @@ export class ConsultationService {
   ) {
     const consultation = await this.consultationRepo.findOne({
       where: { id: consultationId, user: { id: userId } },
-      relations: ['examens', 'department'],
+      relations: ['department'],
     });
 
     if (!consultation) {
@@ -753,24 +720,10 @@ export class ConsultationService {
       // Cette vérification sera faite dans le service Examens lors de la création
     }
 
-    // If the consultation entity already includes examens, return them.
-    if (
-      Array.isArray((consultation as any).examens) &&
-      (consultation as any).examens.length > 0
-    ) {
-      return {
-        message: 'Examens liés à la consultation',
-        data: (consultation as any).examens,
-      };
-    }
-
-    // Otherwise, query the examens repository (tests often mock this path)
-    // ✅ FIX: Examen n'a pas de relation directe avec User
-    // L'isolation tenant est garantie via la Consultation (déjà vérifiée ligne 402)
-    // Si la consultation appartient au tenant, ses examens aussi
     const examens = await this.examenRepo.find({
-      where: { consultation: { id: consultationId } },
-      relations: ['consultation', 'patient', 'prescripteur'],
+      where: { consultationId },
+      relations: ['patient', 'prescripteurMembership'],
+      order: { createdAt: 'DESC' },
     });
 
     return {
@@ -834,6 +787,7 @@ export class ConsultationService {
       .createQueryBuilder('consultation')
       .leftJoinAndSelect('consultation.patient', 'patient')
       .leftJoinAndSelect('consultation.medecin', 'medecin')
+      .leftJoinAndSelect('medecin.identity', 'medecinIdentity')
       .where('consultation.userId = :userId', { userId });
 
     if (search) {
@@ -871,7 +825,7 @@ export class ConsultationService {
     const csvRows = consultations.map((consultation) => [
       consultation.id,
       `${consultation.patient?.firstName} ${consultation.patient?.lastName}`,
-      consultation.medecin ? `${consultation.medecin.id}` : 'N/A', // ✅ StaffMembership n'a pas nom/prenom directement
+      this.getMembershipDisplayName(consultation.medecin) || 'Médecin non renseigné',
       consultation.motifEtPlaintes || '',
       consultation.histoireMaladie || '',
       consultation.createdAt,
@@ -888,7 +842,7 @@ export class ConsultationService {
   async exportPdf(id: number, userId: number): Promise<Buffer> {
     const consultation = await this.consultationRepo.findOne({
       where: { id, user: { id: userId } },
-      relations: ['patient', 'medecin', 'user'],
+      relations: ['patient', 'medecin', 'medecin.identity', 'user'],
     });
 
     if (!consultation) {
@@ -899,12 +853,101 @@ export class ConsultationService {
     // Dans un vrai système, vous utiliseriez une librairie comme puppeteer
     const pdfContent = `Consultation ${consultation.id}
 Patient: ${consultation.patient?.firstName} ${consultation.patient?.lastName}
-Médecin Membership ID: ${consultation.medecin?.id || 'N/A'}
+  Médecin: ${this.getMembershipDisplayName(consultation.medecin) || 'Médecin non renseigné'}
 Motif et Plaintes: ${consultation.motifEtPlaintes || 'N/A'}
 Histoire: ${consultation.histoireMaladie || 'N/A'}
 Date: ${consultation.createdAt}`;
 
     return Buffer.from(pdfContent, 'utf-8');
+  }
+
+  private buildScopedConsultationQuery(
+    userId: number,
+    membership?: StaffMembership,
+  ): SelectQueryBuilder<Consultation> {
+    const queryBuilder = this.consultationRepo
+      .createQueryBuilder('consultation')
+      .leftJoinAndSelect('consultation.patient', 'patient')
+      .leftJoinAndSelect('consultation.medecin', 'medecin')
+      .leftJoinAndSelect('medecin.identity', 'medecinIdentity')
+      .leftJoinAndSelect('consultation.createdByMembership', 'createdByMembership')
+      .leftJoinAndSelect('createdByMembership.identity', 'createdByIdentity')
+      .leftJoinAndSelect('consultation.user', 'user')
+      .where('consultation.userId = :userId', { userId });
+
+    applyDepartmentScopeToQuery(queryBuilder, membership, [
+      'consultation.departmentId',
+    ]);
+
+    return queryBuilder;
+  }
+
+  private getMembershipDisplayName(
+    membership?: StaffMembership | null,
+  ): string | null {
+    const rawMembership = membership as any;
+    const identity = rawMembership?.identity as any;
+    const fullNameCandidates = [
+      identity?.fullName,
+      [identity?.prenom, identity?.nom]
+        .filter((value): value is string => typeof value === 'string')
+        .map((value) => value.trim())
+        .filter(Boolean)
+        .join(' '),
+      rawMembership?.fullName,
+      [rawMembership?.prenom, rawMembership?.nom]
+        .filter((value): value is string => typeof value === 'string')
+        .map((value) => value.trim())
+        .filter(Boolean)
+        .join(' '),
+    ];
+
+    const fullName = fullNameCandidates.find(
+      (value): value is string => typeof value === 'string' && value.trim().length > 0,
+    );
+
+    if (fullName) {
+      return fullName.trim();
+    }
+
+    if (typeof identity?.email === 'string' && identity.email.trim().length > 0) {
+      return identity.email.trim();
+    }
+
+    if (
+      typeof rawMembership?.matricule === 'string' &&
+      rawMembership.matricule.trim().length > 0
+    ) {
+      return rawMembership.matricule.trim();
+    }
+
+    return null;
+  }
+
+  private async resolveConsultationCreatorIdentityId(
+    consultation: Consultation,
+  ): Promise<string | null> {
+    const joinedIdentityId =
+      consultation.createdByMembership?.identityId ??
+      consultation.createdByMembership?.identity?.id ??
+      null;
+
+    if (joinedIdentityId) {
+      return joinedIdentityId;
+    }
+
+    if (!consultation.createdByMembershipId) {
+      return null;
+    }
+
+    const creatorMembership = await this.membershipRepo.findOne({
+      where: { id: consultation.createdByMembershipId },
+      relations: ['identity'],
+    });
+
+    return (
+      creatorMembership?.identityId ?? creatorMembership?.identity?.id ?? null
+    );
   }
 
   private async getUserCacheVersion(userId: number): Promise<number> {

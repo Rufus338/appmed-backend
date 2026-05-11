@@ -103,6 +103,10 @@ export class Consultation {
   // ========================================
   // SECTION SÉCURITÉ CRÉATEUR-ONLY
   // ========================================
+  @ManyToOne(() => StaffMembership, { nullable: true })
+  @JoinColumn({ name: 'createdByMembershipId' })
+  createdByMembership?: StaffMembership;
+
   @Column({ type: 'uuid', name: 'createdByMembershipId', nullable: false })
   createdByMembershipId!: string;
 
@@ -243,7 +247,7 @@ export class Consultation {
   })
   status?: string;
 
-  /** Nombre de modifications effectuées (max 2 autorisées, uniquement par le créateur). */
+  /** Nombre de modifications effectuées (max 3 autorisées, uniquement par le créateur). */
   @Column({ type: 'int', default: 0 })
   updateCount!: number;
 
@@ -267,13 +271,13 @@ export class Consultation {
   // ========================================
   // SECTION RELATIONS
   // ========================================
-  @OneToMany(() => Examen, (examen) => examen.consultation)
+  @OneToMany(() => Examen, (examen: Examen) => examen.consultation)
   examens!: Examen[];
 
-  @OneToMany(() => Ordonnance, (ordonnance) => ordonnance.consultation)
+  @OneToMany(() => Ordonnance, (ordonnance: Ordonnance) => ordonnance.consultation)
   ordonnances!: Ordonnance[];
 
-  @OneToMany(() => ActeChirurgical, (acte) => acte.consultation)
+  @OneToMany(() => ActeChirurgical, (acte: ActeChirurgical) => acte.consultation)
   actesChirurgicaux!: ActeChirurgical[];
 
   // ========================================

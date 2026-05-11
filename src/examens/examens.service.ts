@@ -315,6 +315,7 @@ export class ExamenService {
 
     const examenData: any = {
       consultation,
+      consultationId: consultation.id,
       patientId: consultation.patient?.id,
       userId: userId, // ✅ SÉCURITÉ: Isolation tenant
       prescripteurMembership: { id: prescripteurMembership.id },

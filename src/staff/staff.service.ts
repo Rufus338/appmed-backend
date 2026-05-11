@@ -36,7 +36,10 @@ import {
   NotificationPriority,
 } from '../notification/notification.entity'; // ✅ NOUVEAU
 import { InvitationService } from './services/invitation.service'; // ✅ NOUVEAU SIH
-import { StaffMembership } from './entities/staff-membership.entity'; // ✅ NOUVEAU
+import {
+  StaffMembership,
+  MembershipStatus,
+} from './entities/staff-membership.entity'; // ✅ NOUVEAU
 import { Identity } from '../auth/entities/identity.entity'; // ✅ NOUVEAU
 import { EmailService } from '../email/email.service'; // ✅ CORRIGÉ : Import direct pour injection correcte
 import { CloudflareR2Service } from '../cloudflare-r2/cloudflare-r2.service';
@@ -225,7 +228,7 @@ export class StaffService {
       // Vérifier s'il y a un rôle actif et autorisé
       const now = new Date();
       const activeRole = allRoles.find(
-        (r) =>
+        (r: MembershipRole) =>
           (!r.validFrom || r.validFrom <= now) &&
           (!r.validTo || r.validTo >= now) &&
           !r.isRevoked &&
@@ -695,6 +698,156 @@ export class StaffService {
     };
   }
 
+  /**
+   * ✅ Archive un membership de la structure courante sans supprimer l'identité globale.
+   */
+  async archiveMembership(
+    membershipId: string,
+    userId: number,
+    structureId: string,
+    requesterMembership?: StaffMembership,
+  ) {
+    const membership = await this.membershipRepo.findOne({
+      where: { id: membershipId, structureId },
+      relations: ['identity'],
+    });
+
+    if (!membership) {
+      throw new NotFoundException(
+        'Membership non trouvé pour cette structure',
+      );
+    }
+
+    return this.archiveMembershipRecord(
+      membership,
+      userId,
+      structureId,
+      requesterMembership,
+      `/api/staff/membership/${membershipId}`,
+    );
+  }
+
+  /**
+   * ✅ Suppression hybride: supporte ID legacy numérique ET UUID (membership/identity)
+   * - numeric -> archive Staff legacy
+   * - uuid -> termine + soft-delete le StaffMembership de la structure courante
+   */
+  async removeByIdentifier(
+    identifier: string,
+    userId: number,
+    structureId: string,
+    requesterMembership?: StaffMembership,
+  ) {
+    const trimmedIdentifier = String(identifier || '').trim();
+
+    // 1) Compatibilité legacy: ID numérique
+    if (/^\d+$/.test(trimmedIdentifier)) {
+      return this.remove(parseInt(trimmedIdentifier, 10), userId);
+    }
+
+    // 2) Nouveau SIH: UUID membershipId ou identityId
+    const membership = await this.membershipRepo.findOne({
+      where: [
+        { id: trimmedIdentifier, structureId },
+        { identityId: trimmedIdentifier, structureId },
+      ],
+      relations: ['identity'],
+    });
+
+    if (!membership) {
+      throw new NotFoundException(
+        'Staff non trouvé pour cet identifiant dans votre structure',
+      );
+    }
+
+    return this.archiveMembershipRecord(
+      membership,
+      userId,
+      structureId,
+      requesterMembership,
+      `/api/staff/${trimmedIdentifier}`,
+    );
+  }
+
+  private async archiveMembershipRecord(
+    membership: StaffMembership,
+    userId: number,
+    structureId: string,
+    requesterMembership?: StaffMembership,
+    endpointPath?: string,
+  ) {
+
+    const archivedBy =
+      requesterMembership?.identityId ||
+      requesterMembership?.id ||
+      '00000000-0000-0000-0000-000000000000';
+
+    const oldValues = {
+      membershipId: membership.id,
+      identityId: membership.identityId,
+      status: membership.status,
+      endDate: membership.endDate,
+      deletedAt: membership.deletedAt,
+    };
+
+    // Idempotence: déjà archivé
+    if (
+      membership.status === MembershipStatus.TERMINATED ||
+      membership.isDeleted()
+    ) {
+      return {
+        message: 'Membership déjà archivé. L’identité globale est conservée.',
+        data: {
+          membershipId: membership.id,
+          identityId: membership.identityId,
+          status: membership.status,
+          isDeleted: membership.isDeleted(),
+          identityPreserved: true,
+        },
+      };
+    }
+
+    membership.terminate(archivedBy, 'Archived via staff deletion endpoint');
+    membership.softDelete();
+    await this.membershipRepo.save(membership);
+
+    if (this.auditService) {
+      await this.auditService.logAsync({
+        action: AuditAction.DELETE,
+        resourceType: AuditResourceType.STAFF,
+        resourceId: membership.id,
+        staffId: userId,
+        membershipId: membership.id,
+        identityId: membership.identityId,
+        endpoint: endpointPath || `/api/staff/membership/${membership.id}`,
+        httpMethod: 'DELETE',
+        oldValues,
+        newValues: {
+          status: membership.status,
+          endDate: membership.endDate,
+          deletedAt: membership.deletedAt,
+          archivedBy,
+        },
+        metadata: {
+          mode: 'membership-archive',
+          structureId,
+        },
+      });
+    }
+
+    return {
+      message:
+        'Membership archivé avec succès. L’identité globale est conservée.',
+      data: {
+        membershipId: membership.id,
+        identityId: membership.identityId,
+        status: membership.status,
+        isDeleted: membership.isDeleted(),
+        identityPreserved: true,
+      },
+    };
+  }
+
   // ✅ NOUVELLES MÉTHODES POUR LA COMPATIBILITÉ AVEC LE CONTROLLER FUSIONNÉ
 
   /**
@@ -872,7 +1025,7 @@ export class StaffService {
         .getCount(),
     ]);
 
-    const roleStats = byRole.reduce<Record<string, number>>((acc, item) => {
+    const roleStats = byRole.reduce<Record<string, number>>((acc: Record<string, number>, item: { role: string; count: string }) => {
       acc[item.role] = parseInt(item.count, 10);
       return acc;
     }, {});
@@ -1017,7 +1170,7 @@ export class StaffService {
 
     // Grouper par structure
     const staffByStructure: any = {};
-    allStaff.forEach((staff) => {
+    allStaff.forEach((staff: Staff) => {
       const structureId = staff.user.id;
       if (!staffByStructure[structureId]) {
         staffByStructure[structureId] = [];
@@ -1037,7 +1190,7 @@ export class StaffService {
       data: {
         totalStaff: allStaff.length,
         staffByStructure,
-        allStaff: allStaff.map((staff) => ({
+        allStaff: allStaff.map((staff: Staff) => ({
           id: staff.id,
           nom: staff.nom,
           email: staff.email,
@@ -2077,7 +2230,7 @@ export class StaffService {
     const roles = await query.getMany();
 
     // ✅ Map results - all existing roles are active (physical deletion guarantees single role)
-    return roles.map((role) => ({
+    return roles.map((role: MembershipRole) => ({
       ...role,
       isActive: true,
     }));
@@ -2280,7 +2433,7 @@ export class StaffService {
             activeCredential?.licenseNumber ||
             undefined,
         },
-        roles: membership.roles.map((role) => ({
+        roles: membership.roles.map((role: MembershipRole) => ({
           id: role.id,
           role: role.role,
           scope: role.scope,

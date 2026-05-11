@@ -20,6 +20,14 @@ export class ConsultationResponseDto {
   @ApiProperty({ example: 1 })
   userId?: number;
 
+  @Expose()
+  @ApiProperty({
+    example: '4ef9f3b5-1d4b-4c4d-95cb-6d5ef2c7f8c3',
+    required: false,
+    description: 'UUID du membership créateur de la consultation',
+  })
+  createdByMembershipId?: string;
+
   @ApiProperty({ example: 1 })
   departmentId?: number;
 
@@ -93,6 +101,10 @@ export class ConsultationResponseDto {
   @ApiProperty({ example: {} })
   analyseIA?: any;
 
+  @Expose()
+  @ApiProperty({ example: 0, required: false })
+  iaAnalysisCount?: number;
+
   // ❌ SUPPRIMÉ : analyseClinique
 
   @ApiProperty({ enum: ['NON_PRECISE', 'FAIBLE', 'MODEREE', 'ELEVEE', 'CRITIQUE'] })
@@ -123,6 +135,14 @@ export class ConsultationResponseDto {
 
   @ApiProperty({ example: 'REGISTERED' })
   status?: string;
+
+  @Expose()
+  @ApiProperty({
+    example: 0,
+    required: false,
+    description: 'Nombre de modifications déjà effectuées (max 3)',
+  })
+  updateCount?: number;
 
   @ApiProperty({ example: 1 })
   hospitalizationDepartmentId?: number;
@@ -165,6 +185,23 @@ export class ConsultationResponseDto {
     description: 'Informations du médecin'
   })
   medecin?: any;
+
+  @Expose()
+  @ApiProperty({
+    required: false,
+    example: {
+      id: '4ef9f3b5-1d4b-4c4d-95cb-6d5ef2c7f8c3',
+      identityId: '2b02ff9d-5f32-4978-9f9d-1f1d647a24a7',
+      identity: {
+        fullName: 'Dr Pierre Martin',
+        prenom: 'Pierre',
+        nom: 'Martin',
+        email: 'pierre.martin@example.com',
+      },
+    },
+    description: 'Membership du créateur de la consultation',
+  })
+  createdByMembership?: any;
 
   @ApiProperty({ example: [] })
   examens!: any[];

@@ -17,12 +17,15 @@ import { StaffMembership } from './entities/staff-membership.entity';
 import { Identity } from '../auth/entities/identity.entity';
 import { MembershipRole } from './entities/membership-role.entity';
 import { EmailService } from '../email/email.service';
+import { CloudflareR2Service } from '../cloudflare-r2/cloudflare-r2.service';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
 
 describe('StaffService', () => {
   let service: StaffService;
   let staffRepo: any;
   let userRepo: any;
   let membershipRepo: any;
+  let identityRepo: any;
   let roleRepo: any;
   let jwtService: JwtService;
   let hashService: HashService;
@@ -117,6 +120,21 @@ describe('StaffService', () => {
               .mockResolvedValue({ messageId: 'msg-1' }),
           },
         },
+        {
+          provide: CloudflareR2Service,
+          useValue: {
+            uploadFile: jest.fn(),
+            deleteFile: jest.fn(),
+          },
+        },
+        {
+          provide: CACHE_MANAGER,
+          useValue: {
+            get: jest.fn(),
+            set: jest.fn(),
+            del: jest.fn(),
+          },
+        },
       ],
     }).compile();
 
@@ -124,6 +142,7 @@ describe('StaffService', () => {
     staffRepo = module.get(getRepositoryToken(Staff));
     userRepo = module.get(getRepositoryToken(User));
     membershipRepo = module.get(getRepositoryToken(StaffMembership));
+    identityRepo = module.get(getRepositoryToken(Identity));
     roleRepo = module.get(getRepositoryToken(MembershipRole));
     jwtService = module.get<JwtService>(JwtService);
     hashService = module.get<HashService>(HashService);
@@ -257,5 +276,144 @@ describe('StaffService', () => {
         requesterMembership,
       ),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  describe('removeByIdentifier', () => {
+    it('archive explicitement un membership sans toucher à l’identité', async () => {
+      const membership = {
+        id: '550e8400-e29b-41d4-a716-446655440020',
+        identityId: '550e8400-e29b-41d4-a716-446655440021',
+        structureId: '550e8400-e29b-41d4-a716-446655440000',
+        status: 'ACTIVE',
+        endDate: undefined,
+        deletedAt: undefined,
+        terminate: jest.fn(),
+        softDelete: jest.fn(),
+        isDeleted: jest.fn().mockReturnValue(false),
+      } as any;
+
+      membershipRepo.findOne.mockResolvedValue(membership);
+      membershipRepo.save.mockResolvedValue(membership);
+
+      const result = await service.archiveMembership(
+        membership.id,
+        1,
+        membership.structureId,
+        {
+          id: 'membership-admin',
+          identityId: 'identity-admin',
+          structureId: membership.structureId,
+        } as any,
+      );
+
+      expect(membership.terminate).toHaveBeenCalled();
+      expect(membership.softDelete).toHaveBeenCalled();
+      expect(identityRepo.save).not.toHaveBeenCalled();
+      expect(identityRepo.remove).not.toHaveBeenCalled();
+      expect((result.data as any).identityPreserved).toBe(true);
+    });
+
+    it('archive un membership via membershipId UUID', async () => {
+      const membership = {
+        id: '550e8400-e29b-41d4-a716-446655440010',
+        identityId: '550e8400-e29b-41d4-a716-446655440011',
+        structureId: '550e8400-e29b-41d4-a716-446655440000',
+        status: 'ACTIVE',
+        endDate: undefined,
+        deletedAt: undefined,
+        terminate: jest.fn(),
+        softDelete: jest.fn(),
+        isDeleted: jest.fn().mockReturnValue(false),
+      } as any;
+
+      membershipRepo.findOne.mockResolvedValue(membership);
+      membershipRepo.save.mockResolvedValue(membership);
+
+      const result = await service.removeByIdentifier(
+        membership.id,
+        1,
+        membership.structureId,
+        {
+          id: 'membership-admin',
+          identityId: 'identity-admin',
+          structureId: membership.structureId,
+        } as any,
+      );
+
+      expect(membershipRepo.findOne).toHaveBeenCalled();
+      expect(membership.terminate).toHaveBeenCalled();
+      expect(membership.softDelete).toHaveBeenCalled();
+      expect(membershipRepo.save).toHaveBeenCalledWith(membership);
+      expect(identityRepo.save).not.toHaveBeenCalled();
+      expect(identityRepo.remove).not.toHaveBeenCalled();
+      expect((result.data as any).identityPreserved).toBe(true);
+      expect(result.message).toContain('archivé');
+    });
+
+    it('archive un membership via identityId UUID', async () => {
+      const identityId = '550e8400-e29b-41d4-a716-446655440012';
+      const membership = {
+        id: '550e8400-e29b-41d4-a716-446655440013',
+        identityId,
+        structureId: '550e8400-e29b-41d4-a716-446655440000',
+        status: 'ACTIVE',
+        endDate: undefined,
+        deletedAt: undefined,
+        terminate: jest.fn(),
+        softDelete: jest.fn(),
+        isDeleted: jest.fn().mockReturnValue(false),
+      } as any;
+
+      membershipRepo.findOne.mockResolvedValue(membership);
+      membershipRepo.save.mockResolvedValue(membership);
+
+      const result = await service.removeByIdentifier(
+        identityId,
+        1,
+        membership.structureId,
+      );
+
+      expect(membershipRepo.findOne).toHaveBeenCalled();
+      expect(membership.terminate).toHaveBeenCalled();
+      expect(membership.softDelete).toHaveBeenCalled();
+      expect(identityRepo.save).not.toHaveBeenCalled();
+      expect(identityRepo.remove).not.toHaveBeenCalled();
+      expect((result.data as any).identityId).toBe(identityId);
+      expect((result.data as any).identityPreserved).toBe(true);
+    });
+
+    it('utilise le flux legacy quand identifiant numérique', async () => {
+      const staff = {
+        id: 23,
+        user: { id: 1 },
+        isDeleted: false,
+        isActive: true,
+        email: 'staff@test.com',
+        role: 'MEDECIN',
+        nom: 'Staff',
+        prenom: 'Test',
+      } as any;
+
+      staffRepo.findOne.mockResolvedValue(staff);
+      staffRepo.save.mockResolvedValue({ ...staff, isDeleted: true, isActive: false });
+
+      const result = await service.removeByIdentifier('23', 1, 'structure-any');
+
+      expect(staffRepo.findOne).toHaveBeenCalled();
+      expect(staffRepo.save).toHaveBeenCalled();
+      expect(result.message).toContain('archivé');
+    });
+
+    it('lance NotFoundException si UUID introuvable dans la structure', async () => {
+      membershipRepo.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.removeByIdentifier(
+          '550e8400-e29b-41d4-a716-446655440099',
+          1,
+          '550e8400-e29b-41d4-a716-446655440000',
+        ),
+      ).rejects.toThrow(NotFoundException);
+    });
   });
 });
