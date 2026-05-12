@@ -230,7 +230,7 @@ export class PatientController {
   ) {
     const staff =
       await this.legacyService.convertMembershipToLegacyStaff(membership);
-    return await this.patientService.findOne(id, staff);
+    return await this.patientService.findOne(id, staff, membership);
   }
 
   // ✅ MODIFICATION - Médecins, secrétaires, admins hospitaliers
@@ -455,7 +455,7 @@ export class PatientController {
   ) {
     const { userId } =
       await this.legacyService.resolveUserStructure(membership);
-    return await this.patientService.getPatientHistory(id, userId);
+    return await this.patientService.getPatientHistory(id, userId, membership);
   }
 
   // ✅ RECHERCHE AVANCÉE - Tous les rôles sauf stagiaires
@@ -507,7 +507,11 @@ export class PatientController {
         sanitizedCriteria[key] = searchCriteria[key];
       }
     }
-    return await this.patientService.advancedSearch(sanitizedCriteria, userId);
+    return await this.patientService.advancedSearch(
+      sanitizedCriteria,
+      userId,
+      membership,
+    );
   }
 
   /**

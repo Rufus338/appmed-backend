@@ -18,10 +18,7 @@ export interface StoredInvitation {
   createdAt: number;
   acceptedAt?: number;
   status: 'PENDING' | 'ACCEPTED' | 'EXPIRED' | 'CANCELLED';
-  // ✅ Fields optionnels pour workflow new identity
-  prenom?: string;
-  nom?: string;
-  postnom?: string;
+  // ✅ Optional data collected later during the onboarding workflow
   phone?: string;
   // ✅ Resend tracking
   resendCount?: number;
@@ -33,7 +30,7 @@ export interface StoredInvitation {
  *
  * SÉCURITÉ:
  * - Invitations en Redis (+ fallback DB si besoin)
- * - TTL auto (7 jours) 
+ * - TTL auto (7 jours)
  * - Pas de perte au redémarrage
  * - Index tokenId → invitationId pour lookup rapide
  * - Cleanup automatique des expirations
@@ -56,7 +53,9 @@ export class RedisInvitationStore {
   /**
    * Créer une invitation et la stocker
    */
-  async create(invitation: Omit<StoredInvitation, 'id' | 'createdAt' | 'status'>): Promise<string> {
+  async create(
+    invitation: Omit<StoredInvitation, 'id' | 'createdAt' | 'status'>,
+  ): Promise<string> {
     const id = randomBytes(16).toString('hex');
     const now = Date.now();
 
@@ -77,7 +76,7 @@ export class RedisInvitationStore {
       await Promise.all([
         // Main invitation data storage
         this.cacheManager.set(key, stored, this.EXPIRATION_SECONDS * 1000),
-        
+
         // Token index for fast lookup (CRITICAL - must succeed or token won't be findable)
         this.cacheManager.set(tokenKey, id, this.EXPIRATION_SECONDS * 1000),
       ]);
@@ -85,7 +84,11 @@ export class RedisInvitationStore {
       // Structure index (separate to handle list append)
       let ids: string[] = (await this.cacheManager.get(structureKey)) || [];
       ids.push(id);
-      await this.cacheManager.set(structureKey, ids, this.EXPIRATION_SECONDS * 1000);
+      await this.cacheManager.set(
+        structureKey,
+        ids,
+        this.EXPIRATION_SECONDS * 1000,
+      );
 
       this.logger.log(
         `✅ Invitation créée et stockée: ${id} | Token: ${invitation.token.substring(0, 16)}... | TTL: ${this.EXPIRATION_SECONDS}s`,
@@ -120,12 +123,14 @@ export class RedisInvitationStore {
   async getByToken(token: string): Promise<StoredInvitation | null> {
     try {
       const tokenKey = `${this.TOKEN_INDEX}${token}`;
-      
+
       // ✅ DEBUG: Log token lookup attempt
-      this.logger.debug(`🔍 Searching for token: ${token.substring(0, 16)}... with key: ${tokenKey}`);
-      
+      this.logger.debug(
+        `🔍 Searching for token: ${token.substring(0, 16)}... with key: ${tokenKey}`,
+      );
+
       const id = await this.cacheManager.get<string>(tokenKey);
-      
+
       if (!id) {
         this.logger.warn(
           `⚠️  TOKEN INDEX NOT FOUND - Token: ${token.substring(0, 16)}... | Key: ${tokenKey}`,
@@ -133,17 +138,19 @@ export class RedisInvitationStore {
         return null;
       }
 
-      this.logger.debug(`✅ Found invitation ID: ${id} for token: ${token.substring(0, 16)}...`);
-      
+      this.logger.debug(
+        `✅ Found invitation ID: ${id} for token: ${token.substring(0, 16)}...`,
+      );
+
       const invitation = await this.getById(id);
-      
+
       if (!invitation) {
         this.logger.warn(
           `⚠️  INVITATION DATA NOT FOUND - ID: ${id} (was in TOKEN_INDEX but invitation expired?)`,
         );
         return null;
       }
-      
+
       return invitation;
     } catch (error) {
       this.logger.error(
@@ -214,7 +221,11 @@ export class RedisInvitationStore {
       const ids = (await this.cacheManager.get<string[]>(structureKey)) || [];
       const filtered = ids.filter((i) => i !== id);
       if (filtered.length > 0) {
-        await this.cacheManager.set(structureKey, filtered, this.EXPIRATION_SECONDS * 1000);
+        await this.cacheManager.set(
+          structureKey,
+          filtered,
+          this.EXPIRATION_SECONDS * 1000,
+        );
       } else {
         await this.cacheManager.del(structureKey);
       }

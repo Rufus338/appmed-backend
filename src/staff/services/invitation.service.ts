@@ -55,10 +55,6 @@ export interface StaffInvitation {
   createdAt: Date;
   acceptedAt?: Date;
   status: 'PENDING' | 'ACCEPTED' | 'EXPIRED' | 'CANCELLED';
-  // ✅ Infos personnelles optionnelles (peuvent être pré-remplies par admin)
-  prenom?: string;
-  nom?: string;
-  postnom?: string;
   phone?: string;
 }
 
@@ -71,12 +67,6 @@ export interface CreateInvitationDto {
   departmentId?: number;
   roles: StaffRole[];
   invitedBy: string;
-  personalInfo?: {
-    firstName?: string;
-    lastName?: string;
-    postnom?: string;
-    phone?: string;
-  };
 }
 
 /**
@@ -147,8 +137,7 @@ export class InvitationService {
     requiresPasswordSetup: boolean;
     message: string;
   }> {
-    const { email, structureId, departmentId, roles, invitedBy, personalInfo } =
-      dto;
+    const { email, structureId, departmentId, roles, invitedBy } = dto;
 
     try {
       // ✅ PHASE 6: Rate limiting check (50 invites/jour par admin)
@@ -259,11 +248,6 @@ export class InvitationService {
         invitedBy,
         token,
         expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 jours
-        // ✅ Ajouter infos personnelles si disponibles
-        prenom: personalInfo?.firstName || '',
-        nom: personalInfo?.lastName || '',
-        postnom: personalInfo?.postnom || '',
-        phone: personalInfo?.phone || '',
       });
 
       // ✅ SUPPRESSION: Ne PAS créer membership PENDING ici
@@ -397,16 +381,14 @@ export class InvitationService {
           );
         }
 
-        // ✅ ÉTAPE 1: Créer Identity minimale avec valeurs par défaut
-        // Les vrais infos seront complétées dans /complete-identity
+        // ✅ ÉTAPE 1: Créer une identité minimale
+        // Les données personnelles seront complétées plus tard par l'utilisateur
         identity = this.identityRepository.create({
           email: invitation.email,
-          prenom: invitation.prenom || '', // Vide string (pas undefined/null)
-          nom: invitation.nom || '', // Vide string (pas undefined/null)
-          postnom: invitation.postnom || '',
-          phone: invitation.phone || '',
+          phone: invitation.phone,
           verified: false, // Sera true après complete-identity
           dataProcessingConsent: true,
+          consentGivenAt: new Date(),
         });
 
         const createdIdentity = await this.identityRepository.save(identity);
@@ -510,11 +492,23 @@ export class InvitationService {
             )
           : await this.dataSource.transaction(persistMembership);
 
-      // 5. Marquer invitation comme acceptée
+      // 5. Marquer invitation comme acceptée puis supprimer du store
+      //    La suppression garantit qu'un token déjà utilisé ne peut pas être
+      //    rejoué même si le statut ACCEPTED était l'unique garde.
       await this.redisStore.update(invitation.id, {
         status: 'ACCEPTED',
         acceptedAt: Date.now(),
       });
+      // Hard-delete after marking so the token cannot be replayed.
+      try {
+        await this.redisStore.delete(invitation.id);
+      } catch (deleteErr) {
+        // Log but do not fail the overall flow — the ACCEPTED status already
+        // prevents re-use even if the delete temporarily fails.
+        this.logger.warn(
+          `Could not hard-delete invitation ${invitation.id} from Redis after acceptance: ${deleteErr instanceof Error ? deleteErr.message : deleteErr}`,
+        );
+      }
 
       // 6. Audit acceptation
       await this.auditService.logAsync({

@@ -7,6 +7,7 @@ import {
   ManyToOne,
   OneToMany,
   JoinColumn,
+  Index,
 } from 'typeorm';
 import { Patient } from '../patient/patient.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
@@ -71,7 +72,16 @@ export interface AnalyseIA {
 // ===== DTO UNIFIÉ POUR LES SIGNES VITAUX =====
 // Utilise SignesVitauxDto du fichier dto/signes-vitaux.dto.ts
 
+// ✅ PHASE 6: Indexes critiques ajoutés — FK non indexées = full-table scan sur chaque jointure
 @Entity('consultation')
+@Index('IDX_CONSULTATION_PATIENT_ID', ['patientId'])
+@Index('IDX_CONSULTATION_USER_ID', ['userId'])
+@Index('IDX_CONSULTATION_MEDECIN_MEMBERSHIP', ['medecinMembershipId'])
+@Index('IDX_CONSULTATION_DEPARTMENT_ID', ['departmentId'])
+@Index('IDX_CONSULTATION_STATUS', ['status'])
+@Index('IDX_CONSULTATION_CREATED_AT', ['createdAt'])
+@Index('IDX_CONSULTATION_PATIENT_STATUS', ['patientId', 'status'])
+@Index('IDX_CONSULTATION_USER_CREATED', ['userId', 'createdAt'])
 export class Consultation {
   @PrimaryGeneratedColumn()
   id!: number;
@@ -274,10 +284,16 @@ export class Consultation {
   @OneToMany(() => Examen, (examen: Examen) => examen.consultation)
   examens!: Examen[];
 
-  @OneToMany(() => Ordonnance, (ordonnance: Ordonnance) => ordonnance.consultation)
+  @OneToMany(
+    () => Ordonnance,
+    (ordonnance: Ordonnance) => ordonnance.consultation,
+  )
   ordonnances!: Ordonnance[];
 
-  @OneToMany(() => ActeChirurgical, (acte: ActeChirurgical) => acte.consultation)
+  @OneToMany(
+    () => ActeChirurgical,
+    (acte: ActeChirurgical) => acte.consultation,
+  )
   actesChirurgicaux!: ActeChirurgical[];
 
   // ========================================

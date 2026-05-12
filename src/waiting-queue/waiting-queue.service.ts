@@ -30,7 +30,7 @@ interface AddPatientToQueueDto {
 export class WaitingQueueService {
   private lastArchiveRunAt = 0;
   private static readonly ARCHIVE_RUN_INTERVAL_MS = 60_000;
-  private static readonly STATS_CACHE_KEY = 'waiting-queue:stats';
+  private static readonly STATS_CACHE_KEY_PREFIX = 'waiting-queue:stats';
   private static readonly STATS_CACHE_TTL_MS = 5_000;
 
   constructor(
@@ -113,7 +113,7 @@ export class WaitingQueueService {
       queueEntry.position = position;
 
       const savedEntry = await this.waitingQueueRepository.save(queueEntry);
-      await this.invalidateStatsCache();
+      await this.invalidateStatsCacheForUser(userId);
 
       // Notify clients about the queue update
       this.waitingQueueGateway.notifyQueueUpdate(departmentId, {
@@ -131,11 +131,14 @@ export class WaitingQueueService {
     }
   }
 
-  async getStats() {
+  private getStatsCacheKey(userId: number): string {
+    return `${WaitingQueueService.STATS_CACHE_KEY_PREFIX}:user:${userId}`;
+  }
+
+  async getStats(userId: number) {
     try {
-      const cached = await this.cacheManager.get<any>(
-        WaitingQueueService.STATS_CACHE_KEY,
-      );
+      const cacheKey = this.getStatsCacheKey(userId);
+      const cached = await this.cacheManager.get<any>(cacheKey);
       if (cached) {
         return cached;
       }
@@ -151,33 +154,41 @@ export class WaitingQueueService {
 
       const waitingEntriesQuery = this.waitingQueueRepository
         .createQueryBuilder('q')
+        .leftJoin('q.user', 'u')
         .where('q.status = :status', { status: QueueStatus.WAITING })
         .andWhere('q.registrationDate >= :startOfDay', { startOfDay })
+        .andWhere('u.id = :userId', { userId })
         .select(['q.id', 'q.registrationDate', 'q.priority', 'q.status'])
         .getMany();
 
       const completedAndNoShowCountsQuery = this.waitingQueueRepository
         .createQueryBuilder('q')
+        .leftJoin('q.user', 'u')
         .select('q.status', 'status')
         .addSelect('COUNT(*)', 'count')
         .where('q.registrationDate >= :startOfDay', { startOfDay })
         .andWhere('q.status IN (:...statuses)', {
           statuses: [QueueStatus.COMPLETED, QueueStatus.NO_SHOW],
         })
+        .andWhere('u.id = :userId', { userId })
         .groupBy('q.status')
         .getRawMany<{ status: QueueStatus; count: string }>();
 
       const consultationsLastHourQuery = this.waitingQueueRepository
         .createQueryBuilder('q')
+        .leftJoin('q.user', 'u')
         .where('q.status = :status', { status: QueueStatus.COMPLETED })
         .andWhere('q.endTime IS NOT NULL')
         .andWhere('q.endTime > :from', { from: oneHourAgo })
+        .andWhere('u.id = :userId', { userId })
         .getCount();
 
       const rawByDeptQuery = this.waitingQueueRepository
         .createQueryBuilder('q')
         .leftJoin('q.department', 'd')
+        .leftJoin('q.user', 'u')
         .where('q.registrationDate >= :startOfDay', { startOfDay })
+        .andWhere('u.id = :userId', { userId })
         .select('d.id', 'departmentId')
         .addSelect('d.name', 'name')
         .addSelect('q.status', 'status')
@@ -300,7 +311,7 @@ export class WaitingQueueService {
       };
 
       await this.cacheManager.set(
-        WaitingQueueService.STATS_CACHE_KEY,
+        cacheKey,
         stats,
         WaitingQueueService.STATS_CACHE_TTL_MS,
       );
@@ -328,9 +339,10 @@ export class WaitingQueueService {
       }
 
       const departmentId = queueEntry.department?.id || 1;
+      const queueUserId = queueEntry.user?.id;
 
       await this.waitingQueueRepository.delete(queueEntryId);
-      await this.invalidateStatsCache();
+      if (queueUserId) await this.invalidateStatsCacheForUser(queueUserId);
 
       // Skip reordering in tests
       try {
@@ -364,7 +376,7 @@ export class WaitingQueueService {
     try {
       const entry = await this.waitingQueueRepository.findOne({
         where: { id },
-        relations: ['department', 'assignedStaffMembership'],
+        relations: ['department', 'assignedStaffMembership', 'user'],
       });
       if (!entry) return null;
 
@@ -395,7 +407,7 @@ export class WaitingQueueService {
       }
 
       const saved = await this.waitingQueueRepository.save(entry);
-      await this.invalidateStatsCache();
+      if (entry.user?.id) await this.invalidateStatsCacheForUser(entry.user.id);
 
       // Reorder positions if leaving the queue
       if (dto.status !== QueueStatus.WAITING) {
@@ -569,7 +581,13 @@ export class WaitingQueueService {
     }
   }
 
+  async invalidateStatsCacheForUser(userId: number): Promise<void> {
+    await this.cacheManager.del(this.getStatsCacheKey(userId));
+  }
+
   private async invalidateStatsCache(): Promise<void> {
-    await this.cacheManager.del(WaitingQueueService.STATS_CACHE_KEY);
+    // No-op: stats cache is now per-user. Callers with a userId should use
+    // invalidateStatsCacheForUser(). This method is kept for internal use
+    // within flows where userId is not available (e.g. bulk reorder).
   }
 }

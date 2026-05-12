@@ -30,8 +30,15 @@ const mockStaffService = () => ({
 describe('StaffController', () => {
   let controller: StaffController;
   let service: StaffService;
+  let pendingInvitationService: {
+    initiateVerification: jest.Mock;
+    verifyAndConsent: jest.Mock;
+    acceptAndCreateIdentity: jest.Mock;
+  };
 
   beforeEach(async () => {
+    jest.clearAllMocks();
+
     const module: TestingModule = await Test.createTestingModule({
       controllers: [StaffController],
       providers: [
@@ -151,6 +158,7 @@ describe('StaffController', () => {
 
     controller = module.get<StaffController>(StaffController);
     service = module.get<StaffService>(StaffService);
+    pendingInvitationService = module.get(PendingInvitationService);
 
     const userRepo = module.get(getRepositoryToken(User));
     jest.spyOn(userRepo, 'findOne').mockResolvedValue({
@@ -215,5 +223,48 @@ describe('StaffController', () => {
     await expect(controller.findAll(staff, {})).rejects.toThrow(
       'No staff members found',
     );
+  });
+
+  it('should initiate verification without admin-entered identity fields', async () => {
+    pendingInvitationService.initiateVerification.mockResolvedValue({
+      invitationId: 'inv-verify-1',
+      verificationToken: 'token-verify-1',
+      message: 'Invitation sent',
+    });
+
+    const membership: StaffMembership = {
+      id: 'membership-1',
+      identityId: 'identity-1',
+      structureId: 'test-structure-id',
+      status: 'active',
+      roles: [{ role: StaffRole.MEDECIN_SIMPLE, active: true }],
+      getActiveRoles: () => [{ role: StaffRole.MEDECIN_SIMPLE, active: true }],
+      isCurrentlyActive: () => true,
+    } as any;
+
+    const result = await controller.verifyInvitation(
+      {
+        email: 'new.staff@example.com',
+        roles: ['MEDECIN_SIMPLE'] as any,
+        departmentId: 7,
+      },
+      membership,
+      { user: { sub: 'identity-1' } },
+    );
+
+    expect(pendingInvitationService.initiateVerification).toHaveBeenCalledWith({
+      email: 'new.staff@example.com',
+      roles: ['MEDECIN_SIMPLE'],
+      structureId: 'test-structure-id',
+      departmentId: 7,
+      invitedBy: 'membership-1',
+    });
+    expect(result).toEqual({
+      data: {
+        verificationToken: 'token-verify-1',
+        message: 'Invitation sent',
+        expiresIn: 86400,
+      },
+    });
   });
 });

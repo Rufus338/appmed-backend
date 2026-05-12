@@ -23,6 +23,7 @@ import { AuditService } from '../audit/audit.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { DashboardCacheService } from '../dashboard/dashboard-cache.service';
 import { QuotaService } from '../quota/services/quota.service';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
 
 describe('PatientService', () => {
   let service: PatientService;
@@ -30,6 +31,12 @@ describe('PatientService', () => {
   let auditService: { logAsync: jest.Mock };
   let dashboardCacheService: { invalidateDashboardCache: jest.Mock };
   let quotaService: { executeWithQuota: jest.Mock };
+  let cacheManager: {
+    get: jest.Mock;
+    set: jest.Mock;
+    del: jest.Mock;
+    reset: jest.Mock;
+  };
 
   const mockUser: User = {
     id: 1,
@@ -85,6 +92,14 @@ describe('PatientService', () => {
     getDisplayName: () => 'John Doe',
   } as unknown as Staff;
 
+  const mockMembership: StaffMembership = {
+    id: 'membership-1',
+    structureId: 'test-structure-id',
+    departmentId: 7,
+    roles: [],
+    getActiveRoles: jest.fn(() => []),
+  } as unknown as StaffMembership;
+
   const mockPatient: Patient = {
     id: 1,
     firstName: 'Jane',
@@ -116,8 +131,10 @@ describe('PatientService', () => {
 
   const mockQueryBuilder = {
     leftJoinAndSelect: jest.fn().mockReturnThis(),
+    innerJoin: jest.fn().mockReturnThis(),
     where: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),
+    distinct: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
     skip: jest.fn().mockReturnThis(),
     take: jest.fn().mockReturnThis(),
@@ -126,21 +143,48 @@ describe('PatientService', () => {
     getCount: jest.fn().mockResolvedValue(0),
   };
 
+  const mockHistoryQueryBuilder = {
+    leftJoinAndSelect: jest.fn().mockReturnThis(),
+    where: jest.fn().mockReturnThis(),
+    andWhere: jest.fn().mockReturnThis(),
+    orderBy: jest.fn().mockReturnThis(),
+    getMany: jest.fn().mockResolvedValue([]),
+  };
+
+  const mockPatientRepoCreate = jest.fn();
+  const mockPatientRepoSave = jest.fn();
+
   const mockPatientRepo = {
-    create: jest.fn(),
-    save: jest.fn(),
+    create: mockPatientRepoCreate,
+    save: mockPatientRepoSave,
     find: jest.fn().mockResolvedValue([]),
     findOne: jest.fn(),
     createQueryBuilder: jest.fn().mockReturnValue(mockQueryBuilder),
     manager: {
-      transaction: jest.fn((callback) => {
-        const transactionalManager = {
+      transaction: jest.fn((callback: (tx: any) => unknown) => {
+        const transactionalManager: any = {
+          getRepository: jest.fn().mockReturnValue({
+            create: mockPatientRepoCreate,
+            save: mockPatientRepoSave,
+          }),
           findOne: jest.fn(),
           save: jest.fn(),
         };
         return callback(transactionalManager);
       }),
     },
+  };
+
+  const mockConsultationRepo = {
+    createQueryBuilder: jest.fn().mockReturnValue(mockHistoryQueryBuilder),
+  };
+
+  const mockActeChirurgicalRepo = {
+    find: jest.fn().mockResolvedValue([]),
+  };
+
+  const mockDossierMedicalRepo = {
+    find: jest.fn().mockResolvedValue([]),
   };
 
   const mockAuditService = {
@@ -154,6 +198,13 @@ describe('PatientService', () => {
 
   const mockQuotaService = {
     executeWithQuota: jest.fn(),
+  };
+
+  const mockCacheManager = {
+    get: jest.fn().mockResolvedValue(null),
+    set: jest.fn().mockResolvedValue(undefined),
+    del: jest.fn().mockResolvedValue(undefined),
+    reset: jest.fn().mockResolvedValue(undefined),
   };
 
   beforeEach(async () => {
@@ -174,7 +225,7 @@ describe('PatientService', () => {
         },
         {
           provide: getRepositoryToken(Consultation),
-          useValue: {},
+          useValue: mockConsultationRepo,
         },
         {
           provide: getRepositoryToken(Examen),
@@ -186,11 +237,11 @@ describe('PatientService', () => {
         },
         {
           provide: getRepositoryToken(ActeChirurgical),
-          useValue: {},
+          useValue: mockActeChirurgicalRepo,
         },
         {
           provide: getRepositoryToken(DossierMedical),
-          useValue: {},
+          useValue: mockDossierMedicalRepo,
         },
         {
           provide: CursorPaginationService,
@@ -204,12 +255,7 @@ describe('PatientService', () => {
         },
         {
           provide: CACHE_MANAGER,
-          useValue: {
-            get: jest.fn().mockResolvedValue(null),
-            set: jest.fn().mockResolvedValue(undefined),
-            del: jest.fn().mockResolvedValue(undefined),
-            reset: jest.fn().mockResolvedValue(undefined),
-          },
+          useValue: mockCacheManager,
         },
         {
           provide: DashboardCacheService,
@@ -227,6 +273,7 @@ describe('PatientService', () => {
     auditService = module.get(AuditService);
     dashboardCacheService = module.get(DashboardCacheService);
     quotaService = module.get(QuotaService);
+    cacheManager = module.get(CACHE_MANAGER);
   });
 
   afterEach(() => {
@@ -260,8 +307,11 @@ describe('PatientService', () => {
       };
 
       mockQuotaService.executeWithQuota.mockImplementation(
-        async (_userId: number, _module: unknown, callback: (tx: any) => Promise<any>) =>
-          callback(transactionalManager),
+        async (
+          _userId: number,
+          _module: unknown,
+          callback: (tx: any) => Promise<any>,
+        ) => callback(transactionalManager),
       );
 
       const result = await service.create(createDto, mockStaff);
@@ -280,9 +330,9 @@ describe('PatientService', () => {
           userId: mockStaff.user.id,
         }),
       );
-      expect(dashboardCacheService.invalidateDashboardCache).toHaveBeenCalledWith(
-        mockStaff.user.id,
-      );
+      expect(
+        dashboardCacheService.invalidateDashboardCache,
+      ).toHaveBeenCalledWith(mockStaff.user.id);
       expect((result.data as any)?.firstName).toEqual(createDto.firstName);
     });
 
@@ -353,10 +403,15 @@ describe('PatientService', () => {
       };
 
       mockQuotaService.executeWithQuota.mockImplementation(
-        async (_userId: number, _module: unknown, callback: (tx: any) => Promise<any>) =>
-          callback(transactionalManager),
+        async (
+          _userId: number,
+          _module: unknown,
+          callback: (tx: any) => Promise<any>,
+        ) => callback(transactionalManager),
       );
-      mockAuditService.logAsync.mockRejectedValueOnce(new Error('audit failed'));
+      mockAuditService.logAsync.mockRejectedValueOnce(
+        new Error('audit failed'),
+      );
       mockDashboardCacheService.invalidateDashboardCache.mockRejectedValueOnce(
         new Error('cache failed'),
       );
@@ -377,7 +432,7 @@ describe('PatientService', () => {
       const mockStaff = { id: 1, user: { id: 1 }, role: 'MEDECIN' } as any;
       mockQueryBuilder.getOne.mockResolvedValue(mockPatient);
 
-      const result = await service.findOne(1, mockStaff);
+      const result = await service.findOne(1, mockStaff, mockMembership);
 
       expect(result.data).toEqual(
         expect.objectContaining({
@@ -385,14 +440,54 @@ describe('PatientService', () => {
           firstName: mockPatient.firstName,
         }),
       );
-      expect(mockPatientRepo.createQueryBuilder).toHaveBeenCalledWith('patient');
+      expect(cacheManager.get).toHaveBeenCalledWith(
+        'patient:v1:1:1:membership:membership-1:departments:7',
+      );
+      expect(mockPatientRepo.createQueryBuilder).toHaveBeenCalledWith(
+        'patient',
+      );
     });
 
     it('should throw NotFoundException when patient not found', async () => {
       const mockStaff = { id: 1, user: { id: 1 }, role: 'MEDECIN' } as any;
       mockQueryBuilder.getOne.mockResolvedValue(null);
 
-      await expect(service.findOne(1, mockStaff)).rejects.toThrow(NotFoundException);
+      await expect(service.findOne(1, mockStaff)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+  });
+
+  describe('getPatientHistory', () => {
+    it('should scope consultations by accessible departments in patient history', async () => {
+      const scopedConsultation = {
+        id: 11,
+        createdAt: new Date('2024-01-02T10:00:00.000Z'),
+        examens: [{ id: 101 }],
+        ordonnances: [{ id: 201 }],
+      } as unknown as Consultation;
+
+      mockPatientRepo.findOne.mockResolvedValue(mockPatient);
+      mockHistoryQueryBuilder.getMany.mockResolvedValue([scopedConsultation]);
+      mockActeChirurgicalRepo.find.mockResolvedValue([]);
+      mockDossierMedicalRepo.find.mockResolvedValue([]);
+
+      const result = await service.getPatientHistory(1, 1, mockMembership);
+
+      expect(mockConsultationRepo.createQueryBuilder).toHaveBeenCalledWith(
+        'consultation',
+      );
+      expect(mockHistoryQueryBuilder.andWhere).toHaveBeenCalledWith(
+        '(consultation.departmentId IN (:...scopedDepartmentIds))',
+        { scopedDepartmentIds: [7] },
+      );
+      expect(result.data.summary).toEqual(
+        expect.objectContaining({
+          totalConsultations: 1,
+          totalExamens: 1,
+          totalOrdonnances: 1,
+        }),
+      );
     });
   });
 
@@ -406,7 +501,10 @@ describe('PatientService', () => {
 
       expect(result.data).toBeDefined();
       expect(result.total).toBe(1);
-      expect(mockQueryBuilder.orderBy).toHaveBeenCalledWith('patient.createdAt', 'DESC');
+      expect(mockQueryBuilder.orderBy).toHaveBeenCalledWith(
+        'patient.createdAt',
+        'DESC',
+      );
       expect(mockQueryBuilder.skip).toHaveBeenCalled();
       expect(mockQueryBuilder.take).toHaveBeenCalledWith(10);
       expect(mockQueryBuilder.getMany).toHaveBeenCalled();
@@ -427,7 +525,9 @@ describe('PatientService', () => {
           ...updateDto,
         }),
       };
-      mockPatientRepo.manager.transaction = jest.fn((callback) => callback(transactionalManager));
+      mockPatientRepo.manager.transaction = jest.fn((callback) =>
+        callback(transactionalManager),
+      );
 
       const result = await service.update(1, updateDto, mockStaff);
 
@@ -440,7 +540,9 @@ describe('PatientService', () => {
         findOne: jest.fn().mockResolvedValue(null),
         save: jest.fn(),
       };
-      mockPatientRepo.manager.transaction = jest.fn((callback) => callback(transactionalManager));
+      mockPatientRepo.manager.transaction = jest.fn((callback) =>
+        callback(transactionalManager),
+      );
 
       await expect(service.update(1, {}, mockStaff)).rejects.toThrow(
         NotFoundException,
@@ -470,7 +572,9 @@ describe('PatientService', () => {
       const adminStaff = { ...mockStaff, role: StaffRole.ADMIN_LOCAL } as Staff;
       mockPatientRepo.findOne.mockResolvedValue(null);
 
-      await expect(service.remove(1, adminStaff)).rejects.toThrow(NotFoundException);
+      await expect(service.remove(1, adminStaff)).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 
@@ -500,7 +604,9 @@ describe('PatientService', () => {
       const mockStaff = { id: 1, user: { id: 1 }, role: 'MEDECIN' } as any;
       mockQueryBuilder.getOne.mockRejectedValue(new Error('Database error'));
 
-      await expect(service.findOne(1, mockStaff)).rejects.toThrow('Database error');
+      await expect(service.findOne(1, mockStaff)).rejects.toThrow(
+        'Database error',
+      );
     });
 
     it('should handle validation errors', async () => {
@@ -514,6 +620,35 @@ describe('PatientService', () => {
       await expect(
         service.create(invalidPatientDto as any, mockStaff),
       ).rejects.toThrow('Le prénom doit contenir au moins 2 caractères');
+    });
+  });
+
+  describe('advancedSearch', () => {
+    it('should scope consultation-derived filters to accessible departments', async () => {
+      mockQueryBuilder.getMany.mockResolvedValue([mockPatient]);
+
+      await service.advancedSearch(
+        {
+          diagnosis: 'hta',
+          lastConsultationDays: 30,
+        },
+        1,
+        mockMembership,
+      );
+
+      expect(mockQueryBuilder.innerJoin).toHaveBeenCalledWith(
+        'patient.consultations',
+        'consultationFilters',
+      );
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        '(consultationFilters.departmentId IN (:...scopedDepartmentIds))',
+        { scopedDepartmentIds: [7] },
+      );
+      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
+        'consultationFilters.hypotheseDiagnostique ILIKE :diagnosis',
+        { diagnosis: '%hta%' },
+      );
+      expect(mockQueryBuilder.distinct).toHaveBeenCalledWith(true);
     });
   });
 });

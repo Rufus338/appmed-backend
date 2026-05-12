@@ -1,14 +1,15 @@
 import {
   IsEmail,
   IsNotEmpty,
-  IsString,
   IsOptional,
   IsArray,
   IsNumber,
-  Length,
-  Matches,
+  ArrayNotEmpty,
+  IsEnum,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { StaffRole } from '../entities/membership-role.entity';
 
 /**
  * 📝 VerifyInvitationRequestDto - Validate admin's invitation request payload
@@ -16,11 +17,10 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
  * CONTEXTE:
  * - Used in POST /api/staff/verify-invitation
  * - Admin creates invitation for a new staff member
- * - Replaces the previous @Body() dto: any
+ * - Admin fournit uniquement les informations nécessaires à l'invitation
  *
  * SÉCURITÉ:
  * - Validates email format
- * - Sanitizes name fields (regex blocks injection)
  * - Validates roles array
  * - Length limits prevent buffer overflow
  */
@@ -34,56 +34,25 @@ export class VerifyInvitationRequestDto {
   email!: string;
 
   @ApiProperty({
-    description: 'Prénom du staff',
-    example: 'Jean',
-  })
-  @IsNotEmpty({ message: 'Prénom requis' })
-  @IsString({ message: 'Prénom doit être texte' })
-  @Length(1, 100, { message: 'Prénom entre 1 et 100 caractères' })
-  @Matches(/^[a-zA-ZÀ-ÿ\s\-'\.]+$/, {
-    message: 'Prénom: caractères valides uniquement (lettres, espaces, tirets)',
-  })
-  prenom!: string;
-
-  @ApiProperty({
-    description: 'Nom du staff',
-    example: 'Martin',
-  })
-  @IsNotEmpty({ message: 'Nom requis' })
-  @IsString({ message: 'Nom doit être texte' })
-  @Length(1, 100, { message: 'Nom entre 1 et 100 caractères' })
-  @Matches(/^[a-zA-ZÀ-ÿ\s\-'\.]+$/, {
-    message: 'Nom: caractères valides uniquement (lettres, espaces, tirets)',
-  })
-  nom!: string;
-
-  @ApiPropertyOptional({
-    description: 'Postnom du staff (optionnel)',
-    example: 'Paul',
-  })
-  @IsOptional()
-  @IsString({ message: 'Postnom doit être texte' })
-  @Length(1, 100, { message: 'Postnom entre 1 et 100 caractères' })
-  @Matches(/^[a-zA-ZÀ-ÿ\s\-'\.]*$/, {
-    message: 'Postnom: caractères valides uniquement',
-  })
-  postnom?: string;
-
-  @ApiPropertyOptional({
     description: 'Rôles à assigner (array)',
     example: ['MEDECIN_SIMPLE'],
     type: [String],
   })
-  @IsOptional()
+  @IsNotEmpty({ message: 'Au moins un rôle requis' })
   @IsArray({ message: 'Roles doit être un tableau' })
-  @IsString({ each: true, message: 'Chaque rôle doit être texte' })
-  roles?: string[];
+  @ArrayNotEmpty({ message: 'Au moins un rôle requis' })
+  @IsEnum(StaffRole, {
+    each: true,
+    message: 'Chaque rôle doit être un rôle staff valide',
+  })
+  roles!: StaffRole[];
 
   @ApiPropertyOptional({
     description: 'Department ID (optionnel)',
     example: 1,
   })
   @IsOptional()
+  @Type(() => Number)
   @IsNumber({}, { message: 'DepartmentId doit être un nombre' })
   departmentId?: number;
 }

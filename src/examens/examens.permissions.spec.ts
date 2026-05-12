@@ -42,6 +42,7 @@ describe('🔐 ExamensController — Tests de permissions', () => {
             findAllPaginated: jest.fn(),
             findByPatient: jest.fn(),
             getExamenById: jest.fn(),
+            getExamenReferential: jest.fn(),
             exportExamens: jest.fn(),
             exportExamensParPatient: jest.fn(),
             exportExamensParConsultation: jest.fn(),
@@ -168,11 +169,11 @@ describe('🔐 ExamensController — Tests de permissions', () => {
       expect(EXAM_UPDATE_ROLES).not.toContain(pharmacien);
     });
 
-    it('admin a tous les droits', () => {
+    it('admin lit et supprime, sans prescrire à la place des rôles cliniques', () => {
       const admin = StaffRole.ADMIN_HOPITAL;
-      expect(EXAM_CREATE_ROLES).toContain(admin);
       expect(EXAM_READ_ROLES).toContain(admin);
-      expect(EXAM_UPDATE_ROLES).toContain(admin);
+      expect(EXAM_CREATE_ROLES).not.toContain(admin);
+      expect(EXAM_UPDATE_ROLES).not.toContain(admin);
       expect(EXAM_DELETE_ROLES).toContain(admin);
     });
 

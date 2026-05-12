@@ -5,7 +5,7 @@
  * ✨ CHANGEMENTS MAJEURS (Phase 6):
  * - ❌ SUPPRIMÉ: prenom, nom, telephone, positionTitle, matricule, photoUrl, speciality
  * - ❌ SUPPRIMÉ: password (staff le crée lui-même à l'acceptation!)
- * - ✅ CONSERVÉ: email, roles[], departmentId, numeroOrdre
+ * - ✅ CONSERVÉ: email, roles[], departmentId
  *
  * RATIONALE:
  * - Admin ne rentre SEULEMENT que role + membership info
@@ -22,13 +22,9 @@ import {
   IsEmail,
   IsEnum,
   IsNotEmpty,
-  IsString,
   IsOptional,
   IsArray,
   IsInt,
-  Matches,
-  Length,
-  ValidateIf,
   ArrayNotEmpty,
   IsUUID,
 } from 'class-validator';
@@ -47,7 +43,8 @@ export class CreateStaffDto {
   email!: string;
 
   @ApiProperty({
-    description: 'Rôles à assigner au staff dans cette structure (nouveau système SIH)',
+    description:
+      'Rôles à assigner au staff dans cette structure (nouveau système SIH)',
     example: ['MEDECIN_SIMPLE'],
     isArray: true,
     enum: [
@@ -85,34 +82,6 @@ export class CreateStaffDto {
 
   @ApiPropertyOptional({
     description:
-      "Numéro d'ordre professionnel (OBLIGATOIRE si rôle = MEDECIN/INFIRMIER/PHARMACIEN)",
-    example: 'ORD-2024-12345',
-    maxLength: 100,
-  })
-  @ValidateIf((o) =>
-    o.roles?.some(
-      (r: string) =>
-        r.includes('MEDECIN') ||
-        r.includes('INFIRMIER') ||
-        r.includes('PHARMACIEN')
-    )
-  )
-  @IsNotEmpty({
-    message:
-      "Numéro d'ordre requis pour rôles médicaux/infirmiers/pharmaciens",
-  })
-  @IsString({ message: "Numéro d'ordre doit être texte" })
-  @Length(3, 100, {
-    message: "Numéro d'ordre entre 3 et 100 caractères",
-  })
-  @Matches(/^[A-Z0-9\-_.]+$/i, {
-    message:
-      "Numéro d'ordre: caractères alphanumériques, tirets, underscores, points uniquement",
-  })
-  numeroOrdre?: string;
-
-  @ApiPropertyOptional({
-    description:
       'ID de la structure (User). Défaut: depuis token admin (recommended)',
     example: '123e4567-e89b-12d3-a456-426614174000',
   })
@@ -122,7 +91,7 @@ export class CreateStaffDto {
 
   @ApiPropertyOptional({
     description:
-      "ID du département où inviter le staff (pour permission check). Defaut: aucun",
+      'ID du département où inviter le staff (pour permission check). Defaut: aucun',
     type: Number,
   })
   @IsOptional()

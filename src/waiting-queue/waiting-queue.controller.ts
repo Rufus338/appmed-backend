@@ -88,8 +88,9 @@ export class WaitingQueueController {
       departmentId,
       membership,
     );
-    const queue =
-      await this.waitingQueueService.getDepartmentQueue(effectiveDepartmentId);
+    const queue = await this.waitingQueueService.getDepartmentQueue(
+      effectiveDepartmentId,
+    );
 
     return {
       message: "Liste des patients dans la file d'attente",
@@ -113,7 +114,7 @@ export class WaitingQueueController {
       }
 
       throw new ForbiddenException(
-        'Aucun département accessible pour cette file d\'attente',
+        "Aucun département accessible pour cette file d'attente",
       );
     }
 
@@ -260,8 +261,12 @@ export class WaitingQueueController {
     description: "Statistiques de la file d'attente",
   })
   @RequiredRoles(...CLINICAL_READ_ROLES)
-  async getStats() {
-    const stats = await this.waitingQueueService.getStats();
+  @RequireDepartmentScope(false)
+  async getStats(@GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const stats = await this.waitingQueueService.getStats(userId);
     return {
       message: 'Statistiques récupérées avec succès',
       data: stats,

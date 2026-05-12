@@ -46,10 +46,6 @@ export interface PendingInvitation {
   acceptedTerms?: boolean;
   acceptedGDPR?: boolean;
   phone?: string;
-  // ✅ CORRECTION #1: Champs de nom décomposés (collectés en Step 1)
-  prenom?: string; // First name
-  nom?: string; // Family name
-  postnom?: string; // Middle name (optional)
 }
 
 /**
@@ -57,18 +53,18 @@ export interface PendingInvitation {
  *
  * WORKFLOW:
  * 1. Admin invites new person WITHOUT creating Identity
- *    → Collecte: email, prenom, nom, postnom, roles, structure
+ *    → Collecte: email, rôles, structure, département éventuel
  * 2. System sends verification email with token
  * 3. Person clicks link, confirms email + accepts RGPD
  * 4. Person creates password
  * 5. Identity + StaffMembership created with full consent
+ * 6. Person complète ensuite son identité elle-même
  *
  * SECURITY:
  * - Zero Identity creation without consent
  * - Email verification mandatory
  * - RGPD consent tracked
  * - Token expiration (24h)
- * - Name fields decomposed for Belgian format
  * - Password hashed with Argon2
  * - Single role per membership enforced
  *
@@ -105,14 +101,17 @@ export class PendingInvitationService {
     private readonly invitationService: InvitationService, // ✅ AJOUT: Pour récupérer les invitations
   ) {
     // Cleanup expired tokens every 5 minutes
-    setInterval(() => this.cleanupExpired(), 5 * 60 * 1000);
+    const cleanupTimer = setInterval(
+      () => this.cleanupExpired(),
+      5 * 60 * 1000,
+    );
+    cleanupTimer.unref?.();
   }
 
   /**
    * STEP 1: Initiate email verification for new identity
    * Called when admin creates invitation for person without existing Identity
    *
-   * ✅ CORRECTION #1 & #2: Collecte les 3 champs de nom (prenom, nom, postnom)
    * ✅ SINGLE ROLE: Accepts single role (not array) per user requirement
    * ✅ SECURITY: Aucune création d'Identity, juste storage temporaire
    */
@@ -122,25 +121,12 @@ export class PendingInvitationService {
     departmentId?: number;
     roles: StaffRole[];
     invitedBy: string;
-    // ✅ CORRECTION #1: Champs de nom séparés (Belgian format)
-    prenom?: string;
-    nom?: string;
-    postnom?: string;
   }): Promise<{
     invitationId: string;
     verificationToken: string;
     message: string;
   }> {
-    const {
-      email,
-      structureId,
-      departmentId,
-      roles,
-      invitedBy,
-      prenom,
-      nom,
-      postnom,
-    } = dto;
+    const { email, structureId, departmentId, roles, invitedBy } = dto;
     const normalized = email.toLowerCase().trim();
 
     this.logger.log(
@@ -224,15 +210,6 @@ export class PendingInvitationService {
       };
     }
 
-    // ✅ SECURITY: Validate name fields if provided (prevent injection/special chars)
-    const nameRegex = /^[a-zA-ZÀ-ÿ\s\-'\.]+$/;
-    if (prenom && !nameRegex.test(prenom))
-      throw new BadRequestException('Invalid characters in prenom field');
-    if (nom && !nameRegex.test(nom))
-      throw new BadRequestException('Invalid characters in nom field');
-    if (postnom && !nameRegex.test(postnom))
-      throw new BadRequestException('Invalid characters in postnom field');
-
     // ✅ SECURITY: Validate role is provided
     if (!roles || roles.length === 0) {
       throw new BadRequestException('At least one role must be assigned');
@@ -251,9 +228,6 @@ export class PendingInvitationService {
       invitedBy,
       token,
       expiresAt: Date.now() + 24 * 60 * 60 * 1000, // 24h
-      prenom: prenom?.trim(),
-      nom: nom?.trim(),
-      postnom: postnom?.trim(),
     });
 
     this.logger.log(
@@ -321,8 +295,7 @@ export class PendingInvitationService {
       }
 
       await this.emailService.sendStaffInvitationEmail(normalized, {
-        inviteeName:
-          prenom && nom ? `${prenom} ${nom}` : 'Nouveau membre du staff',
+        inviteeName: 'Nouveau membre du staff',
         structureName: structureName,
         departmentName: departmentName,
         role: roles.join(', '),
@@ -404,7 +377,8 @@ export class PendingInvitationService {
     requiresPasswordSetup: boolean;
   }> {
     const { verificationToken, acceptTerms, phone } = dto;
-    const consentGDPR = dto.consentGDPR !== undefined ? dto.consentGDPR : dto.acceptGDPR;
+    const consentGDPR =
+      dto.consentGDPR !== undefined ? dto.consentGDPR : dto.acceptGDPR;
 
     this.logger.log(
       `🔍 VERIFY_AND_CONSENT - Token: ${verificationToken?.substring(0, 16)}... | Raw DTO: ${JSON.stringify(dto)}`,
@@ -493,17 +467,15 @@ export class PendingInvitationService {
 
   /**
    * STEP 3: Accept verified invitation and create Identity + AuthAccount + Membership
-   * Final step: set password - NO fullName parameter (already collected in Step 1)
+   * Final step: set password
    *
-   * ✅ CORRECTION #2: Removed redudant fullName parameter
    * ✅ CORRECTION #3: Store refresh token hash in DB (AuthAccount.refreshTokenHash)
    * ✅ CORRECTION #4: Enforce single role per membership
    * ✅ SECURITY: Password hashed with Argon2, Identity created with RGPD consent
    */
   async acceptAndCreateIdentity(dto: {
     token: string;
-    password: string;
-    // ✅ CORRECTION #2: fullName parameter REMOVED (already stored in Step 1)
+    password?: string;
   }): Promise<{
     identityId: string;
     membershipId: string;
@@ -582,13 +554,9 @@ export class PendingInvitationService {
       // ✅ Continue with identity creation/update
 
       if (!identity) {
-        // ➜ CORRECTION #1 & #2: Create new Identity with decomposed name fields
+        // ➜ Créer une identité minimale: l'utilisateur complétera ensuite ses données personnelles
         identity = this.identityRepository.create({
           email: pending.email,
-          // ✅ CORRECTION #1: Use decomposed fields (prenom, nom, postnom)
-          prenom: pending.prenom || 'User',
-          nom: pending.nom || 'Staff',
-          postnom: pending.postnom,
           phone: pending.phone,
           dataProcessingConsent: true,
           consentGivenAt: new Date(),
@@ -603,7 +571,15 @@ export class PendingInvitationService {
 
         // ✅ SECURITY: Create AuthAccount with password hashed (Argon2)
         // CORRECTION #3: Also prepare refresh token hash storage
-        const passwordHash = await argon2.hash(password);
+        const passwordToHash = password;
+
+        if (!passwordToHash) {
+          throw new BadRequestException(
+            'Password must be at least 8 characters for new account',
+          );
+        }
+
+        const passwordHash = await argon2.hash(passwordToHash);
         const authAccount = this.authAccountRepository.create({
           email: pending.email,
           passwordHash,
@@ -710,7 +686,7 @@ export class PendingInvitationService {
           structureId: pending.structureId,
           roles: pending.roles,
           identityAlreadyExists,
-          passwordHashed: true,
+          passwordHashed: !identityAlreadyExists,
         },
       });
 

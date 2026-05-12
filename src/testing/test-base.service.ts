@@ -39,6 +39,8 @@ export abstract class TestBase {
           NODE_ENV: 'test',
           JWT_SECRET: 'test-secret',
           ENCRYPTION_KEY: 'test-encryption-key',
+          ENCRYPTION_SALT: 'test-encryption-salt',
+          ENCRYPTION_KEY_VERSION: 'test-v1',
           REDIS_HOST: 'localhost',
           REDIS_PORT: 6379,
           DATABASE_HOST: 'localhost',

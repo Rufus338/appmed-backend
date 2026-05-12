@@ -24,6 +24,8 @@ export class AppLogger implements LoggerService {
     'JWT_SECRET',
     'DATABASE_PASSWORD',
     'ENCRYPTION_KEY',
+    'ENCRYPTION_SALT',
+    'ENCRYPTION_PREVIOUS_KEYS_JSON',
   ];
 
   constructor(private configService: ConfigService) {
@@ -332,7 +334,8 @@ export class AppLogger implements LoggerService {
    * Create a hash of sensitive data for correlation without exposure
    */
   private hashSensitiveData(data: any): string {
-    const stringData = typeof data === 'string' ? data : JSON.stringify(data) || String(data);
+    const stringData =
+      typeof data === 'string' ? data : JSON.stringify(data) || String(data);
     return crypto
       .createHash('sha256')
       .update(stringData)

@@ -6,6 +6,7 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
   JoinColumn,
+  Index,
 } from 'typeorm';
 import { Consultation } from '../consultation/consultation.entity';
 import { Hospitalization } from '../hospitalization/hospitalization.entity';
@@ -13,7 +14,13 @@ import { HospitalizationFollowUp } from '../hospitalization/hospitalization-foll
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { User } from '../user/user.entity';
 
+// ✅ PHASE 6: Indexes critiques — consultationId et hospitalizationId sont des FK fréquemment jointes
 @Entity()
+@Index('IDX_ORDONNANCE_CONSULTATION_ID', ['consultationId'])
+@Index('IDX_ORDONNANCE_HOSPITALIZATION_ID', ['hospitalizationId'])
+@Index('IDX_ORDONNANCE_FOLLOWUP_ID', ['hospitalizationFollowUpId'])
+@Index('IDX_ORDONNANCE_USER_ID', ['userId'])
+@Index('IDX_ORDONNANCE_CREATED_AT', ['createdAt'])
 export class Ordonnance {
   @PrimaryGeneratedColumn()
   id!: number;
@@ -47,20 +54,28 @@ export class Ordonnance {
   @Column({ name: 'consultationId', nullable: true })
   consultationId?: number;
 
-  @ManyToOne(() => Hospitalization, (hospitalization) => hospitalization.ordonnances, {
-    onDelete: 'CASCADE',
-    nullable: true,
-  })
+  @ManyToOne(
+    () => Hospitalization,
+    (hospitalization) => hospitalization.ordonnances,
+    {
+      onDelete: 'CASCADE',
+      nullable: true,
+    },
+  )
   @JoinColumn({ name: 'hospitalizationId' })
   hospitalization?: Hospitalization;
 
   @Column({ name: 'hospitalizationId', nullable: true })
   hospitalizationId?: number;
 
-  @ManyToOne(() => HospitalizationFollowUp, (followUp) => followUp.ordonnances, {
-    onDelete: 'CASCADE',
-    nullable: true,
-  })
+  @ManyToOne(
+    () => HospitalizationFollowUp,
+    (followUp) => followUp.ordonnances,
+    {
+      onDelete: 'CASCADE',
+      nullable: true,
+    },
+  )
   @JoinColumn({ name: 'hospitalizationFollowUpId' })
   hospitalizationFollowUp?: HospitalizationFollowUp;
 
@@ -88,12 +103,12 @@ export class Ordonnance {
   @ManyToOne(() => StaffMembership, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'createdByMembershipId' })
   createdByMembership?: StaffMembership;
-  
+
   // ✅ Isolation multi-tenant
   @ManyToOne(() => User, { nullable: true, onDelete: 'CASCADE' })
   @JoinColumn({ name: 'userId' })
   user?: User;
-  
+
   @Column({ name: 'userId', nullable: true })
   userId?: number;
 

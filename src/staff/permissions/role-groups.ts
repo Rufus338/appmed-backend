@@ -899,6 +899,66 @@ export const APPOINTMENT_DELETE_ROLES = [
 ];
 
 // ============================================
+// 🔒 HIÉRARCHIE D'INVITATION (ANTI-PRIVILEGE ESCALATION)
+// ============================================
+
+/**
+ * Niveaux de privilège pour la hiérarchie d'invitation.
+ * Un invitant ne peut inviter que des rôles de niveau STRICTEMENT INFÉRIEUR au sien.
+ *
+ * ⚠️ RÈGLE DE SÉCURITÉ :
+ * - ADMIN_HOPITAL (10) peut inviter tout le monde
+ * - MEDECIN_DIRECTEUR (9) peut inviter tout le monde sauf ADMIN_HOPITAL
+ * - MEDECIN_CHEF_SERVICE (7) peut inviter jusqu'au niveau 6 (infirmiers seniors et stagiaires)
+ * - etc.
+ *
+ * ❌ INTERDIT : Un rôle ne peut PAS s'auto-octroyer des rôles de niveau >= son propre niveau.
+ */
+export const ROLE_PRIVILEGE_LEVEL: Record<StaffRole, number> = {
+  [StaffRole.ADMIN_HOPITAL]: 10,
+  [StaffRole.MEDECIN_DIRECTEUR]: 9,
+  [StaffRole.MEDECIN_CHEF_SERVICE]: 7,
+  [StaffRole.MEDECIN_SUPERVISEUR]: 6,
+  [StaffRole.INFIRMIER_CHEF]: 6,
+  [StaffRole.MEDECIN_SIMPLE]: 5,
+  [StaffRole.INFIRMIER_SUPERVISEUR]: 5,
+  [StaffRole.INFIRMIER_SIMPLE]: 4,
+  [StaffRole.PHARMACIEN]: 4,
+  [StaffRole.LABORANTIN]: 4,
+  [StaffRole.SECRETAIRE]: 3,
+  [StaffRole.MEDECIN_STAGIAIRE]: 2,
+  [StaffRole.INFIRMIER_STAGIAIRE]: 1,
+};
+
+/**
+ * Retourne le niveau de privilège maximal parmi une liste de rôles.
+ */
+export function getMaxPrivilegeLevel(roles: StaffRole[]): number {
+  if (!roles.length) return 0;
+  return Math.max(...roles.map((r) => ROLE_PRIVILEGE_LEVEL[r] ?? 0));
+}
+
+/**
+ * Vérifie qu'un invitant ayant `inviterRoles` peut légitimement inviter les `targetRoles`.
+ * Retourne true si tous les rôles cibles sont strictement inférieurs au niveau maximal de l'invitant.
+ *
+ * @throws {ForbiddenException} si un des rôles cibles dépasse le niveau de l'invitant.
+ */
+export function canInviteRoles(
+  inviterRoles: StaffRole[],
+  targetRoles: StaffRole[],
+): { allowed: boolean; forbiddenRole?: StaffRole } {
+  const inviterLevel = getMaxPrivilegeLevel(inviterRoles);
+  for (const role of targetRoles) {
+    const roleLevel = ROLE_PRIVILEGE_LEVEL[role] ?? 0;
+    if (roleLevel >= inviterLevel) {
+      return { allowed: false, forbiddenRole: role };
+    }
+  }
+  return { allowed: true };
+}
+
+// ============================================
 // 🏥 SUIVI D'HOSPITALISATION (FOLLOW-UP)
 // ============================================
 

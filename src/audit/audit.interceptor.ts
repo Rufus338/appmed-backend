@@ -51,7 +51,12 @@ export const SkipAudit = () => {
     descriptor?: PropertyDescriptor,
   ) => {
     if (propertyKey) {
-      Reflect.defineMetadata(AUDIT_METADATA_KEY, { skipAudit: true }, target, propertyKey);
+      Reflect.defineMetadata(
+        AUDIT_METADATA_KEY,
+        { skipAudit: true },
+        target,
+        propertyKey,
+      );
     } else {
       Reflect.defineMetadata(AUDIT_METADATA_KEY, { skipAudit: true }, target);
     }
@@ -86,9 +91,12 @@ export class AuditInterceptor implements NestInterceptor {
 
     // Normaliser l'endpoint pour gérer le préfixe /api/
     const normalizedEndpoint = endpoint?.replace(/^\/api/, '') || endpoint;
-    
+
     // Skip audit pour les endpoints d'audit eux-mêmes pour éviter les boucles infinies
-    if (normalizedEndpoint?.includes('/audit/') || normalizedEndpoint?.includes('/observability/')) {
+    if (
+      normalizedEndpoint?.includes('/audit/') ||
+      normalizedEndpoint?.includes('/observability/')
+    ) {
       return next.handle();
     }
 
@@ -129,16 +137,37 @@ export class AuditInterceptor implements NestInterceptor {
       auditMetadata,
     );
 
-    // ⚠️ IMPORTANT: Ne logger que CREATE, UPDATE, DELETE - pas READ
-    const shouldAudit = action === AuditAction.CREATE || 
-                       action === AuditAction.UPDATE || 
-                       action === AuditAction.DELETE ||
-                       action === AuditAction.VALIDATE ||
-                       action === AuditAction.EXPORT;
+    // ✅ PHASE 3: Audit sensitive PHI reads (individual records only, not list endpoints)
+    // Compliance requirement: log access to individual patient data, medical records, consultations, prescriptions
+    const isSensitivePHIRead =
+      action === AuditAction.READ &&
+      params?.id &&
+      (resourceType === AuditResourceType.PATIENT ||
+        resourceType === AuditResourceType.DOSSIER_MEDICAL ||
+        resourceType === AuditResourceType.CONSULTATION ||
+        resourceType === AuditResourceType.ORDONNANCE);
+
+    // ⚠️ IMPORTANT: Ne logger que CREATE, UPDATE, DELETE - pas READ (sauf PHI sensible)
+    const shouldAudit =
+      action === AuditAction.CREATE ||
+      action === AuditAction.UPDATE ||
+      action === AuditAction.DELETE ||
+      action === AuditAction.VALIDATE ||
+      action === AuditAction.EXPORT ||
+      isSensitivePHIRead;
 
     if (!shouldAudit) {
       // Ne pas logger les actions READ
       return next.handle();
+    }
+
+    // ✅ PHASE 4: Add security headers for all EXPORT actions (prevent PHI caching)
+    if (action === AuditAction.EXPORT && !response.headersSent) {
+      response.setHeader(
+        'Cache-Control',
+        'no-store, no-cache, must-revalidate',
+      );
+      response.setHeader('X-Content-Type-Options', 'nosniff');
     }
 
     return next.handle().pipe(
@@ -191,8 +220,9 @@ export class AuditInterceptor implements NestInterceptor {
 
         try {
           // ✅ Extraire membershipId depuis request.membership ou user.membershipId
-          const errorMembershipId = request.membership?.id || user?.membershipId || null;
-          
+          const errorMembershipId =
+            request.membership?.id || user?.membershipId || null;
+
           const auditData: any = {
             userId,
             membershipId: errorMembershipId,
@@ -288,9 +318,12 @@ export class AuditInterceptor implements NestInterceptor {
   /**
    * Map HTTP method to audit action
    */
-  private mapHttpMethodToAction(httpMethod: string, endpoint?: string): AuditAction {
+  private mapHttpMethodToAction(
+    httpMethod: string,
+    endpoint?: string,
+  ): AuditAction {
     const path = endpoint?.toLowerCase() || '';
-    
+
     switch (httpMethod.toUpperCase()) {
       case 'POST':
         // Actions spéciales

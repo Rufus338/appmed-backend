@@ -1,0 +1,88 @@
+# Gitleaks configuration for Mediqora Supply Chain Security
+# Phase 14 — Supply Chain Security
+
+title = "Mediqora Secrets Detection"
+
+[allowlist]
+  description = "Global allowlist"
+  paths = [
+    '''.env.example''',
+    '''IMPLEMENTATION_TRACKING.md''',
+    '''scripts/disaster-recovery.sh''',
+  ]
+  regexes = [
+    # Example placeholders (not real secrets)
+    '''\[REMPLACER_PAR''',
+    '''REPLACE_WITH_ACTUAL''',
+    '''openssl rand -hex''',
+    # Test fixtures
+    '''mockSecret''',
+    '''test-secret''',
+    '''your-secret-here''',
+  ]
+
+[[rules]]
+  description = "JWT Secret"
+  id = "jwt-secret"
+  regex = '''(?i)(jwt[_\-]?secret|jwt[_\-]?key)\s*[=:]\s*["']?[A-Za-z0-9+/=]{20,}'''
+  tags = ["jwt", "secret"]
+
+[[rules]]
+  description = "Database password"
+  id = "db-password"
+  regex = '''(?i)(db[_\-]?pass(word)?|database[_\-]?pass(word)?|pg[_\-]?pass(word)?)\s*[=:]\s*["']?[^\s"']{8,}'''
+  tags = ["database", "secret"]
+
+[[rules]]
+  description = "AWS Access Key"
+  id = "aws-access-key"
+  regex = '''AKIA[0-9A-Z]{16}'''
+  tags = ["aws", "secret"]
+
+[[rules]]
+  description = "AWS Secret Key"
+  id = "aws-secret-key"
+  regex = '''(?i)aws[_\-]?secret[_\-]?access[_\-]?key\s*[=:]\s*["']?[A-Za-z0-9+/]{40}'''
+  tags = ["aws", "secret"]
+
+[[rules]]
+  description = "GCP Service Account Key"
+  id = "gcp-service-account"
+  regex = '''"private_key":\s*"-----BEGIN RSA PRIVATE KEY-----'''
+  tags = ["gcp", "secret"]
+
+[[rules]]
+  description = "Stripe API Key"
+  id = "stripe-key"
+  regex = '''(sk|pk)_(live|test)_[0-9a-zA-Z]{24,}'''
+  tags = ["stripe", "payment"]
+
+[[rules]]
+  description = "Encryption Key"
+  id = "encryption-key"
+  regex = '''(?i)(encryption[_\-]?key|aes[_\-]?key|cipher[_\-]?key)\s*[=:]\s*["']?[A-Fa-f0-9]{32,}'''
+  tags = ["encryption", "secret"]
+
+[[rules]]
+  description = "HMAC Secret"
+  id = "hmac-secret"
+  regex = '''(?i)(hmac[_\-]?secret|audit[_\-]?hmac|api[_\-]?hmac)\s*[=:]\s*["']?[A-Fa-f0-9]{32,}'''
+  tags = ["hmac", "secret"]
+
+[[rules]]
+  description = "Private Key"
+  id = "private-key"
+  regex = '''-----BEGIN (RSA |EC |DSA )?PRIVATE KEY-----'''
+  tags = ["privatekey", "secret"]
+
+[[rules]]
+  description = "Splunk HEC Token"
+  id = "splunk-token"
+  regex = '''(?i)splunk[_\-]?(hec[_\-]?)?token\s*[=:]\s*["']?[A-Za-z0-9\-]{30,}'''
+  tags = ["splunk", "siem"]
+
+[[rules]]
+  description = "Vault Token"
+  id = "vault-token"
+  regex = '''(?i)vault[_\-]?token\s*[=:]\s*["']?[A-Za-z0-9\.\-]{20,}'''
+  tags = ["vault", "secret"]

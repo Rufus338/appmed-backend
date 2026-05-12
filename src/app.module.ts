@@ -55,6 +55,7 @@ import { ProtectedModule } from './protected/protected.module';
 import { MaintenanceModule } from './maintenance/maintenance.module';
 import { HealthModule } from './health/health.module';
 import { AuditModule } from './audit/audit.module';
+import { BreakGlassModule } from './break-glass/break-glass.module';
 import { DeveloperModule } from './modules/developer/developer.module';
 import { OwnerControlModule } from './modules/owner-control/owner-control.module';
 import { AuditInterceptor } from './audit/audit.interceptor';
@@ -81,6 +82,7 @@ import { AppLogger } from './common/logger/logger.service';
 import { PermissionsModule } from './common/permissions/permissions.module';
 import { CacheService } from './common/services/cache.service';
 import { LoggerModule } from './common/logger/logger.module';
+import { CommonModule } from './common/common.module'; // ✅ Phase 8 — FeatureFlags + CircuitBreaker + SlowQuerySubscriber
 
 // Middleware
 import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware';
@@ -363,6 +365,7 @@ try {
     HealthModule,
     MaintenanceModule,
     AuditModule,
+    BreakGlassModule, // Phase 4: Break-glass access workflow
     ObservabilityModule,
 
     // Modules d'infrastructure conditionnels (production seulement)
@@ -422,6 +425,14 @@ try {
     // ========================================
     PaginationModule, // ✅ 4.4: Pagination cursor-based
     ExceptionsModule, // ✅ 5.2: Exceptions structurées
+
+    // ========================================
+    // 13. MODULE INFRASTRUCTURE TRANSVERSALE (Phase 8)
+    // ========================================
+    // CommonModule est @Global() : expose FeatureFlagService + CircuitBreakerRegistry
+    // à tous les modules sans avoir besoin de l'importer individuellement.
+    // SlowQuerySubscriber est auto-enregistré au démarrage via DataSource.subscribers.push().
+    CommonModule,
   ],
   providers: [
     // Garde globale pour limiter les requêtes

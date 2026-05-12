@@ -56,6 +56,8 @@ describe('StaffService', () => {
   };
 
   beforeEach(async () => {
+    jest.clearAllMocks();
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         StaffService,
@@ -200,6 +202,60 @@ describe('StaffService', () => {
     expect(mockInvitationService.createInvitation).toHaveBeenCalled();
     expect(result).toHaveProperty('invitationId', 'inv-1');
     expect(result).toHaveProperty('requiresPasswordSetup', true);
+  });
+
+  it("n'exige plus le numéro d'ordre pour inviter un rôle clinique", async () => {
+    const createDto = {
+      email: 'medecin@test.com',
+      roles: [StaffRole.MEDECIN_SIMPLE],
+      departmentId: 2,
+      structureId: '550e8400-e29b-41d4-a716-446655440000',
+    };
+
+    const requestingStaff = {
+      id: 42,
+      role: StaffRole.MEDECIN_CHEF_SERVICE,
+      user: { id: 1 },
+      structureId: '550e8400-e29b-41d4-a716-446655440000',
+    } as any;
+
+    const requestingMembership = {
+      id: 'membership-1',
+      structureId: '550e8400-e29b-41d4-a716-446655440000',
+      identityId: 'identity-1',
+    } as any;
+
+    const requestingIdentity = {
+      id: 'identity-1',
+      email: 'admin@test.com',
+    } as any;
+
+    mockInvitationService.createInvitation.mockResolvedValue({
+      invitationId: 'inv-2',
+      requiresPasswordSetup: true,
+      message: 'Invitation créée',
+    });
+
+    await expect(
+      service.createInvitation(
+        createDto as any,
+        requestingStaff,
+        requestingIdentity,
+        requestingMembership,
+        true,
+      ),
+    ).resolves.toMatchObject({
+      invitationId: 'inv-2',
+      requiresPasswordSetup: true,
+    });
+
+    expect(mockInvitationService.createInvitation).toHaveBeenLastCalledWith({
+      email: 'medecin@test.com',
+      structureId: '550e8400-e29b-41d4-a716-446655440000',
+      departmentId: 2,
+      roles: [StaffRole.MEDECIN_SIMPLE],
+      invitedBy: 'identity-1',
+    });
   });
 
   it('doit trouver un staff par son userId', async () => {
@@ -395,7 +451,11 @@ describe('StaffService', () => {
       } as any;
 
       staffRepo.findOne.mockResolvedValue(staff);
-      staffRepo.save.mockResolvedValue({ ...staff, isDeleted: true, isActive: false });
+      staffRepo.save.mockResolvedValue({
+        ...staff,
+        isDeleted: true,
+        isActive: false,
+      });
 
       const result = await service.removeByIdentifier('23', 1, 'structure-any');
 

@@ -422,8 +422,10 @@ export class ConsultationService {
     }
 
     // ✅ QueryBuilder optimisé avec joins pour éviter N+1
-    const queryBuilder = this.buildScopedConsultationQuery(userId, membership)
-      .andWhere('consultation.id = :id', { id });
+    const queryBuilder = this.buildScopedConsultationQuery(
+      userId,
+      membership,
+    ).andWhere('consultation.id = :id', { id });
 
     const consultation = await queryBuilder.getOne();
 
@@ -456,8 +458,10 @@ export class ConsultationService {
     userId: number,
   ) {
     // ✅ QueryBuilder optimisé
-    const queryBuilder = this.buildScopedConsultationQuery(userId, membership)
-      .andWhere('consultation.id = :id', { id });
+    const queryBuilder = this.buildScopedConsultationQuery(
+      userId,
+      membership,
+    ).andWhere('consultation.id = :id', { id });
 
     const consultation = await queryBuilder.getOne();
 
@@ -485,7 +489,7 @@ export class ConsultationService {
 
     if (!requesterIdentityId) {
       throw new ForbiddenException(
-        "Identité du membre authentifié introuvable. Accès refusé.",
+        'Identité du membre authentifié introuvable. Accès refusé.',
       );
     }
 
@@ -825,7 +829,8 @@ export class ConsultationService {
     const csvRows = consultations.map((consultation) => [
       consultation.id,
       `${consultation.patient?.firstName} ${consultation.patient?.lastName}`,
-      this.getMembershipDisplayName(consultation.medecin) || 'Médecin non renseigné',
+      this.getMembershipDisplayName(consultation.medecin) ||
+        'Médecin non renseigné',
       consultation.motifEtPlaintes || '',
       consultation.histoireMaladie || '',
       consultation.createdAt,
@@ -870,7 +875,10 @@ Date: ${consultation.createdAt}`;
       .leftJoinAndSelect('consultation.patient', 'patient')
       .leftJoinAndSelect('consultation.medecin', 'medecin')
       .leftJoinAndSelect('medecin.identity', 'medecinIdentity')
-      .leftJoinAndSelect('consultation.createdByMembership', 'createdByMembership')
+      .leftJoinAndSelect(
+        'consultation.createdByMembership',
+        'createdByMembership',
+      )
       .leftJoinAndSelect('createdByMembership.identity', 'createdByIdentity')
       .leftJoinAndSelect('consultation.user', 'user')
       .where('consultation.userId = :userId', { userId });
@@ -903,14 +911,18 @@ Date: ${consultation.createdAt}`;
     ];
 
     const fullName = fullNameCandidates.find(
-      (value): value is string => typeof value === 'string' && value.trim().length > 0,
+      (value): value is string =>
+        typeof value === 'string' && value.trim().length > 0,
     );
 
     if (fullName) {
       return fullName.trim();
     }
 
-    if (typeof identity?.email === 'string' && identity.email.trim().length > 0) {
+    if (
+      typeof identity?.email === 'string' &&
+      identity.email.trim().length > 0
+    ) {
       return identity.email.trim();
     }
 

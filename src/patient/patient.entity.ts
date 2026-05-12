@@ -37,10 +37,14 @@ export enum PatientStatus {
   ARCHIVED = 'archived',
 }
 
+// ✅ PHASE 6: Indexes étendus — dateOfBirth/status/isArchived/createdAt absents avant
 @Entity()
 @Index('IDX_PATIENT_LAST_NAME', ['lastName'])
 @Index('IDX_PATIENT_GENDER', ['gender'])
 @Index('IDX_PATIENT_USER_ID', ['user'])
+@Index('IDX_PATIENT_STATUS', ['status'])
+@Index('IDX_PATIENT_CREATED_AT', ['createdAt'])
+@Index('IDX_PATIENT_USER_STATUS', ['user', 'status'])
 export class Patient {
   @PrimaryGeneratedColumn()
   id!: number;

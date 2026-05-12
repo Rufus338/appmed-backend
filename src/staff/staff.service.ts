@@ -46,6 +46,7 @@ import { CloudflareR2Service } from '../cloudflare-r2/cloudflare-r2.service';
 import { QuotaService } from '../quota/services/quota.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
+import { canInviteRoles } from './permissions/role-groups';
 
 @Injectable()
 export class StaffService {
@@ -270,31 +271,14 @@ export class StaffService {
       );
     }
 
-    // 3. Validation métier: numeroOrdre requis pour rôles cliniques
-    const clinicalRoles = [
-      StaffRole.MEDECIN_SIMPLE,
-      StaffRole.MEDECIN_CHEF_SERVICE,
-      StaffRole.PHARMACIEN,
-      StaffRole.INFIRMIER_CHEF,
-    ];
-    const hasClinicalRole = dto.roles.some((role) =>
-      clinicalRoles.includes(role as StaffRole),
-    );
-
-    if (hasClinicalRole && !dto.numeroOrdre?.trim()) {
-      throw new BadRequestException(
-        "Le numéro d'ordre est obligatoire pour les rôles cliniques (médecins, infirmiers, pharmaciens)",
-      );
-    }
-
-    // 4. ✅ Structure validation
+    // 3. ✅ Structure validation
     // Note: On trust que membership.structureId est valide (vérification faite au niveau auth)
     // Pas de vérification legacy User nécessaire puisque structureId est UUID nouveau système
     if (!structureId || typeof structureId !== 'string') {
       throw new BadRequestException('Structure ID invalide ou manquant');
     }
 
-    // 5. Créer invitation via InvitationService
+    // 4. Créer invitation via InvitationService
     if (!this.invitationService) {
       throw new Error('InvitationService not available');
     }
@@ -302,6 +286,44 @@ export class StaffService {
     // MAX STAFF ENFORCEMENT: check subscription limit before creating invitation
     if (this.quotaService) {
       await this.quotaService.checkStaffLimit(structureId);
+    }
+
+    // ✅ PHASE 2b SECURITY: Vérification de la hiérarchie des rôles (anti-privilege escalation)
+    // Un invitant ne peut pas inviter quelqu'un avec un niveau de privilège >= au sien.
+    if (!isOwner && dto.roles?.length) {
+      const now = new Date();
+      const inviterActiveRoles: StaffRole[] = [];
+
+      if (requestingMembership?.id) {
+        const allInviterRoles = await this.roleRepo.find({
+          where: { membershipId: requestingMembership.id },
+        });
+        for (const r of allInviterRoles) {
+          if (
+            (!r.validFrom || r.validFrom <= now) &&
+            (!r.validTo || r.validTo >= now) &&
+            !r.isRevoked
+          ) {
+            inviterActiveRoles.push(r.role as StaffRole);
+          }
+        }
+      }
+
+      if (inviterActiveRoles.length > 0) {
+        const hierarchyCheck = canInviteRoles(
+          inviterActiveRoles,
+          dto.roles as StaffRole[],
+        );
+        if (!hierarchyCheck.allowed) {
+          this.logger.warn(
+            `❌ Privilege escalation attempt: ${requestingIdentity?.email} tried to invite role ${hierarchyCheck.forbiddenRole}`,
+          );
+          throw new ForbiddenException(
+            `Vous n'êtes pas autorisé à inviter un membre avec le rôle "${hierarchyCheck.forbiddenRole}". ` +
+              `Ce rôle dépasse votre niveau de privilège.`,
+          );
+        }
+      }
     }
 
     try {
@@ -713,9 +735,7 @@ export class StaffService {
     });
 
     if (!membership) {
-      throw new NotFoundException(
-        'Membership non trouvé pour cette structure',
-      );
+      throw new NotFoundException('Membership non trouvé pour cette structure');
     }
 
     return this.archiveMembershipRecord(
@@ -776,7 +796,6 @@ export class StaffService {
     requesterMembership?: StaffMembership,
     endpointPath?: string,
   ) {
-
     const archivedBy =
       requesterMembership?.identityId ||
       requesterMembership?.id ||
@@ -1025,10 +1044,13 @@ export class StaffService {
         .getCount(),
     ]);
 
-    const roleStats = byRole.reduce<Record<string, number>>((acc: Record<string, number>, item: { role: string; count: string }) => {
-      acc[item.role] = parseInt(item.count, 10);
-      return acc;
-    }, {});
+    const roleStats = byRole.reduce<Record<string, number>>(
+      (acc: Record<string, number>, item: { role: string; count: string }) => {
+        acc[item.role] = parseInt(item.count, 10);
+        return acc;
+      },
+      {},
+    );
 
     const response = {
       message: 'Staff statistics retrieved successfully',

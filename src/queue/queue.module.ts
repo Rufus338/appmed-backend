@@ -25,31 +25,32 @@ import { forwardRef } from '@nestjs/common';
 
 @Module({
   imports: [
-    // BullModule.forRootAsync({
-    //   imports: [ConfigModule],
-    //   useFactory: (configService: ConfigService) => ({
-    //     redis: {
-    //       host: configService.get('REDIS_HOST', 'localhost'),
-    //       port: configService.get('REDIS_PORT', 6379),
-    //       password: configService.get('REDIS_PASSWORD'),
-    //     },
-    //     defaultJobOptions: {
-    //       attempts: 3,
-    //       backoff: {
-    //         type: 'exponential',
-    //         delay: 2000,
-    //       },
-    //       removeOnComplete: true,
-    //       removeOnFail: false,
-    //     },
-    //   }),
-    //   inject: [ConfigService],
-    // }),
-    // BullModule.registerQueue(
-    //   { name: 'export' },
-    //   { name: 'transfer' },
-    //   { name: 'notification' },
-    // ),
+    // ✅ PHASE 6 — Bull queues activées (Redis requis en production)
+    BullModule.forRootAsync({
+      imports: [ConfigModule],
+      useFactory: (configService: ConfigService) => ({
+        redis: {
+          host: configService.get('REDIS_HOST', 'localhost'),
+          port: configService.get<number>('REDIS_PORT', 6379),
+          password: configService.get<string | undefined>('REDIS_PASSWORD'),
+        },
+        defaultJobOptions: {
+          attempts: 3,
+          backoff: {
+            type: 'exponential',
+            delay: 2000,
+          },
+          removeOnComplete: true,
+          removeOnFail: false,
+        },
+      }),
+      inject: [ConfigService],
+    }),
+    BullModule.registerQueue(
+      { name: 'export' },
+      { name: 'transfer' },
+      { name: 'notification' },
+    ),
     TypeOrmModule.forFeature([
       Consultation,
       Patient,

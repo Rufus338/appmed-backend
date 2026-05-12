@@ -7,6 +7,7 @@ import {
   Delete,
   Param,
   Body,
+  Req,
   Res,
   Query,
   ParseIntPipe,
@@ -18,7 +19,8 @@ import {
   FileTypeValidator,
   Logger,
 } from '@nestjs/common';
-import { Response } from 'express';
+import { Request, Response } from 'express';
+import * as crypto from 'crypto';
 import {
   ApiTags,
   ApiBearerAuth,
@@ -220,6 +222,9 @@ export class ExamensController {
         );
       }
 
+      // ✅ PHASE 4: Export security headers — prevent caching of PHI exports
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Length', file.length.toString());
       res.end(file);
     } catch (err) {
@@ -267,6 +272,30 @@ export class ExamensController {
         excludeExtraneousValues: true,
       }),
     };
+  }
+
+  @Get('referential')
+  @RequiredRoles(...EXAM_READ_ROLES)
+  @ApiOperation({
+    summary: "Récupérer le référentiel partagé des types et natures d'examens",
+  })
+  getExamenReferential(@Req() req: Request, @Res() res: Response) {
+    const data = this.examenService.getExamenReferential();
+    const payload = JSON.stringify(data);
+    const etag = `"${crypto.createHash('sha256').update(payload).digest('hex').slice(0, 16)}"`;
+
+    // ✅ PHASE 5: ETag / 304 Not Modified support — avoid re-downloading static referential
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', 'private, max-age=300, must-revalidate');
+    res.setHeader('Vary', 'Accept-Encoding');
+
+    const clientEtag = req.headers['if-none-match'];
+    if (clientEtag === etag) {
+      return res.status(304).end();
+    }
+
+    res.setHeader('Content-Type', 'application/json');
+    return res.status(200).send(payload);
   }
 
   @Get(':id')
@@ -646,11 +675,23 @@ export class ExamensController {
   ) {
     try {
       // ✅ SÉCURITÉ: Sanitiser le nom de fichier pour éviter le Path Traversal
-      const sanitizedFileName = fileName.replace(/[\/\\\.\.]+/g, '').replace(/\.\./g, '');
-      if (!sanitizedFileName || sanitizedFileName !== fileName.replace(/^[^a-zA-Z0-9]/g, '').replace(/[\/\\]/g, '')) {
+      const sanitizedFileName = fileName
+        .replace(/[\/\\\.\.]+/g, '')
+        .replace(/\.\./g, '');
+      if (
+        !sanitizedFileName ||
+        sanitizedFileName !==
+          fileName.replace(/^[^a-zA-Z0-9]/g, '').replace(/[\/\\]/g, '')
+      ) {
         // Vérification supplémentaire: rejeter si le nom contient des séquences de traversal
-        if (fileName.includes('..') || fileName.includes('/') || fileName.includes('\\')) {
-          res.status(400).json({ statusCode: 400, message: 'Nom de fichier invalide' });
+        if (
+          fileName.includes('..') ||
+          fileName.includes('/') ||
+          fileName.includes('\\')
+        ) {
+          res
+            .status(400)
+            .json({ statusCode: 400, message: 'Nom de fichier invalide' });
           return;
         }
       }

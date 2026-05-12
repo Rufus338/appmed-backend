@@ -310,12 +310,13 @@ export class HospitalizationService {
       } catch {}
 
       // ✅ Notification: Nouvelle admission
-      if (this.notificationService) {
+      const notificationService = this.notificationService;
+      if (notificationService) {
         try {
           const patientName = `${patient.firstName} ${patient.lastName}`;
 
           // Notifier le médecin responsable
-          await this.notificationService.createNotification({
+          await notificationService.createNotification({
             membershipId: responsibleDoctorMembership.id, // ✅ Utiliser membership ID
             type: NotificationType.HOSPITALIZATION_ADMISSION,
             priority: NotificationPriority.HIGH,
@@ -343,20 +344,23 @@ export class HospitalizationService {
             m.hasNursingRoles(),
           );
 
-          for (const infirmierMembership of infirmiers) {
-            await this.notificationService.createNotification({
-              membershipId: infirmierMembership.id, // ✅ Utiliser membership ID
-              type: NotificationType.HOSPITALIZATION_ADMISSION,
-              priority: NotificationPriority.MEDIUM,
-              title: '🏥 Nouvelle admission',
-              message: `Patient ${patientName} admis en ${department.name}`,
-              data: {
-                hospitalizationId: savedHospitalization.id,
-                patientId: patient.id,
-              },
-              link: `/hospitalizations/${savedHospitalization.id}`,
-            });
-          }
+          // ✅ PHASE 6 N+1 FIX: notifications infirmiers en parallèle (Promise.all)
+          await Promise.all(
+            infirmiers.map((infirmierMembership) =>
+              notificationService.createNotification({
+                membershipId: infirmierMembership.id,
+                type: NotificationType.HOSPITALIZATION_ADMISSION,
+                priority: NotificationPriority.MEDIUM,
+                title: '🏥 Nouvelle admission',
+                message: `Patient ${patientName} admis en ${department.name}`,
+                data: {
+                  hospitalizationId: savedHospitalization.id,
+                  patientId: patient.id,
+                },
+                link: `/hospitalizations/${savedHospitalization.id}`,
+              }),
+            ),
+          );
         } catch (notifError) {
           this.logger.error(
             `Erreur notification admission: ${notifError instanceof Error ? notifError.message : String(notifError)}`,
@@ -703,13 +707,14 @@ export class HospitalizationService {
     } catch {}
 
     // ✅ Notification: Patient sorti
-    if (this.notificationService) {
+    const dischargeNotificationService = this.notificationService;
+    if (dischargeNotificationService) {
       try {
         const patientName = `${hospitalization.patient.firstName} ${hospitalization.patient.lastName}`;
 
         // Notifier le médecin responsable
         if (hospitalization.responsibleDoctorMembership) {
-          await this.notificationService.createNotification({
+          await dischargeNotificationService.createNotification({
             membershipId: hospitalization.responsibleDoctorMembership.id, // ✅ Utiliser membership ID
             type: NotificationType.HOSPITALIZATION_DISCHARGE,
             priority: NotificationPriority.MEDIUM,

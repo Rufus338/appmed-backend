@@ -38,7 +38,9 @@ export class TokenCleanerService {
         'JWT_REFRESH_EXPIRES_IN',
         '7d',
       );
-      const refreshTokenValidityMs = (ms as any)(refreshTokenValidityString || '7d');
+      const refreshTokenValidityMs = (ms as any)(
+        refreshTokenValidityString || '7d',
+      );
 
       if (!refreshTokenValidityMs || refreshTokenValidityMs <= 0) {
         this.logger.error(
@@ -48,48 +50,35 @@ export class TokenCleanerService {
         return;
       }
 
-      const allUsers = await this.userRepository.find({
-        select: ['id', 'revokedRefreshTokenJtis', 'currentRefreshTokenJti'], // Sélectionner uniquement les champs nécessaires
-      });
+      // ✅ PHASE 6 — Pagination pour éviter le full-table scan (chunk de 200 utilisateurs max)
+      const CHUNK_SIZE = 200;
+      let offset = 0;
+      let chunk: Awaited<ReturnType<typeof this.userRepository.find>>;
 
-      for (const user of allUsers) {
-        if (
-          user.revokedRefreshTokenJtis &&
-          user.revokedRefreshTokenJtis.length > 0
-        ) {
-          // Les JTIs sont des UUIDs, ils ne contiennent pas nativement de timestamp.
-          // Pour faire un nettoyage basé sur l'âge, il faudrait stocker les JTIs révoqués
-          // avec un timestamp de révocation, ou se baser sur l'hypothèse que les JTIs sont ajoutés
-          // chronologiquement et que l'on peut estimer leur âge relatif.
-          // Alternativement, si les JTIs sont des JWTs eux-mêmes (ce qui n'est pas le cas ici, ce sont des UUIDs)
-          // on pourrait décoder leur `iat` ou `exp`.
+      do {
+        chunk = await this.userRepository.find({
+          select: ['id', 'revokedRefreshTokenJtis', 'currentRefreshTokenJti'],
+          skip: offset,
+          take: CHUNK_SIZE,
+          order: { id: 'ASC' },
+        });
 
-          // Solution pragmatique ici : on ne peut pas déterminer l'âge d'un JTI (UUID) directement.
-          // La logique de nettoyage devrait être revue si un nettoyage basé sur l'âge est un réel besoin.
-          // Pour l'instant, on pourrait se contenter de limiter la taille du tableau `revokedRefreshTokenJtis`.
-          // Par exemple, ne garder que les X derniers JTI révoqués.
-
-          // **Limitation actuelle de cette implémentation :**
-          // Cette tâche ne peut pas nettoyer les JTI en fonction de leur âge car les JTI (UUID) ne stockent pas d'information temporelle.
-          // Si l'objectif est de nettoyer les JTI qui ont EXPIRÉ, c'est différent.
-          // Un JTI dans revokedRefreshTokenJtis est là parce que le token associé a été utilisé pour un refresh (et donc invalidé)
-          // ou explicitement révoqué. Il ne "s'expire" pas de cette liste de lui-même.
-
-          // Pour l'instant, laissons cette tâche comme placeholder ou pour une logique future plus avancée.
-          // On pourrait envisager de logger si la liste devient trop grande pour un utilisateur.
-          totalJtisProcessed += user.revokedRefreshTokenJtis.length;
-          if (user.revokedRefreshTokenJtis.length > 50) {
-            // Exemple de seuil
-            this.logger.warn(
-              `L'utilisateur ${user.id} a ${user.revokedRefreshTokenJtis.length} JTI de refresh tokens révoqués. Envisager une stratégie de nettoyage.`,
-            );
-            // Pour une action de nettoyage (ex: garder les 20 plus récents si on suppose un ajout chronologique) :
-            // user.revokedRefreshTokenJtis = user.revokedRefreshTokenJtis.slice(-20);
-            // await this.userRepository.save(user); // Attention: `save` peut être lourd, `update` est mieux si possible
-            // updatedCount++;
+        for (const user of chunk) {
+          if (
+            user.revokedRefreshTokenJtis &&
+            user.revokedRefreshTokenJtis.length > 0
+          ) {
+            totalJtisProcessed += user.revokedRefreshTokenJtis.length;
+            if (user.revokedRefreshTokenJtis.length > 50) {
+              this.logger.warn(
+                `L'utilisateur ${user.id} a ${user.revokedRefreshTokenJtis.length} JTI de refresh tokens révoqués. Envisager une stratégie de nettoyage.`,
+              );
+            }
           }
         }
-      }
+
+        offset += CHUNK_SIZE;
+      } while (chunk.length === CHUNK_SIZE);
 
       if (totalJtisProcessed > 0) {
         this.logger.log(

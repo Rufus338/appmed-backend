@@ -56,6 +56,10 @@ import {
   getDepartmentScopeCacheKey,
 } from '../staff/utils/department-access.util';
 import { CloudflareR2Service } from '../cloudflare-r2/cloudflare-r2.service';
+import {
+  getExamenReferential as buildExamenReferential,
+  isExamenNatureAllowedForType,
+} from './constants/examen-constants';
 
 @Injectable()
 export class ExamenService {
@@ -89,6 +93,21 @@ export class ExamenService {
     }
   }
 
+  getExamenReferential() {
+    return buildExamenReferential();
+  }
+
+  private assertTypeNatureCompatibility(
+    type: ExamenType,
+    nature: Examen['nature'],
+  ) {
+    if (!isExamenNatureAllowedForType(type, nature as any)) {
+      throw new BadRequestException(
+        `La nature d'examen ${String(nature)} n'est pas compatible avec le type ${type}.`,
+      );
+    }
+  }
+
   /**
    * Créer un examen lié à un suivi d'hospitalisation
    */
@@ -101,6 +120,8 @@ export class ExamenService {
     if (!followUpId) {
       throw new BadRequestException('followUpId est requis');
     }
+
+    this.assertTypeNatureCompatibility(dto.type, dto.nature);
 
     // ✅ SÉCURITÉ: Vérifier que le suivi appartient au tenant
     const followUp = await this.followUpRepo.findOne({
@@ -133,6 +154,19 @@ export class ExamenService {
       followUp.hospitalization?.department?.id,
       `le suivi d'hospitalisation ${followUpId}`,
     );
+
+    const followUpPatientId = followUp.hospitalization?.patient?.id;
+    if (!followUpPatientId) {
+      throw new BadRequestException(
+        "Le suivi d'hospitalisation sélectionné n'est associé à aucun patient.",
+      );
+    }
+
+    if (dto.patientId && dto.patientId !== followUpPatientId) {
+      throw new BadRequestException(
+        "Le patient sélectionné ne correspond pas au suivi d'hospitalisation choisi.",
+      );
+    }
 
     // ✅ SÉCURITÉ: Vérification supplémentaire (le membership doit appartenir au même tenant)
     if (
@@ -262,6 +296,8 @@ export class ExamenService {
       throw new BadRequestException('consultationId est requis');
     }
 
+    this.assertTypeNatureCompatibility(dto.type, dto.nature);
+
     // ✅ SÉCURITÉ: Vérifier que la consultation appartient au tenant
     const consultation = await this.consultationRepo.findOne({
       where: {
@@ -278,6 +314,19 @@ export class ExamenService {
       consultation.departmentId,
       `la consultation ${dto.consultationId}`,
     );
+
+    const consultationPatientId = consultation.patient?.id;
+    if (!consultationPatientId) {
+      throw new BadRequestException(
+        'La consultation sélectionnée n’est associée à aucun patient.',
+      );
+    }
+
+    if (dto.patientId && dto.patientId !== consultationPatientId) {
+      throw new BadRequestException(
+        'Le patient sélectionné ne correspond pas à la consultation choisie.',
+      );
+    }
 
     // ✅ SÉCURITÉ CRÉATEUR-ONLY: Vérifier que seul le créateur de la consultation peut ajouter des examens
     if (
@@ -402,7 +451,8 @@ export class ExamenService {
     });
 
     // ✅ Notification: Examen demandé
-    if (this.notificationService) {
+    const notificationService = this.notificationService;
+    if (notificationService) {
       try {
         const patientName = consultation.patient
           ? `${consultation.patient.firstName} ${consultation.patient.lastName}`
@@ -431,26 +481,29 @@ export class ExamenService {
           return m.roles.some((r) => r.role === StaffRole.LABORANTIN);
         });
 
-        for (const laboMembership of labos) {
-          await this.notificationService.createNotification({
-            membershipId: laboMembership.id, // ✅ Utiliser membership ID
-            type: notificationType,
-            priority,
-            title:
-              dto.priorite === ExamenPriorite.URGENTE
-                ? '🚨 Examen URGENT demandé'
-                : 'Nouvel examen demandé',
-            message: `${dto.type} - ${dto.nature} pour ${patientName}`,
-            data: {
-              examenId: savedExamen.id,
-              patientId: consultation.patient?.id,
-              type: dto.type,
-              nature: dto.nature,
-              priorite: dto.priorite,
-            },
-            link: `/examens/${savedExamen.id}`,
-          });
-        }
+        // ✅ PHASE 6 N+1 FIX: notifications envoyées en parallèle (Promise.all) au lieu de séquentiellement
+        await Promise.all(
+          labos.map((laboMembership) =>
+            notificationService.createNotification({
+              membershipId: laboMembership.id,
+              type: notificationType,
+              priority,
+              title:
+                dto.priorite === ExamenPriorite.URGENTE
+                  ? '🚨 Examen URGENT demandé'
+                  : 'Nouvel examen demandé',
+              message: `${dto.type} - ${dto.nature} pour ${patientName}`,
+              data: {
+                examenId: savedExamen.id,
+                patientId: consultation.patient?.id,
+                type: dto.type,
+                nature: dto.nature,
+                priorite: dto.priorite,
+              },
+              link: `/examens/${savedExamen.id}`,
+            }),
+          ),
+        );
       } catch (notifError) {
         this.logger.error(
           `Erreur notification examen créé: ${notifError instanceof Error ? notifError.message : String(notifError)}`,
@@ -951,6 +1004,12 @@ export class ExamenService {
     }
 
     const examen = await this.getExamenById(id, userId, membership);
+
+    const effectiveType = dto.type ?? examen.type;
+    const effectiveNature = dto.nature ?? examen.nature;
+    if (dto.type || dto.nature) {
+      this.assertTypeNatureCompatibility(effectiveType, effectiveNature);
+    }
 
     // Sauvegarder les anciennes valeurs pour l'audit
     const oldValues = {
@@ -1797,7 +1856,8 @@ export class ExamenService {
     const examenMisAJour = await this.getExamenById(id, userId, membership);
 
     // ✅ Notification: Résultats d'examen prêts
-    if (this.notificationService && updateDto.status === ExamenStatus.TERMINE) {
+    const updateNotificationService = this.notificationService;
+    if (updateNotificationService && updateDto.status === ExamenStatus.TERMINE) {
       try {
         // Récupérer l'examen avec ses relations pour les notifications
         const examenComplet = await this.examenRepo.findOne({
@@ -1820,7 +1880,7 @@ export class ExamenService {
             examenComplet.prescripteurMembership?.id ||
             examenComplet.consultation?.medecin?.id;
           if (medecinMembershipId) {
-            await this.notificationService.createNotification({
+            await updateNotificationService.createNotification({
               membershipId: medecinMembershipId, // ✅ Utiliser membership ID
               type: NotificationType.EXAMEN_RESULTS_READY,
               priority: NotificationPriority.HIGH,

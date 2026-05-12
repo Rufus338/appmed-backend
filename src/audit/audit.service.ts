@@ -1,37 +1,38 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, forwardRef, Inject } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AuditLog, AuditAction, AuditResourceType } from './audit.entity';
+import { ForensicAuditService } from './forensic-audit.service';
 
 /**
  * Entité AuditLog (à créer si n'existe pas)
- * 
+ *
  * @Entity('audit_log')
  * export class AuditLog {
  *   @PrimaryGeneratedColumn()
  *   id: number;
- * 
+ *
  *   @Column()
  *   action: string; // 'STRUCTURE_UPDATED', 'USER_CREATED', etc.
- * 
+ *
  *   @Column({ nullable: true })
  *   staffId?: number; // ID du staff qui a effectué l'action
- * 
+ *
  *   @Column({ nullable: true })
  *   userId?: number; // ID du user concerné
- * 
+ *
  *   @Column({ type: 'jsonb', nullable: true })
  *   changes?: any; // Détails des modifications
- * 
+ *
  *   @Column({ type: 'jsonb', nullable: true })
  *   metadata?: any; // Données contextuelles
- * 
+ *
  *   @Column()
  *   ipAddress: string;
- * 
+ *
  *   @Column({ nullable: true })
  *   userAgent?: string;
- * 
+ *
  *   @CreateDateColumn()
  *   createdAt: Date;
  * }
@@ -51,46 +52,46 @@ export interface AuditLogData {
 }
 
 export type CreateAuditLogInput = {
-    identityId?: string;
-    membershipId?: string;
-    userId?: number;
-    action: AuditAction;
-    resourceType: AuditResourceType;
-    resourceId?: string | number;
-    endpoint?: string;
-    httpMethod?: string;
-    ipAddress?: string;
-    userAgent?: string;
-    metadata?: Record<string, any>;
-    oldValues?: Record<string, any>;
-    newValues?: Record<string, any>;
-    success?: boolean;
-    errorMessage?: string;
-    responseTime?: number;
-    traceId?: string;
-    correlationId?: string;
-    containsSensitiveData?: boolean;
-    dataClassification?: string;
-    requestBody?: any;
-    responseStatus?: number;
-  } & Record<string, any>;
+  identityId?: string;
+  membershipId?: string;
+  userId?: number;
+  action: AuditAction;
+  resourceType: AuditResourceType;
+  resourceId?: string | number;
+  endpoint?: string;
+  httpMethod?: string;
+  ipAddress?: string;
+  userAgent?: string;
+  metadata?: Record<string, any>;
+  oldValues?: Record<string, any>;
+  newValues?: Record<string, any>;
+  success?: boolean;
+  errorMessage?: string;
+  responseTime?: number;
+  traceId?: string;
+  correlationId?: string;
+  containsSensitiveData?: boolean;
+  dataClassification?: string;
+  requestBody?: any;
+  responseStatus?: number;
+} & Record<string, any>;
 
 export type AuditLogFilters = {
-    userId?: number;
-    membershipId?: string;
+  userId?: number;
+  membershipId?: string;
   module?: string;
-    action?: AuditAction;
-    resourceType?: AuditResourceType;
+  action?: AuditAction;
+  resourceType?: AuditResourceType;
   resourceId?: string | number;
-    success?: boolean;
-    startDate?: Date;
-    endDate?: Date;
-    search?: string;
-  };
+  success?: boolean;
+  startDate?: Date;
+  endDate?: Date;
+  search?: string;
+};
 
 /**
  * Service d'audit pour enregistrer les actions critiques
- * 
+ *
  * Utilisations:
  * - Modifications de structure
  * - Création/suppression d'utilisateurs
@@ -104,11 +105,13 @@ export class AuditService {
   constructor(
     @InjectRepository(AuditLog)
     private readonly auditLogRepository: Repository<AuditLog>,
+    @Inject(forwardRef(() => ForensicAuditService))
+    private readonly forensicAuditService: ForensicAuditService,
   ) {}
 
   /**
    * Enregistrer un log d'audit
-   * 
+   *
    * @param data - Données du log
    */
   async log(data: AuditLogData): Promise<void> {
@@ -119,7 +122,10 @@ export class AuditService {
       };
 
       // 1. Logger dans la console (développement)
-      this.logger.log(`[AUDIT] ${data.action}`, JSON.stringify(logEntry, null, 2));
+      this.logger.log(
+        `[AUDIT] ${data.action}`,
+        JSON.stringify(logEntry, null, 2),
+      );
 
       // 2. Sauvegarder en base de données (si AuditLog entity existe)
       // Décommentez si vous avez créé l'entité:
@@ -141,9 +147,11 @@ export class AuditService {
       // 3. Envoyer à un service externe (optionnel)
       // Ex: DataDog, Sentry, CloudWatch, etc.
       // await this.sendToExternalService(logEntry);
-
     } catch (error) {
-      this.logger.error(`❌ Erreur lors de l'enregistrement du log d'audit:`, error);
+      this.logger.error(
+        `❌ Erreur lors de l'enregistrement du log d'audit:`,
+        error,
+      );
     }
   }
 
@@ -153,7 +161,7 @@ export class AuditService {
    */
   async logAsync(data: CreateAuditLogInput): Promise<AuditLog> {
     try {
-    const metadata: Record<string, any> = {
+      const metadata: Record<string, any> = {
         ...(data.metadata || {}),
       };
 
@@ -167,8 +175,8 @@ export class AuditService {
 
       const endpoint = data.endpoint ?? 'system';
       const httpMethod = data.httpMethod ?? 'SYSTEM';
-      
-      const auditLog = this.auditLogRepository.create({
+
+      let auditLogData: Partial<AuditLog> = {
         userId: data.userId,
         identityId: data.identityId,
         membershipId: data.membershipId,
@@ -192,11 +200,17 @@ export class AuditService {
         correlationId: data.correlationId,
         containsSensitiveData: data.containsSensitiveData ?? false,
         dataClassification: data.dataClassification,
-      }) as AuditLog;
+      };
+
+      // Phase 2: Ajouter les champs forensic (hash chain + signature)
+      auditLogData =
+        await this.forensicAuditService.addForensicFields(auditLogData);
+
+      const auditLog = this.auditLogRepository.create(auditLogData) as AuditLog;
 
       const saved = await this.auditLogRepository.save(auditLog);
       this.logger.debug(
-        `✅ Audit log sauvegardé (action=${saved.action}, id=${saved.id})`,
+        `✅ Audit log sauvegardé (action=${saved.action}, id=${saved.id}, hash=${saved.currentHash?.substring(0, 8)}...)`,
       );
       return saved;
     } catch (error) {
@@ -217,7 +231,7 @@ export class AuditService {
     oldData: Record<string, any>,
     newData: Record<string, any>,
     ipAddress?: string,
-    userAgent?: string
+    userAgent?: string,
   ): Promise<void> {
     // Calculer les différences
     const changes: Record<string, { old: any; new: any }> = {};
@@ -253,7 +267,7 @@ export class AuditService {
     membershipId?: string,
     userId?: number,
     reason?: string,
-    ipAddress?: string
+    ipAddress?: string,
   ): Promise<void> {
     await this.log({
       action: 'ACCESS_DENIED',
@@ -274,7 +288,7 @@ export class AuditService {
     entityType: string,
     entityId: number,
     createdByMembershipId?: string,
-    data?: Record<string, any>
+    data?: Record<string, any>,
   ): Promise<void> {
     await this.log({
       action: `${entityType.toUpperCase()}_CREATED`,
@@ -293,7 +307,7 @@ export class AuditService {
   async logEntityDeleted(
     entityType: string,
     entityId: number,
-    deletedByMembershipId?: string
+    deletedByMembershipId?: string,
   ): Promise<void> {
     await this.log({
       action: `${entityType.toUpperCase()}_DELETED`,
@@ -318,7 +332,7 @@ export class AuditService {
       userAgent?: string;
       endpoint?: string;
       method?: string;
-    }
+    },
   ): Promise<AuditLog> {
     return await this.logAsync({
       userId,
@@ -352,7 +366,9 @@ export class AuditService {
       });
       */
 
-      this.logger.log(`Récupération des logs pour user ${userId} (limite: ${limit})`);
+      this.logger.log(
+        `Récupération des logs pour user ${userId} (limite: ${limit})`,
+      );
       return [];
     } catch (error) {
       this.logger.error('Erreur lors de la récupération des logs:', error);
@@ -374,7 +390,9 @@ export class AuditService {
       });
       */
 
-      this.logger.log(`Récupération des logs pour staff ${staffId} (limite: ${limit})`);
+      this.logger.log(
+        `Récupération des logs pour staff ${staffId} (limite: ${limit})`,
+      );
       return [];
     } catch (error) {
       this.logger.error('Erreur lors de la récupération des logs:', error);
@@ -482,7 +500,9 @@ export class AuditService {
       .orderBy('audit.createdAt', 'DESC')
       .take(5);
     const testLogs = await testQuery.getMany();
-    this.logger.log(`[AuditService] Test query (no filters, limit 5): Found ${testLogs.length} logs`);
+    this.logger.log(
+      `[AuditService] Test query (no filters, limit 5): Found ${testLogs.length} logs`,
+    );
     if (testLogs.length > 0 && testLogs[0]) {
       const firstLog = testLogs[0];
       this.logger.log(`[AuditService] Sample log:`, {
@@ -495,19 +515,25 @@ export class AuditService {
     }
 
     const [data, total] = await queryBuilder.getManyAndCount();
-    
+
     // Logger uniquement le nombre de résultats (sans données sensibles)
-    this.logger.log(`[AuditService] getAuditLogs - Found ${total} total logs, returning ${data.length} items`);
-    
+    this.logger.log(
+      `[AuditService] getAuditLogs - Found ${total} total logs, returning ${data.length} items`,
+    );
+
     // Si aucun log n'est trouvé, vérifier s'il y a des logs dans la base sans filtres
     if (total === 0) {
       const totalLogsCount = await this.auditLogRepository.count();
-      this.logger.warn(`[AuditService] No logs found with filters, but total logs in DB: ${totalLogsCount}`);
+      this.logger.warn(
+        `[AuditService] No logs found with filters, but total logs in DB: ${totalLogsCount}`,
+      );
       if (totalLogsCount > 0) {
-        this.logger.warn(`[AuditService] Filters might be too restrictive. Total logs without filters: ${totalLogsCount}`);
+        this.logger.warn(
+          `[AuditService] Filters might be too restrictive. Total logs without filters: ${totalLogsCount}`,
+        );
       }
     }
-    
+
     return { data, total };
   }
 

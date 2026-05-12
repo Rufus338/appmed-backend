@@ -35,6 +35,11 @@ import { Cache } from 'cache-manager';
 import { DashboardCacheService } from '../dashboard/dashboard-cache.service';
 import { QuotaService } from '../quota/services/quota.service';
 import { QuotaModuleType } from '../quota/quota.types';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import {
+  applyDepartmentScopeToQuery,
+  getDepartmentScopeCacheKey,
+} from '../staff/utils/department-access.util';
 
 @Injectable()
 export class PatientService {
@@ -70,9 +75,7 @@ export class PatientService {
       }
 
       throw new BadRequestException(
-        error instanceof Error
-          ? error.message
-          : 'Données patient invalides',
+        error instanceof Error ? error.message : 'Données patient invalides',
       );
     }
 
@@ -156,7 +159,10 @@ export class PatientService {
         },
       });
     } catch (auditErr) {
-      this.logger.error('[PatientService] Audit log failed for patient creation, ignoring', auditErr instanceof Error ? auditErr.message : String(auditErr));
+      this.logger.error(
+        '[PatientService] Audit log failed for patient creation, ignoring',
+        auditErr instanceof Error ? auditErr.message : String(auditErr),
+      );
     }
 
     // ✅ Invalider le cache du dashboard et des statistiques après création (non-bloquant)
@@ -164,7 +170,10 @@ export class PatientService {
     try {
       await this.invalidateDashboardCache(userId);
     } catch (cacheErr) {
-      this.logger.warn('[PatientService] Cache invalidation failed, ignoring', cacheErr instanceof Error ? cacheErr.message : String(cacheErr));
+      this.logger.warn(
+        '[PatientService] Cache invalidation failed, ignoring',
+        cacheErr instanceof Error ? cacheErr.message : String(cacheErr),
+      );
     }
 
     return {
@@ -338,11 +347,12 @@ export class PatientService {
   /**
    * ✅ OPTIMISÉ: QueryBuilder + Cache Redis + Isolation tenant stricte
    */
-  async findOne(id: number, staff: Staff) {
+  async findOne(id: number, staff: Staff, membership?: StaffMembership) {
     const userId = staff.user.id;
+    const cacheVersion = await this.getPatientDetailCacheVersion(userId);
 
     // ✅ Cache key
-    const cacheKey = `patient:${id}:${userId}`;
+    const cacheKey = `patient:v${cacheVersion}:${id}:${userId}:${getDepartmentScopeCacheKey(membership)}`;
 
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
@@ -351,12 +361,11 @@ export class PatientService {
       return cached;
     }
 
-    // ✅ OPTIMISATION SQL: QueryBuilder optimisé avec joins pour éviter N+1
+    // ✅ OPTIMISATION SQL: charger uniquement les données réellement exposées
+    // par le DTO pour éviter les relations médicales inutiles dans ce endpoint.
     const patient = await this.patientRepo
       .createQueryBuilder('patient')
       .leftJoinAndSelect('patient.user', 'user')
-      .leftJoinAndSelect('patient.consultations', 'consultations')
-      .leftJoinAndSelect('consultations.medecin', 'medecin')
       .where('patient.id = :id', { id })
       .andWhere('patient.userId = :userId', { userId })
       .andWhere('patient.isArchived = false')
@@ -452,7 +461,7 @@ export class PatientService {
 
         // ✅ Invalider cache après modification
         const userId = staff.user.id;
-        await this.cacheManager.del(`patient:${id}:${userId}`);
+        await this.bumpPatientDetailCacheVersion(userId);
         await this.invalidateDashboardCache(userId);
 
         return {
@@ -514,7 +523,7 @@ export class PatientService {
     await this.patientRepo.save(patient);
 
     // ✅ Invalider cache après archivage
-    await this.cacheManager.del(`patient:${id}:${userId}`);
+    await this.bumpPatientDetailCacheVersion(userId);
     await this.invalidateDashboardCache(userId);
 
     return { message: 'Patient successfully archived' };
@@ -587,21 +596,24 @@ export class PatientService {
         .getMany();
 
       const consultationMap = new Map<number, Consultation>();
-      for (const cons of consultations) {
+      // ✅ PHASE 6 N+1 FIX: Construire toutes les consultations en mémoire puis sauvegarder en un seul appel batch
+      const newConsultations = consultations.map((cons) => {
         const { id: _cid, patient: _cp, user: _cu, ...rest } = cons;
-        const newCons = tx.getRepository(Consultation).create({
+        return tx.getRepository(Consultation).create({
           ...rest,
           user: targetUser,
           patient: savedPatient,
         });
-        const savedCons = await tx.save(Consultation, newCons);
-        const savedConsultation = Array.isArray(savedCons)
-          ? savedCons[0]
-          : savedCons;
-        if (cons.id && savedConsultation) {
-          consultationMap.set(cons.id, savedConsultation);
+      });
+      const savedConsultations = newConsultations.length
+        ? await tx.save(Consultation, newConsultations)
+        : [];
+      consultations.forEach((original, idx) => {
+        const saved = savedConsultations[idx];
+        if (original.id && saved) {
+          consultationMap.set(original.id, saved);
         }
-      }
+      });
 
       // 6. Cloner les examens
       const examens = await tx
@@ -612,19 +624,20 @@ export class PatientService {
           patientId: sourcePatient.id,
         })
         .getMany();
-      for (const ex of examens) {
-        const { id: _eid, consultation, ...rest } = ex;
-        if (!consultation) continue;
-        const consultationRef = consultationMap.get(consultation.id ?? 0);
-        if (consultationRef) {
-          await tx.save(
-            Examen,
-            tx
-              .getRepository(Examen)
-              .create({ ...rest, consultation: consultationRef }),
-          );
-        }
-      }
+      // ✅ PHASE 6 N+1 FIX: Batch save examens
+      const newExamens = examens
+        .filter(
+          (ex) =>
+            ex.consultation && consultationMap.has(ex.consultation.id ?? 0),
+        )
+        .map((ex) => {
+          const { id: _eid, consultation, ...rest } = ex;
+          return tx.getRepository(Examen).create({
+            ...rest,
+            consultation: consultationMap.get(consultation!.id ?? 0),
+          });
+        });
+      if (newExamens.length) await tx.save(Examen, newExamens);
 
       // 7. Cloner les ordonnances
       const ordonnances = await tx
@@ -635,19 +648,20 @@ export class PatientService {
           patientId: sourcePatient.id,
         })
         .getMany();
-      for (const ord of ordonnances) {
-        const { id: _oid, consultation, ...rest } = ord;
-        if (!consultation) continue;
-        const consultationRef = consultationMap.get(consultation.id ?? 0);
-        if (consultationRef) {
-          await tx.save(
-            Ordonnance,
-            tx
-              .getRepository(Ordonnance)
-              .create({ ...rest, consultation: consultationRef }),
-          );
-        }
-      }
+      // ✅ PHASE 6 N+1 FIX: Batch save ordonnances
+      const newOrdonnances = ordonnances
+        .filter(
+          (ord) =>
+            ord.consultation && consultationMap.has(ord.consultation.id ?? 0),
+        )
+        .map((ord) => {
+          const { id: _oid, consultation, ...rest } = ord;
+          return tx.getRepository(Ordonnance).create({
+            ...rest,
+            consultation: consultationMap.get(consultation!.id ?? 0),
+          });
+        });
+      if (newOrdonnances.length) await tx.save(Ordonnance, newOrdonnances);
 
       // 8. Cloner les actes chirurgicaux
       const actes = await tx
@@ -657,15 +671,14 @@ export class PatientService {
           patientId: sourcePatient.id,
         })
         .getMany();
-      for (const acte of actes) {
+      // ✅ PHASE 6 N+1 FIX: Batch save actes
+      const newActes = actes.map((acte) => {
         const { id: _acid, patient: _ap, ...rest } = acte;
-        await tx.save(
-          ActeChirurgical,
-          tx
-            .getRepository(ActeChirurgical)
-            .create({ ...rest, patient: savedPatient }),
-        );
-      }
+        return tx
+          .getRepository(ActeChirurgical)
+          .create({ ...rest, patient: savedPatient });
+      });
+      if (newActes.length) await tx.save(ActeChirurgical, newActes);
 
       // 9. Cloner les dossiers médicaux
       const dossiers = await tx
@@ -675,15 +688,14 @@ export class PatientService {
           patientId: sourcePatient.id,
         })
         .getMany();
-      for (const dos of dossiers) {
+      // ✅ PHASE 6 N+1 FIX: Batch save dossiers
+      const newDossiers = dossiers.map((dos) => {
         const { id: _did, patient: _dp, ...rest } = dos;
-        await tx.save(
-          DossierMedical,
-          tx
-            .getRepository(DossierMedical)
-            .create({ ...rest, patient: savedPatient }),
-        );
-      }
+        return tx
+          .getRepository(DossierMedical)
+          .create({ ...rest, patient: savedPatient });
+      });
+      if (newDossiers.length) await tx.save(DossierMedical, newDossiers);
 
       return { sourcePatient, savedPatient, targetUser };
     });
@@ -922,47 +934,60 @@ export class PatientService {
    * Retourne l'historique médical complet d'un patient
    * ✅ 4.1: Optimisé avec QueryBuilder pour charger toutes les relations en une requête
    */
-  async getPatientHistory(patientId: number, userId: number) {
-    // ✅ Utiliser QueryBuilder avec leftJoinAndSelect pour charger toutes les relations en une requête
-    const patient = await this.patientRepo
-      .createQueryBuilder('patient')
-      .leftJoinAndSelect('patient.consultations', 'consultations')
-      .leftJoinAndSelect('consultations.examens', 'examens')
-      .leftJoinAndSelect('consultations.ordonnances', 'ordonnances')
-      .leftJoinAndSelect('patient.actesChirurgicaux', 'actesChirurgicaux')
-      .leftJoinAndSelect('patient.dossiers', 'dossiers')
-      .where('patient.id = :patientId', { patientId })
-      .andWhere('patient.userId = :userId', { userId })
-      .andWhere('patient.isArchived = false')
-      .getOne();
+  async getPatientHistory(
+    patientId: number,
+    userId: number,
+    membership?: StaffMembership,
+  ) {
+    const patient = await this.patientRepo.findOne({
+      where: {
+        id: patientId,
+        user: { id: userId },
+        isArchived: false,
+      },
+    });
 
     if (!patient) {
       throw new NotFoundException('Patient not found');
     }
 
-    // Les relations sont maintenant chargées directement (pas de Promise)
-    const consultations = (patient.consultations as any) || [];
-    const actesChirurgicaux = patient.actesChirurgicaux || [];
-    const dossiers = patient.dossiers || [];
+    const consultationsQuery = this.consultationRepo
+      .createQueryBuilder('consultation')
+      .leftJoinAndSelect('consultation.examens', 'examens')
+      .leftJoinAndSelect('consultation.ordonnances', 'ordonnances')
+      .where('consultation.patientId = :patientId', { patientId })
+      .andWhere('consultation.userId = :userId', { userId })
+      .orderBy('consultation.createdAt', 'DESC');
 
-    const sortedConsultations = (
-      Array.isArray(consultations) ? consultations : []
-    ).sort(
-      (a: Consultation, b: Consultation) =>
-        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-    );
+    applyDepartmentScopeToQuery(consultationsQuery, membership, [
+      'consultation.departmentId',
+    ]);
 
-    const sortedActes = (
-      Array.isArray(actesChirurgicaux) ? actesChirurgicaux : []
-    ).sort(
-      (a: ActeChirurgical, b: ActeChirurgical) =>
-        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-    );
+    const [consultations, actesChirurgicaux, dossiers] = await Promise.all([
+      consultationsQuery.getMany(),
+      this.acteChirurgicalRepo.find({
+        where: {
+          patient: { id: patientId },
+          user: { id: userId },
+        },
+        order: { createdAt: 'DESC' },
+      }),
+      this.dossierMedicalRepo.find({
+        where: {
+          patient: { id: patientId },
+          user: { id: userId },
+        },
+        order: { createdAt: 'DESC' },
+      }),
+    ]);
 
-    const sortedDossiers = (Array.isArray(dossiers) ? dossiers : []).sort(
-      (a: DossierMedical, b: DossierMedical) =>
-        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-    );
+    const sortedConsultations = Array.isArray(consultations)
+      ? consultations
+      : [];
+    const sortedActes = Array.isArray(actesChirurgicaux)
+      ? actesChirurgicaux
+      : [];
+    const sortedDossiers = Array.isArray(dossiers) ? dossiers : [];
 
     return {
       message: 'Patient medical history',
@@ -998,12 +1023,34 @@ export class PatientService {
   /**
    * Recherche avancée de patients
    */
-  async advancedSearch(searchCriteria: any, userId: number) {
+  async advancedSearch(
+    searchCriteria: any,
+    userId: number,
+    membership?: StaffMembership,
+  ) {
     const query = this.patientRepo
       .createQueryBuilder('patient')
       .where('patient.userId = :userId AND patient.isArchived = false', {
         userId,
       });
+
+    let consultationFiltersJoined = false;
+    const ensureConsultationFiltersJoin = () => {
+      if (consultationFiltersJoined) {
+        return;
+      }
+
+      query
+        .innerJoin('patient.consultations', 'consultationFilters')
+        .andWhere('consultationFilters.userId = :userId', { userId })
+        .distinct(true);
+
+      applyDepartmentScopeToQuery(query, membership, [
+        'consultationFilters.departmentId',
+      ]);
+
+      consultationFiltersJoined = true;
+    };
 
     // Filtre par âge
     if (searchCriteria.ageMin || searchCriteria.ageMax) {
@@ -1057,18 +1104,21 @@ export class PatientService {
         cutoffDate.getDate() - searchCriteria.lastConsultationDays,
       );
 
-      query
-        .innerJoin('patient.consultations', 'consultation')
-        .andWhere('consultation.createdAt >= :cutoffDate', { cutoffDate });
+      ensureConsultationFiltersJoin();
+      query.andWhere('consultationFilters.createdAt >= :cutoffDate', {
+        cutoffDate,
+      });
     }
 
     // Filtre par diagnostic (recherche dans les consultations)
     if (searchCriteria.diagnosis) {
-      query
-        .innerJoin('patient.consultations', 'diagConsultation')
-        .andWhere('diagConsultation.diagnostic ILIKE :diagnosis', {
+      ensureConsultationFiltersJoin();
+      query.andWhere(
+        'consultationFilters.hypotheseDiagnostique ILIKE :diagnosis',
+        {
           diagnosis: `%${searchCriteria.diagnosis}%`,
-        });
+        },
+      );
     }
 
     const patients: Patient[] = await query.getMany();
@@ -1134,5 +1184,27 @@ export class PatientService {
    */
   private async invalidateDashboardCache(userId: number): Promise<void> {
     await this.dashboardCacheService.invalidateDashboardCache(userId);
+  }
+
+  private async getPatientDetailCacheVersion(userId: number): Promise<number> {
+    const versionKey = `patients:detail-cache-version:${userId}`;
+    const version = await this.cacheManager.get<number>(versionKey);
+
+    if (typeof version === 'number' && Number.isFinite(version)) {
+      return version;
+    }
+
+    await this.cacheManager.set(versionKey, 1, 24 * 60 * 60 * 1000);
+    return 1;
+  }
+
+  private async bumpPatientDetailCacheVersion(userId: number): Promise<void> {
+    const versionKey = `patients:detail-cache-version:${userId}`;
+    const currentVersion = await this.getPatientDetailCacheVersion(userId);
+    await this.cacheManager.set(
+      versionKey,
+      currentVersion + 1,
+      24 * 60 * 60 * 1000,
+    );
   }
 }

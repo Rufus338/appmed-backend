@@ -61,6 +61,9 @@ export enum AuditResourceType {
   REMISE = 'REMISE',
   TARIF = 'TARIF',
   ASSURANCE = 'ASSURANCE',
+  // Break-Glass (Phase 4)
+  BREAK_GLASS_REQUEST = 'BREAK_GLASS_REQUEST',
+  BREAK_GLASS_SESSION = 'BREAK_GLASS_SESSION',
   // Système
   SYSTEM = 'SYSTEM',
   SECURITY = 'SECURITY',
@@ -151,4 +154,55 @@ export class AuditLog {
 
   @Column({ type: 'text', nullable: true })
   dataClassification?: string; // PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED
+
+  // === Phase 2: Forensic Audit Hash Chain ===
+  // Monotonically increasing sequence number for chain ordering
+  @Column({
+    type: 'bigint',
+    name: 'sequence_number',
+    unique: true,
+    nullable: true,
+  })
+  sequenceNumber?: number | null;
+
+  // SHA-256 hash of the previous audit log in the chain (null for first log)
+  @Column({
+    type: 'varchar',
+    name: 'previous_hash',
+    length: 128,
+    nullable: true,
+  })
+  previousHash?: string | null;
+
+  // SHA-256 hash of this audit log (computed from content + previousHash)
+  @Column({
+    type: 'varchar',
+    name: 'current_hash',
+    length: 128,
+    unique: true,
+    nullable: true,
+  })
+  currentHash?: string | null;
+
+  // HMAC-SHA256 signature of currentHash for authenticity verification
+  @Column({
+    type: 'varchar',
+    name: 'signature',
+    length: 256,
+    nullable: true,
+  })
+  signature?: string | null;
+
+  // Identifier for the hash chain (allows multiple independent chains)
+  @Column({
+    type: 'varchar',
+    name: 'chain_id',
+    length: 64,
+    default: 'main-chain',
+  })
+  chainId!: string;
+
+  // Flag indicating this is the first log in a chain
+  @Column({ type: 'boolean', name: 'is_chain_start', default: false })
+  isChainStart!: boolean;
 }

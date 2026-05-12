@@ -10,6 +10,9 @@ import { Logger, Inject, forwardRef } from '@nestjs/common';
 import { WaitingQueueService } from './waiting-queue.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
 
 @WebSocketGateway({
   cors: {
@@ -38,6 +41,8 @@ export class WaitingQueueGateway
     private readonly waitingQueueService: WaitingQueueService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    @InjectRepository(StaffMembership)
+    private readonly membershipRepository: Repository<StaffMembership>,
   ) {}
 
   async handleConnection(client: Socket) {
@@ -78,9 +83,39 @@ export class WaitingQueueGateway
   }
 
   @SubscribeMessage('joinRoom')
-  handleJoinRoom(client: Socket, room: string) {
+  async handleJoinRoom(client: Socket, room: string) {
+    const user = client.data.user;
+    if (!user) {
+      client.emit('error', { message: 'Non authentifié' });
+      return;
+    }
+
+    // WaitingQueue rooms follow the pattern "department-N"
+    const departmentMatch = /^department-(\d+)$/.exec(room);
+
+    if (departmentMatch) {
+      const departmentId = Number(departmentMatch[1]);
+      const allowed = await this.canAccessDepartmentRoom(user, departmentId);
+      if (!allowed) {
+        this.logger.warn(
+          `Access denied: staff ${user.sub} tried to join queue room ${room}`,
+        );
+        client.emit('error', { message: 'Accès refusé à ce département' });
+        return;
+      }
+    } else {
+      // Unknown room pattern — deny by default (fail-closed)
+      this.logger.warn(
+        `Access denied: staff ${user.sub} tried to join unknown queue room: ${room}`,
+      );
+      client.emit('error', { message: 'Room inconnue' });
+      return;
+    }
+
     client.join(room);
-    this.logger.log(`Client ${client.id} joined room ${room}`);
+    this.logger.log(
+      `Client ${client.id} (staff ${user.sub}) joined queue room ${room}`,
+    );
     return { event: 'joinedRoom', data: room };
   }
 
@@ -94,5 +129,25 @@ export class WaitingQueueGateway
   notifyQueueUpdate(departmentId: number, data: any) {
     this.server.to(`department-${departmentId}`).emit('queueUpdate', data);
     this.logger.log(`Queue update sent to department-${departmentId}`);
+  }
+
+  /**
+   * Returns true if the authenticated staff can access the given department room.
+   * Staff without a departmentId restriction (global scope) always pass.
+   */
+  private async canAccessDepartmentRoom(
+    user: { sub: string },
+    departmentId: number,
+  ): Promise<boolean> {
+    try {
+      const membership = await this.membershipRepository.findOne({
+        where: { id: user.sub },
+        relations: ['roles'],
+      });
+      if (!membership) return false;
+      return membership.canAccessDepartment(departmentId);
+    } catch {
+      return false;
+    }
   }
 }

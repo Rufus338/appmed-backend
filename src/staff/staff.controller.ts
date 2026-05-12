@@ -531,7 +531,7 @@ export class StaffController {
   @Delete('membership/:membershipId')
   @RequiredRoles(...STAFF_MANAGEMENT_ROLES)
   @ApiOperation({
-    summary: "Révoquer un membre du staff dans cet hôpital",
+    summary: 'Révoquer un membre du staff dans cet hôpital',
     description:
       "Archive uniquement le StaffMembership de la structure courante. L'identité globale du compte et les autres memberships éventuels restent actifs.",
   })
@@ -543,8 +543,7 @@ export class StaffController {
   })
   @ApiResponse({
     status: 200,
-    description:
-      'Membership archivé avec succès, identité globale conservée',
+    description: 'Membership archivé avec succès, identité globale conservée',
   })
   async archiveMembership(
     @Param('membershipId') membershipId: string,
@@ -808,7 +807,12 @@ export class StaffController {
     }
 
     const userId = await this.getUserIdFromStructureId(structureId);
-    return this.staffService.removeByIdentifier(id, userId, structureId, membership);
+    return this.staffService.removeByIdentifier(
+      id,
+      userId,
+      structureId,
+      membership,
+    );
   }
 
   // ✅ STATISTIQUES - Direction médicale uniquement
@@ -1224,7 +1228,10 @@ export class StaffController {
     }
 
     // Uploader vers Cloudflare R2
-    const photoUrl = await this.staffService.uploadMyPhotoToR2(identity.id, file);
+    const photoUrl = await this.staffService.uploadMyPhotoToR2(
+      identity.id,
+      file,
+    );
 
     return {
       message: 'Photo de profil uploadée avec succès',
@@ -1342,20 +1349,13 @@ export class StaffController {
       type: 'object',
       properties: {
         email: { type: 'string', description: 'Email du staff à inviter' },
-        nom: { type: 'string', description: 'Nom du staff' },
-        prenom: { type: 'string', description: 'Prénom du staff' },
-        telephone: { type: 'string', description: 'Numero de telephone' },
-        profession: {
-          type: 'string',
-          description: 'Profession (ex: MEDECIN, INFIRMIER)',
-        },
         roles: { type: 'array', description: 'Roles à assigner' },
         departmentId: {
           type: 'number',
           description: 'Department ID (optional)',
         },
       },
-      required: ['email', 'nom', 'prenom', 'roles'],
+      required: ['email', 'roles'],
     },
   })
   @ApiResponse({
@@ -1381,12 +1381,14 @@ export class StaffController {
     @Req() req: any,
   ) {
     // Extract from validated DTO
-    const { email, prenom, nom, postnom, roles, departmentId } = dto;
+    const { email, roles, departmentId } = dto;
 
     // ✅ FIX: Handle Owner bypass (where membership is undefined)
     const structureId = membership?.structureId || req.user?.structureId;
     const invitedBy =
-      membership?.id?.toString() || req.user?.structureId || req.user?.sub?.toString();
+      membership?.id?.toString() ||
+      req.user?.structureId ||
+      req.user?.sub?.toString();
 
     if (!structureId || !invitedBy) {
       throw new BadRequestException(
@@ -1397,9 +1399,6 @@ export class StaffController {
     // Initiate verification - creates pending invitation and sends email
     const result = await this.pendingInvitationService.initiateVerification({
       email,
-      prenom,
-      nom,
-      postnom,
       roles: (roles || ['INFIRMIER_SIMPLE']) as any[],
       structureId,
       departmentId,
@@ -1437,15 +1436,12 @@ export class StaffController {
         },
         password: {
           type: 'string',
-          description: 'Password for new account (12-128 chars)',
+          description:
+            'Password for new account (required for a brand new account)',
         },
         acceptTerms: { type: 'boolean', description: 'Must accept terms' },
-        fullName: {
-          type: 'string',
-          description: 'Full name (optional - uses email if not provided)',
-        },
       },
-      required: ['token', 'password', 'acceptTerms'],
+      required: ['token', 'acceptTerms'],
     },
   })
   @ApiResponse({
@@ -1473,9 +1469,8 @@ export class StaffController {
     @Body()
     dto: {
       token: string;
-      password: string;
+      password?: string;
       acceptTerms: boolean;
-      fullName?: string;
     },
   ) {
     const result = await this.pendingInvitationService.acceptAndCreateIdentity({

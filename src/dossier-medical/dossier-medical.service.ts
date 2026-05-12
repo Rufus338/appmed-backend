@@ -177,7 +177,8 @@ export class DossierMedicalService {
    * Détail d'un dossier pour un utilisateur (hors archives)
    */
   async findOneSecure(id: number, userId: number) {
-    const ck = `dossier:${id}`;
+    // Cache key includes userId to prevent cross-tenant cache reads
+    const ck = `dossier:${id}:user:${userId}`;
     const cached = await this.cacheManager.get(ck);
     if (cached) return cached;
 
@@ -209,7 +210,7 @@ export class DossierMedicalService {
 
     dossier.isArchived = true;
     await this.dossierRepo.save(dossier);
-    await this.cacheManager.del(`dossier:${id}`);
+    await this.cacheManager.del(`dossier:${id}:user:${userId}`);
     await this.cacheManager.del(`dossiers:user:${dossier.user?.id ?? userId}`);
     await this.cacheManager.del(`dossiers:patient:${dossier.patient?.id}`);
     return { message: 'Dossier médical archivé avec succès' };

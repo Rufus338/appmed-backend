@@ -1,10 +1,9 @@
 import {
   IsEmail,
   IsNotEmpty,
-  IsString,
   IsOptional,
-  Length,
-  Matches,
+  IsArray,
+  ArrayNotEmpty,
   IsNumber,
   IsEnum,
 } from 'class-validator';
@@ -15,18 +14,17 @@ import { StaffRole } from '../entities/membership-role.entity';
  * DTO for initiating invitation (Step 1: Admin creates invitation)
  * Used in: POST /api/staff/verify-invitation
  *
- * ✅ CORRECTION #1: Collecte les 3 champs de nom (prenom, nom, postnom)
- * ✅ CORRECTION #2: NO fullName here (collected only in Step 1, used in Step 3)
+ * Lean invitation payload:
+ * - email
+ * - roles[]
+ * - optional departmentId
  *
  * Validation:
  * - Email format validation
- * - Name fields: Belgian format with special characters allowed
- * - Roles: non-empty array (enforces CORRECTION #4: single roles)
+ * - Roles: non-empty array
  * - DepartmentId: optional number
  *
  * Security:
- * - Regex blocks SQL injection patterns
- * - Length limits prevent buffer overflow
  * - Email validation prevents invalid data
  */
 export class InitiateInvitationDto {
@@ -39,52 +37,18 @@ export class InitiateInvitationDto {
   email!: string;
 
   @ApiProperty({
-    description: 'Prénom du staff (format belge)',
-    example: 'Jean',
+    description: 'Rôles à assigner au membre invité',
+    example: ['MEDECIN'],
+    enum: StaffRole,
+    isArray: true,
   })
-  @IsNotEmpty({ message: 'Prénom requis' })
-  @IsString({ message: 'Prénom doit être texte' })
-  @Length(1, 100, { message: 'Prénom entre 1 et 100 caractères' })
-  @Matches(/^[a-zA-ZÀ-ÿ\s\-'\.]+$/, {
-    message:
-      'Prénom: caractères alphanumériques et accents belges uniquement (pas de caractères spéciaux)',
+  @IsArray({ message: 'Les rôles doivent être un tableau' })
+  @ArrayNotEmpty({ message: 'Au moins un rôle doit être assigné' })
+  @IsEnum(StaffRole, {
+    each: true,
+    message: 'Un ou plusieurs rôles sont invalides',
   })
-  prenom!: string;
-
-  @ApiProperty({
-    description: 'Nom du staff (format belge)',
-    example: 'Martin',
-  })
-  @IsNotEmpty({ message: 'Nom requis' })
-  @IsString({ message: 'Nom doit être texte' })
-  @Length(1, 100, { message: 'Nom entre 1 et 100 caractères' })
-  @Matches(/^[a-zA-ZÀ-ÿ\s\-'\.]+$/, {
-    message:
-      'Nom: caractères alphanumériques et accents belges uniquement (pas de caractères spéciaux)',
-  })
-  nom!: string;
-
-  @ApiPropertyOptional({
-    description: 'Postnom du staff (optionnel, format belge)',
-    example: 'Paul',
-  })
-  @IsOptional()
-  @IsString({ message: 'Postnom doit être texte' })
-  @Length(1, 100, { message: 'Postnom entre 1 et 100 caractères' })
-  @Matches(/^[a-zA-ZÀ-ÿ\s\-'\.]*$/, {
-    message:
-      'Postnom: caractères alphanumériques et accents belges uniquement (pas de caractères spéciaux)',
-  })
-  postnom?: string;
-
-  @ApiProperty({
-    description: 'Rôle à assigner (SINGLE ROLE - un seul)',
-    example: 'MEDECIN_SIMPLE',
-    enum: ['MEDECIN_SIMPLE', 'INFIRMIER_SIMPLE', 'ADMINISTRATEUR', 'CADRE'],
-  })
-  @IsNotEmpty({ message: 'Rôle requis' })
-  @IsEnum(StaffRole, { message: 'Rôle invalide' })
-  role!: StaffRole;
+  roles!: StaffRole[];
 
   @ApiPropertyOptional({
     description: 'Department ID (optionnel)',

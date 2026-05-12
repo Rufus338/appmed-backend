@@ -7,6 +7,8 @@ import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { UserModule } from '../user/user.module';
 import { AuditModule } from '../audit/audit.module';
+import { EncryptionService } from './encryption/encryption.service';
+import { PhiEncryptionSubscriber } from './encryption/phi-encryption.subscriber';
 import { HashService } from './hash.service';
 import { SecurityAuditService } from './audit.service';
 import { SecurityValidationService } from './security-validation.service';
@@ -59,6 +61,8 @@ import { ScheduleModule } from '@nestjs/schedule'; // Pour @Cron dans les servic
     TenantIsolationMonitoringModule, // ✅ LONG TERME #3: Monitoring isolation tenant
   ],
   providers: [
+    EncryptionService,
+    PhiEncryptionSubscriber,
     HashService,
     SecurityAuditService,
     SecurityValidationService,
@@ -76,6 +80,7 @@ import { ScheduleModule } from '@nestjs/schedule'; // Pour @Cron dans les servic
     },
   ],
   exports: [
+    EncryptionService,
     HashService,
     SecurityAuditService,
     SecurityValidationService,

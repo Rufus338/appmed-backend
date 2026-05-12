@@ -1,0 +1,89 @@
+import { ConfigService } from '@nestjs/config';
+import { DataSource } from 'typeorm';
+import {
+  AuditAction,
+  AuditLog,
+  AuditResourceType,
+} from '../../audit/audit.entity';
+import { Consultation } from '../../consultation/consultation.entity';
+import { EncryptionService } from './encryption.service';
+import { PhiEncryptionSubscriber } from './phi-encryption.subscriber';
+
+describe('PhiEncryptionSubscriber', () => {
+  let dataSource: DataSource;
+  let encryptionService: EncryptionService;
+  let subscriber: PhiEncryptionSubscriber;
+
+  beforeEach(() => {
+    dataSource = { subscribers: [] } as unknown as DataSource;
+
+    const configService = {
+      get: (key: string, defaultValue?: unknown) => {
+        const config: Record<string, unknown> = {
+          NODE_ENV: 'test',
+          ENCRYPTION_KEY: 'test-key-32-chars-long-for-aes-and-rotation-ready',
+          ENCRYPTION_SALT: 'test-salt-32-chars-long-for-kdf-rotation-ready',
+          ENCRYPTION_KEY_VERSION: 'test-v2',
+        };
+
+        return config[key] ?? defaultValue;
+      },
+    } as ConfigService;
+
+    encryptionService = new EncryptionService(configService);
+    subscriber = new PhiEncryptionSubscriber(dataSource, encryptionService);
+  });
+
+  it('should auto-register itself on the DataSource', () => {
+    expect(dataSource.subscribers).toContain(subscriber);
+  });
+
+  it('should encrypt and decrypt consultation PHI fields transparently', () => {
+    const consultation = new Consultation();
+    consultation.id = 12;
+    consultation.userId = 42;
+    consultation.createdByMembershipId = 'membership-1';
+    consultation.motifEtPlaintes = 'douleurs thoraciques';
+    consultation.histoireMaladie = 'évolution depuis 48h';
+
+    subscriber.beforeInsert({ entity: consultation } as any);
+
+    expect(typeof consultation.motifEtPlaintes).toBe('string');
+    expect(encryptionService.isEncrypted(consultation.motifEtPlaintes)).toBe(
+      true,
+    );
+    expect(encryptionService.isEncrypted(consultation.histoireMaladie)).toBe(
+      true,
+    );
+
+    subscriber.afterLoad(consultation);
+
+    expect(consultation.motifEtPlaintes).toBe('douleurs thoraciques');
+    expect(consultation.histoireMaladie).toBe('évolution depuis 48h');
+  });
+
+  it('should encrypt and decrypt audit metadata payloads', () => {
+    const auditLog = new AuditLog();
+    auditLog.id = 3;
+    auditLog.userId = 99;
+    auditLog.membershipId = 'membership-audit';
+    auditLog.action = AuditAction.BREAK_GLASS_ACTIVATED;
+    auditLog.resourceType = AuditResourceType.SECURITY;
+    auditLog.metadata = {
+      justification: 'urgence vitale',
+      patientId: 'patient-7',
+    };
+
+    subscriber.beforeInsert({ entity: auditLog } as any);
+
+    expect(typeof auditLog.metadata).toBe('string');
+    expect(encryptionService.isEncrypted(auditLog.metadata)).toBe(true);
+
+    subscriber.afterLoad(auditLog);
+
+    expect(auditLog.metadata).toEqual({
+      justification: 'urgence vitale',
+      patientId: 'patient-7',
+    });
+  });
+});
