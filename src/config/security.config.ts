@@ -1,6 +1,18 @@
 import { registerAs } from '@nestjs/config';
 import * as crypto from 'crypto';
 
+const getDatabasePasswordFromUrl = (value: string | undefined): string | null => {
+  if (!value) {
+    return null;
+  }
+
+  try {
+    return new URL(value).password || null;
+  } catch {
+    return null;
+  }
+};
+
 // ✅ CRITIQUE #1: Génération de secrets aléatoires en développement
 const generateDevSecret = (): string => {
   return crypto.randomBytes(32).toString('hex');
@@ -9,12 +21,14 @@ const generateDevSecret = (): string => {
 export const securityConfig = registerAs('security', () => {
   // Vérification critique des secrets en production
   const nodeEnv = process.env.NODE_ENV || 'development';
+  const databasePassword =
+    process.env.DATABASE_PASSWORD ||
+    getDatabasePasswordFromUrl(process.env.DATABASE_URL);
 
   if (nodeEnv === 'production') {
     const requiredSecrets = [
       'JWT_SECRET',
       'JWT_REFRESH_SECRET',
-      'DATABASE_PASSWORD',
       'SMTP_PASS',
       'ENCRYPTION_KEY',
       'ENCRYPTION_SALT',
@@ -27,6 +41,12 @@ export const securityConfig = registerAs('security', () => {
     if (missingSecrets.length > 0) {
       throw new Error(
         `❌ CRITIQUE: Secrets manquants en production: ${missingSecrets.join(', ')}`,
+      );
+    }
+
+    if (!databasePassword) {
+      throw new Error(
+        '❌ CRITIQUE: DATABASE_PASSWORD ou un DATABASE_URL avec mot de passe est requis en production',
       );
     }
 
@@ -96,10 +116,12 @@ export const securityConfig = registerAs('security', () => {
     },
     database: {
       password:
-        process.env.DATABASE_PASSWORD ||
+        databasePassword ||
         (() => {
           if (nodeEnv === 'production') {
-            throw new Error('DATABASE_PASSWORD is required in production');
+            throw new Error(
+              'DATABASE_PASSWORD ou un DATABASE_URL avec mot de passe est requis en production',
+            );
           }
           return 'dev-password-change-in-production';
         })(),

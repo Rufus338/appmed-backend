@@ -306,6 +306,9 @@ try {
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => {
         const dbConfig = configService.get('database');
+        const connectionTimeoutMs = dbConfig?.connectionTimeoutMs || 5000;
+        const retryAttempts = dbConfig?.retryAttempts || 3;
+        const retryDelayMs = dbConfig?.retryDelayMs || 3000;
 
         const typeOrmOptions: any = {
           type: 'postgres',
@@ -314,9 +317,11 @@ try {
           migrationsRun: false,
           migrations: [__dirname + '/migrations/*.{ts,js}'],
           logging: false,
+          retryAttempts,
+          retryDelay: retryDelayMs,
           extra: {
             max: dbConfig?.poolSize || 10,
-            connectionTimeoutMillis: 5000,
+            connectionTimeoutMillis: connectionTimeoutMs,
             idleTimeoutMillis: 30000,
           },
         };
