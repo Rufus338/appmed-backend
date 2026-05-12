@@ -8,12 +8,18 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Reflector } from '@nestjs/core';
+import request from 'supertest';
 import { ExamensController } from './examens.controller';
 import { ExamenService } from './examens.service';
 import { IAService } from '../ia/ia.service';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
 import { AccessDecisionService } from '../security/access-decision.service';
 import { BreakGlassService } from '../security/break-glass.service';
+import { SecureAuthGuard } from '../security/guards/secure-auth.guard';
+import { MembershipGuard } from '../staff/guards/membership.guard';
+import { TenantIsolationGuard } from '../common/guards/tenant-isolation.guard';
+import { DepartmentScopeGuard } from '../staff/guards/department-scope.guard';
+import { RoleBasedGuard } from '../security/guards/role-based.guard';
 import {
   EXAM_CREATE_ROLES,
   EXAM_READ_ROLES,
@@ -30,6 +36,8 @@ describe('🔐 ExamensController — Tests de permissions', () => {
   let legacyService: LegacyCompatibilityService;
 
   beforeAll(async () => {
+    const mockGuard = { canActivate: jest.fn().mockReturnValue(true) };
+
     const moduleFixture: TestingModule = await Test.createTestingModule({
       controllers: [ExamensController],
       providers: [
@@ -69,14 +77,31 @@ describe('🔐 ExamensController — Tests de permissions', () => {
             getUserIdFromStructureId: jest.fn().mockResolvedValue(1),
           },
         },
-        { provide: JwtService, useValue: { verifyAsync: jest.fn(), sign: jest.fn() } },
+        {
+          provide: JwtService,
+          useValue: { verifyAsync: jest.fn(), sign: jest.fn() },
+        },
         { provide: Reflector, useValue: { get: jest.fn() } },
         { provide: 'IdentityRepository', useValue: { findOneBy: jest.fn() } },
-        { provide: 'StaffMembershipRepository', useValue: { findByIdentityId: jest.fn() } },
+        {
+          provide: 'StaffMembershipRepository',
+          useValue: { findByIdentityId: jest.fn() },
+        },
         { provide: AccessDecisionService, useValue: { canPerform: jest.fn() } },
         { provide: BreakGlassService, useValue: { canBreakGlass: jest.fn() } },
       ],
-    }).compile();
+    })
+      .overrideGuard(SecureAuthGuard)
+      .useValue(mockGuard)
+      .overrideGuard(MembershipGuard)
+      .useValue(mockGuard)
+      .overrideGuard(TenantIsolationGuard)
+      .useValue(mockGuard)
+      .overrideGuard(DepartmentScopeGuard)
+      .useValue(mockGuard)
+      .overrideGuard(RoleBasedGuard)
+      .useValue(mockGuard)
+      .compile();
 
     app = moduleFixture.createNestApplication();
     await app.init();
@@ -145,6 +170,33 @@ describe('🔐 ExamensController — Tests de permissions', () => {
 
     it('controller devrait injecter IAService', () => {
       expect(iaService).toBeDefined();
+    });
+  });
+
+  describe('🛣️ ROUTING — Référentiel partagé', () => {
+    it('GET /examens/referential doit rester routé vers le référentiel et jamais vers :id', async () => {
+      const referential = {
+        version: 'test-route-lock',
+        generatedAt: '2026-05-12T22:00:00.000Z',
+        types: [],
+        natures: [],
+        naturesByType: {},
+        defaultNatureByType: {},
+      };
+
+      (examenService.getExamenReferential as jest.Mock).mockReturnValue(
+        referential,
+      );
+
+      const response = await request(app.getHttpServer())
+        .get('/examens/referential')
+        .expect(200);
+
+      expect(examenService.getExamenReferential).toHaveBeenCalledTimes(1);
+      expect(examenService.getExamenById).not.toHaveBeenCalled();
+      expect(response.headers['content-type']).toContain('application/json');
+      expect(response.headers.etag).toBeDefined();
+      expect(JSON.parse(response.text)).toEqual(referential);
     });
   });
 
