@@ -89,11 +89,21 @@ async function bootstrap() {
       `\n[BOOTSTRAP][${new Date().toISOString()}] 🚀 Application starting - v0.1.5-SHERLOCK`,
     );
     const port = Number(process.env.PORT) || 3000;
+    const isCloudRun = Boolean(
+      process.env.K_SERVICE || process.env.K_REVISION,
+    );
+    const earlyBindOverride = process.env.EARLY_BIND_HEALTHCHECK;
+    const useEarlyBinding =
+      earlyBindOverride === 'true' ||
+      (!isCloudRun && earlyBindOverride !== 'false');
 
     console.error(
       `[BOOTSTRAP] NODE_ENV: ${process.env.NODE_ENV || 'development'}`,
     );
     console.error(`[BOOTSTRAP] PORT: ${port}`);
+    console.error(
+      `[BOOTSTRAP] Cloud Run detected: ${isCloudRun ? 'yes' : 'no'} | early binding: ${useEarlyBinding ? 'enabled' : 'disabled'}`,
+    );
 
     // Create Express app for routing (using imported express module)
     const expressApp = express();
@@ -145,25 +155,32 @@ async function bootstrap() {
     });
     console.error(`[BOOTSTRAP] Health endpoints registered`);
 
-    // ✅ START LISTENING IMMEDIATELY (before NestFactory)
-    console.error(`[BOOTSTRAP] Starting Express on 0.0.0.0:${port}`);
-    const httpServer = expressApp.listen(port, '0.0.0.0', () => {
+    let httpServer: any;
+    if (useEarlyBinding) {
+      // ✅ START LISTENING IMMEDIATELY (before NestFactory)
+      console.error(`[BOOTSTRAP] Starting Express on 0.0.0.0:${port}`);
+      httpServer = expressApp.listen(port, '0.0.0.0', () => {
+        console.error(
+          `[BOOTSTRAP] ✅ Health server active: GET /api/health, /health, /`,
+        );
+      });
+
+      httpServer.on('error', (err: any) => {
+        console.error(`[BOOTSTRAP-SERVER-ERROR] ${err.code}: ${err.message}`);
+        if (err.code !== 'EADDRINUSE') {
+          process.exit(1);
+        }
+      });
+
+      // Set TCP_NODELAY to avoid buffering delays
+      httpServer.on('connection', (socket: any) => {
+        socket.setNoDelay(true);
+      });
+    } else {
       console.error(
-        `[BOOTSTRAP] ✅ Health server active: GET /api/health, /health, /`,
+        '[BOOTSTRAP] Early binding disabled; HTTP server will listen only after full NestJS initialization.',
       );
-    });
-
-    httpServer.on('error', (err: any) => {
-      console.error(`[BOOTSTRAP-SERVER-ERROR] ${err.code}: ${err.message}`);
-      if (err.code !== 'EADDRINUSE') {
-        process.exit(1);
-      }
-    });
-
-    // Set TCP_NODELAY to avoid buffering delays
-    httpServer.on('connection', (socket: any) => {
-      socket.setNoDelay(true);
-    });
+    }
 
     // Now start the full NestJS app initialization in background
     console.error(
@@ -520,13 +537,17 @@ async function bootstrap() {
       // (application will continue to run with Nest default logger)
     }
 
-    // Finish configuration and initialize app logic since port is already bound
+    // Finish configuration and initialize app logic
     let initWarnTimeout: NodeJS.Timeout | undefined;
     try {
-      const initPromise = app.init();
+      const initPromise = useEarlyBinding
+        ? app.init()
+        : app.listen(port, '0.0.0.0');
       initWarnTimeout = setTimeout(() => {
         console.warn(
-          '[BOOTSTRAP] app.init() dépasse 60s. La startup gate reste active jusqu’à la fin complète de l’initialisation NestJS.',
+          useEarlyBinding
+            ? '[BOOTSTRAP] app.init() dépasse 60s. La startup gate reste active jusqu’à la fin complète de l’initialisation NestJS.'
+            : '[BOOTSTRAP] NestJS listen/init dépasse 60s. Cloud Run ne verra pas le port ouvert tant que l’initialisation complète n’est pas terminée.',
         );
       }, 60000);
       await initPromise;
@@ -535,7 +556,9 @@ async function bootstrap() {
         initWarnTimeout = undefined;
       }
       appReady = true;
-      console.log(`✅ Application NestJS fully initialized on 0.0.0.0:${port}`);
+      console.log(
+        `✅ Application NestJS fully initialized on 0.0.0.0:${port}`,
+      );
       console.log(`📚 Documentation API: http://0.0.0.0:${port}/api/docs`);
     } catch (listenError) {
       if (initWarnTimeout) {
