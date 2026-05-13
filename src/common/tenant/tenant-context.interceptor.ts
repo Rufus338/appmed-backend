@@ -8,7 +8,6 @@ import {
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import { DataSource } from 'typeorm';
-import { TenantContextService } from './tenant-context.service';
 
 /**
  * TenantContextInterceptor — Phase 3: Auto-propagation du contexte tenant à PostgreSQL
@@ -38,17 +37,28 @@ import { TenantContextService } from './tenant-context.service';
 export class TenantContextInterceptor implements NestInterceptor {
   private readonly logger = new Logger(TenantContextInterceptor.name);
 
-  constructor(
-    private readonly dataSource: DataSource,
-    private readonly tenantContextService: TenantContextService,
-  ) {}
+  constructor(private readonly dataSource: DataSource) {}
 
   async intercept(
     context: ExecutionContext,
     next: CallHandler,
   ): Promise<Observable<any>> {
     const request = context.switchToHttp().getRequest();
-    const tenantId = this.tenantContextService.getTenantId();
+
+    // Extract tenant ID directly from request.user (avoids REQUEST-scoped DI mismatch).
+    // Same precedence as TenantContextService.extractTenantId().
+    const user = (request as any).user as any;
+    let tenantId: number | null = null;
+    if (user?.userId) {
+      tenantId = parseInt(String(user.userId), 10);
+    } else if (user?.structureId) {
+      tenantId = parseInt(String(user.structureId), 10);
+    } else if (user?.id) {
+      tenantId = parseInt(String(user.id), 10);
+    }
+    if (tenantId !== null && isNaN(tenantId)) {
+      tenantId = null;
+    }
 
     // Si pas de contexte tenant (requête publique), skip
     if (!tenantId) {
