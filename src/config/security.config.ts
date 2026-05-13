@@ -1,7 +1,9 @@
 import { registerAs } from '@nestjs/config';
 import * as crypto from 'crypto';
 
-const getDatabasePasswordFromUrl = (value: string | undefined): string | null => {
+const getDatabasePasswordFromUrl = (
+  value: string | undefined,
+): string | null => {
   if (!value) {
     return null;
   }

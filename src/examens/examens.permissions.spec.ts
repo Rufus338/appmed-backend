@@ -108,7 +108,9 @@ describe('🔐 ExamensController — Tests de permissions', () => {
     controller = moduleFixture.get<ExamensController>(ExamensController);
     examenService = moduleFixture.get<ExamenService>(ExamenService);
     iaService = moduleFixture.get<IAService>(IAService);
-    legacyService = moduleFixture.get<LegacyCompatibilityService>(LegacyCompatibilityService);
+    legacyService = moduleFixture.get<LegacyCompatibilityService>(
+      LegacyCompatibilityService,
+    );
   });
 
   afterAll(async () => {
@@ -124,15 +126,21 @@ describe('🔐 ExamensController — Tests de permissions', () => {
     });
 
     it('READ devrait être plus permissif que CREATE', () => {
-      expect(EXAM_READ_ROLES.length).toBeGreaterThanOrEqual(EXAM_CREATE_ROLES.length);
+      expect(EXAM_READ_ROLES.length).toBeGreaterThanOrEqual(
+        EXAM_CREATE_ROLES.length,
+      );
     });
 
     it('DELETE devrait être très restreint', () => {
-      expect(EXAM_DELETE_ROLES.length).toBeLessThanOrEqual(EXAM_CREATE_ROLES.length);
+      expect(EXAM_DELETE_ROLES.length).toBeLessThanOrEqual(
+        EXAM_CREATE_ROLES.length,
+      );
     });
 
     it('UPDATE devrait être aussi permissif que CREATE', () => {
-      expect(EXAM_UPDATE_ROLES.length).toBeGreaterThanOrEqual(EXAM_CREATE_ROLES.length);
+      expect(EXAM_UPDATE_ROLES.length).toBeGreaterThanOrEqual(
+        EXAM_CREATE_ROLES.length,
+      );
     });
   });
 
@@ -200,7 +208,7 @@ describe('🔐 ExamensController — Tests de permissions', () => {
     });
   });
 
-  describe('📊 CAS D\'USAGE RÉALISTES', () => {
+  describe("📊 CAS D'USAGE RÉALISTES", () => {
     it('laborantin peut lire et mettre à jour examens', () => {
       const laborantin = StaffRole.LABORANTIN;
       expect(EXAM_READ_ROLES).toContain(laborantin);
@@ -245,14 +253,14 @@ describe('🔐 ExamensController — Tests de permissions', () => {
         EXAM_DELETE_ROLES,
       ];
 
-      groups.forEach(group => {
+      groups.forEach((group) => {
         const uniqueSize = new Set(group).size;
         expect(uniqueSize).toBe(group.length);
       });
     });
 
     it('CREATE et UPDATE devraient partager tous les CREATE', () => {
-      EXAM_CREATE_ROLES.forEach(role => {
+      EXAM_CREATE_ROLES.forEach((role) => {
         expect(EXAM_UPDATE_ROLES).toContain(role);
       });
     });
@@ -265,7 +273,7 @@ describe('🔐 ExamensController — Tests de permissions', () => {
         StaffRole.INFIRMIER_SIMPLE,
       ];
 
-      clinicalRoles.forEach(role => {
+      clinicalRoles.forEach((role) => {
         expect(EXAM_READ_ROLES).toContain(role);
       });
     });
