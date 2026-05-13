@@ -90,15 +90,38 @@ export class AuthService {
   }
 
   async validateUser(email: string, pass: string): Promise<User> {
-    const user = await this.userService.findByEmail(email);
+    const normalizedEmail = email?.toLowerCase().trim();
+    const user = await this.userService.findByEmail(normalizedEmail);
     if (!user) {
-      this.logger.warn(`Tentative de connexion avec email inconnu: ${email}`);
+      this.logger.warn(
+        `Tentative de connexion avec email inconnu: ${normalizedEmail || email}`,
+      );
       // ✅ SÉCURITÉ: Message générique pour empêcher l'énumération de comptes
       throw new UnauthorizedException('Email ou mot de passe incorrect');
     }
-    const ok = await this.hashService.compare(pass, user.hashedPassword);
+
+    let ok = false;
+    try {
+      ok = await this.hashService.compare(pass, user.hashedPassword);
+    } catch (error) {
+      const emailHash = normalizedEmail
+        ? crypto
+            .createHash('sha256')
+            .update(normalizedEmail)
+            .digest('hex')
+            .substring(0, 8)
+        : 'unknown';
+
+      this.logger.error(
+        `Erreur lors de la vérification du mot de passe pour ${emailHash}...: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      throw new UnauthorizedException('Email ou mot de passe incorrect');
+    }
+
     if (!ok) {
-      this.logger.warn(`Mot de passe invalide pour: ${email}`);
+      this.logger.warn(`Mot de passe invalide pour: ${normalizedEmail || email}`);
       // ✅ SÉCURITÉ: Même message générique que ci-dessus
       throw new UnauthorizedException('Email ou mot de passe incorrect');
     }

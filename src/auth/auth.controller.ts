@@ -230,9 +230,18 @@ export class AuthController {
       return result;
     } catch (error) {
       // Si échec avec AuthSecureService, essayer avec AuthService pour les users
-      this.logger.debug(
-        `[UNIFIED-LOGIN] Nouveau système échoué, tentative avec AuthService (User): ${error instanceof Error ? error.message : 'Unknown error'}`,
-      );
+      if (error instanceof UnauthorizedException) {
+        this.logger.debug(
+          `[UNIFIED-LOGIN] Nouveau système échoué, tentative avec AuthService (User): ${error.message}`,
+        );
+      } else {
+        this.logger.error(
+          `[UNIFIED-LOGIN] Nouveau système a levé une erreur inattendue, tentative avec AuthService (User): ${
+            error instanceof Error ? error.message : 'Unknown error'
+          }`,
+          error instanceof Error ? error.stack : undefined,
+        );
+      }
 
       // 2. Utiliser AuthService.login() pour les users (pas de staff legacy)
       try {
@@ -247,62 +256,162 @@ export class AuthController {
         this.logger.log(
           `[UNIFIED-LOGIN] ✅ Connexion réussie via AuthService (User)`,
         );
-        // Charger les infos utilisateur + structure pour le frontend
-        const userInfo = await this.userService.findByEmail(dto.email);
-        const subscriptionSummary = userInfo
-          ? await this.userService.getSubscriptionSummary(userInfo.id)
-          : undefined;
-        const structureData = userInfo
-          ? {
-              publicId: userInfo.publicId,
-              legalName: userInfo.legalName,
-              registrationNumber: userInfo.registrationNumber,
-              structureType: userInfo.structureType,
-              legalForm: userInfo.legalForm,
-              address: userInfo.address,
-              phone: userInfo.phone,
-              country: userInfo.country,
-              city: userInfo.city,
-              name: userInfo.name,
-              email: userInfo.email,
-              profilePhoto: userInfo.profilePhoto,
-              website: userInfo.website,
-              specialties: userInfo.specialties,
-              services: userInfo.services,
-              capacity: userInfo.capacity,
-              directorName: userInfo.directorName,
-              directorPhone: userInfo.directorPhone,
-              directorEmail: userInfo.directorEmail,
-              billingContactName: userInfo.billingContactName,
-              billingContactEmail: userInfo.billingContactEmail,
-              billingContactPhone: userInfo.billingContactPhone,
-            }
-          : undefined;
-        return {
-          requiresStructureSelection: false,
-          access_token: tokens.accessToken,
-          refresh_token: tokens.refreshToken,
-          token_type: 'Bearer' as const,
-          expires_in: 3600,
-          user_type: 'user' as const,
-          user: userInfo
-            ? {
-                publicId: userInfo.publicId,
-                id: userInfo.id,
-                email: userInfo.email,
-                role: userInfo.role,
-                subscription: subscriptionSummary,
-                structure: structureData,
-              }
-            : undefined,
-        };
+        return await this.buildUnifiedUserLoginResponse(dto.email, {
+          accessToken: tokens.accessToken,
+          refreshToken: tokens.refreshToken,
+        });
       } catch (userError) {
         // Si les deux échouent, propager l'erreur
         this.logger.error(
-          `[UNIFIED-LOGIN] ❌ Échec connexion: ${userError instanceof Error ? userError.message : 'Unknown error'}`,
+          `[UNIFIED-LOGIN] ❌ Échec connexion: ${
+            userError instanceof Error ? userError.message : 'Unknown error'
+          }`,
+          userError instanceof Error ? userError.stack : undefined,
         );
         throw userError;
       }
+    }
+  }
+
+  private async buildUnifiedUserLoginResponse(
+    email: string,
+    tokens: { accessToken: string; refreshToken: string },
+  ) {
+    const baseResponse = {
+      requiresStructureSelection: false,
+      access_token: tokens.accessToken,
+      refresh_token: tokens.refreshToken,
+      token_type: 'Bearer' as const,
+      expires_in: 3600,
+      user_type: 'user' as const,
+    };
+
+    const minimalUser = this.decodeUnifiedUserAccessToken(
+      tokens.accessToken,
+      email,
+    );
+
+    let userInfo = null;
+    try {
+      userInfo = await this.userService.findByEmail(email);
+    } catch (error) {
+      this.logger.error(
+        `[UNIFIED-LOGIN] Échec récupération profil user après authentification: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+        error instanceof Error ? error.stack : undefined,
+      );
+      return {
+        ...baseResponse,
+        user: minimalUser,
+      };
+    }
+
+    if (!userInfo) {
+      return {
+        ...baseResponse,
+        user: minimalUser,
+      };
+    }
+
+    let subscriptionSummary: Awaited<
+      ReturnType<UserService['getSubscriptionSummary']>
+    >;
+
+    try {
+      subscriptionSummary = await this.userService.getSubscriptionSummary(
+        userInfo.id,
+      );
+    } catch (error) {
+      this.logger.error(
+        `[UNIFIED-LOGIN] Échec récupération abonnement user=${userInfo.id}: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+        error instanceof Error ? error.stack : undefined,
+      );
+    }
+
+    const structureData = {
+      publicId: userInfo.publicId,
+      legalName: userInfo.legalName,
+      registrationNumber: userInfo.registrationNumber,
+      structureType: userInfo.structureType,
+      legalForm: userInfo.legalForm,
+      address: userInfo.address,
+      phone: userInfo.phone,
+      country: userInfo.country,
+      city: userInfo.city,
+      name: userInfo.name,
+      email: userInfo.email,
+      profilePhoto: userInfo.profilePhoto,
+      website: userInfo.website,
+      specialties: userInfo.specialties,
+      services: userInfo.services,
+      capacity: userInfo.capacity,
+      directorName: userInfo.directorName,
+      directorPhone: userInfo.directorPhone,
+      directorEmail: userInfo.directorEmail,
+      billingContactName: userInfo.billingContactName,
+      billingContactEmail: userInfo.billingContactEmail,
+      billingContactPhone: userInfo.billingContactPhone,
+    };
+
+    return {
+      ...baseResponse,
+      user: {
+        publicId: userInfo.publicId,
+        id: userInfo.id,
+        email: userInfo.email,
+        role: userInfo.role,
+        subscription: subscriptionSummary,
+        structure: structureData,
+      },
+    };
+  }
+
+  private decodeUnifiedUserAccessToken(accessToken: string, email: string) {
+    const normalizedEmail = email?.toLowerCase().trim();
+
+    try {
+      const decoded = this.jwtService.decode(accessToken);
+      if (!decoded || typeof decoded !== 'object') {
+        return normalizedEmail ? { email: normalizedEmail } : undefined;
+      }
+
+      const payload = decoded as Record<string, unknown>;
+      const rawId = payload.userId ?? payload.sub;
+      const parsedId =
+        typeof rawId === 'number'
+          ? rawId
+          : typeof rawId === 'string' && rawId.trim() !== ''
+            ? Number(rawId)
+            : undefined;
+      const emailFromToken =
+        typeof payload.email === 'string' && payload.email.trim() !== ''
+          ? payload.email
+          : normalizedEmail;
+      const role = typeof payload.role === 'string' ? payload.role : undefined;
+
+      if (
+        parsedId === undefined &&
+        !emailFromToken &&
+        role === undefined
+      ) {
+        return undefined;
+      }
+
+      return {
+        id: Number.isFinite(parsedId) ? parsedId : undefined,
+        email: emailFromToken,
+        role,
+      };
+    } catch (error) {
+      this.logger.warn(
+        `[UNIFIED-LOGIN] Impossible de décoder le token utilisateur pour enrichissement minimal: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`,
+      );
+      return normalizedEmail ? { email: normalizedEmail } : undefined;
     }
   }
 

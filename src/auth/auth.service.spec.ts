@@ -217,6 +217,20 @@ describe('AuthService', () => {
       );
     });
 
+    it('should throw UnauthorizedException when password hash verification fails unexpectedly', async () => {
+      const loginDto = { email: 'test@example.com', password: 'password123' };
+
+      userService.findByEmail.mockResolvedValue(mockUser as any);
+      hashService.compare.mockRejectedValue(new Error('invalid bcrypt hash'));
+
+      await expect(service.login(loginDto)).rejects.toThrow(
+        UnauthorizedException,
+      );
+      await expect(service.login(loginDto)).rejects.toThrow(
+        'Email ou mot de passe incorrect',
+      );
+    });
+
     it('should throw UnauthorizedException for inactive user', async () => {
       const loginDto = { email: 'test@example.com', password: 'password123' };
       const inactiveUser = { ...mockUser, isActive: false };

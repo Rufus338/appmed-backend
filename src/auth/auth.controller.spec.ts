@@ -15,6 +15,7 @@ import {
 import { StaffGuard } from '../staff/staff.guard';
 import { StaffService } from '../staff/staff.service';
 import { UserService } from '../user/user.service';
+import { UploadService } from '../upload/upload.service';
 
 describe('AuthController', () => {
   let controller: AuthController;
@@ -22,6 +23,7 @@ describe('AuthController', () => {
   let enhancedAuth: EnhancedAuthService;
   let authSecure: AuthSecureService;
   let jwtService: JwtService;
+  let userService: jest.Mocked<UserService>;
 
   const mockClientInfo: ClientInfo = {
     ipAddress: '127.0.0.1',
@@ -49,6 +51,7 @@ describe('AuthController', () => {
             login: jest.fn(),
             signup: jest.fn(),
             revoke: jest.fn(),
+            refreshTokens: jest.fn(),
           },
         },
         {
@@ -77,7 +80,12 @@ describe('AuthController', () => {
         {
           provide: ConfigService,
           useValue: {
-            get: jest.fn(),
+            get: jest.fn((key: string) => {
+              if (key === 'JWT_REFRESH_SECRET') {
+                return 'test-refresh-secret';
+              }
+              return undefined;
+            }),
           },
         },
         {
@@ -86,7 +94,16 @@ describe('AuthController', () => {
         },
         {
           provide: UserService,
-          useValue: {},
+          useValue: {
+            findByEmail: jest.fn(),
+            getSubscriptionSummary: jest.fn(),
+          },
+        },
+        {
+          provide: UploadService,
+          useValue: {
+            uploadFile: jest.fn(),
+          },
         },
         {
           provide: APP_GUARD,
@@ -109,6 +126,7 @@ describe('AuthController', () => {
     enhancedAuth = module.get<EnhancedAuthService>(EnhancedAuthService);
     authSecure = module.get<AuthSecureService>(AuthSecureService);
     jwtService = module.get<JwtService>(JwtService);
+    userService = module.get(UserService) as jest.Mocked<UserService>;
   });
 
   it('should be defined', () => {
@@ -289,6 +307,119 @@ describe('AuthController', () => {
           sessionId: 'session-123',
         }),
       });
+    });
+
+    it('should return user tokens even if subscription enrichment fails', async () => {
+      const loginDto = {
+        email: 'test@example.com',
+        password: 'password123',
+      };
+      const mockRequest = {
+        ip: '127.0.0.1',
+        get: jest.fn((header: string) => {
+          if (header === 'User-Agent') return 'Mozilla/5.0';
+          if (header === 'X-Device-Fingerprint') return 'fingerprint-123';
+          if (header === 'X-Session-ID') return 'session-123';
+          return '';
+        }),
+      };
+
+      (authSecure.login as jest.Mock).mockRejectedValue(
+        new UnauthorizedException('Email ou mot de passe incorrect'),
+      );
+      (authService.login as jest.Mock).mockResolvedValue({
+        accessToken: 'user.access.token',
+        refreshToken: 'user.refresh.token',
+      });
+      (userService.findByEmail as jest.Mock).mockResolvedValue({
+        id: 42,
+        publicId: 'usr-public-42',
+        email: 'test@example.com',
+        role: 'USER',
+        legalName: 'Structure Test',
+        registrationNumber: 'REG-42',
+        structureType: 'HOSPITAL',
+        legalForm: 'SARL',
+        address: 'Kinshasa',
+        phone: '+243900000000',
+        country: 'CD',
+        city: 'Kinshasa',
+      });
+      (userService.getSubscriptionSummary as jest.Mock).mockRejectedValue(
+        new Error('subscription lookup failed'),
+      );
+
+      const result = await controller.unifiedLogin(
+        loginDto,
+        mockRequest as any,
+      );
+
+      expect(result).toEqual(
+        expect.objectContaining({
+          requiresStructureSelection: false,
+          access_token: 'user.access.token',
+          refresh_token: 'user.refresh.token',
+          user_type: 'user',
+          user: expect.objectContaining({
+            id: 42,
+            email: 'test@example.com',
+            role: 'USER',
+            subscription: undefined,
+          }),
+        }),
+      );
+    });
+
+    it('should return a minimal user payload if profile enrichment fails entirely', async () => {
+      const loginDto = {
+        email: 'test@example.com',
+        password: 'password123',
+      };
+      const mockRequest = {
+        ip: '127.0.0.1',
+        get: jest.fn((header: string) => {
+          if (header === 'User-Agent') return 'Mozilla/5.0';
+          if (header === 'X-Device-Fingerprint') return 'fingerprint-123';
+          if (header === 'X-Session-ID') return 'session-123';
+          return '';
+        }),
+      };
+
+      (authSecure.login as jest.Mock).mockRejectedValue(
+        new UnauthorizedException('Email ou mot de passe incorrect'),
+      );
+      (authService.login as jest.Mock).mockResolvedValue({
+        accessToken: 'user.access.token',
+        refreshToken: 'user.refresh.token',
+      });
+      (userService.findByEmail as jest.Mock).mockRejectedValue(
+        new Error('user lookup failed'),
+      );
+      (jwtService.decode as jest.Mock).mockReturnValue({
+        sub: 42,
+        userId: 42,
+        email: 'test@example.com',
+        role: 'USER',
+      });
+
+      const result = await controller.unifiedLogin(
+        loginDto,
+        mockRequest as any,
+      );
+
+      expect(result).toEqual(
+        expect.objectContaining({
+          requiresStructureSelection: false,
+          access_token: 'user.access.token',
+          refresh_token: 'user.refresh.token',
+          user_type: 'user',
+          user: {
+            id: 42,
+            email: 'test@example.com',
+            role: 'USER',
+          },
+        }),
+      );
     });
   });
 

@@ -72,22 +72,23 @@ export class AllExceptionsFilter implements ExceptionFilter {
       errorResponse.stack = exception.stack;
     }
 
+    const logPayload = {
+      event: 'request.exception',
+      statusCode: status,
+      method: request.method,
+      path: request.url,
+      exceptionName,
+      message: exceptionMessage || 'Internal server error',
+      stack: exception?.stack,
+      userId: (request as any).user?.id || (request as any).staff?.id,
+      ip: request.ip,
+    };
+
     // Logger l'erreur complète côté serveur (toujours)
     if (status >= 500) {
-      this.logger.error(`Internal Server Error: ${request.method} ${request.url}`, {
-        statusCode: status,
-        message: exceptionMessage,
-        stack: exception.stack,
-        userId: (request as any).user?.id || (request as any).staff?.id,
-        ip: request.ip,
-      });
+      this.logger.error(JSON.stringify(logPayload));
     } else {
-      this.logger.warn(`Client Error: ${request.method} ${request.url}`, {
-        statusCode: status,
-        message: exceptionMessage,
-        userId: (request as any).user?.id || (request as any).staff?.id,
-        ip: request.ip,
-      });
+      this.logger.warn(JSON.stringify(logPayload));
     }
 
     response.status(status).json(errorResponse);
