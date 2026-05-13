@@ -82,6 +82,68 @@ import { TrimPipe } from './common/pipes/trim.pipe'; // ✅ MOYEN #18
 import { LowercaseEmailPipe } from './common/pipes/lowercase-email.pipe'; // ✅ MOYEN #18
 import { isAllowedCorsOrigin } from './config/cors.util';
 
+function serializeErrorForLog(error: unknown): string {
+  try {
+    if (error instanceof Error) {
+      const maybeError = error as Error & {
+        code?: unknown;
+        cause?: unknown;
+      };
+
+      return JSON.stringify({
+        name: error.name,
+        message: error.message,
+        stack: error.stack,
+        code: maybeError.code ?? null,
+        cause:
+          maybeError.cause instanceof Error
+            ? {
+                name: maybeError.cause.name,
+                message: maybeError.cause.message,
+                stack: maybeError.cause.stack,
+              }
+            : (maybeError.cause ?? null),
+      });
+    }
+
+    return JSON.stringify({
+      value:
+        typeof error === 'string' ||
+        typeof error === 'number' ||
+        typeof error === 'boolean' ||
+        error === null
+          ? error
+          : String(error),
+    });
+  } catch (serializationError) {
+    return JSON.stringify({
+      value: String(error),
+      serializationError:
+        serializationError instanceof Error
+          ? serializationError.message
+          : String(serializationError),
+    });
+  }
+}
+
+function logStructuredBootstrapError(stage: string, error: unknown): void {
+  console.error(
+    `[BOOTSTRAP-ERROR-JSON] ${JSON.stringify({
+      stage,
+      timestamp: new Date().toISOString(),
+      error: JSON.parse(serializeErrorForLog(error)),
+    })}`,
+  );
+}
+
+process.on('unhandledRejection', (reason) => {
+  logStructuredBootstrapError('process.unhandledRejection', reason);
+});
+
+process.on('uncaughtExceptionMonitor', (error, origin) => {
+  logStructuredBootstrapError(`process.uncaughtExceptionMonitor:${origin}`, error);
+});
+
 async function bootstrap() {
   try {
     // ✅ ULTRA-CRITICAL: Start health server IMMEDIATELY with zero deps
@@ -89,9 +151,7 @@ async function bootstrap() {
       `\n[BOOTSTRAP][${new Date().toISOString()}] 🚀 Application starting - v0.1.5-SHERLOCK`,
     );
     const port = Number(process.env.PORT) || 3000;
-    const isCloudRun = Boolean(
-      process.env.K_SERVICE || process.env.K_REVISION,
-    );
+    const isCloudRun = Boolean(process.env.K_SERVICE || process.env.K_REVISION);
     const earlyBindOverride = process.env.EARLY_BIND_HEALTHCHECK;
     const useEarlyBinding =
       earlyBindOverride === 'true' ||
@@ -193,7 +253,10 @@ async function bootstrap() {
         logger: ['error', 'warn', 'log'],
         abortOnError: false, // ✅ Démarre NestJS même si TypeORM échoue temporairement
       },
-    );
+    ).catch((error) => {
+      logStructuredBootstrapError('NestFactory.create', error);
+      throw error;
+    });
 
     // ✅ En mode Cloud Run, on ne doit JAMAIS quitter définitivement en mode
     // health-only juste parce que Nest met du temps à initialiser. On garde
@@ -556,14 +619,13 @@ async function bootstrap() {
         initWarnTimeout = undefined;
       }
       appReady = true;
-      console.log(
-        `✅ Application NestJS fully initialized on 0.0.0.0:${port}`,
-      );
+      console.log(`✅ Application NestJS fully initialized on 0.0.0.0:${port}`);
       console.log(`📚 Documentation API: http://0.0.0.0:${port}/api/docs`);
     } catch (listenError) {
       if (initWarnTimeout) {
         clearTimeout(initWarnTimeout);
       }
+      logStructuredBootstrapError('app.init', listenError);
       console.error(
         '[BOOTSTRAP] Error during app.init():',
         listenError instanceof Error ? listenError.message : listenError,
@@ -574,6 +636,7 @@ async function bootstrap() {
     }
   } catch (error) {
     // ✅ CRITICAL: Graceful degradation - continue serving health even if NestJS fails
+    logStructuredBootstrapError('bootstrap.catch', error);
     console.error(
       '[BOOTSTRAP] ❌ NestJS initialization error (but healthcheck remains active):',
     );
@@ -591,6 +654,7 @@ async function bootstrap() {
 }
 
 bootstrap().catch((error) => {
+  logStructuredBootstrapError('bootstrap.fatal', error);
   console.error('[BOOTSTRAP-FATAL] Caught fatal error in bootstrap:');
   if (error instanceof Error) {
     console.error('[BOOTSTRAP-FATAL-MESSAGE]', error.message);
