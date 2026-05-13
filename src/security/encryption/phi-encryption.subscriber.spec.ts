@@ -64,7 +64,6 @@ describe('PhiEncryptionSubscriber', () => {
 
   it('should encrypt and decrypt audit metadata payloads', () => {
     const auditLog = new AuditLog();
-    auditLog.id = 3;
     auditLog.userId = 99;
     auditLog.membershipId = 'membership-audit';
     auditLog.action = AuditAction.BREAK_GLASS_ACTIVATED;
@@ -79,6 +78,7 @@ describe('PhiEncryptionSubscriber', () => {
     expect(typeof auditLog.metadata).toBe('string');
     expect(encryptionService.isEncrypted(auditLog.metadata)).toBe(true);
 
+    auditLog.id = 3;
     subscriber.afterLoad(auditLog);
 
     expect(auditLog.metadata).toEqual({

@@ -153,6 +153,13 @@ export class ForensicAuditService {
    */
   private async getLastLogInChain(chainId: string): Promise<AuditLog | null> {
     const lastLog = await this.auditLogRepository.findOne({
+      select: [
+        'id',
+        'sequenceNumber',
+        'currentHash',
+        'chainId',
+        'isChainStart',
+      ] as Array<keyof AuditLog>,
       where: { chainId },
       order: { sequenceNumber: 'DESC' },
     });

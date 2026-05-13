@@ -19,6 +19,7 @@ import {
 } from '../../security/access-decision.service';
 import { StaffMigrationService } from '../../staff/services/staff-migration.service';
 import { RedisCacheService } from '../../cache/redis-cache.service';
+import { EmailService } from '../../email/email.service';
 
 describe('AuthSecureService', () => {
   let service: AuthSecureService;
@@ -85,6 +86,8 @@ describe('AuthSecureService', () => {
           provide: ConfigService,
           useValue: {
             get: jest.fn((key: string) => {
+              if (key === 'JWT_SECRET') return 'test-jwt-secret';
+              if (key === 'JWT_REFRESH_SECRET') return 'test-refresh-secret';
               if (key === 'JWT_EXPIRES_IN') return '1h';
               if (key === 'JWT_REFRESH_EXPIRES_IN') return '7d';
               return undefined;
@@ -144,6 +147,12 @@ describe('AuthSecureService', () => {
             migrateByEmail: jest.fn(),
           },
         },
+        {
+          provide: EmailService,
+          useValue: {
+            sendEmail: jest.fn(),
+          },
+        },
       ],
     }).compile();
 
@@ -173,9 +182,44 @@ describe('AuthSecureService', () => {
     expect(service).toBeDefined();
   });
 
+  describe('login audit fail-safe', () => {
+    it('should still throw UnauthorizedException for a user fallback when audit logging fails', async () => {
+      (redisCache.get as jest.Mock).mockResolvedValue(null);
+      (redisCache.set as jest.Mock).mockResolvedValue(undefined);
+      (authAccountRepository.findOne as jest.Mock).mockResolvedValue(null);
+      (userRepository.findOne as jest.Mock).mockResolvedValue({
+        id: 7,
+        email: 'user@example.com',
+      } as User);
+      (auditService.logAsync as jest.Mock).mockRejectedValue(
+        new Error('audit backend unavailable'),
+      );
+
+      await expect(
+        service.login({
+          email: 'user@example.com',
+          password: 'secret',
+          clientInfo: mockClientInfo,
+        }),
+      ).rejects.toThrow(UnauthorizedException);
+
+      await expect(
+        service.login({
+          email: 'user@example.com',
+          password: 'secret',
+          clientInfo: mockClientInfo,
+        }),
+      ).rejects.toThrow('Email ou mot de passe incorrect');
+    });
+  });
+
   describe('refreshTokens', () => {
     it('should throw UnauthorizedException if token is blacklisted', async () => {
       const refreshToken = 'blacklisted.token';
+      (jwtService.verify as jest.Mock).mockReturnValue({
+        sub: 'identity-123',
+        membershipId: 'membership-123',
+      });
       (redisCache.exists as jest.Mock).mockResolvedValue(true);
 
       await expect(
@@ -183,7 +227,7 @@ describe('AuthSecureService', () => {
       ).rejects.toThrow(UnauthorizedException);
       await expect(
         service.refreshTokens(refreshToken, mockClientInfo),
-      ).rejects.toThrow('Refresh token révoqué');
+      ).rejects.toThrow('Session révoquée');
     });
 
     it('should throw UnauthorizedException if token does not contain membershipId', async () => {
@@ -199,7 +243,7 @@ describe('AuthSecureService', () => {
       ).rejects.toThrow(UnauthorizedException);
       await expect(
         service.refreshTokens(refreshToken, mockClientInfo),
-      ).rejects.toThrow('membershipId manquant');
+      ).rejects.toThrow('membership manquant');
     });
 
     it('should throw UnauthorizedException if token binding is invalid', async () => {
@@ -217,7 +261,7 @@ describe('AuthSecureService', () => {
       ).rejects.toThrow(UnauthorizedException);
       await expect(
         service.refreshTokens(refreshToken, mockClientInfo),
-      ).rejects.toThrow('Token binding invalide');
+      ).rejects.toThrow('Validation de session échouée');
     });
 
     it('should throw UnauthorizedException if membership is not found', async () => {
@@ -244,7 +288,7 @@ describe('AuthSecureService', () => {
       ).rejects.toThrow(UnauthorizedException);
       await expect(
         service.refreshTokens(refreshToken, mockClientInfo),
-      ).rejects.toThrow('Membership invalide');
+      ).rejects.toThrow('Compte ou accès non trouvé');
     });
 
     it('should throw UnauthorizedException if membership is not active', async () => {
@@ -441,7 +485,7 @@ describe('AuthSecureService', () => {
       expect(result).toBe(false);
     });
 
-    it('should return false if Redis check fails (fail-open)', async () => {
+    it('should return true if Redis check fails (fail-secure)', async () => {
       const token = 'valid.token';
       (jwtService.decode as jest.Mock).mockReturnValue({
         jti: 'token-jti-123',
@@ -452,7 +496,7 @@ describe('AuthSecureService', () => {
 
       const result = await service.isTokenBlacklisted(token);
 
-      expect(result).toBe(false);
+      expect(result).toBe(true);
     });
   });
 

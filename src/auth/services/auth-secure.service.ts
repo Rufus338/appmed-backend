@@ -677,6 +677,9 @@ export class AuthSecureService {
           throw new UnauthorizedException('Session révoquée');
         }
       } catch (redisError) {
+        if (redisError instanceof UnauthorizedException) {
+          throw redisError;
+        }
         this.logger.warn(`[REFRESH] Blacklist check indisponible (Redis), on continue quand même: ${redisError}`);
       }
 
@@ -729,7 +732,11 @@ export class AuthSecureService {
         if (isGloballyInvalidated) {
           throw new UnauthorizedException('Tous les tokens ont été invalidés. Veuillez vous reconnecter.');
         }
-      } catch (e) {}
+      } catch (error) {
+        if (error instanceof UnauthorizedException) {
+          throw error;
+        }
+      }
 
       // 8. Blacklister l'ANCIEN token en arrière-plan
       this.blacklistToken(refreshToken).catch(err => {
@@ -758,7 +765,8 @@ export class AuthSecureService {
       await this.blacklistToken(accessToken);
 
       // 2. Audit logout
-      await this.auditService.logAsync(
+      await this.safeAuditLog(
+        'logout',
         this.buildAuditInput({
           action: AuditAction.UPDATE,
           success: true,
@@ -839,7 +847,8 @@ export class AuthSecureService {
     await this.authAccountRepository.save(identity.authAccount);
 
     // Audit activation MFA
-    await this.auditService.logAsync(
+    await this.safeAuditLog(
+      'enable MFA',
       this.buildAuditInput({
         action: AuditAction.UPDATE,
         success: true,
@@ -914,7 +923,8 @@ export class AuthSecureService {
     }
 
     // Audit demande reset
-    await this.auditService.logAsync(
+    await this.safeAuditLog(
+      'password reset request',
       this.buildAuditInput({
         action: AuditAction.UPDATE,
         success: true,
@@ -1225,12 +1235,28 @@ export class AuthSecureService {
   /**
    * 🚨 AUDIT METHODS
    */
+  private async safeAuditLog(
+    description: string,
+    input: CreateAuditLogInput,
+  ): Promise<void> {
+    try {
+      await this.auditService.logAsync(input);
+    } catch (error) {
+      this.logger.error(
+        `[AUDIT-SAFE] Failed to record ${description}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
   private async auditFailedLogin(
     email: string,
     reason: string,
     clientInfo: ClientInfo,
   ): Promise<void> {
-    await this.auditService.logAsync(
+    await this.safeAuditLog(
+      `failed login (${reason})`,
       this.buildAuditInput({
         action: AuditAction.UPDATE,
         success: false,
@@ -1247,7 +1273,8 @@ export class AuthSecureService {
     authAccount: AuthAccount,
     clientInfo: ClientInfo,
   ): Promise<void> {
-    await this.auditService.logAsync(
+    await this.safeAuditLog(
+      'successful login',
       this.buildAuditInput({
         action: AuditAction.UPDATE,
         success: true,
@@ -1265,7 +1292,8 @@ export class AuthSecureService {
     membership: StaffMembership,
     clientInfo: ClientInfo,
   ): Promise<void> {
-    await this.auditService.logAsync(
+    await this.safeAuditLog(
+      'structure selection',
       this.buildAuditInput({
         action: AuditAction.UPDATE,
         success: true,
@@ -1287,7 +1315,8 @@ export class AuthSecureService {
     reason: string,
     clientInfo: ClientInfo,
   ): Promise<void> {
-    await this.auditService.logAsync(
+    await this.safeAuditLog(
+      `failed structure selection (${reason})`,
       this.buildAuditInput({
         action: AuditAction.UPDATE,
         success: false,

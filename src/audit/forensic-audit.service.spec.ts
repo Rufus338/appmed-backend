@@ -146,6 +146,7 @@ describe('ForensicAuditService — Phase 2: Immutable Forensic Audit Logs', () =
       expect(enrichedLog.isChainStart).toBe(true);
       expect(enrichedLog.previousHash).toBeNull();
       expect(mockRepository.findOne).toHaveBeenCalledWith({
+        select: ['id', 'sequenceNumber', 'currentHash', 'chainId', 'isChainStart'],
         where: { chainId: 'alt-chain' },
         order: { sequenceNumber: 'DESC' },
       });

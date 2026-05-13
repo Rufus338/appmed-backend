@@ -126,7 +126,9 @@ export class PhiEncryptionSubscriber implements EntitySubscriberInterface {
             auditLog.membershipId ?? auditLog.userId ?? auditLog.identityId,
           entityName: AuditLog.name,
           purpose: 'audit-sensitive-payload',
-          subjectId: auditLog.id,
+          // NOTE: AuditLog.id is assigned only after INSERT.
+          // Using it as AAD breaks decrypt-on-reload because beforeInsert runs
+          // without an ID while afterLoad runs with one.
           additionalAuthenticatedData: {
             action: auditLog.action,
             resourceType: auditLog.resourceType,
