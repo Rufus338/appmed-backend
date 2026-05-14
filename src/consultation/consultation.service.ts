@@ -513,38 +513,84 @@ export class ConsultationService {
 
     const previous = JSON.parse(JSON.stringify(consultation));
 
-    // Mise à jour des champs
-    Object.assign(consultation, updateDto);
+    // Mise à jour des champs - ✅ SÉCURISÉ: Update uniquement les champs scalaires
+    // Éviter Object.assign() qui peut causer des conflits avec les relations chargées
+    if (updateDto.motifEtPlaintes !== undefined) consultation.motifEtPlaintes = updateDto.motifEtPlaintes;
+    if (updateDto.histoireMaladie !== undefined) consultation.histoireMaladie = updateDto.histoireMaladie;
+    if (updateDto.antecedents !== undefined) consultation.antecedents = updateDto.antecedents;
+    if (updateDto.complementAnamnese !== undefined) consultation.complementAnamnese = updateDto.complementAnamnese;
+    if (updateDto.etatGeneral !== undefined) consultation.etatGeneral = updateDto.etatGeneral;
+    if (updateDto.signesVitaux !== undefined) consultation.signesVitaux = updateDto.signesVitaux;
+    if (updateDto.teteEtCou !== undefined) consultation.teteEtCou = updateDto.teteEtCou;
+    if (updateDto.thorax !== undefined) consultation.thorax = updateDto.thorax;
+    if (updateDto.abdomen !== undefined) consultation.abdomen = updateDto.abdomen;
+    if (updateDto.membreSuperieur !== undefined) consultation.membreSuperieur = updateDto.membreSuperieur;
+    if (updateDto.membreInferieur !== undefined) consultation.membreInferieur = updateDto.membreInferieur;
+    if (updateDto.autresParticularites !== undefined) consultation.autresParticularites = updateDto.autresParticularites;
+    if (updateDto.scoresCliniques !== undefined) consultation.scoresCliniques = updateDto.scoresCliniques;
+    if (updateDto.examenNeurologiqueComplet !== undefined) consultation.examenNeurologiqueComplet = updateDto.examenNeurologiqueComplet;
+    if (updateDto.examenPsychiatrique !== undefined) consultation.examenPsychiatrique = updateDto.examenPsychiatrique;
+    if (updateDto.niveauUrgence !== undefined) consultation.niveauUrgence = updateDto.niveauUrgence;
+    if (updateDto.isValidated !== undefined) consultation.isValidated = updateDto.isValidated;
+    if (updateDto.motifConsultation !== undefined) consultation.motifConsultation = updateDto.motifConsultation;
+    if (updateDto.priseEnCharge !== undefined) consultation.priseEnCharge = updateDto.priseEnCharge;
+    if (updateDto.tempsConsultation !== undefined) consultation.tempsConsultation = updateDto.tempsConsultation;
+    if (updateDto.hypotheseDiagnostique !== undefined) consultation.hypotheseDiagnostique = updateDto.hypotheseDiagnostique;
+    if (updateDto.analyseIA !== undefined) consultation.analyseIA = updateDto.analyseIA;
+    if (updateDto.suiviConsultation !== undefined) consultation.suiviConsultation = updateDto.suiviConsultation;
+    if (updateDto.status !== undefined) consultation.status = updateDto.status;
+    if (updateDto.hospitalizationDepartmentId !== undefined) consultation.hospitalizationDepartmentId = updateDto.hospitalizationDepartmentId;
+    
     consultation.updatedAt = new Date();
     consultation.updateCount = (consultation.updateCount ?? 0) + 1;
 
-    const updatedConsultation = await this.consultationRepo.save(consultation);
-    await this.bumpUserCacheVersion(userId);
-    await this.dashboardCacheService.invalidateDashboardCache(userId);
+    try {
+      const updatedConsultation = await this.consultationRepo.save(consultation);
+      await this.bumpUserCacheVersion(userId);
+      await this.dashboardCacheService.invalidateDashboardCache(userId);
 
-    const response = {
-      message: 'Consultation successfully updated',
-      data: plainToInstance(ConsultationResponseDto, updatedConsultation, {
-        excludeExtraneousValues: false, // Désactivé pour inclure tous les champs
-      }),
-    };
+      const response = {
+        message: 'Consultation successfully updated',
+        data: plainToInstance(ConsultationResponseDto, updatedConsultation, {
+          excludeExtraneousValues: false, // Désactivé pour inclure tous les champs
+        }),
+      };
 
-    await this.auditService.logAsync({
-      action: AuditAction.UPDATE,
-      resourceType: AuditResourceType.CONSULTATION,
-      resourceId: updatedConsultation.id,
-      membershipId: membership.id, // ✅ Utiliser membership ID
-      userId,
-      endpoint: `/api/consultations/${id}`,
-      httpMethod: 'PUT',
-      oldValues: previous,
-      newValues: updatedConsultation,
-      metadata: {
-        message: 'Consultation mise à jour',
-      },
-    });
+      try {
+        await this.auditService.logAsync({
+          action: AuditAction.UPDATE,
+          resourceType: AuditResourceType.CONSULTATION,
+          resourceId: updatedConsultation.id,
+          membershipId: membership.id, // ✅ Utiliser membership ID
+          userId,
+          endpoint: `/api/consultations/${id}`,
+          httpMethod: 'PUT',
+          oldValues: previous,
+          newValues: updatedConsultation,
+          metadata: {
+            message: 'Consultation mise à jour',
+          },
+        });
+      } catch (auditError) {
+        this.logger.error(
+          `Audit logging failed for consultation ${id}, but update succeeded`,
+          auditError instanceof Error ? auditError.stack : auditError,
+        );
+        // Don't fail the request if audit logging fails
+      }
 
-    return response;
+      return response;
+    } catch (saveError) {
+      this.logger.error(
+        `Failed to save consultation ${id} with updateCount increment`,
+        {
+          updateCount: consultation.updateCount,
+          error: saveError instanceof Error ? saveError.message : String(saveError),
+          stack: saveError instanceof Error ? saveError.stack : undefined,
+        },
+      );
+      throw saveError;
+    }
   }
 
   async remove(id: number, membership: StaffMembership, userId: number) {
