@@ -59,6 +59,7 @@ const IDEMPOTENCY_TTL_HOURS = 24;
 export interface ExecuteWithQuotaOptions {
   idempotencyKey?: string;
   timeoutMs?: number;
+  bypassLimit?: boolean; // ✅ Bypass limit check (useful for owners)
   metadata?: {
     requestId?: string;
     endpoint?: string;
@@ -264,7 +265,10 @@ export class QuotaService {
 
       const currentUsed = usage?.usedCount ?? 0;
 
-      if (!isUnlimited && currentUsed >= limit) {
+      // ✅ OWNER BYPASS: Check if we should bypass the limit
+      const bypassLimit = (arguments[2] as any)?.bypassLimit === true;
+
+      if (!isUnlimited && currentUsed >= limit && !bypassLimit) {
         this.emitQuotaExceededLog(
           userId,
           module,
@@ -273,6 +277,12 @@ export class QuotaService {
           'limit_reached',
         );
         throw new ForbiddenException(QUOTA_REACHED_MESSAGE);
+      }
+
+      if (bypassLimit && !isUnlimited && currentUsed >= limit) {
+        this.logger.log(
+          `[QuotaService] 🔓 OWNER BYPASS (Atomic) - Quota dépassé mais autorisé pour ${module} (User: ${userId}, Limit: ${limit}, Used: ${currentUsed})`,
+        );
       }
 
       if (!usage) {
@@ -446,8 +456,8 @@ export class QuotaService {
 
       const currentUsed = usage?.usedCount ?? 0;
 
-      // 3. Enforce limit BEFORE the resource is created
-      if (!isUnlimited && currentUsed >= limit) {
+      // ✅ OWNER BYPASS: Check if we should bypass the limit
+      if (!isUnlimited && currentUsed >= limit && !options?.bypassLimit) {
         this.emitQuotaExceededLog(
           userId,
           module,
@@ -461,6 +471,12 @@ export class QuotaService {
           },
         );
         throw new ForbiddenException(QUOTA_REACHED_MESSAGE);
+      }
+
+      if (options?.bypassLimit && !isUnlimited && currentUsed >= limit) {
+        this.logger.log(
+          `[QuotaService] 🔓 OWNER BYPASS - Quota dépassé mais autorisé pour ${module} (User: ${userId}, Limit: ${limit}, Used: ${currentUsed})`,
+        );
       }
 
       // 4. Create the resource (callback uses the same transaction manager)

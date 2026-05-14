@@ -188,6 +188,7 @@ export class SecureAuthGuard implements CanActivate {
             // Objet synthétique pour compatibilité avec les controllers
             structureId: payload.structureId,
             status: 'ACTIVE',
+            isOwner: true, // ✅ Flag pour détection facile dans les services
             isCurrentlyActive: () => true,
             getActiveRoles: () => [],
             getMaxAuthorizationLevel: () => 100,

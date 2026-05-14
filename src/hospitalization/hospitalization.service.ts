@@ -246,6 +246,8 @@ export class HospitalizationService {
         hospitalizationData.originConsultation = originConsultation;
       }
 
+      const isOwner = !!(membership as any).isOwner;
+
       // EXECUTE WITH QUOTA — quota check + hospitalization creation in ONE atomic transaction.
       const savedHospitalization = await this.quotaService.executeWithQuota(
         userId,
@@ -261,6 +263,7 @@ export class HospitalizationService {
             ? _saved[0]
             : _saved) as unknown as Hospitalization;
         },
+        { bypassLimit: isOwner },
       );
       this.logger.log(
         `Patient ${patient.id} hospitalisé dans le département ${department.name}`,

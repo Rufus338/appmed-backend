@@ -144,11 +144,19 @@ export class HospitalizationFollowUpService {
     if (createFollowUpDto.analyseIA !== undefined)
       followUpData.analyseIA = createFollowUpDto.analyseIA;
 
-    const followUp = this.followUpRepository.create(followUpData);
+    const isOwner = !!(membership as any).isOwner;
 
-    const savedFollowUp = (await this.followUpRepository.save(
-      followUp,
-    )) as unknown as HospitalizationFollowUp;
+    const savedFollowUp = await this.quotaService.executeWithQuota(
+      userId,
+      QuotaModuleType.FOLLOWUPS,
+      async (tx) => {
+        const followUp = tx.getRepository(HospitalizationFollowUp).create(followUpData);
+        const _saved = await tx.getRepository(HospitalizationFollowUp).save(followUp);
+        return _saved as unknown as HospitalizationFollowUp;
+      },
+      { bypassLimit: isOwner },
+    );
+
     this.logger.log(
       `Suivi ${savedFollowUp.id} créé pour l'hospitalisation ${hospitalization.id}`,
     );
@@ -188,8 +196,6 @@ export class HospitalizationFollowUpService {
         type: savedFollowUp.type,
       },
     });
-
-    await this.quotaService.incrementUsage(userId, QuotaModuleType.FOLLOWUPS);
 
     return savedFollowUp;
   }

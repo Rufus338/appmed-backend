@@ -182,6 +182,8 @@ export class ConsultationService {
       hypotheseDiagnostique: createDto.hypotheseDiagnostique,
     };
 
+    const isOwner = !!(creatorMembership as any).isOwner;
+
     const savedConsultation = await this.quotaService.executeWithQuota(
       userId,
       QuotaModuleType.CONSULTATIONS,
@@ -192,6 +194,7 @@ export class ConsultationService {
         const _saved = await tx.getRepository(Consultation).save(consultation);
         return Array.isArray(_saved) ? _saved[0] : _saved;
       },
+      { bypassLimit: isOwner },
     );
     if (!savedConsultation) {
       this.logger.error('Failed to save consultation', {
@@ -515,36 +518,61 @@ export class ConsultationService {
 
     // Mise à jour des champs - ✅ SÉCURISÉ: Update uniquement les champs scalaires
     // Éviter Object.assign() qui peut causer des conflits avec les relations chargées
-    if (updateDto.motifEtPlaintes !== undefined) consultation.motifEtPlaintes = updateDto.motifEtPlaintes;
-    if (updateDto.histoireMaladie !== undefined) consultation.histoireMaladie = updateDto.histoireMaladie;
-    if (updateDto.antecedents !== undefined) consultation.antecedents = updateDto.antecedents;
-    if (updateDto.complementAnamnese !== undefined) consultation.complementAnamnese = updateDto.complementAnamnese;
-    if (updateDto.etatGeneral !== undefined) consultation.etatGeneral = updateDto.etatGeneral;
-    if (updateDto.signesVitaux !== undefined) consultation.signesVitaux = updateDto.signesVitaux;
-    if (updateDto.teteEtCou !== undefined) consultation.teteEtCou = updateDto.teteEtCou;
+    if (updateDto.motifEtPlaintes !== undefined)
+      consultation.motifEtPlaintes = updateDto.motifEtPlaintes;
+    if (updateDto.histoireMaladie !== undefined)
+      consultation.histoireMaladie = updateDto.histoireMaladie;
+    if (updateDto.antecedents !== undefined)
+      consultation.antecedents = updateDto.antecedents;
+    if (updateDto.complementAnamnese !== undefined)
+      consultation.complementAnamnese = updateDto.complementAnamnese;
+    if (updateDto.etatGeneral !== undefined)
+      consultation.etatGeneral = updateDto.etatGeneral;
+    if (updateDto.signesVitaux !== undefined)
+      consultation.signesVitaux = updateDto.signesVitaux;
+    if (updateDto.teteEtCou !== undefined)
+      consultation.teteEtCou = updateDto.teteEtCou;
     if (updateDto.thorax !== undefined) consultation.thorax = updateDto.thorax;
-    if (updateDto.abdomen !== undefined) consultation.abdomen = updateDto.abdomen;
-    if (updateDto.membreSuperieur !== undefined) consultation.membreSuperieur = updateDto.membreSuperieur;
-    if (updateDto.membreInferieur !== undefined) consultation.membreInferieur = updateDto.membreInferieur;
-    if (updateDto.autresParticularites !== undefined) consultation.autresParticularites = updateDto.autresParticularites;
-    if (updateDto.scoresCliniques !== undefined) consultation.scoresCliniques = updateDto.scoresCliniques;
-    if (updateDto.examenNeurologiqueComplet !== undefined) consultation.examenNeurologiqueComplet = updateDto.examenNeurologiqueComplet;
-    if (updateDto.examenPsychiatrique !== undefined) consultation.examenPsychiatrique = updateDto.examenPsychiatrique;
-    if (updateDto.niveauUrgence !== undefined) consultation.niveauUrgence = updateDto.niveauUrgence;
-    if (updateDto.isValidated !== undefined) consultation.isValidated = updateDto.isValidated;
-    if (updateDto.priseEnCharge !== undefined) consultation.priseEnCharge = updateDto.priseEnCharge;
-    if (updateDto.tempsConsultation !== undefined) consultation.tempsConsultation = updateDto.tempsConsultation;
-    if (updateDto.hypotheseDiagnostique !== undefined) consultation.hypotheseDiagnostique = updateDto.hypotheseDiagnostique;
-    if (updateDto.analyseIA !== undefined) consultation.analyseIA = updateDto.analyseIA;
-    if (updateDto.suiviConsultation !== undefined) consultation.suiviConsultation = updateDto.suiviConsultation;
+    if (updateDto.abdomen !== undefined)
+      consultation.abdomen = updateDto.abdomen;
+    if (updateDto.membreSuperieur !== undefined)
+      consultation.membreSuperieur = updateDto.membreSuperieur;
+    if (updateDto.membreInferieur !== undefined)
+      consultation.membreInferieur = updateDto.membreInferieur;
+    if (updateDto.autresParticularites !== undefined)
+      consultation.autresParticularites = updateDto.autresParticularites;
+    if (updateDto.scoresCliniques !== undefined)
+      consultation.scoresCliniques = updateDto.scoresCliniques;
+    if (updateDto.examenNeurologiqueComplet !== undefined)
+      consultation.examenNeurologiqueComplet =
+        updateDto.examenNeurologiqueComplet;
+    if (updateDto.examenPsychiatrique !== undefined)
+      consultation.examenPsychiatrique = updateDto.examenPsychiatrique;
+    if (updateDto.niveauUrgence !== undefined)
+      consultation.niveauUrgence = updateDto.niveauUrgence;
+    if (updateDto.isValidated !== undefined)
+      consultation.isValidated = updateDto.isValidated;
+    if (updateDto.priseEnCharge !== undefined)
+      consultation.priseEnCharge = updateDto.priseEnCharge;
+    if (updateDto.tempsConsultation !== undefined)
+      consultation.tempsConsultation = updateDto.tempsConsultation;
+    if (updateDto.hypotheseDiagnostique !== undefined)
+      consultation.hypotheseDiagnostique = updateDto.hypotheseDiagnostique;
+    if (updateDto.analyseIA !== undefined)
+      consultation.analyseIA = updateDto.analyseIA;
+    if (updateDto.suiviConsultation !== undefined)
+      consultation.suiviConsultation = updateDto.suiviConsultation;
     if (updateDto.status !== undefined) consultation.status = updateDto.status;
-    if (updateDto.hospitalizationDepartmentId !== undefined) consultation.hospitalizationDepartmentId = updateDto.hospitalizationDepartmentId;
-    
+    if (updateDto.hospitalizationDepartmentId !== undefined)
+      consultation.hospitalizationDepartmentId =
+        updateDto.hospitalizationDepartmentId;
+
     consultation.updatedAt = new Date();
     consultation.updateCount = (consultation.updateCount ?? 0) + 1;
 
     try {
-      const updatedConsultation = await this.consultationRepo.save(consultation);
+      const updatedConsultation =
+        await this.consultationRepo.save(consultation);
       await this.bumpUserCacheVersion(userId);
       await this.dashboardCacheService.invalidateDashboardCache(userId);
 
@@ -584,7 +612,8 @@ export class ConsultationService {
         `Failed to save consultation ${id} with updateCount increment`,
         {
           updateCount: consultation.updateCount,
-          error: saveError instanceof Error ? saveError.message : String(saveError),
+          error:
+            saveError instanceof Error ? saveError.message : String(saveError),
           stack: saveError instanceof Error ? saveError.stack : undefined,
         },
       );
