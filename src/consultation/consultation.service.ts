@@ -532,7 +532,6 @@ export class ConsultationService {
     if (updateDto.examenPsychiatrique !== undefined) consultation.examenPsychiatrique = updateDto.examenPsychiatrique;
     if (updateDto.niveauUrgence !== undefined) consultation.niveauUrgence = updateDto.niveauUrgence;
     if (updateDto.isValidated !== undefined) consultation.isValidated = updateDto.isValidated;
-    if (updateDto.motifConsultation !== undefined) consultation.motifConsultation = updateDto.motifConsultation;
     if (updateDto.priseEnCharge !== undefined) consultation.priseEnCharge = updateDto.priseEnCharge;
     if (updateDto.tempsConsultation !== undefined) consultation.tempsConsultation = updateDto.tempsConsultation;
     if (updateDto.hypotheseDiagnostique !== undefined) consultation.hypotheseDiagnostique = updateDto.hypotheseDiagnostique;
