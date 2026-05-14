@@ -634,7 +634,7 @@ export class EncryptionService {
     }
 
     Object.entries(context.additionalAuthenticatedData ?? {})
-      .filter(([, value]) => value !== undefined)
+      .filter(([, value]) => value !== undefined && value !== null)
       .sort(([left], [right]) => left.localeCompare(right))
       .forEach(([key, value]) => {
         aad[`meta.${key}`] = String(value);
@@ -649,11 +649,13 @@ export class EncryptionService {
   ): void {
     const providedContext = this.buildProvidedAad(context);
 
-    Object.entries(providedContext).forEach(([key, value]) => {
-      if (envelopeAad[key] !== value) {
-        throw new Error(`Encryption context mismatch for ${key}`);
-      }
-    });
+    Object.entries(providedContext)
+      .filter(([key]) => key in envelopeAad)
+      .forEach(([key, value]) => {
+        if (envelopeAad[key] !== value) {
+          throw new Error(`Encryption context mismatch for ${key}`);
+        }
+      });
   }
 
   private buildProvidedAad(context: EncryptionContext): CanonicalAadRecord {
@@ -680,7 +682,7 @@ export class EncryptionService {
     }
 
     Object.entries(context.additionalAuthenticatedData ?? {})
-      .filter(([, value]) => value !== undefined)
+      .filter(([, value]) => value !== undefined && value !== null)
       .sort(([left], [right]) => left.localeCompare(right))
       .forEach(([key, value]) => {
         provided[`meta.${key}`] = String(value);

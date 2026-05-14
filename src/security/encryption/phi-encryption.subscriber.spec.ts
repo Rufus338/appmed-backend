@@ -62,6 +62,29 @@ describe('PhiEncryptionSubscriber', () => {
     expect(consultation.histoireMaladie).toBe('évolution depuis 48h');
   });
 
+  it('should decrypt consultation PHI after insert-time fields gain persistent values', () => {
+    const consultation = new Consultation();
+    consultation.userId = 42;
+    consultation.createdByMembershipId = 'membership-1';
+    consultation.status = 'REGISTERED';
+    consultation.motifEtPlaintes = 'douleurs abdominales';
+
+    subscriber.beforeInsert({ entity: consultation } as any);
+
+    expect(typeof consultation.motifEtPlaintes).toBe('string');
+    expect(encryptionService.isEncrypted(consultation.motifEtPlaintes)).toBe(
+      true,
+    );
+
+    consultation.id = 77;
+    consultation.status = 'COMPLETED';
+    consultation.departmentId = 9;
+
+    subscriber.afterLoad(consultation);
+
+    expect(consultation.motifEtPlaintes).toBe('douleurs abdominales');
+  });
+
   it('should encrypt and decrypt audit metadata payloads', () => {
     const auditLog = new AuditLog();
     auditLog.userId = 99;

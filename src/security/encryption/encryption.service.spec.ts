@@ -101,6 +101,54 @@ describe('EncryptionService', () => {
       ).toThrow('Decryption failed');
     });
 
+    it('should allow decrypting envelopes when newer context adds keys absent at encryption time', () => {
+      const encrypted = service.encrypt(
+        'PHI critique',
+        buildContext({
+          subjectId: undefined,
+          additionalAuthenticatedData: {
+            createdByMembershipId: 'membership-1',
+          },
+        }),
+      );
+
+      expect(
+        service.decrypt(
+          encrypted,
+          buildContext({
+            subjectId: 12,
+            additionalAuthenticatedData: {
+              createdByMembershipId: 'membership-1',
+            },
+          }),
+        ),
+      ).toBe('PHI critique');
+    });
+
+    it('should allow decrypting payloads encrypted with deprecated mutable metadata', () => {
+      const encrypted = service.encrypt(
+        'PHI critique',
+        buildContext({
+          additionalAuthenticatedData: {
+            createdByMembershipId: 'membership-1',
+            status: 'REGISTERED',
+            departmentId: null,
+          },
+        }),
+      );
+
+      expect(
+        service.decrypt(
+          encrypted,
+          buildContext({
+            additionalAuthenticatedData: {
+              createdByMembershipId: 'membership-1',
+            },
+          }),
+        ),
+      ).toBe('PHI critique');
+    });
+
     it('should decrypt legacy ciphertext for backward compatibility', () => {
       const legacyCiphertext = createLegacyCiphertext('legacy-payload');
       expect(service.decrypt(legacyCiphertext)).toBe('legacy-payload');

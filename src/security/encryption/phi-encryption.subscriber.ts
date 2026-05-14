@@ -59,7 +59,6 @@ export class PhiEncryptionSubscriber implements EntitySubscriberInterface {
           subjectId: consultation.id,
           additionalAuthenticatedData: {
             createdByMembershipId: consultation.createdByMembershipId,
-            departmentId: consultation.departmentId,
           },
         };
       },
