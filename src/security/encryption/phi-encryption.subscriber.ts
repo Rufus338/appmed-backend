@@ -60,7 +60,6 @@ export class PhiEncryptionSubscriber implements EntitySubscriberInterface {
           additionalAuthenticatedData: {
             createdByMembershipId: consultation.createdByMembershipId,
             departmentId: consultation.departmentId,
-            status: consultation.status,
           },
         };
       },
