@@ -51,6 +51,7 @@ import { IAModule } from './ia/ia.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { CountryModule } from './country/country.module';
 import { MessageInterStructureModule } from './message-interstructure/message-interstructure.module';
+import { StaffMessagingModule } from './staff-messaging/staff-messaging.module';
 import { ProtectedModule } from './protected/protected.module';
 import { MaintenanceModule } from './maintenance/maintenance.module';
 import { HealthModule } from './health/health.module';
@@ -420,6 +421,7 @@ try {
     DashboardModule,
     CountryModule,
     MessageInterStructureModule,
+    StaffMessagingModule,
     ProtectedModule,
     QualityModule,
     DeveloperModule,

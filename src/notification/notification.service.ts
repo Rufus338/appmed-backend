@@ -72,6 +72,11 @@ export class NotificationService {
         `[NOTIFICATION] Envoi WebSocket: userId=${data.userId}, membershipId=${data.membershipId}`,
       );
       this.notificationGateway.notify(data.userId, data.membershipId, saved);
+    } else if (data.membershipId) {
+      this.logger.log(
+        `[NOTIFICATION] Envoi WebSocket: membershipId=${data.membershipId} seulement`,
+      );
+      this.notificationGateway.notifyMembership(data.membershipId, saved);
     } else if (data.userId) {
       this.logger.log(
         `[NOTIFICATION] Envoi WebSocket: userId=${data.userId} seulement`,

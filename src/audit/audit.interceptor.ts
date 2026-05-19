@@ -405,6 +405,18 @@ export class AuditInterceptor implements NestInterceptor {
     }
 
     // Autres ressources
+    if (
+      path.includes('/staff-messages/conversations') &&
+      path.includes('/messages')
+    ) {
+      return AuditResourceType.STAFF_MESSAGE;
+    }
+    if (path.includes('/staff-messages/unread-count')) {
+      return AuditResourceType.STAFF_MESSAGE;
+    }
+    if (path.includes('/staff-messages')) {
+      return AuditResourceType.STAFF_CONVERSATION;
+    }
     if (path.includes('/patients')) {
       return AuditResourceType.PATIENT;
     }

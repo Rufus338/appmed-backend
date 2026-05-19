@@ -1086,6 +1086,55 @@ export const MESSAGE_ROLES = [
 ];
 
 // ============================================
+// 🔐 MESSAGERIE SÉCURISÉE INTERNE AU STAFF
+// ============================================
+
+/**
+ * Rôles autorisés à accéder à la messagerie sécurisée interne.
+ * ✅ Tous les rôles staff cliniques/support autorisés à collaborer dans une structure.
+ */
+export const STAFF_MESSAGING_ROLES = [...CLINICAL_READ_ROLES];
+
+/**
+ * Rôles autorisés à créer des conversations de groupe/équipe.
+ * ✅ Réservé aux rôles d'encadrement et d'organisation de service.
+ */
+export const STAFF_MESSAGING_GROUP_CREATOR_ROLES = [
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+  StaffRole.SECRETAIRE,
+];
+
+/**
+ * Rôles autorisés à créer des conversations de coordination clinique/contextuelle.
+ * ✅ Plus large qu'un groupe standard, pour permettre la collaboration de terrain.
+ */
+export const STAFF_MESSAGING_CASE_ROOM_CREATOR_ROLES = [
+  ...STAFF_MESSAGING_GROUP_CREATOR_ROLES,
+  StaffRole.MEDECIN_SIMPLE,
+  StaffRole.INFIRMIER_SIMPLE,
+  StaffRole.PHARMACIEN,
+  StaffRole.LABORANTIN,
+];
+
+/**
+ * Rôles autorisés à modérer les participants d'une conversation.
+ * ✅ Encadrement médical/soignant + administration.
+ */
+export const STAFF_MESSAGING_MODERATOR_ROLES = [
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.INFIRMIER_CHEF,
+  StaffRole.INFIRMIER_SUPERVISEUR,
+];
+
+// ============================================
 // 🤖 IA & ANALYTICS
 // ============================================
 

@@ -18,47 +18,47 @@ export enum NotificationType {
   SYSTEM = 'SYSTEM',
   ALERT = 'ALERT',
   REMINDER = 'REMINDER',
-  
+
   // ✅ Types pour authentification et compte
   ACCOUNT_CREATED = 'ACCOUNT_CREATED',
   EMAIL_VERIFIED = 'EMAIL_VERIFIED',
   PASSWORD_RESET = 'PASSWORD_RESET',
   PASSWORD_CHANGED = 'PASSWORD_CHANGED',
   PROFILE_UPDATED = 'PROFILE_UPDATED',
-  
+
   // ✅ Types pour consultations
   CONSULTATION_CREATED = 'CONSULTATION_CREATED',
   CONSULTATION_VALIDATED = 'CONSULTATION_VALIDATED',
   CONSULTATION_UPDATED = 'CONSULTATION_UPDATED',
-  
+
   // ✅ Types pour examens
   EXAMEN_REQUESTED = 'EXAMEN_REQUESTED',
   EXAMEN_RESULTS_READY = 'EXAMEN_RESULTS_READY',
   EXAMEN_URGENT = 'EXAMEN_URGENT',
   EXAMEN_VALIDATED = 'EXAMEN_VALIDATED',
-  
+
   // ✅ Types pour hospitalisations
   HOSPITALIZATION_ADMISSION = 'HOSPITALIZATION_ADMISSION',
   HOSPITALIZATION_DISCHARGE = 'HOSPITALIZATION_DISCHARGE',
   HOSPITALIZATION_STATUS_CHANGE = 'HOSPITALIZATION_STATUS_CHANGE',
   HOSPITALIZATION_FOLLOWUP = 'HOSPITALIZATION_FOLLOWUP',
-  
+
   // ✅ Types pour facturation
   INVOICE_CREATED = 'INVOICE_CREATED',
   PAYMENT_RECEIVED = 'PAYMENT_RECEIVED',
   INVOICE_OVERDUE = 'INVOICE_OVERDUE',
-  
+
   // ✅ Types pour soins infirmiers
   NURSE_ALERT = 'NURSE_ALERT',
   MEDICATION_DUE = 'MEDICATION_DUE',
   MEDICATION_MISSED = 'MEDICATION_MISSED',
   VITAL_SIGNS_ABNORMAL = 'VITAL_SIGNS_ABNORMAL',
   ACTION_OVERDUE = 'ACTION_OVERDUE',
-  
+
   // ✅ Types pour file d'attente
   QUEUE_PATIENT_CALLED = 'QUEUE_PATIENT_CALLED',
   QUEUE_POSITION_UPDATE = 'QUEUE_POSITION_UPDATE',
-  
+
   // ✅ Types pour rendez-vous
   APPOINTMENT_CREATED = 'APPOINTMENT_CREATED',
   APPOINTMENT_CONFIRMED = 'APPOINTMENT_CONFIRMED',
@@ -68,6 +68,10 @@ export enum NotificationType {
   APPOINTMENT_REMINDER_1H = 'APPOINTMENT_REMINDER_1H',
   APPOINTMENT_PATIENT_ARRIVED = 'APPOINTMENT_PATIENT_ARRIVED',
   APPOINTMENT_NO_SHOW = 'APPOINTMENT_NO_SHOW',
+
+  // ✅ Types pour messagerie sécurisée du staff
+  STAFF_MESSAGE = 'STAFF_MESSAGE',
+  STAFF_CONVERSATION_INVITE = 'STAFF_CONVERSATION_INVITE',
 }
 
 export enum NotificationPriority {
@@ -99,7 +103,11 @@ export class Notification {
   @Column({ type: 'text', enum: NotificationType })
   type!: NotificationType;
 
-  @Column({ type: 'text', enum: NotificationPriority, default: NotificationPriority.MEDIUM })
+  @Column({
+    type: 'text',
+    enum: NotificationPriority,
+    default: NotificationPriority.MEDIUM,
+  })
   priority!: NotificationPriority;
 
   @Column({ type: 'text' })
@@ -126,4 +134,3 @@ export class Notification {
   @UpdateDateColumn()
   updatedAt!: Date;
 }
-
