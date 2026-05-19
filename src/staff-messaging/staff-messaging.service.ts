@@ -35,13 +35,13 @@ import { StaffMessageEncryptionService } from './message-encryption.service';
 import { StaffMessage, StaffMessageType } from './staff-message.entity';
 import { StaffMessagingGateway } from './staff-messaging.gateway';
 
-interface StaffMessagingActor {
+export interface StaffMessagingActor {
   membershipId: string;
   structureId: string;
   userId?: number;
 }
 
-interface ParticipantView {
+export interface ParticipantView {
   membershipId: string;
   identityId?: string;
   fullName: string;
@@ -56,7 +56,7 @@ interface ParticipantView {
   isArchivedLocally: boolean;
 }
 
-interface ConversationView {
+export interface ConversationView {
   id: string;
   type: StaffConversationType;
   title: string;
@@ -74,7 +74,7 @@ interface ConversationView {
   participants: ParticipantView[];
 }
 
-interface MessageView {
+export interface MessageView {
   id: string;
   conversationId: string;
   senderMembershipId: string;
@@ -121,30 +121,6 @@ export class StaffMessagingService {
     const requester = await this.loadMembership(actor.membershipId, actor.structureId);
     const requestedMembershipIds = Array.from(
       new Set([actor.membershipId, ...(dto.participantMembershipIds ?? [])]),
-    if (isSelfRemoval) {
-      return {
-        id: conversationId,
-        type: targetParticipant.conversation.type,
-        title: this.resolveConversationTitle(
-          targetParticipant.conversation,
-          actor.membershipId,
-        ),
-        structureId: targetParticipant.conversation.structureId,
-        departmentId: targetParticipant.conversation.departmentId,
-        patientId: targetParticipant.conversation.patientId,
-        createdByMembershipId: targetParticipant.conversation.createdByMembershipId,
-        createdAt: targetParticipant.conversation.createdAt,
-        updatedAt: targetParticipant.conversation.updatedAt,
-        lastMessageAt: targetParticipant.conversation.lastMessageAt,
-        lastMessagePreview: targetParticipant.conversation.lastMessagePreview,
-        lastMessageSequence: Number(
-          targetParticipant.conversation.lastMessageSequence || 0,
-        ),
-        unreadCount: 0,
-        isArchived: true,
-        participants: [],
-      };
-    }
     );
 
     if (requestedMembershipIds.length < 2) {

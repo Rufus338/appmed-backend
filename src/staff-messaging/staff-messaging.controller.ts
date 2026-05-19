@@ -24,7 +24,12 @@ import { ListConversationsDto } from './dto/list-conversations.dto';
 import { ListMessagesDto } from './dto/list-messages.dto';
 import { MarkConversationReadDto } from './dto/mark-read.dto';
 import { SendMessageDto } from './dto/send-message.dto';
-import { StaffMessagingService } from './staff-messaging.service';
+import {
+  type ConversationView,
+  type MessageView,
+  type StaffMessagingActor,
+  StaffMessagingService,
+} from './staff-messaging.service';
 
 @Controller('staff-messages')
 @UseGuards(SecureAuthGuard, MembershipGuard, RoleBasedGuard)
@@ -36,7 +41,7 @@ export class StaffMessagingController {
   async getConversations(
     @Req() request: any,
     @Query() query: ListConversationsDto,
-  ) {
+  ): Promise<{ items: ConversationView[]; unreadCount: number }> {
     return this.staffMessagingService.getConversations(
       this.getActor(request),
       query,
@@ -47,7 +52,7 @@ export class StaffMessagingController {
   async createConversation(
     @Req() request: any,
     @Body() body: CreateConversationDto,
-  ) {
+  ): Promise<ConversationView> {
     return this.staffMessagingService.createConversation(
       this.getActor(request),
       body,
@@ -58,7 +63,7 @@ export class StaffMessagingController {
   async getConversation(
     @Req() request: any,
     @Param('conversationId', new ParseUUIDPipe()) conversationId: string,
-  ) {
+  ): Promise<ConversationView> {
     return this.staffMessagingService.getConversation(
       this.getActor(request),
       conversationId,
@@ -70,7 +75,7 @@ export class StaffMessagingController {
     @Req() request: any,
     @Param('conversationId', new ParseUUIDPipe()) conversationId: string,
     @Query() query: ListMessagesDto,
-  ) {
+  ): Promise<{ items: MessageView[]; hasMore: boolean }> {
     return this.staffMessagingService.getMessages(
       this.getActor(request),
       conversationId,
@@ -83,7 +88,7 @@ export class StaffMessagingController {
     @Req() request: any,
     @Param('conversationId', new ParseUUIDPipe()) conversationId: string,
     @Body() body: SendMessageDto,
-  ) {
+  ): Promise<MessageView> {
     return this.staffMessagingService.sendMessage(
       this.getActor(request),
       conversationId,
@@ -96,7 +101,7 @@ export class StaffMessagingController {
     @Req() request: any,
     @Param('conversationId', new ParseUUIDPipe()) conversationId: string,
     @Body() body: MarkConversationReadDto,
-  ) {
+  ): Promise<{ lastReadSequence: number; unreadCount: number }> {
     return this.staffMessagingService.markConversationAsRead(
       this.getActor(request),
       conversationId,
@@ -108,7 +113,7 @@ export class StaffMessagingController {
   async archiveConversation(
     @Req() request: any,
     @Param('conversationId', new ParseUUIDPipe()) conversationId: string,
-  ) {
+  ): Promise<{ archived: boolean }> {
     return this.staffMessagingService.archiveConversation(
       this.getActor(request),
       conversationId,
@@ -120,7 +125,7 @@ export class StaffMessagingController {
     @Req() request: any,
     @Param('conversationId', new ParseUUIDPipe()) conversationId: string,
     @Body() body: AddConversationParticipantDto,
-  ) {
+  ): Promise<ConversationView> {
     return this.staffMessagingService.addParticipant(
       this.getActor(request),
       conversationId,
@@ -133,7 +138,7 @@ export class StaffMessagingController {
     @Req() request: any,
     @Param('conversationId', new ParseUUIDPipe()) conversationId: string,
     @Param('membershipId', new ParseUUIDPipe()) membershipId: string,
-  ) {
+  ): Promise<ConversationView> {
     return this.staffMessagingService.removeParticipant(
       this.getActor(request),
       conversationId,
@@ -142,7 +147,7 @@ export class StaffMessagingController {
   }
 
   @Get('unread-count')
-  async getUnreadCount(@Req() request: any) {
+  async getUnreadCount(@Req() request: any): Promise<{ count: number }> {
     return {
       count: await this.staffMessagingService.getUnreadCount(
         this.getActor(request),
@@ -150,7 +155,7 @@ export class StaffMessagingController {
     };
   }
 
-  private getActor(request: any) {
+  private getActor(request: any): StaffMessagingActor {
     const membership = request?.user?.membership;
 
     if (!membership?.id || !membership?.structureId) {
