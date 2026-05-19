@@ -7,7 +7,10 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, In, Repository } from 'typeorm';
-import { NotificationPriority, NotificationType } from '../notification/notification.entity';
+import {
+  NotificationPriority,
+  NotificationType,
+} from '../notification/notification.entity';
 import { NotificationService } from '../notification/notification.service';
 import { StaffRole } from '../staff/entities/membership-role.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
@@ -118,7 +121,10 @@ export class StaffMessagingService {
     actor: StaffMessagingActor,
     dto: CreateConversationDto,
   ): Promise<ConversationView> {
-    const requester = await this.loadMembership(actor.membershipId, actor.structureId);
+    const requester = await this.loadMembership(
+      actor.membershipId,
+      actor.structureId,
+    );
     const requestedMembershipIds = Array.from(
       new Set([actor.membershipId, ...(dto.participantMembershipIds ?? [])]),
     );
@@ -129,31 +135,52 @@ export class StaffMessagingService {
       );
     }
 
-    if (dto.type === StaffConversationType.DIRECT && requestedMembershipIds.length !== 2) {
+    if (
+      dto.type === StaffConversationType.DIRECT &&
+      requestedMembershipIds.length !== 2
+    ) {
       throw new BadRequestException(
         'Une conversation directe doit contenir exactement 2 participants',
       );
     }
 
-    if (dto.type !== StaffConversationType.DIRECT && requestedMembershipIds.length > 50) {
-      throw new BadRequestException('La conversation dépasse la limite de 50 participants');
+    if (
+      dto.type !== StaffConversationType.DIRECT &&
+      requestedMembershipIds.length > 50
+    ) {
+      throw new BadRequestException(
+        'La conversation dépasse la limite de 50 participants',
+      );
     }
 
     if (dto.type === StaffConversationType.GROUP) {
-      this.ensureActorHasAnyRole(requester, STAFF_MESSAGING_GROUP_CREATOR_ROLES);
+      this.ensureActorHasAnyRole(
+        requester,
+        STAFF_MESSAGING_GROUP_CREATOR_ROLES,
+      );
     }
 
     if (dto.type === StaffConversationType.CASE_ROOM) {
-      this.ensureActorHasAnyRole(requester, STAFF_MESSAGING_CASE_ROOM_CREATOR_ROLES);
+      this.ensureActorHasAnyRole(
+        requester,
+        STAFF_MESSAGING_CASE_ROOM_CREATOR_ROLES,
+      );
     }
 
     if (dto.type === StaffConversationType.DEPARTMENT && !dto.departmentId) {
-      throw new BadRequestException('departmentId est requis pour une conversation de département');
+      throw new BadRequestException(
+        'departmentId est requis pour une conversation de département',
+      );
     }
 
-    const participants = await this.loadMemberships(requestedMembershipIds, actor.structureId);
+    const participants = await this.loadMemberships(
+      requestedMembershipIds,
+      actor.structureId,
+    );
     if (participants.length !== requestedMembershipIds.length) {
-      throw new BadRequestException('Un ou plusieurs memberships sont invalides ou hors structure');
+      throw new BadRequestException(
+        'Un ou plusieurs memberships sont invalides ou hors structure',
+      );
     }
 
     if (dto.type === StaffConversationType.DIRECT) {
@@ -166,60 +193,64 @@ export class StaffMessagingService {
       }
     }
 
-    const conversationId = await this.dataSource.transaction(async (manager) => {
-      const conversationRepo = manager.getRepository(StaffConversation);
-      const participantRepo = manager.getRepository(StaffConversationParticipant);
-      const messageRepo = manager.getRepository(StaffMessage);
-
-      const conversation = conversationRepo.create({
-        structureId: actor.structureId,
-        type: dto.type,
-        title: dto.title?.trim() || null,
-        departmentId: dto.departmentId ?? null,
-        patientId: dto.patientId ?? null,
-        createdByMembershipId: actor.membershipId,
-        lastMessageSequence: '0',
-        metadata: {
-          source: 'staff-messaging',
-        },
-      });
-
-      const savedConversation = await conversationRepo.save(conversation);
-
-      const participantRows = participants.map((membership) =>
-        participantRepo.create({
-          conversationId: savedConversation.id,
-          membershipId: membership.id,
-          participantRole:
-            membership.id === actor.membershipId
-              ? StaffConversationParticipantRole.OWNER
-              : dto.type === StaffConversationType.DIRECT
-                ? StaffConversationParticipantRole.MEMBER
-                : StaffConversationParticipantRole.MEMBER,
-          notificationLevel: StaffConversationNotificationLevel.ALL,
-          lastReadSequence: '0',
-          isArchivedLocally: false,
-        }),
-      );
-
-      await participantRepo.save(participantRows);
-
-      if (dto.initialMessage?.trim()) {
-        await this.createMessageInTransaction(
-          manager,
-          savedConversation,
-          requester,
-          dto.initialMessage,
-          dto.type === StaffConversationType.DIRECT
-            ? StaffMessageType.TEXT
-            : StaffMessageType.TEXT,
-          undefined,
-          undefined,
+    const conversationId = await this.dataSource.transaction(
+      async (manager) => {
+        const conversationRepo = manager.getRepository(StaffConversation);
+        const participantRepo = manager.getRepository(
+          StaffConversationParticipant,
         );
-      }
+        const messageRepo = manager.getRepository(StaffMessage);
 
-      return savedConversation.id;
-    });
+        const conversation = conversationRepo.create({
+          structureId: actor.structureId,
+          type: dto.type,
+          title: dto.title?.trim() || null,
+          departmentId: dto.departmentId ?? null,
+          patientId: dto.patientId ?? null,
+          createdByMembershipId: actor.membershipId,
+          lastMessageSequence: '0',
+          metadata: {
+            source: 'staff-messaging',
+          },
+        });
+
+        const savedConversation = await conversationRepo.save(conversation);
+
+        const participantRows = participants.map((membership) =>
+          participantRepo.create({
+            conversationId: savedConversation.id,
+            membershipId: membership.id,
+            participantRole:
+              membership.id === actor.membershipId
+                ? StaffConversationParticipantRole.OWNER
+                : dto.type === StaffConversationType.DIRECT
+                  ? StaffConversationParticipantRole.MEMBER
+                  : StaffConversationParticipantRole.MEMBER,
+            notificationLevel: StaffConversationNotificationLevel.ALL,
+            lastReadSequence: '0',
+            isArchivedLocally: false,
+          }),
+        );
+
+        await participantRepo.save(participantRows);
+
+        if (dto.initialMessage?.trim()) {
+          await this.createMessageInTransaction(
+            manager,
+            savedConversation,
+            requester,
+            dto.initialMessage,
+            dto.type === StaffConversationType.DIRECT
+              ? StaffMessageType.TEXT
+              : StaffMessageType.TEXT,
+            undefined,
+            undefined,
+          );
+        }
+
+        return savedConversation.id;
+      },
+    );
 
     const conversationView = await this.getConversation(actor, conversationId);
     for (const participant of conversationView.participants) {
@@ -232,7 +263,9 @@ export class StaffMessagingService {
     await this.notifyParticipantsAboutConversation(
       conversationView,
       actor,
-      participants.filter((participant) => participant.id !== actor.membershipId),
+      participants.filter(
+        (participant) => participant.id !== actor.membershipId,
+      ),
     );
 
     return conversationView;
@@ -266,9 +299,16 @@ export class StaffMessagingService {
 
     const items = participantRows
       .filter((participant) => !participant.leftAt)
-      .filter((participant) => participant.conversation.structureId === actor.structureId)
-      .filter((participant) => (dto.includeArchived ? true : !participant.isArchivedLocally))
-      .map((participant) => this.formatConversation(participant.conversation, actor.membershipId))
+      .filter(
+        (participant) =>
+          participant.conversation.structureId === actor.structureId,
+      )
+      .filter((participant) =>
+        dto.includeArchived ? true : !participant.isArchivedLocally,
+      )
+      .map((participant) =>
+        this.formatConversation(participant.conversation, actor.membershipId),
+      )
       .filter((conversation) =>
         this.matchesConversationSearch(conversation, dto.search?.trim()),
       )
@@ -282,7 +322,10 @@ export class StaffMessagingService {
     actor: StaffMessagingActor,
     conversationId: string,
   ): Promise<ConversationView> {
-    const { conversation } = await this.assertConversationAccess(actor, conversationId);
+    const { conversation } = await this.assertConversationAccess(
+      actor,
+      conversationId,
+    );
 
     const hydratedConversation = await this.conversationRepository.findOne({
       where: { id: conversation.id },
@@ -306,7 +349,10 @@ export class StaffMessagingService {
     conversationId: string,
     dto: ListMessagesDto,
   ): Promise<{ items: MessageView[]; hasMore: boolean }> {
-    const { conversation } = await this.assertConversationAccess(actor, conversationId);
+    const { conversation } = await this.assertConversationAccess(
+      actor,
+      conversationId,
+    );
 
     const limit = dto.limit ?? 50;
     const query = this.messageRepository
@@ -329,7 +375,9 @@ export class StaffMessagingService {
     const page = (hasMore ? messages.slice(0, limit) : messages).reverse();
 
     return {
-      items: page.map((message) => this.formatMessage(message, conversation.structureId)),
+      items: page.map((message) =>
+        this.formatMessage(message, conversation.structureId),
+      ),
       hasMore,
     };
   }
@@ -339,11 +387,19 @@ export class StaffMessagingService {
     conversationId: string,
     dto: SendMessageDto,
   ): Promise<MessageView> {
-    const requester = await this.loadMembership(actor.membershipId, actor.structureId);
-    const { conversation, participant } = await this.assertConversationAccess(actor, conversationId);
+    const requester = await this.loadMembership(
+      actor.membershipId,
+      actor.structureId,
+    );
+    const { conversation, participant } = await this.assertConversationAccess(
+      actor,
+      conversationId,
+    );
 
     if (participant.leftAt) {
-      throw new ForbiddenException('Vous ne faites plus partie de cette conversation');
+      throw new ForbiddenException(
+        'Vous ne faites plus partie de cette conversation',
+      );
     }
 
     const messageId = await this.dataSource.transaction(async (manager) => {
@@ -372,14 +428,21 @@ export class StaffMessagingService {
 
     const savedMessage = await this.messageRepository.findOne({
       where: { id: messageId },
-      relations: ['senderMembership', 'senderMembership.identity', 'senderMembership.roles'],
+      relations: [
+        'senderMembership',
+        'senderMembership.identity',
+        'senderMembership.roles',
+      ],
     });
 
     if (!savedMessage) {
       throw new NotFoundException('Message introuvable après sauvegarde');
     }
 
-    const updatedConversation = await this.getConversation(actor, conversationId);
+    const updatedConversation = await this.getConversation(
+      actor,
+      conversationId,
+    );
     const messageView = this.formatMessage(savedMessage, actor.structureId);
 
     for (const recipient of updatedConversation.participants) {
@@ -394,7 +457,10 @@ export class StaffMessagingService {
     this.gateway.emitMessageCreated(conversationId, messageView);
 
     const recipientMembershipIds = updatedConversation.participants
-      .filter((participantItem) => participantItem.membershipId !== actor.membershipId)
+      .filter(
+        (participantItem) =>
+          participantItem.membershipId !== actor.membershipId,
+      )
       .map((participantItem) => participantItem.membershipId);
 
     await this.notifyRecipientsAboutMessage(
@@ -412,7 +478,10 @@ export class StaffMessagingService {
     conversationId: string,
     dto: MarkConversationReadDto,
   ): Promise<{ lastReadSequence: number; unreadCount: number }> {
-    const { conversation, participant } = await this.assertConversationAccess(actor, conversationId);
+    const { conversation, participant } = await this.assertConversationAccess(
+      actor,
+      conversationId,
+    );
 
     const targetSequence = Math.min(
       dto.sequenceNumber ?? Number(conversation.lastMessageSequence || 0),
@@ -449,7 +518,10 @@ export class StaffMessagingService {
     actor: StaffMessagingActor,
     conversationId: string,
   ): Promise<{ archived: boolean }> {
-    const { participant } = await this.assertConversationAccess(actor, conversationId);
+    const { participant } = await this.assertConversationAccess(
+      actor,
+      conversationId,
+    );
     participant.isArchivedLocally = true;
     await this.participantRepository.save(participant);
     return { archived: true };
@@ -460,18 +532,31 @@ export class StaffMessagingService {
     conversationId: string,
     dto: AddConversationParticipantDto,
   ): Promise<ConversationView> {
-    const requester = await this.loadMembership(actor.membershipId, actor.structureId);
-    const { conversation, participant } = await this.assertConversationAccess(actor, conversationId);
+    const requester = await this.loadMembership(
+      actor.membershipId,
+      actor.structureId,
+    );
+    const { conversation, participant } = await this.assertConversationAccess(
+      actor,
+      conversationId,
+    );
 
     if (conversation.type === StaffConversationType.DIRECT) {
-      throw new BadRequestException('Impossible d’ajouter un participant à une conversation directe');
+      throw new BadRequestException(
+        'Impossible d’ajouter un participant à une conversation directe',
+      );
     }
 
     if (!this.canModerateConversation(requester, participant)) {
-      throw new ForbiddenException('Droits insuffisants pour gérer les participants');
+      throw new ForbiddenException(
+        'Droits insuffisants pour gérer les participants',
+      );
     }
 
-    const targetMembership = await this.loadMembership(dto.membershipId, actor.structureId);
+    const targetMembership = await this.loadMembership(
+      dto.membershipId,
+      actor.structureId,
+    );
     const existingParticipant = await this.participantRepository.findOne({
       where: {
         conversationId,
@@ -480,10 +565,13 @@ export class StaffMessagingService {
     });
 
     if (existingParticipant && !existingParticipant.leftAt) {
-      throw new BadRequestException('Ce participant est déjà membre de la conversation');
+      throw new BadRequestException(
+        'Ce participant est déjà membre de la conversation',
+      );
     }
 
-    const participantRole = dto.participantRole ?? StaffConversationParticipantRole.MEMBER;
+    const participantRole =
+      dto.participantRole ?? StaffConversationParticipantRole.MEMBER;
 
     if (existingParticipant) {
       existingParticipant.leftAt = null;
@@ -517,15 +605,26 @@ export class StaffMessagingService {
     conversationId: string,
     membershipIdToRemove: string,
   ): Promise<ConversationView> {
-    const requester = await this.loadMembership(actor.membershipId, actor.structureId);
-    const { participant } = await this.assertConversationAccess(actor, conversationId);
+    const requester = await this.loadMembership(
+      actor.membershipId,
+      actor.structureId,
+    );
+    const { participant } = await this.assertConversationAccess(
+      actor,
+      conversationId,
+    );
 
     const targetParticipant = await this.participantRepository.findOne({
       where: {
         conversationId,
         membershipId: membershipIdToRemove,
       },
-      relations: ['membership', 'membership.identity', 'membership.roles', 'conversation'],
+      relations: [
+        'membership',
+        'membership.identity',
+        'membership.roles',
+        'conversation',
+      ],
     });
 
     if (!targetParticipant || targetParticipant.leftAt) {
@@ -533,15 +632,23 @@ export class StaffMessagingService {
     }
 
     const isSelfRemoval = membershipIdToRemove === actor.membershipId;
-    if (!isSelfRemoval && !this.canModerateConversation(requester, participant)) {
-      throw new ForbiddenException('Droits insuffisants pour retirer ce participant');
+    if (
+      !isSelfRemoval &&
+      !this.canModerateConversation(requester, participant)
+    ) {
+      throw new ForbiddenException(
+        'Droits insuffisants pour retirer ce participant',
+      );
     }
 
     if (
-      targetParticipant.participantRole === StaffConversationParticipantRole.OWNER &&
+      targetParticipant.participantRole ===
+        StaffConversationParticipantRole.OWNER &&
       !isSelfRemoval
     ) {
-      throw new BadRequestException('Retrait d’un propriétaire non autorisé sans transfert préalable');
+      throw new BadRequestException(
+        'Retrait d’un propriétaire non autorisé sans transfert préalable',
+      );
     }
 
     targetParticipant.leftAt = new Date();
@@ -563,7 +670,8 @@ export class StaffMessagingService {
         structureId: targetParticipant.conversation.structureId,
         departmentId: targetParticipant.conversation.departmentId,
         patientId: targetParticipant.conversation.patientId,
-        createdByMembershipId: targetParticipant.conversation.createdByMembershipId,
+        createdByMembershipId:
+          targetParticipant.conversation.createdByMembershipId,
         createdAt: targetParticipant.conversation.createdAt,
         updatedAt: targetParticipant.conversation.updatedAt,
         lastMessageAt: targetParticipant.conversation.lastMessageAt,
@@ -623,7 +731,9 @@ export class StaffMessagingService {
       : null;
 
     if (replyToMessageId && !replyToMessage) {
-      throw new BadRequestException('Message de réponse introuvable dans cette conversation');
+      throw new BadRequestException(
+        'Message de réponse introuvable dans cette conversation',
+      );
     }
 
     const nextSequence = Number(conversation.lastMessageSequence || 0) + 1;
@@ -660,7 +770,9 @@ export class StaffMessagingService {
       .createQueryBuilder()
       .update(StaffConversationParticipant)
       .set({ isArchivedLocally: false })
-      .where('conversation_id = :conversationId', { conversationId: conversation.id })
+      .where('conversation_id = :conversationId', {
+        conversationId: conversation.id,
+      })
       .execute();
 
     return message;
@@ -743,7 +855,9 @@ export class StaffMessagingService {
       .createQueryBuilder('participant')
       .innerJoin('participant.conversation', 'conversation')
       .select('participant.conversationId', 'conversationId')
-      .where('participant.membershipId IN (:...membershipIds)', { membershipIds })
+      .where('participant.membershipId IN (:...membershipIds)', {
+        membershipIds,
+      })
       .andWhere('participant.leftAt IS NULL')
       .andWhere('conversation.type = :type', {
         type: StaffConversationType.DIRECT,
@@ -773,7 +887,9 @@ export class StaffMessagingService {
 
       if (
         activeMembershipIds.length === expectedMembershipIds.length &&
-        activeMembershipIds.every((id, index) => id === expectedMembershipIds[index])
+        activeMembershipIds.every(
+          (id, index) => id === expectedMembershipIds[index],
+        )
       ) {
         return conversation;
       }
@@ -863,7 +979,9 @@ export class StaffMessagingService {
         Number(conversation.lastMessageSequence || 0) -
           Number(viewerParticipant?.lastReadSequence || 0),
       ),
-      isArchived: Boolean(viewerParticipant?.isArchivedLocally || conversation.isArchived),
+      isArchived: Boolean(
+        viewerParticipant?.isArchivedLocally || conversation.isArchived,
+      ),
       participants: conversation.participants
         .filter((participant) => !participant.leftAt)
         .map((participant) => this.formatParticipant(participant)),
@@ -935,7 +1053,9 @@ export class StaffMessagingService {
     if (conversation.type === StaffConversationType.DIRECT) {
       const otherParticipants = conversation.participants
         .filter((participant) => !participant.leftAt)
-        .filter((participant) => participant.membershipId !== viewerMembershipId)
+        .filter(
+          (participant) => participant.membershipId !== viewerMembershipId,
+        )
         .map((participant) => this.getDisplayName(participant.membership))
         .filter(Boolean);
 
@@ -944,11 +1064,17 @@ export class StaffMessagingService {
       }
     }
 
-    if (conversation.type === StaffConversationType.DEPARTMENT && conversation.departmentId) {
+    if (
+      conversation.type === StaffConversationType.DEPARTMENT &&
+      conversation.departmentId
+    ) {
       return `Canal service #${conversation.departmentId}`;
     }
 
-    if (conversation.type === StaffConversationType.CASE_ROOM && conversation.patientId) {
+    if (
+      conversation.type === StaffConversationType.CASE_ROOM &&
+      conversation.patientId
+    ) {
       return `Case room patient #${conversation.patientId}`;
     }
 
@@ -978,7 +1104,9 @@ export class StaffMessagingService {
     roles: StaffRole[],
   ): void {
     if (!this.hasAnyRole(membership, roles)) {
-      throw new ForbiddenException('Rôle insuffisant pour ce type de conversation');
+      throw new ForbiddenException(
+        'Rôle insuffisant pour ce type de conversation',
+      );
     }
   }
 
@@ -988,7 +1116,8 @@ export class StaffMessagingService {
   ): boolean {
     return (
       participant.participantRole === StaffConversationParticipantRole.OWNER ||
-      participant.participantRole === StaffConversationParticipantRole.MODERATOR ||
+      participant.participantRole ===
+        StaffConversationParticipantRole.MODERATOR ||
       this.hasAnyRole(requester, STAFF_MESSAGING_MODERATOR_ROLES)
     );
   }
@@ -1012,7 +1141,9 @@ export class StaffMessagingService {
     );
   }
 
-  private getPrimaryRole(membership?: StaffMembership | null): string | undefined {
+  private getPrimaryRole(
+    membership?: StaffMembership | null,
+  ): string | undefined {
     if (!membership) {
       return undefined;
     }

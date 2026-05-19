@@ -25,9 +25,7 @@ describe('🔐 StaffMessaging RBAC groups', () => {
     expect(STAFF_MESSAGING_GROUP_CREATOR_ROLES).toContain(
       StaffRole.INFIRMIER_SUPERVISEUR,
     );
-    expect(STAFF_MESSAGING_GROUP_CREATOR_ROLES).toContain(
-      StaffRole.SECRETAIRE,
-    );
+    expect(STAFF_MESSAGING_GROUP_CREATOR_ROLES).toContain(StaffRole.SECRETAIRE);
     expect(STAFF_MESSAGING_GROUP_CREATOR_ROLES).not.toContain(
       StaffRole.MEDECIN_SIMPLE,
     );
@@ -67,20 +65,12 @@ describe('🔐 StaffMessaging RBAC groups', () => {
       expect(STAFF_MESSAGING_ROLES).toContain(role);
     });
 
-    expect(STAFF_MESSAGING_MODERATOR_ROLES).toContain(
-      StaffRole.ADMIN_HOPITAL,
-    );
+    expect(STAFF_MESSAGING_MODERATOR_ROLES).toContain(StaffRole.ADMIN_HOPITAL);
     expect(STAFF_MESSAGING_MODERATOR_ROLES).toContain(
       StaffRole.MEDECIN_SUPERVISEUR,
     );
-    expect(STAFF_MESSAGING_MODERATOR_ROLES).toContain(
-      StaffRole.INFIRMIER_CHEF,
-    );
-    expect(STAFF_MESSAGING_MODERATOR_ROLES).not.toContain(
-      StaffRole.SECRETAIRE,
-    );
-    expect(STAFF_MESSAGING_MODERATOR_ROLES).not.toContain(
-      StaffRole.PHARMACIEN,
-    );
+    expect(STAFF_MESSAGING_MODERATOR_ROLES).toContain(StaffRole.INFIRMIER_CHEF);
+    expect(STAFF_MESSAGING_MODERATOR_ROLES).not.toContain(StaffRole.SECRETAIRE);
+    expect(STAFF_MESSAGING_MODERATOR_ROLES).not.toContain(StaffRole.PHARMACIEN);
   });
 });
