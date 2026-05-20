@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtModule } from '@nestjs/jwt';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { NotificationModule } from '../notification/notification.module';
 import { SecurityModule } from '../security/security.module';
 import { Identity } from '../auth/entities/identity.entity';
@@ -15,6 +16,7 @@ import { StaffMessagingService } from './staff-messaging.service';
 
 @Module({
   imports: [
+    ConfigModule,
     TypeOrmModule.forFeature([
       Identity,
       StaffConversation,
@@ -22,7 +24,20 @@ import { StaffMessagingService } from './staff-messaging.service';
       StaffMessage,
       StaffMembership,
     ]),
-    JwtModule,
+    JwtModule.registerAsync({
+      imports: [ConfigModule],
+      useFactory: (cs: ConfigService) => ({
+        secret:
+          cs.get<string>('JWT_SECRET') ??
+          (() => {
+            throw new Error('JWT_SECRET is required');
+          })(),
+        signOptions: {
+          expiresIn: cs.get<string>('JWT_EXPIRATION') || '3600s',
+        } as any,
+      }),
+      inject: [ConfigService],
+    }),
     SecurityModule,
     NotificationModule,
   ],
