@@ -43,6 +43,7 @@ import {
 } from '../staff/utils/department-access.util';
 import { QuotaService } from '../quota/services/quota.service';
 import { QuotaModuleType } from '../quota/quota.types';
+import { ClinicalContextShadowWriteService } from '../clinical-context/services/clinical-context-shadow-write.service';
 
 @Injectable()
 export class ConsultationService {
@@ -70,6 +71,8 @@ export class ConsultationService {
     @Optional()
     @Inject(forwardRef(() => NotificationService))
     private readonly notificationService?: NotificationService,
+    @Optional()
+    private readonly clinicalContextShadowWriteService?: ClinicalContextShadowWriteService,
   ) {}
 
   async create(
@@ -272,6 +275,10 @@ export class ConsultationService {
 
     // ✅ Invalider le cache du dashboard après création
     await this.dashboardCacheService.invalidateDashboardCache(userId);
+
+    this.clinicalContextShadowWriteService?.scheduleConsultationShadowWrite(
+      savedConsultation as Consultation,
+    );
 
     return response;
   }
@@ -605,6 +612,10 @@ export class ConsultationService {
         );
         // Don't fail the request if audit logging fails
       }
+
+      this.clinicalContextShadowWriteService?.scheduleConsultationShadowWrite(
+        updatedConsultation as Consultation,
+      );
 
       return response;
     } catch (saveError) {

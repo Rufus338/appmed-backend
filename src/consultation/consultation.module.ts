@@ -24,6 +24,7 @@ import { DashboardModule } from '../dashboard/dashboard.module';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { QuotaModule } from '../quota/quota.module';
+import { ClinicalContextModule } from '../clinical-context/clinical-context.module';
 
 @Module({
   imports: [
@@ -43,6 +44,7 @@ import { QuotaModule } from '../quota/quota.module';
     AuditModule,
     forwardRef(() => NotificationModule), // ✅ Notifications temps réel
     DashboardModule, // ✅ Pour invalider le cache du dashboard
+    forwardRef(() => ClinicalContextModule),
     QuotaModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],

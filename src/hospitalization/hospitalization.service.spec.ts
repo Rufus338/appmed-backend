@@ -30,6 +30,7 @@ import { CursorPaginationService } from '../common/pagination/cursor-pagination.
 import { SubscriptionLimitsService } from '../subscription/subscription-limits.service';
 import { DashboardCacheService } from '../dashboard/dashboard-cache.service';
 import { NotificationService } from '../notification/notification.service';
+import { QuotaService } from '../quota/services/quota.service';
 
 describe('HospitalizationService', () => {
   let service: HospitalizationService;
@@ -152,12 +153,14 @@ describe('HospitalizationService', () => {
       })),
     }));
 
+    const txHospitalizationRepo = repoMockFactory();
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         HospitalizationService,
         {
           provide: getRepositoryToken(Hospitalization),
-          useFactory: repoMockFactory,
+          useValue: txHospitalizationRepo,
         },
         {
           provide: getRepositoryToken(HospitalizationFollowUp),
@@ -240,6 +243,17 @@ describe('HospitalizationService', () => {
           provide: NotificationService,
           useValue: {
             createNotification: jest.fn(),
+          },
+        },
+        {
+          provide: QuotaService,
+          useValue: {
+            executeWithQuota: jest.fn().mockImplementation(
+              async (_userId: number, _module: unknown, callback: (tx: any) => Promise<any>, _opts?: any) => {
+                const tx = { getRepository: () => txHospitalizationRepo };
+                return callback(tx);
+              },
+            ),
           },
         },
       ],

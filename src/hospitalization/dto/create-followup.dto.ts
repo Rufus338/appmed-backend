@@ -15,10 +15,10 @@ import { Type } from 'class-transformer';
 import { FollowUpType } from '../hospitalization-followup.entity';
 
 export class CreateFollowUpDto {
-  @ApiProperty()
-  @IsNotEmpty()
+  @ApiProperty({ required: false })
+  @IsOptional()
   @IsInt()
-  hospitalizationId!: number;
+  hospitalizationId?: number;
 
   @ApiProperty({ type: Date })
   @Type(() => Date)

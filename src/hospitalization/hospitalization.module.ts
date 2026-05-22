@@ -30,6 +30,7 @@ import { DashboardModule } from '../dashboard/dashboard.module';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { QuotaModule } from '../quota/quota.module';
+import { ClinicalContextModule } from '../clinical-context/clinical-context.module';
 
 @Module({
   imports: [
@@ -55,6 +56,7 @@ import { QuotaModule } from '../quota/quota.module';
     SubscriptionModule, // ✅ Vérification limites abonnement
     QuotaModule,
     DashboardModule, // ✅ Pour invalider le cache du dashboard
+    forwardRef(() => ClinicalContextModule),
     ConfigModule,
     EventEmitterModule.forRoot(),
     JwtModule.registerAsync({

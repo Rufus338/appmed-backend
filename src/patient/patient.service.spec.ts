@@ -320,6 +320,7 @@ describe('PatientService', () => {
         mockStaff.user.id,
         'patients',
         expect.any(Function),
+        { bypassLimit: false },
       );
       expect(transactionalRepo.create).toHaveBeenCalledWith(patientData);
       expect(transactionalRepo.save).toHaveBeenCalledWith(patientData);
@@ -363,9 +364,25 @@ describe('PatientService', () => {
       mockPatientRepo.create.mockReturnValue(patientData as any);
       mockPatientRepo.save.mockResolvedValue(savedPatient as any);
 
+      mockQuotaService.executeWithQuota.mockImplementation(
+        async (
+          _userId: number,
+          _module: unknown,
+          callback: (tx: any) => Promise<any>,
+        ) =>
+          callback({
+            getRepository: () => ({ create: mockPatientRepoCreate, save: mockPatientRepoSave }),
+          }),
+      );
+
       const result = await service.create(createDto, ownerStaff);
 
-      expect(quotaService.executeWithQuota).not.toHaveBeenCalled();
+      expect(quotaService.executeWithQuota).toHaveBeenCalledWith(
+        mockStaff.user.id,
+        'patients',
+        expect.any(Function),
+        { bypassLimit: true },
+      );
       expect(mockPatientRepo.create).toHaveBeenCalledWith(patientData);
       expect(mockPatientRepo.save).toHaveBeenCalledWith(patientData);
       expect(auditService.logAsync).toHaveBeenCalledWith(

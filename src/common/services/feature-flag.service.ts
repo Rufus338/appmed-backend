@@ -27,6 +27,23 @@ const KNOWN_FLAGS: Record<string, boolean> = {
   // Phase 5 — Référentiel exam
   EXAM_REFERENTIAL_ETAG: true,
 
+  // Clinical Continuity Engine — flags canoniques (blueprint)
+  CLINICAL_CONTEXT_ENGINE: false,
+  CLINICAL_CONTEXT_READ: false,
+  CLINICAL_CONTEXT_SHADOW_WRITE: false,
+  CLINICAL_CONTEXT_WAITING_QUEUE_TRIAGE: false,
+  CLINICAL_CONTEXT_PROBLEM_LIST: false,
+  CLINICAL_CONTEXT_SNAPSHOTS: false,
+  CLINICAL_CONTEXT_ALERTS: false,
+  CLINICAL_CONTEXT_MOBILE_CACHE: true,
+  CLINICAL_CONTEXT_CACHE: true,
+
+  // Clinical Continuity Engine — alias de compatibilité demandés côté implémentation
+  clinical_context_enabled: false,
+  clinical_shadow_write_enabled: false,
+  clinical_context_cache_enabled: true,
+  clinical_context_alerts_enabled: false,
+
   // Phase 3 — Audit READ PHI
   AUDIT_PHI_READ: true,
 

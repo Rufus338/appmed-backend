@@ -13,6 +13,7 @@ import { Identity } from '../auth/entities/identity.entity';
 import { AccessDecisionService } from '../security/access-decision.service';
 import { BreakGlassService } from '../security/break-glass.service';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
+import { QuotaService } from '../quota/services/quota.service';
 
 describe('ConsultationController', () => {
   let controller: ConsultationController;
@@ -88,6 +89,7 @@ describe('ConsultationController', () => {
         { provide: JwtService, useValue: { verify: jest.fn() } },
         { provide: ConfigService, useValue: {} },
         { provide: LegacyCompatibilityService, useValue: { getUserIdFromStructureId: jest.fn().mockResolvedValue(1) } },
+        { provide: QuotaService, useValue: { checkQuota: jest.fn().mockResolvedValue({ allowed: true }) } },
       ],
     }).compile();
 
@@ -129,7 +131,7 @@ describe('ConsultationController', () => {
       };
       jest.spyOn(service, 'create').mockResolvedValue(result as any);
       // @ts-ignore
-      expect(await controller.create(mockIdentity, mockStaffObj, dto)).toEqual(result);
+      expect(await controller.create(mockStaffObj, dto)).toEqual(result);
       expect(service.create).toHaveBeenCalledWith(dto, mockStaffObj, 1);
     });
   });
@@ -163,6 +165,7 @@ describe('ConsultationController', () => {
       expect(service.findAllPaginated).toHaveBeenCalledWith(
         mockStaffObj.user.id,
         { page: 1, limit: 10 },
+        mockStaffObj,
       );
     });
   });
@@ -193,14 +196,7 @@ describe('ConsultationController', () => {
         .spyOn(service, 'validerConsultation')
         .mockResolvedValue(result as any);
       // @ts-ignore
-      expect(
-        await controller.validerConsultation(
-          1,
-          mockIdentity,
-          mockStaffObj,
-          dto,
-        ),
-      ).toEqual(result);
+      expect(await controller.validerConsultation(1, mockStaffObj, dto)).toEqual(result);
       expect(service.validerConsultation).toHaveBeenCalledWith(
         1,
         mockStaffObj,
@@ -235,7 +231,7 @@ describe('ConsultationController', () => {
       expect(service.getExamensByConsultationId).toHaveBeenCalledWith(
         1,
         mockStaffObj.user.id,
-        mockStaffObj.id,
+        mockStaffObj,
       );
     });
   });
@@ -268,6 +264,7 @@ describe('ConsultationController', () => {
       expect(service.getOrdonnancesByConsultationId).toHaveBeenCalledWith(
         1,
         mockStaffObj.user.id,
+        mockStaffObj,
       );
     });
   });

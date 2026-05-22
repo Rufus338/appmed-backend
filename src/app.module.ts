@@ -45,6 +45,7 @@ import { ScheduleModule } from './schedule/schedule.module';
 import { AppointmentModule } from './appointment/appointment.module';
 import { PharmacieModule } from './pharmacie/pharmacie.module';
 import { FacturationModule } from './facturation/facturation.module';
+import { ClinicalContextModule } from './clinical-context/clinical-context.module';
 
 // Modules support et utilitaires
 import { IAModule } from './ia/ia.module';
@@ -408,6 +409,7 @@ try {
     FacturationModule,
     ActeChirurgicalModule,
     HospitalizationModule,
+    ClinicalContextModule,
     NurseModule,
     WaitingQueueModule,
     DepartmentModule,

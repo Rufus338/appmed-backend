@@ -1,9 +1,12 @@
 import {
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
   BadRequestException,
   ForbiddenException,
+  Optional,
+  forwardRef,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -25,6 +28,7 @@ import { AuditService } from '../audit/audit.service';
 import { assertDepartmentAccess } from '../staff/utils/department-access.util';
 import { QuotaService } from '../quota/services/quota.service';
 import { QuotaModuleType } from '../quota/quota.types';
+import { ClinicalContextShadowWriteService } from '../clinical-context/services/clinical-context-shadow-write.service';
 
 @Injectable()
 export class HospitalizationFollowUpService {
@@ -41,6 +45,9 @@ export class HospitalizationFollowUpService {
     private auditService: AuditService,
     private readonly gateway: HospitalizationGateway,
     private readonly quotaService: QuotaService,
+    @Optional()
+    @Inject(forwardRef(() => ClinicalContextShadowWriteService))
+    private readonly clinicalContextShadowWriteService?: ClinicalContextShadowWriteService,
   ) {}
 
   async create(
@@ -150,8 +157,12 @@ export class HospitalizationFollowUpService {
       userId,
       QuotaModuleType.FOLLOWUPS,
       async (tx) => {
-        const followUp = tx.getRepository(HospitalizationFollowUp).create(followUpData);
-        const _saved = await tx.getRepository(HospitalizationFollowUp).save(followUp);
+        const followUp = tx
+          .getRepository(HospitalizationFollowUp)
+          .create(followUpData);
+        const _saved = await tx
+          .getRepository(HospitalizationFollowUp)
+          .save(followUp);
         return _saved as unknown as HospitalizationFollowUp;
       },
       { bypassLimit: isOwner },
@@ -196,6 +207,13 @@ export class HospitalizationFollowUpService {
         type: savedFollowUp.type,
       },
     });
+
+    this.clinicalContextShadowWriteService?.scheduleHospitalizationFollowUpShadowWrite(
+      {
+        followUp: savedFollowUp as HospitalizationFollowUp,
+        hospitalization,
+      },
+    );
 
     return savedFollowUp;
   }
@@ -351,6 +369,13 @@ export class HospitalizationFollowUpService {
         type: followUp.type,
       },
     });
+
+    this.clinicalContextShadowWriteService?.scheduleHospitalizationFollowUpShadowWrite(
+      {
+        followUp,
+        hospitalization: followUp.hospitalization,
+      },
+    );
 
     return followUp;
   }
