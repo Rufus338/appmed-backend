@@ -38,6 +38,7 @@ import { QuotaService } from '../quota/services/quota.service';
 import { QuotaModuleType } from '../quota/quota.types';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { ClinicalContextWebSocketGateway } from '../clinical-context/gateways/clinical-context-websocket.gateway';
+import {
   applyDepartmentScopeToQuery,
   getDepartmentScopeCacheKey,
 } from '../staff/utils/department-access.util';
@@ -387,11 +388,7 @@ export class PatientService {
    * Called when nurse enters vitals in waiting queue or post-triage
    * Triggers clinical context update via WebSocket
    */
-  async createVitals(
-    id: number,
-    vitalsDto: any,
-    staff: Staff,
-  ): Promise<any> {
+  async createVitals(id: number, vitalsDto: any, staff: Staff): Promise<any> {
     // ✅ Verify patient exists
     const patient = await this.patientRepo.findOne({
       where: { id },
@@ -451,22 +448,27 @@ export class PatientService {
       // ✅ Save to database
       await this.patientRepo.save(patient);
 
-      // ✅ Audit log
-      await this.auditService.logAction(
-        {
-          id: staff.id,
-          firstName: staff.firstName,
-          lastName: staff.lastName,
-        },
-        AuditAction.CREATE,
-        AuditResourceType.PATIENT_VITALS,
-        id.toString(),
-        {
-          patientId: id,
-          vitalsData: vitalsRecord,
-        },
-        patient.user.id,
-      );
+      // ✅ Audit log (non-blocking)
+      try {
+        await this.auditService.logAsync({
+          action: AuditAction.CREATE,
+          resourceType: AuditResourceType.PATIENT_CLINICAL_FACT,
+          resourceId: id.toString(),
+          staffId: staff.id,
+          userId: patient.user.id,
+          endpoint: `/api/patients/${id}/vitals`,
+          httpMethod: 'POST',
+          newValues: {
+            patientId: id,
+            vitalsData: vitalsRecord,
+          },
+        });
+      } catch (auditErr) {
+        this.logger.warn(
+          '[PatientService] Audit log failed for vitals (non-blocking)',
+          auditErr instanceof Error ? auditErr.message : String(auditErr),
+        );
+      }
 
       // ✅ Invalidate clinical context cache
       // This will trigger WebSocket broadcast on next read
@@ -709,7 +711,7 @@ export class PatientService {
 
       const consultationMap = new Map<number, Consultation>();
       // ✅ PHASE 6 N+1 FIX: Construire toutes les consultations en mémoire puis sauvegarder en un seul appel batch
-      const newConsultations = consultations.map((cons) => {
+      const newConsultations = consultations.map((cons: Consultation) => {
         const { id: _cid, patient: _cp, user: _cu, ...rest } = cons;
         return tx.getRepository(Consultation).create({
           ...rest,
@@ -720,7 +722,7 @@ export class PatientService {
       const savedConsultations = newConsultations.length
         ? await tx.save(Consultation, newConsultations)
         : [];
-      consultations.forEach((original, idx) => {
+      consultations.forEach((original: Consultation, idx: number) => {
         const saved = savedConsultations[idx];
         if (original.id && saved) {
           consultationMap.set(original.id, saved);
@@ -739,10 +741,10 @@ export class PatientService {
       // ✅ PHASE 6 N+1 FIX: Batch save examens
       const newExamens = examens
         .filter(
-          (ex) =>
+          (ex: Examen) =>
             ex.consultation && consultationMap.has(ex.consultation.id ?? 0),
         )
-        .map((ex) => {
+        .map((ex: Examen) => {
           const { id: _eid, consultation, ...rest } = ex;
           return tx.getRepository(Examen).create({
             ...rest,
@@ -763,10 +765,10 @@ export class PatientService {
       // ✅ PHASE 6 N+1 FIX: Batch save ordonnances
       const newOrdonnances = ordonnances
         .filter(
-          (ord) =>
+          (ord: Ordonnance) =>
             ord.consultation && consultationMap.has(ord.consultation.id ?? 0),
         )
-        .map((ord) => {
+        .map((ord: Ordonnance) => {
           const { id: _oid, consultation, ...rest } = ord;
           return tx.getRepository(Ordonnance).create({
             ...rest,
@@ -784,7 +786,7 @@ export class PatientService {
         })
         .getMany();
       // ✅ PHASE 6 N+1 FIX: Batch save actes
-      const newActes = actes.map((acte) => {
+      const newActes = actes.map((acte: ActeChirurgical) => {
         const { id: _acid, patient: _ap, ...rest } = acte;
         return tx
           .getRepository(ActeChirurgical)
@@ -801,7 +803,7 @@ export class PatientService {
         })
         .getMany();
       // ✅ PHASE 6 N+1 FIX: Batch save dossiers
-      const newDossiers = dossiers.map((dos) => {
+      const newDossiers = dossiers.map((dos: DossierMedical) => {
         const { id: _did, patient: _dp, ...rest } = dos;
         return tx
           .getRepository(DossierMedical)

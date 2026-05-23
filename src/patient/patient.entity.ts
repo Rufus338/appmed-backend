@@ -141,25 +141,33 @@ export class Patient {
   transferMessageId?: number; // ID du message de transfert
 
   // ✅ Relation avec utilisateur
-  @ManyToOne(() => User, (user) => user.patients, { onDelete: 'CASCADE' })
+  @ManyToOne(() => User, (user: User) => user.patients, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'userId' }) // ✅ Spécifier explicitement le nom de la colonne (TypeORM génère automatiquement userId)
   user!: User;
 
   // ✅ Relation avec consultations - CRITIQUE #7: Retirer lazy loading pour éviter N+1 queries
-  @OneToMany(() => Consultation, (consultation) => consultation.patient, {
-    cascade: false,
-    onDelete: 'RESTRICT', // ✅ ÉLEVÉ #19: Empêcher suppression si consultations existent
-  })
+  @OneToMany(
+    () => Consultation,
+    (consultation: Consultation) => consultation.patient,
+    {
+      cascade: false,
+      onDelete: 'RESTRICT', // ✅ ÉLEVÉ #19: Empêcher suppression si consultations existent
+    },
+  )
   consultations!: Consultation[];
 
   // ✅ Relation avec dossier médical - ÉLEVÉ #19: Définir cascade
-  @OneToMany(() => DossierMedical, (dossier) => dossier.patient, {
-    cascade: false,
-    onDelete: 'RESTRICT', // Empêcher suppression si dossiers existent
-  })
+  @OneToMany(
+    () => DossierMedical,
+    (dossier: DossierMedical) => dossier.patient,
+    {
+      cascade: false,
+      onDelete: 'RESTRICT', // Empêcher suppression si dossiers existent
+    },
+  )
   dossiers!: DossierMedical[];
 
-  @OneToMany(() => ActeChirurgical, (acte) => acte.patient, {
+  @OneToMany(() => ActeChirurgical, (acte: ActeChirurgical) => acte.patient, {
     cascade: false,
     onDelete: 'RESTRICT', // Empêcher suppression si actes existent
   })
