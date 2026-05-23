@@ -120,7 +120,7 @@ export class ClinicalContextFreshnessService {
         return `Contexte clinique mis à jour il y a ${age}`;
 
       case 'critical_stale':
-        return `⚠️ Données cliniques anciennes (${age}). Recommande la synchronisation.`;
+        return `⚠️ Données cliniques anciennes (${age}). Synchronisation recommandée.`;
 
       default:
         return null;

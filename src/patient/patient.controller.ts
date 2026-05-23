@@ -53,6 +53,7 @@ import { PatientResponseDto } from './dto/patient-response.dto';
 import { Quota } from '../quota/decorators/quota.decorator';
 import { QuotaGuard } from '../quota/guards/quota.guard';
 import { QuotaModuleType } from '../quota/quota.types';
+import { CreatePatientVitalsDto } from './dto/create-patient-vitals.dto';
 
 @ApiTags('Patients')
 @ApiBearerAuth('JWT')
@@ -231,6 +232,51 @@ export class PatientController {
     const staff =
       await this.legacyService.convertMembershipToLegacyStaff(membership);
     return await this.patientService.findOne(id, staff, membership);
+  }
+
+  // ✅ SIGNES VITAUX - Médecins, infirmiers, secrétaires (sauvegarde vitals post-triage)
+  @Post(':id/vitals')
+  @RequiredRoles(...PATIENT_UPDATE_ROLES)
+  @ApiOperation({
+    summary: "Enregistrer les signes vitaux d'un patient",
+    description:
+      'Enregistre les signes vitaux pris lors du triage (infirmier) ou pendant la consultation (médecin)',
+  })
+  @ApiParam({
+    name: 'id',
+    required: true,
+    type: Number,
+    description: 'ID du patient',
+  })
+  @ApiBody({
+    type: CreatePatientVitalsDto,
+    description: 'Signes vitaux à enregistrer',
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'Signes vitaux enregistrés avec succès',
+    schema: {
+      example: {
+        id: 1,
+        patientId: 123,
+        tensionArterielle: { systolique: 140, diastolique: 90 },
+        frequenceCardiaque: { valeur: 80 },
+        temperature: { valeur: 37.2 },
+        recordedAt: '2026-05-23T14:30:00Z',
+        source: 'WAITING_QUEUE_TRIAGE',
+      },
+    },
+  })
+  @ApiResponse({ status: 404, description: 'Patient non trouvé' })
+  @ApiResponse({ status: 403, description: 'Accès refusé' })
+  async createVitals(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() vitalsDto: CreatePatientVitalsDto,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const staff =
+      await this.legacyService.convertMembershipToLegacyStaff(membership);
+    return await this.patientService.createVitals(id, vitalsDto, staff);
   }
 
   // ✅ MODIFICATION - Médecins, secrétaires, admins hospitaliers

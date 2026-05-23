@@ -4,6 +4,11 @@ import { ClinicalContextAuditService } from '../services/clinical-context-audit.
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { ClinicalContextAccessLog } from '../entities/clinical-context-access-log.entity';
 import { Repository } from 'typeorm';
+import {
+  ClinicalContextSourceType,
+  DataSource,
+  FreshnessStatus,
+} from '../dto/clinical-context-audit.dto';
 
 describe('Clinical Context - Concurrency Tests', () => {
   let auditService: ClinicalContextAuditService;
@@ -16,8 +21,10 @@ describe('Clinical Context - Concurrency Tests', () => {
         {
           provide: getRepositoryToken(ClinicalContextAccessLog),
           useValue: {
-            save: jest.fn(),
-            findOne: jest.fn(),
+            create: jest.fn((value) => value),
+            save: jest.fn(async (value) => value),
+            findOne: jest.fn().mockResolvedValue(null),
+            find: jest.fn().mockResolvedValue([]),
             createQueryBuilder: jest.fn(),
           },
         },
@@ -35,8 +42,8 @@ describe('Clinical Context - Concurrency Tests', () => {
   describe('Concurrent audit writes', () => {
     it('should handle concurrent accesses without race conditions', async () => {
       const patientId = 42;
-      const tenantId = 'tenant-1';
-      const userId = 'doctor-1';
+      const tenantId = '123e4567-e89b-12d3-a456-426614174000';
+      const userId = '223e4567-e89b-12d3-a456-426614174000';
 
       // Simulate 50 concurrent audit logs
       const promises = Array.from({ length: 50 }, (_, i) =>
@@ -44,10 +51,10 @@ describe('Clinical Context - Concurrency Tests', () => {
           tenantId,
           userId,
           patientId,
-          sourceType: 'CONSULTATION',
+          sourceType: ClinicalContextSourceType.CONSULTATION,
           contextVersion: `v1.0.${i}`,
-          freshnessStatus: 'fresh',
-          dataSource: 'live',
+          freshnessStatus: FreshnessStatus.FRESH,
+          dataSource: DataSource.LIVE,
           chainId: 'chain-1',
         }),
       );
@@ -62,7 +69,7 @@ describe('Clinical Context - Concurrency Tests', () => {
 
     it('should maintain chain integrity under concurrent writes', async () => {
       const patientId = 42;
-      const tenantId = 'tenant-1';
+      const tenantId = '123e4567-e89b-12d3-a456-426614174000';
       const chainId = 'chain-concurrent';
 
       // Simulate concurrent writes to same chain
@@ -71,10 +78,10 @@ describe('Clinical Context - Concurrency Tests', () => {
           tenantId,
           userId: `doctor-${i % 10}`,
           patientId,
-          sourceType: 'CONSULTATION',
+          sourceType: ClinicalContextSourceType.CONSULTATION,
           contextVersion: `v1.0.${i}`,
-          freshnessStatus: 'fresh',
-          dataSource: 'live',
+          freshnessStatus: FreshnessStatus.FRESH,
+          dataSource: DataSource.LIVE,
           chainId,
         }),
       );
@@ -107,7 +114,7 @@ describe('Clinical Context - Concurrency Tests', () => {
   describe('High-throughput audit logging', () => {
     it('should handle 1000 audit writes in sequence', async () => {
       const patientId = 42;
-      const tenantId = 'tenant-1';
+      const tenantId = '123e4567-e89b-12d3-a456-426614174000';
 
       const startTime = Date.now();
 
@@ -116,10 +123,10 @@ describe('Clinical Context - Concurrency Tests', () => {
           tenantId,
           userId: 'doctor-1',
           patientId,
-          sourceType: 'CONSULTATION',
+          sourceType: ClinicalContextSourceType.CONSULTATION,
           contextVersion: `v1.0.${i}`,
-          freshnessStatus: 'fresh',
-          dataSource: 'live',
+          freshnessStatus: FreshnessStatus.FRESH,
+          dataSource: DataSource.LIVE,
           chainId: `chain-${i % 10}`, // 10 chains
         });
       }
@@ -147,13 +154,13 @@ describe('Clinical Context - Concurrency Tests', () => {
 
       const promises = Array.from({ length: 50 }, (_, i) =>
         auditService.logContextAccess({
-          tenantId: 'tenant-1',
+          tenantId: '123e4567-e89b-12d3-a456-426614174000',
           userId: 'doctor-1',
           patientId: 42,
-          sourceType: 'CONSULTATION',
+          sourceType: ClinicalContextSourceType.CONSULTATION,
           contextVersion: `v1.0.${i}`,
-          freshnessStatus: 'fresh',
-          dataSource: 'live',
+          freshnessStatus: FreshnessStatus.FRESH,
+          dataSource: DataSource.LIVE,
           chainId: 'chain-1',
         }),
       );

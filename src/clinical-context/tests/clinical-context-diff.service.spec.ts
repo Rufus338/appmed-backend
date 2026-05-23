@@ -2,6 +2,14 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ClinicalContextDiffService } from '../services/clinical-context-diff.service';
 import { PatientClinicalContextDto } from '../dto/patient-clinical-context.dto';
+import {
+  ClinicalCriticalityLevel,
+  ClinicalFactCategory,
+  ClinicalFactPermanence,
+  ClinicalFactStatus,
+  ObservationType,
+  ObservationValidationStatus,
+} from '../enums/clinical-context.enums';
 
 describe('ClinicalContextDiffService', () => {
   let service: ClinicalContextDiffService;
@@ -16,25 +24,73 @@ describe('ClinicalContextDiffService', () => {
     );
   });
 
-  const createMockContext = (overrides = {}): PatientClinicalContextDto => ({
-    patientId: 42,
-    tenantId: 'tenant-1',
-    generatedAt: new Date().toISOString(),
-    contextVersion: 'v1.0',
-    patientSummary: { fullName: 'Jean Dupont', age: 45 },
-    allergies: ['Penicilline'],
-    problemList: [{ id: 1, label: 'Hypertension', criticality: 'HIGH' }],
-    latestVitals: {
-      vitals: {
-        tensionArterielle: { systolique: 140, diastolique: 90 },
-        temperature: { valeur: 37.0 },
+  const createMockContext = (overrides = {}): PatientClinicalContextDto =>
+    ({
+      patientId: 42,
+      tenantId: 1,
+      generatedAt: new Date(),
+      contextVersion: 'v1.0',
+      contextSummary: 'Résumé clinique de test',
+      patientSummary: {
+        fullName: 'Jean Dupont',
+        age: 45,
+        bloodType: 'O+',
+        allergiesCount: 1,
+        problemCount: 1,
       },
-      recordedAt: new Date().toISOString(),
-    },
-    alerts: [{ code: 'HIGH_BP', label: 'Tension Élevée' }],
-    isStale: false,
-    ...overrides,
-  });
+      allergies: ['Penicilline'],
+      problemList: [
+        {
+          id: 1,
+          category: ClinicalFactCategory.CHRONIC_CONDITION,
+          label: 'Hypertension',
+          normalizedKey: 'hypertension',
+          status: ClinicalFactStatus.ACTIVE,
+          permanence: ClinicalFactPermanence.PERSISTENT,
+          criticality: ClinicalCriticalityLevel.HIGH,
+          sourceType: 'CONSULTATION',
+          sourceId: '1',
+          isStructured: true,
+        } as any,
+      ],
+      latestVitals: {
+        vitals: {
+          tensionArterielle: { systolique: 140, diastolique: 90 },
+          temperature: { valeur: 37.0 },
+        },
+        recordedAt: new Date(),
+        sourceType: 'CONSULTATION',
+        sourceId: '1',
+        summary: 'TA 140/90, température 37.0°C',
+      } as any,
+      recentObservations: [],
+      alerts: [
+        {
+          code: 'HIGH_BP',
+          label: 'Tension Élevée',
+          criticality: ClinicalCriticalityLevel.HIGH,
+        } as any,
+      ],
+      capabilities: {
+        engineEnabled: true,
+        readEnabled: true,
+        shadowWriteEnabled: false,
+        cacheEnabled: true,
+        alertsEnabled: true,
+        snapshotsEnabled: false,
+        problemListEnabled: true,
+        triageEnabled: true,
+      },
+      sources: {
+        usedStructuredFacts: true,
+        usedStructuredObservations: true,
+        usedLegacyFallback: false,
+        latestVitalsSourceType: 'CONSULTATION',
+        latestVitalsSourceId: '1',
+      },
+      isStale: false,
+      ...overrides,
+    }) as any;
 
   describe('computeDelta', () => {
     it('should detect first-access (no previous)', () => {
@@ -55,8 +111,11 @@ describe('ClinicalContextDiffService', () => {
             tensionArterielle: { systolique: 120, diastolique: 80 },
             temperature: { valeur: 37.0 },
           },
-          recordedAt: new Date().toISOString(),
-        },
+          recordedAt: new Date(),
+          sourceType: 'CONSULTATION',
+          sourceId: '1',
+          summary: 'TA 120/80, température 37.0°C',
+        } as any,
       });
 
       const previous = createMockContext({
@@ -65,8 +124,11 @@ describe('ClinicalContextDiffService', () => {
             tensionArterielle: { systolique: 150, diastolique: 95 },
             temperature: { valeur: 37.0 },
           },
-          recordedAt: new Date().toISOString(),
-        },
+          recordedAt: new Date(),
+          sourceType: 'CONSULTATION',
+          sourceId: '1',
+          summary: 'TA 150/95, température 37.0°C',
+        } as any,
       });
 
       const deltas = service.computeDelta(current, previous);
@@ -238,8 +300,8 @@ describe('ClinicalContextDiffService', () => {
             tensionArterielle: { systolique: 90, diastolique: 60 },
             temperature: { valeur: 37.0 },
           },
-          recordedAt: new Date().toISOString(),
-        },
+          recordedAt: new Date(),
+        } as any,
       });
       const previous = createMockContext({
         latestVitals: {
@@ -247,8 +309,8 @@ describe('ClinicalContextDiffService', () => {
             tensionArterielle: { systolique: 150, diastolique: 95 },
             temperature: { valeur: 37.0 },
           },
-          recordedAt: new Date().toISOString(),
-        },
+          recordedAt: new Date(),
+        } as any,
       });
 
       const deltas = service.computeDelta(current, previous);
@@ -264,8 +326,11 @@ describe('ClinicalContextDiffService', () => {
             tensionArterielle: { systolique: 140, diastolique: 90 },
             temperature: { valeur: 40.5 },
           },
-          recordedAt: new Date().toISOString(),
-        },
+          recordedAt: new Date(),
+          sourceType: 'CONSULTATION',
+          sourceId: '1',
+          summary: 'TA 140/90, température 40.5°C',
+        } as any,
       });
       const previous = createMockContext({
         latestVitals: {
@@ -273,8 +338,11 @@ describe('ClinicalContextDiffService', () => {
             tensionArterielle: { systolique: 140, diastolique: 90 },
             temperature: { valeur: 37.0 },
           },
-          recordedAt: new Date().toISOString(),
-        },
+          recordedAt: new Date(),
+          sourceType: 'CONSULTATION',
+          sourceId: '1',
+          summary: 'TA 140/90, température 37.0°C',
+        } as any,
       });
 
       const deltas = service.computeDelta(current, previous);

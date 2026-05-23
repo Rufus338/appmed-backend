@@ -13,6 +13,7 @@ import { EntityManager, Repository, SelectQueryBuilder } from 'typeorm';
 import { Patient } from './patient.entity';
 import { CreatePatientDto } from './dto/create-patient.dto';
 import { UpdatePatientDto } from './dto/update-patient.dto';
+import { CreatePatientVitalsDto } from './dto/create-patient-vitals.dto';
 import { plainToInstance } from 'class-transformer';
 import { PatientResponseDto } from './dto/patient-response.dto';
 import { Staff, StaffRole } from '../staff/staff.entity';
@@ -36,7 +37,7 @@ import { DashboardCacheService } from '../dashboard/dashboard-cache.service';
 import { QuotaService } from '../quota/services/quota.service';
 import { QuotaModuleType } from '../quota/quota.types';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
-import {
+import { ClinicalContextWebSocketGateway } from '../clinical-context/gateways/clinical-context-websocket.gateway';
   applyDepartmentScopeToQuery,
   getDepartmentScopeCacheKey,
 } from '../staff/utils/department-access.util';
@@ -63,6 +64,7 @@ export class PatientService {
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
     private readonly dashboardCacheService: DashboardCacheService,
     private readonly quotaService: QuotaService,
+    private readonly websocketGateway: ClinicalContextWebSocketGateway,
   ) {}
 
   async create(createPatientDto: CreatePatientDto, staff: Staff) {
@@ -378,6 +380,136 @@ export class PatientService {
     await this.cacheManager.set(cacheKey, response, 300 * 1000);
 
     return response;
+  }
+
+  /**
+   * Create/update patient vital signs
+   * Called when nurse enters vitals in waiting queue or post-triage
+   * Triggers clinical context update via WebSocket
+   */
+  async createVitals(
+    id: number,
+    vitalsDto: any,
+    staff: Staff,
+  ): Promise<any> {
+    // ✅ Verify patient exists
+    const patient = await this.patientRepo.findOne({
+      where: { id },
+      relations: ['user'],
+    });
+
+    if (!patient) {
+      throw new NotFoundException(`Patient #${id} not found`);
+    }
+
+    // ✅ Permission check: staff belongs to same structure
+    if (patient.user.id !== staff.user.id) {
+      throw new ForbiddenException(
+        'Cannot create vitals for patient outside your structure',
+      );
+    }
+
+    // ✅ Validate vitals data
+    if (!vitalsDto || Object.keys(vitalsDto).length === 0) {
+      throw new BadRequestException('At least one vital sign must be provided');
+    }
+
+    try {
+      // ✅ Store vitals in patient entity (JSON field)
+      // On average, vitals table would be separate, but for MVP we store as JSON
+      const now = new Date();
+      const recordedAt = now.toISOString();
+
+      // Build vitals record with metadata
+      const vitalsRecord = {
+        ...vitalsDto,
+        recordedAt,
+        source: vitalsDto.source || 'WAITING_QUEUE_TRIAGE',
+        recordedByStaffId: staff.id,
+        recordedByName: `${staff.firstName} ${staff.lastName}`,
+      };
+
+      // ✅ Store vitals history (append to array)
+      if (!patient.vitalsHistory) {
+        patient.vitalsHistory = [];
+      }
+      (patient.vitalsHistory as any[]).push(vitalsRecord);
+
+      // ✅ Update latest vitals (for quick access)
+      patient.latestVitals = vitalsRecord;
+
+      // ✅ Calculate IMC if weight and height present
+      if (vitalsDto.anthropometrie?.poids && vitalsDto.anthropometrie?.taille) {
+        const height = vitalsDto.anthropometrie.taille / 100; // cm to m
+        const weight = vitalsDto.anthropometrie.poids;
+        const imc = weight / (height * height);
+        if (!vitalsDto.anthropometrie.imc) {
+          vitalsDto.anthropometrie.imc = Math.round(imc * 100) / 100;
+        }
+      }
+
+      // ✅ Save to database
+      await this.patientRepo.save(patient);
+
+      // ✅ Audit log
+      await this.auditService.logAction(
+        {
+          id: staff.id,
+          firstName: staff.firstName,
+          lastName: staff.lastName,
+        },
+        AuditAction.CREATE,
+        AuditResourceType.PATIENT_VITALS,
+        id.toString(),
+        {
+          patientId: id,
+          vitalsData: vitalsRecord,
+        },
+        patient.user.id,
+      );
+
+      // ✅ Invalidate clinical context cache
+      // This will trigger WebSocket broadcast on next read
+      const contextCacheKey = `clinical-context:patient:${id}:${patient.user.id}`;
+      await this.cacheManager.del(contextCacheKey);
+
+      // ✅ Broadcast clinical context update via WebSocket
+      try {
+        this.websocketGateway.broadcastContextUpdate({
+          patientId: id.toString(),
+          tenantId: patient.user.id,
+          type: 'VITALS',
+          contextVersion: Date.now().toString(),
+        } as any);
+      } catch (wsError) {
+        this.logger.warn(
+          `WebSocket broadcast failed (non-critical): ${wsError instanceof Error ? wsError.message : String(wsError)}`,
+        );
+      }
+
+      // ✅ Response
+      return {
+        id: patient.id,
+        patientId: patient.id,
+        ...vitalsRecord,
+        createdAt: recordedAt,
+        success: true,
+        message: 'Vital signs recorded successfully',
+      };
+    } catch (error) {
+      this.logger.error(
+        `Error creating vitals for patient ${id}:`,
+        error instanceof Error ? error.message : String(error),
+      );
+
+      if (error instanceof HttpException) {
+        throw error;
+      }
+
+      throw new InternalServerErrorException(
+        'Failed to record vital signs. Please try again.',
+      );
+    }
   }
 
   async update(id: number, updatePatientDto: UpdatePatientDto, staff: Staff) {

@@ -17,7 +17,12 @@ describe('ClinicalContextAuditService', () => {
         ClinicalContextAuditService,
         {
           provide: getRepositoryToken(ClinicalContextAccessLog),
-          useClass: Repository,
+          useValue: {
+            create: jest.fn((value) => value),
+            save: jest.fn(async (value) => value),
+            findOne: jest.fn(),
+            find: jest.fn(),
+          },
         },
       ],
     }).compile();
