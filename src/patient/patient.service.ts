@@ -6,6 +6,8 @@ import {
   Logger,
   InternalServerErrorException,
   Inject,
+  Optional,
+  forwardRef,
   HttpException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -65,7 +67,9 @@ export class PatientService {
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
     private readonly dashboardCacheService: DashboardCacheService,
     private readonly quotaService: QuotaService,
-    private readonly websocketGateway: ClinicalContextWebSocketGateway,
+    @Optional()
+    @Inject(forwardRef(() => ClinicalContextWebSocketGateway))
+    private readonly websocketGateway?: ClinicalContextWebSocketGateway,
   ) {}
 
   async create(createPatientDto: CreatePatientDto, staff: Staff) {
@@ -475,17 +479,23 @@ export class PatientService {
       const contextCacheKey = `clinical-context:patient:${id}:${patient.user.id}`;
       await this.cacheManager.del(contextCacheKey);
 
-      // ✅ Broadcast clinical context update via WebSocket
-      try {
-        this.websocketGateway.broadcastContextUpdate({
-          patientId: id.toString(),
-          tenantId: patient.user.id,
-          type: 'VITALS',
-          contextVersion: Date.now().toString(),
-        } as any);
-      } catch (wsError) {
-        this.logger.warn(
-          `WebSocket broadcast failed (non-critical): ${wsError instanceof Error ? wsError.message : String(wsError)}`,
+      // ✅ Broadcast clinical context update via WebSocket (guarded - optional gateway)
+      if (this.websocketGateway) {
+        try {
+          this.websocketGateway.broadcastContextUpdate({
+            patientId: id.toString(),
+            tenantId: patient.user.id,
+            type: 'VITALS',
+            contextVersion: Date.now().toString(),
+          } as any);
+        } catch (wsError) {
+          this.logger.warn(
+            `WebSocket broadcast failed (non-critical): ${wsError instanceof Error ? wsError.message : String(wsError)}`,
+          );
+        }
+      } else {
+        this.logger.debug(
+          '[PatientService] WebSocket gateway not available; skipping broadcast',
         );
       }
 
