@@ -35,10 +35,7 @@ import { ProblemProjectionService } from './projections/problem-projection.servi
 import { AlertProjectionService } from './projections/alert-projection.service';
 import { TriageProjectionService } from './projections/triage-projection.service';
 import { ClinicalContextReprocessingService } from './services/clinical-context-reprocessing.service';
-import { FeatureFlagsService } from './services/feature-flags.service';
-import { FeatureFlagsController } from './controllers/feature-flags.controller';
 import { ClinicalContextWebSocketGateway } from './gateways/clinical-context-websocket.gateway';
-import { BreakGlassSessionEntity } from './entities/break-glass-session.entity';
 
 @Module({
   imports: [
@@ -57,13 +54,15 @@ import { BreakGlassSessionEntity } from './entities/break-glass-session.entity';
       Staff,
       StaffMembership,
       StaffIdentityMapping,
-      BreakGlassSessionEntity,
     ]),
     forwardRef(() => StaffModule),
     forwardRef(() => SecurityModule),
     AuditModule,
   ],
-  controllers: [PatientClinicalContextController, ClinicalContextAdminController, FeatureFlagsController],
+  controllers: [
+    PatientClinicalContextController,
+    ClinicalContextAdminController,
+  ],
   providers: [
     LegacyCompatibilityService,
     ClinicalContextCacheRepository,
@@ -80,9 +79,8 @@ import { BreakGlassSessionEntity } from './entities/break-glass-session.entity';
     ProblemProjectionService,
     AlertProjectionService,
     TriageProjectionService,
-    ClinicalContextReprocessingService,
-    FeatureFlagsService,
     ClinicalContextWebSocketGateway,
+    ClinicalContextReprocessingService,
   ],
   exports: [
     PatientClinicalContextService,
@@ -90,7 +88,7 @@ import { BreakGlassSessionEntity } from './entities/break-glass-session.entity';
     ClinicalObservationService,
     ClinicalContextShadowWriteService,
     ClinicalContextReprocessingService,
-    FeatureFlagsService,
+    ClinicalContextWebSocketGateway,
   ],
 })
 export class ClinicalContextModule {}
