@@ -177,6 +177,13 @@ export class Patient {
   @Column({ name: 'createdByStaffId', nullable: true })
   createdByStaffId?: number; // Nullable car patients existants peuvent ne pas avoir ce champ
 
+  // Historique des constantes vitales et dernier enregistrement (JSON)
+  @Column({ type: 'jsonb', nullable: true })
+  vitalsHistory?: any[];
+
+  @Column({ type: 'jsonb', nullable: true })
+  latestVitals?: Record<string, any>;
+
   @CreateDateColumn()
   createdAt!: Date;
 
