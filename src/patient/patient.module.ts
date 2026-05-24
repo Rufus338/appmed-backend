@@ -21,6 +21,7 @@ import { DashboardModule } from '../dashboard/dashboard.module';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { QuotaModule } from '../quota/quota.module';
+import { ClinicalContextModule } from '../clinical-context/clinical-context.module';
 
 @Module({
   imports: [
@@ -54,6 +55,7 @@ import { QuotaModule } from '../quota/quota.module';
       },
     }),
     forwardRef(() => StaffModule),
+    forwardRef(() => ClinicalContextModule),
     forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
     AuditModule,
     PaginationModule, // ✅ 4.4: Pagination cursor-based
