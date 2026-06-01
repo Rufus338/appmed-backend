@@ -62,13 +62,9 @@ if (hasLocalConfig) {
   // Fallback: Parser l'URL de connexion Neon si aucune variable locale
   console.log('☁️ Utilisation de DATABASE_URL (Neon)');
   dbConfig = {
-    host: parsedDatabaseUrl.hostname,
-    port: parseInt(parsedDatabaseUrl.port || '5432', 10),
-    username: parsedDatabaseUrl.username,
-    password: parsedDatabaseUrl.password,
-    database: parsedDatabaseUrl.pathname.slice(1),
+    url: databaseUrl,
     ssl: databaseUrlRequiresSsl ? { rejectUnauthorized: false } : false,
-  };
+  } as any;
 } else {
   // Aucune configuration trouvée
   throw new Error(
@@ -82,19 +78,19 @@ const dataSourceOptions: DataSourceOptions = {
   ...dbConfig,
   synchronize: false,
   migrationsRun: false,
-  // Requis pour les migrations qui utilisent CREATE INDEX CONCURRENTLY
   migrationsTransactionMode: 'each',
-  entities: [
-    // Inclure toutes les entités SAUF celles du dossier offline (SQLite uniquement)
-    // Les entités offline utilisent le suffixe .sqlite.ts au lieu de .entity.ts
-    path.join(__dirname, '/**/*.entity.{js,ts}'),
-  ],
+  entities: [path.join(__dirname, '/**/*.entity.{js,ts}')],
   migrations: [path.join(__dirname, '/migrations/*.{js,ts}')],
-  logging: process.env.NODE_ENV !== 'production',
-  // ✅ FIX ENCODAGE: Forcer UTF-8 pour les caractères accentués
+  logging: ['error'], // Only log errors to minimize overhead
+  useUTC: true,
+  uuidExtension: 'uuid-ossp',
   extra: {
-    // Forcer l'encodage UTF-8 dans la connexion PostgreSQL
-    options: '-c client_encoding=UTF8',
+    // options: '-c client_encoding=UTF8 -c statement_timeout=30000',
+    max: 5, // Reduce pool size to avoid resource issues
+    min: 1,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 60000,
+    // application_name: 'mediqora-app',
   },
 };
 

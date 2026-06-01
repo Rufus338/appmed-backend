@@ -196,6 +196,9 @@ export class StripeGateway implements PaymentGatewayInterface {
   getPriceId(planType: PlanType): string {
     const priceIds: Record<PlanType, string> = {
       [PlanType.FREE]: 'price_free',
+      [PlanType.ESSENTIEL]:
+        this.configService.get('STRIPE_PRICE_ESSENTIEL') ||
+        'price_essentiel_monthly',
       [PlanType.STARTER]:
         this.configService.get('STRIPE_PRICE_STARTER') ||
         'price_starter_monthly',

@@ -309,6 +309,8 @@ export class PayPalGateway implements PaymentGatewayInterface {
     // IDs des plans PayPal (à configurer dans le dashboard PayPal)
     const priceIds: Record<PlanType, string> = {
       [PlanType.FREE]: 'free',
+      [PlanType.ESSENTIEL]:
+        this.configService.get('PAYPAL_PLAN_ESSENTIEL') || 'P-ESSENTIEL-MONTHLY',
       [PlanType.STARTER]:
         this.configService.get('PAYPAL_PLAN_STARTER') || 'P-STARTER-MONTHLY',
       [PlanType.PROFESSIONAL]:

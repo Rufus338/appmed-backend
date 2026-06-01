@@ -66,7 +66,7 @@ export class StaffMembership {
   @IsUUID(4, { message: 'Identity ID invalide' })
   identityId!: string;
 
-  @ManyToOne(() => Identity, (identity) => identity.memberships, {
+  @ManyToOne(() => Identity, (identity: Identity) => identity.memberships, {
     onDelete: 'CASCADE',
   })
   @JoinColumn({ name: 'identity_id' })
@@ -138,12 +138,12 @@ export class StaffMembership {
   endDate?: Date;
 
   // ✅ RELATIONS RÔLES & CARE TEAM
-  @OneToMany(() => MembershipRole, (role) => role.membership, {
+  @OneToMany(() => MembershipRole, (role: MembershipRole) => role.membership, {
     cascade: true,
   })
   roles!: MembershipRole[];
 
-  @OneToMany(() => CareTeam, (careTeam) => careTeam.membership)
+  @OneToMany(() => CareTeam, (careTeam: CareTeam) => careTeam.membership)
   careTeams!: CareTeam[];
 
   // ✅ AUDIT & TRAÇABILITÉ

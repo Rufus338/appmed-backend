@@ -13,6 +13,8 @@ import { StaffMessageEncryptionService } from './message-encryption.service';
 import { StaffMessage } from './staff-message.entity';
 import { StaffMessagingGateway } from './staff-messaging.gateway';
 import { StaffMessagingService } from './staff-messaging.service';
+import { SubscriptionModule } from '../subscription/subscription.module';
+import { StaffMessagingGuard } from '../subscription/guards/staff-messaging.guard';
 
 @Module({
   imports: [
@@ -40,13 +42,15 @@ import { StaffMessagingService } from './staff-messaging.service';
     }),
     SecurityModule,
     NotificationModule,
+    SubscriptionModule,
   ],
   controllers: [StaffMessagingController],
   providers: [
     StaffMessagingService,
     StaffMessagingGateway,
     StaffMessageEncryptionService,
+    StaffMessagingGuard,
   ],
-  exports: [StaffMessagingService],
+  exports: [StaffMessagingService, StaffMessagingGuard],
 })
 export class StaffMessagingModule {}

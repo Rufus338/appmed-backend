@@ -9,6 +9,7 @@ import {
   Body,
   Query,
   ParseIntPipe,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -40,10 +41,14 @@ import {
   DISPENSATION_READ_ROLES,
 } from '../staff/permissions/role-groups';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
+import { PharmacyGuard } from '../subscription/guards/pharmacy.guard';
+import { RequirePharmacyAccess } from '../subscription/guards/pharmacy.guard';
 
 @ApiTags('Pharmacie')
 @ApiBearerAuth('JWT')
 @UseStaffGuards()
+@UseGuards(PharmacyGuard)
+@RequirePharmacyAccess()
 @Controller('pharmacie')
 export class PharmacieController {
   constructor(

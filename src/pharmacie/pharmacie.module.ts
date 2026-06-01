@@ -22,6 +22,8 @@ import { PaginationModule } from '../common/pagination/pagination.module';
 import { CurrencyModule } from '../common/currency/currency.module';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { SubscriptionModule } from '../subscription/subscription.module';
+import { PharmacyGuard } from '../subscription/guards/pharmacy.guard';
 
 @Module({
   imports: [
@@ -43,13 +45,14 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     ]),
     forwardRef(() => StaffModule),
     forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
+    forwardRef(() => SubscriptionModule),
     AuditModule,
     PaginationModule,
     CurrencyModule,
     CacheModule.register(),
   ],
   controllers: [PharmacieController],
-  providers: [PharmacieService],
-  exports: [PharmacieService],
+  providers: [PharmacieService, PharmacyGuard],
+  exports: [PharmacieService, PharmacyGuard],
 })
 export class PharmacieModule {}

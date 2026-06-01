@@ -511,4 +511,78 @@ export class OwnerControlController {
       limit: Number(limit || 200),
     });
   }
-}
+  // ========== SUBSCRIPTIONS QUOTAS REPORTING ==========
+
+  @Get('subscriptions/usage')
+  @ApiOperation({
+    summary: 'Tableau de bord global: usage des quotas',
+    description: 'Vue d\'ensemble de l\'utilisation des quotas par plan',
+  })
+  async getSubscriptionsUsageDashboard(@Req() req: any) {
+    this.ownerControlService.assertOwnerAccess(req.user);
+    return this.ownerControlService.getSubscriptionsUsageDashboard();
+  }
+
+  @Get('subscriptions/warnings')
+  @ApiOperation({
+    summary: 'Alertes de dépassement de quotas',
+    description: 'Liste des structures ayant dépassé 80% des quotas',
+  })
+  async getSubscriptionsWarnings(@Req() req: any) {
+    this.ownerControlService.assertOwnerAccess(req.user);
+    return this.ownerControlService.getSubscriptionsWarnings();
+  }
+
+  @Get('subscriptions/reports/by-plan')
+  @ApiOperation({
+    summary: 'Rapports d\'utilisation par plan',
+    description: 'Statistiques d\'utilisation agrégées par plan tarifaire',
+  })
+  async getSubscriptionsReportsByPlan(
+    @Req() req: any,
+    @Query('month') month?: string,
+    @Query('year') year?: string,
+  ) {
+    this.ownerControlService.assertOwnerAccess(req.user);
+    return this.ownerControlService.getSubscriptionsReportsByPlan(
+      month ? parseInt(month, 10) : undefined,
+      year ? parseInt(year, 10) : undefined,
+    );
+  }
+
+  @Get('subscriptions/reports/monthly-export')
+  @ApiOperation({
+    summary: 'Export mensuel des rapports d\'utilisation',
+    description: 'Données mensuelles pour export/billing',
+  })
+  async getSubscriptionsMonthlyExport(
+    @Req() req: any,
+    @Query('month') month?: string,
+    @Query('year') year?: string,
+  ) {
+    this.ownerControlService.assertOwnerAccess(req.user);
+    return this.ownerControlService.getSubscriptionsMonthlyExport(
+      month ? parseInt(month, 10) : undefined,
+      year ? parseInt(year, 10) : undefined,
+    );
+  }
+
+  @Get('subscriptions/structure-usage')
+  @ApiOperation({
+    summary: 'Détail quotas + usage d\'une structure',
+    description:
+      'Expose l\'état d\'abonnement, limites, consommation réelle et usage IA (consultation/suivi) pour une structure.',
+  })
+  async getSubscriptionsStructureUsage(
+    @Req() req: any,
+    @Query('structureId') structureId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    this.ownerControlService.assertOwnerAccess(req.user);
+    return this.ownerControlService.getSubscriptionsStructureUsage(
+      parseInt(structureId, 10),
+      from,
+      to,
+    );
+  }}

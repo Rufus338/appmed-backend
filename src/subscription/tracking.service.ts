@@ -245,6 +245,60 @@ export class TrackingService {
     });
   }
 
+  async recordPaymentSucceeded(
+    userId: number,
+    chargeId: string,
+    amount: number,
+  ): Promise<void> {
+    await this.record('subscription.payment_succeeded', {
+      userId,
+      chargeId,
+      amount,
+    });
+  }
+
+  async recordPaymentFailed(
+    userId: number,
+    chargeId: string,
+    errorMessage?: string,
+  ): Promise<void> {
+    await this.record('subscription.payment_failed', {
+      userId,
+      chargeId,
+      errorMessage,
+    });
+  }
+
+  async recordInvoicePaymentFailed(
+    userId: number,
+    invoiceId: string,
+  ): Promise<void> {
+    await this.record('subscription.invoice_payment_failed', {
+      userId,
+      invoiceId,
+    });
+  }
+
+  async recordPharmacyAccessBlocked(
+    userId: number,
+    reason?: string,
+  ): Promise<void> {
+    await this.record('subscription.pharmacy_access_blocked', {
+      userId,
+      reason,
+    });
+  }
+
+  async recordMessagingAccessBlocked(
+    userId: number,
+    reason?: string,
+  ): Promise<void> {
+    await this.record('subscription.messaging_access_blocked', {
+      userId,
+      reason,
+    });
+  }
+
   private async recordDerivedBusinessMetric(
     eventName: string,
     payload: TrackingPayload,

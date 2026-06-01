@@ -220,7 +220,8 @@ export class SubscriptionIaQuotaService {
     const plan = resolvePlanType(planType);
 
     const consultationLimits: Record<PlanType, number> = {
-      [PlanType.FREE]: 10,
+      [PlanType.FREE]: 5,
+      [PlanType.ESSENTIEL]: 20,
       [PlanType.STARTER]: 100,
       [PlanType.PROFESSIONAL]: 250,
       [PlanType.PRO_PLUS]: 500,
@@ -228,10 +229,11 @@ export class SubscriptionIaQuotaService {
     };
 
     const followupLimits: Record<PlanType, number> = {
-      [PlanType.FREE]: 5,
+      [PlanType.FREE]: 0,
+      [PlanType.ESSENTIEL]: 0,
       [PlanType.STARTER]: 50,
       [PlanType.PROFESSIONAL]: 100,
-      [PlanType.PRO_PLUS]: 200,
+      [PlanType.PRO_PLUS]: 500,
       [PlanType.ENTERPRISE]: -1,
     };
 

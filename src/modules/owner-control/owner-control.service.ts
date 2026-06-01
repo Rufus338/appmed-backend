@@ -45,9 +45,11 @@ import {
   resolvePlanType,
   getPlanConfig,
 } from '../../subscription/subscription-plan.config';
+import { SubscriptionPlan } from '../../subscription/subscription-plan.entity';
 import { SubscriptionService } from '../../subscription/subscription.service';
 import { QuotaService } from '../../quota/services/quota.service';
 import { QuotaUsage } from '../../quota/entities/quota-usage.entity';
+import { QuotaUsage as SubscriptionQuotaUsage } from '../../subscription/quota-usage.entity';
 import { QuotaModuleType } from '../../quota/quota.types';
 import { TrackingService } from '../../subscription/tracking.service';
 
@@ -105,8 +107,12 @@ export class OwnerControlService {
     private readonly subscriptionIaQuotaRepository: Repository<SubscriptionIaQuota>,
     @InjectRepository(QuotaUsage)
     private readonly quotaUsageRepository: Repository<QuotaUsage>,
+    @InjectRepository(SubscriptionQuotaUsage)
+    private readonly subscriptionQuotaUsageRepository: Repository<SubscriptionQuotaUsage>,
     @InjectRepository(BusinessMetric)
     private readonly businessMetricRepository: Repository<BusinessMetric>,
+    @InjectRepository(SubscriptionPlan)
+    private readonly subscriptionPlanRepository: Repository<SubscriptionPlan>,
     private readonly quotaService: QuotaService,
     private readonly trackingService: TrackingService,
     private readonly subscriptionService: SubscriptionService,
@@ -3670,4 +3676,303 @@ export class OwnerControlService {
 
     return mapped;
   }
+
+  // ========== SUBSCRIPTIONS QUOTAS REPORTING ==========
+
+  /**
+   * Tableau de bord global d'utilisation des quotas
+   */
+  async getSubscriptionsUsageDashboard() {
+    const now = new Date();
+    const month = now.getMonth() + 1;
+    const year = now.getFullYear();
+
+    const plans = await this.subscriptionPlanRepository.find();
+    const plansUsage = [];
+
+    for (const plan of plans) {
+      const subscriptions = await this.subscriptionRepository.find({
+        where: { planId: plan.id },
+      });
+
+      const quotaUsages = await this.subscriptionQuotaUsageRepository.find({
+        where: { month, year, planId: plan.id },
+        relations: ['plan'],
+      });
+
+      const stats = this.aggregateQuotaStats(quotaUsages, plan);
+
+      plansUsage.push({
+        planName: plan.displayName,
+        planType: plan.name,
+        activeSubscriptions: subscriptions.length,
+        quotaStats: stats,
+        monthYearPeriod: `${year}-${String(month).padStart(2, '0')}`,
+      });
+    }
+
+    return {
+      timestamp: new Date().toISOString(),
+      period: `${year}-${String(month).padStart(2, '0')}`,
+      summary: {
+        totalSubscriptions: await this.subscriptionRepository.count(),
+        totalUsers: await this.userRepository.count(),
+        plansUsage,
+      },
+    };
+  }
+
+  /**
+   * Alertes de dépassement de quotas (> 80%)
+   */
+  async getSubscriptionsWarnings() {
+    const now = new Date();
+    const month = now.getMonth() + 1;
+    const year = now.getFullYear();
+
+    const allQuotaUsages = await this.subscriptionQuotaUsageRepository.find({
+      where: { month, year },
+      relations: ['plan'],
+    });
+
+    const warnings = [];
+
+    for (const usage of allQuotaUsages) {
+      const plan = usage.plan;
+      if (!plan) continue;
+
+      const quotaChecks = [
+        { name: 'Staff', used: usage.usedStaff, limit: plan.quotaStaff },
+        { name: 'Patients', used: usage.usedPatients, limit: plan.quotaPatients },
+        {
+          name: 'Consultations',
+          used: usage.usedConsultations,
+          limit: plan.quotaConsultations,
+        },
+        {
+          name: 'IA Consultations',
+          used: usage.usedIaConsultation,
+          limit: plan.quotaIaConsultation,
+        },
+        {
+          name: 'Hospitalizations',
+          used: usage.usedHospitalizations,
+          limit: plan.quotaHospitalizations,
+        },
+        {
+          name: 'IA Hospitalizations',
+          used: usage.usedIaHospitalisation,
+          limit: plan.quotaIaHospitalisation,
+        },
+      ];
+
+      for (const check of quotaChecks) {
+        if (!check.limit) continue;
+
+        const percentage = (check.used / check.limit) * 100;
+        if (percentage >= 80) {
+          warnings.push({
+            userId: usage.userId,
+            planName: plan.displayName,
+            quotaType: check.name,
+            used: check.used,
+            limit: check.limit,
+            percentage: Math.round(percentage),
+            severity: percentage >= 100 ? 'critical' : 'warning',
+            timestamp: new Date().toISOString(),
+          });
+        }
+      }
+    }
+
+    return {
+      period: `${year}-${String(month).padStart(2, '0')}`,
+      totalWarnings: warnings.length,
+      warnings: warnings.sort((a, b) => b.percentage - a.percentage),
+    };
+  }
+
+  /**
+   * Rapports d'utilisation agrégés par plan tarifaire
+   */
+  async getSubscriptionsReportsByPlan(month?: number, year?: number) {
+    const now = new Date();
+    const queryMonth = month || now.getMonth() + 1;
+    const queryYear = year || now.getFullYear();
+
+    const plans = await this.subscriptionPlanRepository.find();
+    const reports = [];
+
+    for (const plan of plans) {
+      const subscriptions = await this.subscriptionRepository.find({
+        where: { planId: plan.id },
+      });
+
+      const quotaUsages = await this.subscriptionQuotaUsageRepository.find({
+        where: { month: queryMonth, year: queryYear, planId: plan.id },
+        relations: ['plan'],
+      });
+
+      const stats = this.aggregateQuotaStats(quotaUsages, plan);
+
+      reports.push({
+        planName: plan.displayName,
+        planType: plan.name,
+        priceUsd: plan.priceUsd,
+        activeSubscriptions: subscriptions.length,
+        totalStructures: subscriptions.length,
+        quotaStats: stats,
+      });
+    }
+
+    return {
+      period: `${queryYear}-${String(queryMonth).padStart(2, '0')}`,
+      reports,
+      generatedAt: new Date().toISOString(),
+    };
+  }
+
+  /**
+   * Export mensuel des rapports d'utilisation (format CSV-ready)
+   */
+  async getSubscriptionsMonthlyExport(month?: number, year?: number) {
+    const now = new Date();
+    const queryMonth = month || now.getMonth() + 1;
+    const queryYear = year || now.getFullYear();
+
+    const allQuotaUsages = await this.subscriptionQuotaUsageRepository.find({
+      where: { month: queryMonth, year: queryYear },
+      relations: ['plan'],
+    });
+
+    const exportData = allQuotaUsages.map((usage: SubscriptionQuotaUsage) => ({
+      userId: usage.userId,
+      planName: usage.plan?.displayName || 'N/A',
+      period: `${queryYear}-${String(queryMonth).padStart(2, '0')}`,
+      quotas: {
+        staff: { used: usage.usedStaff, limit: usage.plan?.quotaStaff },
+        patients: { used: usage.usedPatients, limit: usage.plan?.quotaPatients },
+        consultations: {
+          used: usage.usedConsultations,
+          limit: usage.plan?.quotaConsultations,
+        },
+        iaConsultations: {
+          used: usage.usedIaConsultation,
+          limit: usage.plan?.quotaIaConsultation,
+        },
+        hospitalizations: {
+          used: usage.usedHospitalizations,
+          limit: usage.plan?.quotaHospitalizations,
+        },
+        iaHospitalizations: {
+          used: usage.usedIaHospitalisation,
+          limit: usage.plan?.quotaIaHospitalisation,
+        },
+      },
+    }));
+
+    return {
+      period: `${queryYear}-${String(queryMonth).padStart(2, '0')}`,
+      totalRecords: exportData.length,
+      data: exportData,
+      exportedAt: new Date().toISOString(),
+      format: 'csv-ready',
+    };
+  }
+
+  /**
+   * Détails d'une structure: usage quotas + état abonnement
+   */
+  async getSubscriptionsStructureUsage(
+    structureId: number,
+    from?: string,
+    to?: string,
+  ) {
+    const subscription = await this.subscriptionRepository.findOne({
+      where: { userId: structureId },
+    });
+
+    if (!subscription) {
+      return {
+        structureId,
+        message: 'Aucun abonnement trouvé',
+        subscription: null,
+      };
+    }
+
+    const now = new Date();
+    const month = now.getMonth() + 1;
+    const year = now.getFullYear();
+
+    const quotaUsage = await this.subscriptionQuotaUsageRepository.findOne({
+      where: { userId: structureId, month, year },
+      relations: ['plan'],
+    });
+
+    const plan = await this.subscriptionPlanRepository.findOne({
+      where: { id: subscription.planId },
+    });
+
+    return {
+      structureId,
+      subscription: {
+        planName: plan?.displayName || 'N/A',
+        planType: subscription.planType,
+        status: subscription.status,
+        currentPeriodStart: subscription.currentPeriodStart,
+        currentPeriodEnd: subscription.currentPeriodEnd,
+      },
+      quotaUsage: quotaUsage || {
+        message: 'Aucun usage enregistré pour cette période',
+      },
+      monthYearPeriod: `${year}-${String(month).padStart(2, '0')}`,
+    };
+  }
+
+  /**
+   * Agréger les statistiques de quotas
+   */
+  private aggregateQuotaStats(quotaUsages: SubscriptionQuotaUsage[], plan: SubscriptionPlan) {
+    if (quotaUsages.length === 0) {
+      return {
+        totalUsersTracked: 0,
+        averageQuotaUsage: {},
+        message: 'Aucune donnée d\'utilisation pour cette période',
+      };
+    }
+
+    const stats = {
+      staff: { used: 0, limit: plan.quotaStaff },
+      patients: { used: 0, limit: plan.quotaPatients },
+      consultations: { used: 0, limit: plan.quotaConsultations },
+      iaConsultations: { used: 0, limit: plan.quotaIaConsultation },
+      hospitalizations: { used: 0, limit: plan.quotaHospitalizations },
+      iaHospitalizations: { used: 0, limit: plan.quotaIaHospitalisation },
+    };
+
+    for (const usage of quotaUsages) {
+      stats.staff.used += usage.usedStaff || 0;
+      stats.patients.used += usage.usedPatients || 0;
+      stats.consultations.used += usage.usedConsultations || 0;
+      stats.iaConsultations.used += usage.usedIaConsultation || 0;
+      stats.hospitalizations.used += usage.usedHospitalizations || 0;
+      stats.iaHospitalizations.used += usage.usedIaHospitalisation || 0;
+    }
+
+    return {
+      totalUsersTracked: quotaUsages.length,
+      aggregatedUsage: Object.entries(stats).reduce(
+        (acc, [key, val]) => {
+          acc[key] = {
+            totalUsed: val.used,
+            quotaPerUser: plan.isEnterprise ? 'Illimité' : val.limit,
+            averagePerUser: Math.round(val.used / quotaUsages.length),
+          };
+          return acc;
+        },
+        {} as any,
+      ),
+    };
+  }
 }
+

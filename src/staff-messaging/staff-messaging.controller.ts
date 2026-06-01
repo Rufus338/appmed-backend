@@ -30,10 +30,12 @@ import {
   type StaffMessagingActor,
   StaffMessagingService,
 } from './staff-messaging.service';
+import { StaffMessagingGuard, RequireStaffMessagingAccess } from '../subscription/guards/staff-messaging.guard';
 
 @Controller('staff-messages')
-@UseGuards(SecureAuthGuard, MembershipGuard, RoleBasedGuard)
+@UseGuards(SecureAuthGuard, MembershipGuard, RoleBasedGuard, StaffMessagingGuard)
 @RequiredRoles(...STAFF_MESSAGING_ROLES)
+@RequireStaffMessagingAccess()
 export class StaffMessagingController {
   constructor(private readonly staffMessagingService: StaffMessagingService) {}
 

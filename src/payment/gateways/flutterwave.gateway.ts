@@ -240,6 +240,8 @@ export class FlutterwaveGateway implements PaymentGatewayInterface {
     // IDs des plans Flutterwave (à configurer dans le dashboard)
     const priceIds: Record<PlanType, string> = {
       [PlanType.FREE]: 'free',
+      [PlanType.ESSENTIEL]:
+        this.configService.get('FLUTTERWAVE_PLAN_ESSENTIEL') || 'essentiel_monthly',
       [PlanType.STARTER]:
         this.configService.get('FLUTTERWAVE_PLAN_STARTER') || 'starter_monthly',
       [PlanType.PROFESSIONAL]:

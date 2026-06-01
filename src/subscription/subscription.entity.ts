@@ -11,6 +11,7 @@ import {
   Index,
 } from 'typeorm';
 import { User } from '../user/user.entity';
+import { SubscriptionPlan } from './subscription-plan.entity';
 
 export enum SubscriptionPaymentProvider {
   MANUAL = 'manual',
@@ -32,6 +33,7 @@ export enum SubscriptionStatus {
 
 export enum PlanType {
   FREE = 'free',
+  ESSENTIEL = 'essentiel',
   STARTER = 'starter',
   PROFESSIONAL = 'professional',
   PRO_PLUS = 'pro_plus',
@@ -174,6 +176,13 @@ export class Subscription {
   })
   status!: SubscriptionStatus;
 
+  @Column({ name: 'plan_id', type: 'int', nullable: true })
+  planId?: number;
+
+  @ManyToOne(() => SubscriptionPlan, { nullable: true })
+  @JoinColumn({ name: 'plan_id' })
+  plan?: SubscriptionPlan;
+
   // Prix mensuel en centimes (pour affichage)
   @Column({ name: 'monthly_price_cents', type: 'int', default: 0 })
   monthlyPriceCents!: number;
@@ -212,6 +221,12 @@ export class Subscription {
 
   @Column({ name: 'has_schedule_access', type: 'boolean', default: false })
   hasScheduleAccess!: boolean;
+
+  @Column({ name: 'feature_pharmacy', type: 'boolean', default: false })
+  featurePharmacy!: boolean;
+
+  @Column({ name: 'feature_messaging', type: 'boolean', default: false })
+  featureMessaging!: boolean;
 
   @Column({
     name: 'modules_enabled',

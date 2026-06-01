@@ -18,6 +18,7 @@ import { Facture } from '../../facturation/facture.entity';
 import { Paiement } from '../../facturation/paiement.entity';
 import { Subscription } from '../../subscription/subscription.entity';
 import { SubscriptionIaQuota } from '../../subscription/subscription-ia-quota.entity';
+import { SubscriptionPlan } from '../../subscription/subscription-plan.entity';
 import { BusinessMetric } from '../../subscription/business-metric.entity';
 import { QuotaUsage } from '../../quota/entities/quota-usage.entity';
 import { QuotaModule } from '../../quota/quota.module';
@@ -44,6 +45,7 @@ import { SubscriptionModule } from '../../subscription/subscription.module';
       Paiement,
       Subscription,
       SubscriptionIaQuota,
+      SubscriptionPlan,
       BusinessMetric,
       QuotaUsage,
     ]),

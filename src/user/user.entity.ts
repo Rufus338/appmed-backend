@@ -174,19 +174,19 @@ export class User {
   @Column('simple-array', { name: 'hashed_2fa_backup_codes', nullable: true })
   hashedTwoFactorBackupCodes?: string[];
 
-  @OneToMany(() => PasswordHistory, (ph) => ph.user, { cascade: true })
+  @OneToMany(() => PasswordHistory, (ph: PasswordHistory) => ph.user, { cascade: true })
   passwordHistory!: PasswordHistory[];
 
-  @OneToMany(() => Patient, (p) => p.user)
+  @OneToMany(() => Patient, (p: Patient) => p.user)
   patients!: Patient[];
 
-  @OneToMany(() => ActeChirurgical, (a) => a.user)
+  @OneToMany(() => ActeChirurgical, (a: ActeChirurgical) => a.user)
   actesChirurgicaux!: ActeChirurgical[];
 
-  @OneToMany(() => Staff, (s) => s.user)
+  @OneToMany(() => Staff, (s: Staff) => s.user)
   staff!: Staff[];
 
-  @OneToMany(() => EmailToken, (et) => et.user, { cascade: true })
+  @OneToMany(() => EmailToken, (et: EmailToken) => et.user, { cascade: true })
   emailTokens!: EmailToken[];
 
   // Champs pour la réinitialisation de mot de passe
