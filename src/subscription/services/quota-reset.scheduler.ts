@@ -18,7 +18,7 @@ export class QuotaResetScheduler {
    * Reset les quotas mensuels le 1er de chaque mois à 00h00 UTC+2
    * Cron: 0 22 * * * = 22h UTC (00h00 UTC+2 à Lubumbashi)
    */
-  @Cron('0 22 0 * *') // 1er de chaque mois, 22h UTC
+  @Cron('0 22 1 * *') // 1er de chaque mois, 22h UTC
   async handleMonthlyQuotaReset(): Promise<void> {
     try {
       this.logger.log('Démarrage du reset mensuel des quotas...');
