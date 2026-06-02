@@ -135,11 +135,12 @@ describe('SubscriptionService - activatePlanForUser', () => {
       // Vérifier que les limites STARTER ont été appliquées
       const callArgs = (savedSub as jest.Mock).mock.calls[0][0];
       expect(callArgs.maxStaff).toBe(10);
-      expect(callArgs.maxPatients).toBe(100);
+      expect(callArgs.maxPatients).toBe(120);
       expect(callArgs.maxMonthlyConsultations).toBe(200);
       expect(callArgs.maxActiveHospitalizations).toBe(100);
       expect(callArgs.maxMonthlySurgeries).toBe(50);
       expect(callArgs.hasAdvancedReports).toBe(false);
+      expect(callArgs.hasScheduleAccess).toBe(false);
     });
 
     it('should expose extended limits in activation response', async () => {
@@ -155,7 +156,7 @@ describe('SubscriptionService - activatePlanForUser', () => {
       expect(result.subscription.limits.maxMonthlyIaConsultations).toBe(100);
       expect(result.subscription.limits.maxMonthlyIaFollowups).toBe(50);
       expect(result.subscription.features.hasIAFeatures).toBe(true);
-      expect(result.subscription.features.hasScheduleAccess).toBe(true);
+      expect(result.subscription.features.hasScheduleAccess).toBe(false);
     });
 
     it('should support yearly billing cycle when requested', async () => {
@@ -213,8 +214,8 @@ describe('SubscriptionService - activatePlanForUser', () => {
 
       const callArgs = (subscriptionRepo.save as jest.Mock).mock.calls[0][0];
       expect(callArgs.planType).toBe('professional');
-      expect(callArgs.maxStaff).toBe(70);
-      expect(callArgs.maxPatients).toBe(250);
+      expect(callArgs.maxStaff).toBe(50);
+      expect(callArgs.maxPatients).toBe(300);
       expect(callArgs.hasMultiDepartment).toBe(true);
       expect(callArgs.hasScheduleAccess).toBe(true);
     });
@@ -316,8 +317,8 @@ describe('SubscriptionService - activatePlanForUser', () => {
 
       // Verify that limits are returned
       expect(result.subscription.limits).toBeDefined();
-      expect(result.subscription.limits.maxStaff).toBe(70);
-      expect(result.subscription.limits.maxPatients).toBe(250);
+      expect(result.subscription.limits.maxStaff).toBe(50);
+      expect(result.subscription.limits.maxPatients).toBe(300);
       expect(result.subscription.limits.maxMonthlyConsultations).toBe(500);
       expect(result.subscription.features.hasAdvancedReports).toBe(true);
     });

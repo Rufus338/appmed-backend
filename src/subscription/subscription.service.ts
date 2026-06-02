@@ -143,6 +143,8 @@ export class SubscriptionService {
       | 'hasMultiDepartment'
       | 'hasApiAccess'
       | 'hasScheduleAccess'
+      | 'featurePharmacy'
+      | 'featureMessaging'
     >,
   ) {
     return {
@@ -151,6 +153,8 @@ export class SubscriptionService {
       hasMultiDepartment: subscription.hasMultiDepartment,
       hasApiAccess: subscription.hasApiAccess,
       hasScheduleAccess: subscription.hasScheduleAccess,
+      featurePharmacy: subscription.featurePharmacy,
+      featureMessaging: subscription.featureMessaging,
     };
   }
 

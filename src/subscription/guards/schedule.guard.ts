@@ -73,7 +73,7 @@ export class ScheduleGuard implements CanActivate {
       );
 
       throw new ForbiddenException(
-        "Le module planning n'est pas inclus dans votre abonnement actuel. Activez un plan Starter ou supérieur pour y accéder.",
+        "Le module planning n'est pas inclus dans votre abonnement actuel. Activez un plan Professional ou supérieur pour y accéder.",
       );
     }
 

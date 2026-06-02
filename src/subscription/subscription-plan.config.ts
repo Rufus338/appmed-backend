@@ -28,6 +28,8 @@ export interface SubscriptionPlanConfig {
   hasMultiDepartment: boolean;
   hasApiAccess: boolean;
   hasScheduleAccess: boolean;
+  featurePharmacy: boolean;
+  featureMessaging: boolean;
 }
 
 export const PLAN_CONFIGS: Record<PlanType, SubscriptionPlanConfig> = {
@@ -47,6 +49,8 @@ export const PLAN_CONFIGS: Record<PlanType, SubscriptionPlanConfig> = {
     hasMultiDepartment: false,
     hasApiAccess: false,
     hasScheduleAccess: false,
+    featurePharmacy: false,
+    featureMessaging: false,
   },
   [PlanType.ESSENTIEL]: {
     monthlyPriceCents: 1000,
@@ -64,6 +68,8 @@ export const PLAN_CONFIGS: Record<PlanType, SubscriptionPlanConfig> = {
     hasMultiDepartment: false,
     hasApiAccess: false,
     hasScheduleAccess: false,
+    featurePharmacy: false,
+    featureMessaging: true,
   },
   [PlanType.STARTER]: {
     monthlyPriceCents: 2500,
@@ -81,6 +87,8 @@ export const PLAN_CONFIGS: Record<PlanType, SubscriptionPlanConfig> = {
     hasMultiDepartment: false,
     hasApiAccess: false,
     hasScheduleAccess: false,
+    featurePharmacy: true,
+    featureMessaging: true,
   },
   [PlanType.PROFESSIONAL]: {
     monthlyPriceCents: 4500,
@@ -98,6 +106,8 @@ export const PLAN_CONFIGS: Record<PlanType, SubscriptionPlanConfig> = {
     hasMultiDepartment: true,
     hasApiAccess: true,
     hasScheduleAccess: true,
+    featurePharmacy: true,
+    featureMessaging: true,
   },
   [PlanType.PRO_PLUS]: {
     monthlyPriceCents: 8000,
@@ -115,6 +125,8 @@ export const PLAN_CONFIGS: Record<PlanType, SubscriptionPlanConfig> = {
     hasMultiDepartment: true,
     hasApiAccess: true,
     hasScheduleAccess: true,
+    featurePharmacy: true,
+    featureMessaging: true,
   },
   [PlanType.ENTERPRISE]: {
     monthlyPriceCents: 0,
@@ -132,6 +144,8 @@ export const PLAN_CONFIGS: Record<PlanType, SubscriptionPlanConfig> = {
     hasMultiDepartment: true,
     hasApiAccess: true,
     hasScheduleAccess: true,
+    featurePharmacy: true,
+    featureMessaging: true,
   },
 };
 
@@ -190,6 +204,8 @@ export function applyPlanConfig(
   subscription.hasMultiDepartment = config.hasMultiDepartment;
   subscription.hasApiAccess = config.hasApiAccess;
   subscription.hasScheduleAccess = config.hasScheduleAccess;
+  subscription.featurePharmacy = config.featurePharmacy;
+  subscription.featureMessaging = config.featureMessaging;
   subscription.modulesEnabled = getDefaultModulesEnabledForPlan(resolvedPlan);
 
   return subscription;
