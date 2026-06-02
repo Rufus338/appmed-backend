@@ -45,13 +45,14 @@ import {
   resolvePlanType,
   getPlanConfig,
 } from '../../subscription/subscription-plan.config';
-import { SubscriptionPlan } from '../../subscription/subscription-plan.entity';
+import { SubscriptionPlan, PlanName } from '../../subscription/subscription-plan.entity';
 import { SubscriptionService } from '../../subscription/subscription.service';
 import { QuotaService } from '../../quota/services/quota.service';
 import { QuotaUsage } from '../../quota/entities/quota-usage.entity';
 import { QuotaUsage as SubscriptionQuotaUsage } from '../../subscription/quota-usage.entity';
 import { QuotaModuleType } from '../../quota/quota.types';
 import { TrackingService } from '../../subscription/tracking.service';
+import { QuotaExtensionService } from '../../subscription/services/quota-extension.service';
 
 type OwnerQuery = {
   type?: 'all' | 'user' | 'staff';
@@ -116,6 +117,7 @@ export class OwnerControlService {
     private readonly quotaService: QuotaService,
     private readonly trackingService: TrackingService,
     private readonly subscriptionService: SubscriptionService,
+    private readonly quotaExtensionService: QuotaExtensionService,
   ) {}
 
   assertOwnerAccess(user: any): void {
@@ -1908,6 +1910,84 @@ export class OwnerControlService {
       limit,
       total,
       totalPages: Math.ceil(total / limit),
+    };
+  }
+
+  async addIaExtension(
+    ownerUser: any,
+    input: {
+      structureId: number;
+    },
+  ) {
+    if (!input?.structureId) {
+      throw new ForbiddenException('structureId est requis.');
+    }
+
+    const structureId = Number(input.structureId);
+    
+    // Vérifier l'abonnement
+    const subscription = await this.subscriptionRepository.findOne({
+      where: { userId: structureId },
+    });
+    if (!subscription) {
+      throw new ForbiddenException('Abonnement introuvable pour cette structure.');
+    }
+
+    // Chercher le plan via planId si disponible, sinon mapper PlanType -> PlanName
+    let plan: SubscriptionPlan | null = null;
+    if (subscription.planId) {
+      plan = await this.subscriptionPlanRepository.findOne({
+        where: { id: subscription.planId },
+      });
+    }
+    if (!plan) {
+      // Mapping PlanType -> PlanName (conventions différentes)
+      const planTypeToName: Record<string, PlanName> = {
+        free: PlanName.GRATUIT,
+        essentiel: PlanName.ESSENTIEL,
+        starter: PlanName.STARTER,
+        professional: PlanName.PRO,
+        pro_plus: PlanName.PRO_PLUS,
+        enterprise: PlanName.ENTREPRISE,
+      };
+      const mappedName = planTypeToName[subscription.planType || 'free'] || PlanName.GRATUIT;
+      plan = await this.subscriptionPlanRepository.findOne({
+        where: { name: mappedName },
+      });
+    }
+
+    if (!plan) {
+      throw new ForbiddenException('Plan d\'abonnement introuvable.');
+    }
+
+    // Ajouter l'extension
+    const extension = await this.quotaExtensionService.purchaseIaQuotaExtension(
+      structureId,
+      plan,
+    );
+
+    // Audit
+    const audit = this.auditLogRepository.create({
+      userId: ownerUser.id,
+      action: AuditAction.UPDATE,
+      resourceType: AuditResourceType.SYSTEM,
+      endpoint: '/owner-control/billing/extensions/ia',
+      httpMethod: 'POST',
+      success: true,
+      newValues: { 
+        extensionId: extension.id, 
+        requestsTotal: extension.requestsTotal,
+        expiresAt: extension.expiresAt 
+      },
+      ipAddress: '127.0.0.1',
+      userAgent: 'Owner Control Action',
+    });
+    await this.auditLogRepository.save(audit);
+
+    return {
+      success: true,
+      message: 'Extension de 100 requêtes IA ajoutée avec succès.',
+      extension,
     };
   }
 

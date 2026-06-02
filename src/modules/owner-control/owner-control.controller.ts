@@ -452,6 +452,22 @@ export class OwnerControlController {
     return this.ownerControlService.setSubscriptionModules(req.user, body);
   }
 
+  @Post('billing/extensions/ia')
+  @ApiOperation({
+    summary: 'Ajouter une extension de quota IA',
+    description: 'Ajoute manuellement 100 requêtes IA (5$) à une structure. Valable jusqu\'à la fin du mois.',
+  })
+  async addIaExtension(
+    @Req() req: any,
+    @Body()
+    body: {
+      structureId: number;
+    },
+  ) {
+    this.ownerControlService.assertOwnerAccess(req.user);
+    return this.ownerControlService.addIaExtension(req.user, body);
+  }
+
   @Get('billing/structure-usage')
   @ApiOperation({
     summary: "Détail quotas + usage d'une structure",
