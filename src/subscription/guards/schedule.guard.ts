@@ -14,6 +14,7 @@ import { Reflector } from '@nestjs/core';
 import { SubscriptionService } from '../subscription.service';
 import { TrackingService } from '../tracking.service';
 import { SubscriptionStatus } from '../subscription.entity';
+import { getPlanConfig } from '../subscription-plan.config';
 
 export const REQUIRE_SCHEDULE_ACCESS_KEY = 'requireScheduleAccess';
 
@@ -56,9 +57,10 @@ export class ScheduleGuard implements CanActivate {
     const subscription =
       await this.subscriptionService.getOrCreateDefaultSubscription(userId);
 
+    const planConfig = getPlanConfig(subscription.planType);
     const hasScheduleAccess =
       this.isSubscriptionActive(subscription.status) &&
-      subscription.hasScheduleAccess === true;
+      (subscription.hasScheduleAccess === true || planConfig.hasScheduleAccess === true);
 
     if (!hasScheduleAccess) {
       // Tracker l'accès bloqué

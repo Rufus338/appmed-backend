@@ -14,6 +14,7 @@ import { Reflector } from '@nestjs/core';
 import { SubscriptionService } from '../subscription.service';
 import { TrackingService } from '../tracking.service';
 import { SubscriptionStatus } from '../subscription.entity';
+import { getPlanConfig } from '../subscription-plan.config';
 
 export const REQUIRE_PHARMACY_ACCESS_KEY = 'requirePharmacyAccess';
 
@@ -56,9 +57,10 @@ export class PharmacyGuard implements CanActivate {
     const subscription =
       await this.subscriptionService.getOrCreateDefaultSubscription(userId);
 
+    const planConfig = getPlanConfig(subscription.planType);
     const hasPharmacyAccess =
       this.isSubscriptionActive(subscription.status) &&
-      subscription.featurePharmacy === true;
+      (subscription.featurePharmacy === true || planConfig.featurePharmacy === true);
 
     if (!hasPharmacyAccess) {
       // Tracker l'accès bloqué

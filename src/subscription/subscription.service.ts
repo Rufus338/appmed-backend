@@ -145,16 +145,22 @@ export class SubscriptionService {
       | 'hasScheduleAccess'
       | 'featurePharmacy'
       | 'featureMessaging'
+      | 'planType'
     >,
   ) {
+    // Utiliser la config du plan comme source de vérité pour les feature flags.
+    // Les colonnes de l'entité peuvent être à false pour des souscriptions
+    // créées avant l'ajout de ces colonnes.
+    const config = getPlanConfig(subscription.planType);
+
     return {
-      hasIAFeatures: subscription.hasIAFeatures,
-      hasAdvancedReports: subscription.hasAdvancedReports,
-      hasMultiDepartment: subscription.hasMultiDepartment,
-      hasApiAccess: subscription.hasApiAccess,
-      hasScheduleAccess: subscription.hasScheduleAccess,
-      featurePharmacy: subscription.featurePharmacy,
-      featureMessaging: subscription.featureMessaging,
+      hasIAFeatures: subscription.hasIAFeatures ?? config.hasIAFeatures,
+      hasAdvancedReports: subscription.hasAdvancedReports ?? config.hasAdvancedReports,
+      hasMultiDepartment: subscription.hasMultiDepartment ?? config.hasMultiDepartment,
+      hasApiAccess: subscription.hasApiAccess ?? config.hasApiAccess,
+      hasScheduleAccess: subscription.hasScheduleAccess ?? config.hasScheduleAccess,
+      featurePharmacy: subscription.featurePharmacy || config.featurePharmacy,
+      featureMessaging: subscription.featureMessaging || config.featureMessaging,
     };
   }
 

@@ -14,6 +14,7 @@ import { Reflector } from '@nestjs/core';
 import { SubscriptionService } from '../subscription.service';
 import { TrackingService } from '../tracking.service';
 import { SubscriptionStatus } from '../subscription.entity';
+import { getPlanConfig } from '../subscription-plan.config';
 
 export const REQUIRE_STAFF_MESSAGING_ACCESS_KEY = 'requireStaffMessagingAccess';
 
@@ -56,9 +57,13 @@ export class StaffMessagingGuard implements CanActivate {
     const subscription =
       await this.subscriptionService.getOrCreateDefaultSubscription(userId);
 
+    // Utiliser la config du plan comme fallback pour featureMessaging.
+    // Les souscriptions créées avant l'ajout de cette colonne peuvent avoir false en base
+    // alors que le plan devrait l'inclure.
+    const planConfig = getPlanConfig(subscription.planType);
     const hasMessagingAccess =
       this.isSubscriptionActive(subscription.status) &&
-      subscription.featureMessaging === true;
+      (subscription.featureMessaging === true || planConfig.featureMessaging === true);
 
     if (!hasMessagingAccess) {
       // Tracker l'accès bloqué
