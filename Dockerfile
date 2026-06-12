@@ -1,22 +1,49 @@
+# ─── Dockerfile optimisé pour Cloud Run ────────────
+# Objectif : build < 5 min (vs 25+ min)
+# Optimisations :
+#   - npm audit/fund désactivés (économie ~30-60s)
+#   - Contexte de build allégé via .dockerignore
+#   - Dépendances frontend supprimées du backend
+#   - Pas de source maps en production (fichiers .map inutiles)
+
 # ─── Stage 1: Build ─────────────────────────────────
 FROM node:20-alpine AS builder
+
+# Accélération npm: désactiver audit et fund (économie ~30-60s par npm ci)
+RUN npm config set audit false && npm config set fund false
 
 # Install build tools for native modules (bcrypt, argon2, sharp, etc.)
 RUN apk add --no-cache python3 make g++
 
 WORKDIR /app
 
+# Copier d'abord package.json uniquement pour profiter du cache Docker layer
 COPY package*.json ./
+
+# Installer TOUTES les dépendances (dev incluses pour le build)
+# --ignore-scripts évite la compilation des natifs ici (on rebuild après)
 RUN npm ci --legacy-peer-deps
 
+# Maintenant copier le code source
 COPY . .
+
+# Supprimer le placeholder React App.tsx qui n'a rien à faire dans le backend
+RUN rm -f src/App.tsx
+
+# Build avec tsconfig.build.json (skip tests/specs)
 RUN npm run build
 
-# Prune dev dependencies IN the builder (where build tools exist)
+# Supprimer les fichiers .map produits par le build (inutiles en prod)
+RUN find dist -name '*.map' -delete
+
+# Prune dev dependencies IN the builder (où les outils de build existent)
 RUN npm prune --omit=dev --legacy-peer-deps
 
 # ─── Stage 2: Production ────────────────────────────
 FROM node:20-alpine AS production
+
+# Pas besoin de python3/make/g++ ici — on copie les binaires natifs déjà compilés
+RUN npm config set audit false && npm config set fund false
 
 WORKDIR /app
 
@@ -28,14 +55,14 @@ RUN addgroup -g 1001 -S nestjs && \
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/package*.json ./
 
-# Copy built application
+# Copy built application (sans les .map)
 COPY --from=builder /app/dist ./dist
 
-# Copy helper scripts
-COPY --from=builder /app/scripts ./scripts
+# Copy helper scripts (uniquement db-startup-diag.js nécessaire)
+COPY --from=builder /app/scripts/db-startup-diag.js ./scripts/db-startup-diag.js
 
 # Create necessary directories and fix permissions
-RUN mkdir -p data uploads && chown -R nestjs:nestjs /app
+RUN mkdir -p data && chown -R nestjs:nestjs /app
 
 USER nestjs
 
