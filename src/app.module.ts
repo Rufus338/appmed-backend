@@ -341,11 +341,17 @@ try {
         };
 
         if (dbConfig?.url) {
-          // Strip channel_binding param — pg driver doesn't support it and it breaks connections
-          let cleanUrl = dbConfig.url.replace(/[&?]channel_binding=[^&]*/g, '');
-          if (cleanUrl.includes('neon.tech') && !cleanUrl.includes('connect_timeout')) {
-            cleanUrl += (cleanUrl.includes('?') ? '&' : '?') + 'connect_timeout=60';
-          }
+          // Strip params not supported by Neon's PgBouncer — unknown startup parameters
+          // cause PgBouncer to immediately close the connection ("terminated unexpectedly").
+          // - channel_binding: not supported by pg driver
+          // - connect_timeout: libpq param, not understood by PgBouncer; use connectionTimeoutMillis instead
+          // - sslmode: we configure SSL explicitly via typeOrmOptions.ssl below, avoid duplicate negotiation
+          let cleanUrl = dbConfig.url
+            .replace(/[&?]channel_binding=[^&]*/g, '')
+            .replace(/[&?]connect_timeout=[^&]*/g, '')
+            .replace(/[&?]sslmode=[^&]*/g, '')
+            .replace(/\?&/, '?') // Fix ?& artifact
+            .replace(/[?&]$/, ''); // Trim trailing ? or &
           typeOrmOptions.url = cleanUrl;
           // Log target host WITHOUT credentials for debugging
           try {

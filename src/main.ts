@@ -242,6 +242,36 @@ async function bootstrap() {
       );
     }
 
+    // ✅ Pré-chauffe Neon JUSTE avant NestFactory.create
+    // Neon scale-to-zero : le compute peut se rendormir en <5 min d'inactivité.
+    // Ce probe ouvre une vraie connexion pg, exécute SELECT 1, puis la ferme.
+    // Cela garantit que le compute Neon est CHAUD quand TypeORM tente sa première connexion.
+    const rawDbUrl = process.env.DATABASE_URL;
+    if (rawDbUrl) {
+      try {
+        const { Client } = await import('pg');
+        // Nettoyer les paramètres incompatibles avec PgBouncer avant le probe
+        const probeUrl = rawDbUrl
+          .replace(/[&?]channel_binding=[^&]*/g, '')
+          .replace(/[&?]connect_timeout=[^&]*/g, '')
+          .replace(/\?&/, '?')
+          .replace(/[?&]$/, '');
+        const probeClient = new Client({
+          connectionString: probeUrl,
+          ssl: { rejectUnauthorized: false },
+          connectionTimeoutMillis: 30000,
+          statement_timeout: 5000,
+        });
+        await probeClient.connect();
+        await probeClient.query('SELECT 1 AS warm');
+        await probeClient.end();
+        console.error('[BOOTSTRAP] ✅ Neon compute warm — proceeding to NestFactory.create');
+      } catch (probeErr) {
+        // Ne pas bloquer le démarrage si le probe échoue
+        console.error('[BOOTSTRAP] ⚠️ Neon warm-up probe failed (will retry via TypeORM):', probeErr instanceof Error ? probeErr.message : probeErr);
+      }
+    }
+
     // Now start the full NestJS app initialization in background
     console.error(
       '--- ⏳ Loading NestJS application (health check active during init)... ---',
