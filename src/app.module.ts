@@ -251,6 +251,13 @@ try {
               host: redisHost,
               port: configService.get('REDIS_PORT'),
               password: configService.get('REDIS_PASSWORD'),
+              // Timeout options to prevent infinite hangs if Redis is unreachable on Cloud Run
+              connectTimeout: 10000,
+              maxRetriesPerRequest: 3,
+              socket: {
+                connectTimeout: 10000,
+                keepAlive: 5000,
+              },
             };
           } catch (error) {
             console.warn(
