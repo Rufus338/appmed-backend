@@ -25,25 +25,31 @@ import { forwardRef } from '@nestjs/common';
 
 @Module({
   imports: [
-    // ✅ PHASE 6 — Bull queues activées (Redis requis en production)
+    // ✅ PHASE 6 — Bull queues (Redis requis — désactivé si REDIS_ENABLED != 'true')
     BullModule.forRootAsync({
       imports: [ConfigModule],
-      useFactory: (configService: ConfigService) => ({
-        redis: {
-          host: configService.get('REDIS_HOST', 'localhost'),
-          port: configService.get<number>('REDIS_PORT', 6379),
-          password: configService.get<string | undefined>('REDIS_PASSWORD'),
-        },
-        defaultJobOptions: {
-          attempts: 3,
-          backoff: {
-            type: 'exponential',
-            delay: 2000,
+      useFactory: (configService: ConfigService) => {
+        const redisHost = configService.get<string>('REDIS_HOST') || 'localhost';
+        const redisEnabled = configService.get('REDIS_ENABLED') === 'true';
+        return {
+          redis: {
+            host: redisHost,
+            port: configService.get<number>('REDIS_PORT', 6379),
+            password: configService.get<string | undefined>('REDIS_PASSWORD'),
+            // Timeout court pour éviter les blocages si Redis n'est pas configuré
+            connectTimeout: redisEnabled ? 10000 : 1000,
+            maxRetriesPerRequest: redisEnabled ? 3 : 0,
+            enableOfflineQueue: false,
+            lazyConnect: !redisEnabled,
           },
-          removeOnComplete: true,
-          removeOnFail: false,
-        },
-      }),
+          defaultJobOptions: {
+            attempts: 3,
+            backoff: { type: 'exponential', delay: 2000 },
+            removeOnComplete: true,
+            removeOnFail: false,
+          },
+        };
+      },
       inject: [ConfigService],
     }),
     BullModule.registerQueue(

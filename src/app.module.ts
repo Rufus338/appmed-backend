@@ -214,8 +214,10 @@ try {
         THROTTLE_LIMIT: Joi.number().empty('').default(100),
 
         // Redis (optionnel - désactivé par défaut)
+        // NE PAS mettre de default 'localhost' pour REDIS_HOST — sinon NestJS
+        // tentera toujours de se connecter à Redis même si la variable est absente.
         REDIS_ENABLED: Joi.string().empty('').default('false'),
-        REDIS_HOST: Joi.string().empty('').default('localhost'),
+        REDIS_HOST: Joi.string().empty('').optional(),
         REDIS_PORT: Joi.number().empty('').default(6379),
         REDIS_PASSWORD: Joi.string().empty('').optional(),
         CACHE_TTL: Joi.number().empty('').default(600),
@@ -233,7 +235,7 @@ try {
       isGlobal: true,
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => {
-        const nodeEnv = configService.get('NODE_ENV');
+        const redisEnabled = configService.get('REDIS_ENABLED') === 'true';
         const redisHost = configService.get('REDIS_HOST');
 
         const baseConfig = {
@@ -241,28 +243,23 @@ try {
           max: configService.get('CACHE_MAX', 1000),
         };
 
-        // Redis en production, mémoire en développement
-        if (nodeEnv === 'production' && redisHost) {
+        // Redis uniquement si REDIS_ENABLED=true ET REDIS_HOST configuré
+        // Sans ces deux conditions, on utilise le cache mémoire local (idéal pour Cloud Run sans Redis)
+        if (redisEnabled && redisHost) {
           try {
             const redisStore = require('cache-manager-redis-store');
             return {
               ...baseConfig,
               store: redisStore,
               host: redisHost,
-              port: configService.get('REDIS_PORT'),
+              port: configService.get('REDIS_PORT', 6379),
               password: configService.get('REDIS_PASSWORD'),
-              // Timeout options to prevent infinite hangs if Redis is unreachable on Cloud Run
-              connectTimeout: 10000,
-              maxRetriesPerRequest: 3,
-              socket: {
-                connectTimeout: 10000,
-                keepAlive: 5000,
-              },
+              connectTimeout: 5000,
+              maxRetriesPerRequest: 1,
+              socket: { connectTimeout: 5000 },
             };
           } catch (error) {
-            console.warn(
-              '⚠️ Redis non disponible, utilisation du cache mémoire',
-            );
+            console.warn('⚠️ Redis non disponible, utilisation du cache mémoire');
             return baseConfig;
           }
         }
