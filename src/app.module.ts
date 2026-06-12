@@ -308,9 +308,11 @@ try {
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => {
         const dbConfig = configService.get('database');
-        const connectionTimeoutMs = dbConfig?.connectionTimeoutMs || 5000;
-        const retryAttempts = dbConfig?.retryAttempts || 3;
-        const retryDelayMs = dbConfig?.retryDelayMs || 3000;
+        // Cloud Run / production : timeout par défaut 30s pour les cold starts et handshakes SSL
+        const isProduction = configService.get('NODE_ENV') === 'production';
+        const connectionTimeoutMs = dbConfig?.connectionTimeoutMs || (isProduction ? 30000 : 5000);
+        const retryAttempts = dbConfig?.retryAttempts || (isProduction ? 5 : 3);
+        const retryDelayMs = dbConfig?.retryDelayMs || (isProduction ? 5000 : 3000);
 
         const typeOrmOptions: any = {
           type: 'postgres',

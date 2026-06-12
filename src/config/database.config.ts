@@ -28,6 +28,21 @@ export default registerAs('database', () => {
     !!process.env.DATABASE_USERNAME ||
     !!process.env.DATABASE_NAME;
 
+  // Cloud Run / production : timeout plus long pour les cold starts et les handshakes SSL.
+  // En non-production, un timeout plus court suffit sauf pour Neon (serverless cold start).
+  const isProduction = process.env.NODE_ENV === 'production';
+
+  const computeConnectionTimeout = (usesNeon: boolean) => {
+    const envOverride = process.env.DATABASE_CONNECTION_TIMEOUT_MS;
+    if (envOverride) {
+      return parseInteger(envOverride, 5000);
+    }
+    if (isProduction) {
+      return 30000;
+    }
+    return usesNeon ? 15000 : 5000;
+  };
+
   if (hasExplicitDatabaseConfig) {
     const host = process.env.DATABASE_HOST || 'localhost';
     const isLocalHost = ['localhost', '127.0.0.1', '::1'].includes(host);
@@ -44,12 +59,9 @@ export default registerAs('database', () => {
       name: process.env.DATABASE_NAME || 'mediqora_db',
       poolSize: parseInteger(process.env.DATABASE_POOL_SIZE, 10),
       ssl: usesSsl,
-      connectionTimeoutMs: parseInteger(
-        process.env.DATABASE_CONNECTION_TIMEOUT_MS,
-        usesNeon ? 15000 : 5000,
-      ),
-      retryAttempts: parseInteger(process.env.DATABASE_RETRY_ATTEMPTS, 3),
-      retryDelayMs: parseInteger(process.env.DATABASE_RETRY_DELAY_MS, 3000),
+      connectionTimeoutMs: computeConnectionTimeout(usesNeon),
+      retryAttempts: parseInteger(process.env.DATABASE_RETRY_ATTEMPTS, 5),
+      retryDelayMs: parseInteger(process.env.DATABASE_RETRY_DELAY_MS, 5000),
     };
   }
 
@@ -61,12 +73,9 @@ export default registerAs('database', () => {
       url: dbUrl,
       ssl: usesSsl,
       poolSize: parseInteger(process.env.DATABASE_POOL_SIZE, 10),
-      connectionTimeoutMs: parseInteger(
-        process.env.DATABASE_CONNECTION_TIMEOUT_MS,
-        usesNeon ? 15000 : 5000,
-      ),
-      retryAttempts: parseInteger(process.env.DATABASE_RETRY_ATTEMPTS, 3),
-      retryDelayMs: parseInteger(process.env.DATABASE_RETRY_DELAY_MS, 3000),
+      connectionTimeoutMs: computeConnectionTimeout(usesNeon),
+      retryAttempts: parseInteger(process.env.DATABASE_RETRY_ATTEMPTS, 5),
+      retryDelayMs: parseInteger(process.env.DATABASE_RETRY_DELAY_MS, 5000),
     };
   }
 
@@ -82,11 +91,8 @@ export default registerAs('database', () => {
     name: process.env.DATABASE_NAME || 'mediqora_db',
     poolSize: parseInteger(process.env.DATABASE_POOL_SIZE, 10),
     ssl: usesSsl,
-    connectionTimeoutMs: parseInteger(
-      process.env.DATABASE_CONNECTION_TIMEOUT_MS,
-      usesNeon ? 15000 : 5000,
-    ),
-    retryAttempts: parseInteger(process.env.DATABASE_RETRY_ATTEMPTS, 3),
-    retryDelayMs: parseInteger(process.env.DATABASE_RETRY_DELAY_MS, 3000),
+    connectionTimeoutMs: computeConnectionTimeout(usesNeon),
+    retryAttempts: parseInteger(process.env.DATABASE_RETRY_ATTEMPTS, 5),
+    retryDelayMs: parseInteger(process.env.DATABASE_RETRY_DELAY_MS, 5000),
   };
 });

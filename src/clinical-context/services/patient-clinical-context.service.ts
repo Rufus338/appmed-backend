@@ -41,11 +41,6 @@ import { ClinicalAlertService } from './clinical-alert.service';
 import { ClinicalObservationService } from './clinical-observation.service';
 import { ClinicalTerminologyService } from './clinical-terminology.service';
 import { PatientClinicalFactService } from './patient-clinical-fact.service';
-import { AllergyProjectionService } from '../projections/allergy-projection.service';
-import { VitalsProjectionService } from '../projections/vitals-projection.service';
-import { ProblemProjectionService } from '../projections/problem-projection.service';
-import { AlertProjectionService } from '../projections/alert-projection.service';
-import { TriageProjectionService } from '../projections/triage-projection.service';
 
 @Injectable()
 export class PatientClinicalContextService {
@@ -64,11 +59,11 @@ export class PatientClinicalContextService {
     private readonly observationService: ClinicalObservationService,
     private readonly terminologyService: ClinicalTerminologyService,
     private readonly alertService: ClinicalAlertService,
-    private readonly allergyProjection: AllergyProjectionService,
-    private readonly vitalsProjection: VitalsProjectionService,
-    private readonly problemProjection: ProblemProjectionService,
-    private readonly alertProjection: AlertProjectionService,
-    private readonly triageProjection: TriageProjectionService,
+    private readonly allergyProjection: import('../projections/allergy-projection.service').AllergyProjectionService,
+    private readonly vitalsProjection: import('../projections/vitals-projection.service').VitalsProjectionService,
+    private readonly problemProjection: import('../projections/problem-projection.service').ProblemProjectionService,
+    private readonly alertProjection: import('../projections/alert-projection.service').AlertProjectionService,
+    private readonly triageProjection: import('../projections/triage-projection.service').TriageProjectionService,
   ) {}
 
   async getPatientClinicalContext(

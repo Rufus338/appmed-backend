@@ -58,6 +58,8 @@ describe('database.config', () => {
     expect(config.name).toBe('mediqora_db');
     expect(config.ssl).toBe(false);
     expect(config.connectionTimeoutMs).toBe(5000);
+    expect(config.retryAttempts).toBe(5);
+    expect(config.retryDelayMs).toBe(5000);
   });
 
   it('falls back to DATABASE_URL when explicit DATABASE_* values are absent', () => {
@@ -69,7 +71,8 @@ describe('database.config', () => {
     expect(config.url).toBe(process.env.DATABASE_URL);
     expect(config.ssl).toBe(true);
     expect(config.connectionTimeoutMs).toBe(15000);
-    expect(config.retryAttempts).toBe(3);
+    expect(config.retryAttempts).toBe(5);
+    expect(config.retryDelayMs).toBe(5000);
   });
 
   it('enables ssl automatically for remote neon DATABASE_HOST values', () => {
@@ -83,5 +86,30 @@ describe('database.config', () => {
     expect(config.host).toBe('ep-somewhere.neon.tech');
     expect(config.ssl).toBe(true);
     expect(config.connectionTimeoutMs).toBe(15000);
+    expect(config.retryAttempts).toBe(5);
+    expect(config.retryDelayMs).toBe(5000);
+  });
+
+  it('uses 30s connection timeout in production regardless of Neon', () => {
+    process.env.NODE_ENV = 'production';
+    process.env.DATABASE_URL =
+      'postgresql://remote:secret@ep-somewhere.neon.tech/neondb?sslmode=require';
+
+    const config = getDatabaseConfig();
+
+    expect(config.connectionTimeoutMs).toBe(30000);
+    expect(config.retryAttempts).toBe(5);
+  });
+
+  it('respects explicit DATABASE_CONNECTION_TIMEOUT_MS override', () => {
+    process.env.NODE_ENV = 'production';
+    process.env.DATABASE_CONNECTION_TIMEOUT_MS = '45000';
+    process.env.DATABASE_HOST = 'db.example.com';
+    process.env.DATABASE_USERNAME = 'postgres';
+    process.env.DATABASE_NAME = 'mediqora_db';
+
+    const config = getDatabaseConfig();
+
+    expect(config.connectionTimeoutMs).toBe(45000);
   });
 });
