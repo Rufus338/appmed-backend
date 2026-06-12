@@ -310,7 +310,7 @@ try {
         const dbConfig = configService.get('database');
         // Cloud Run / production : timeout par défaut 30s pour les cold starts et handshakes SSL
         const isProduction = configService.get('NODE_ENV') === 'production';
-        const connectionTimeoutMs = dbConfig?.connectionTimeoutMs || (isProduction ? 30000 : 5000);
+        const connectionTimeoutMs = dbConfig?.connectionTimeoutMs || (isProduction ? 60000 : 5000);
         const retryAttempts = dbConfig?.retryAttempts || (isProduction ? 5 : 3);
         const retryDelayMs = dbConfig?.retryDelayMs || (isProduction ? 5000 : 3000);
 
@@ -324,9 +324,17 @@ try {
           retryAttempts,
           retryDelay: retryDelayMs,
           extra: {
-            max: isProduction ? 3 : (dbConfig?.poolSize || 10),
+            // Prod: 2 connexions max vers le pooler Neon (le pooler limite déjà)
+            // Plus de connexions = plus de timeouts sur cold start
+            max: isProduction ? 2 : (dbConfig?.poolSize || 10),
             connectionTimeoutMillis: connectionTimeoutMs,
-            idleTimeoutMillis: 30000,
+            // Neon tue les connexions idle après 5 min — on garde 4 min pour marge
+            idleTimeoutMillis: isProduction ? 240000 : 30000,
+            // TCP keepalive pour éviter les déconnexions silencieuses pendant l'init
+            keepAlive: true,
+            keepAliveInitialDelayMillis: 10000,
+            // Identifiant pour Neon monitoring
+            application_name: 'mediqora-api',
           },
         };
 

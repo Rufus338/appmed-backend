@@ -38,7 +38,9 @@ export default registerAs('database', () => {
       return parseInteger(envOverride, 5000);
     }
     if (isProduction) {
-      return 30000;
+      // Neon pooler cold starts can take 30-45s during NestJS module init.
+      // 60s gives enough headroom while still failing fast enough for crash-loop detection.
+      return 60000;
     }
     return usesNeon ? 15000 : 5000;
   };
