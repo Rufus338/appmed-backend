@@ -36,6 +36,7 @@ export class SubscriptionPlan {
   @Column({
     type: 'varchar',
     length: 100,
+    name: 'display_name',
   })
   displayName!: string; // "Gratuit", "Essentiel", etc.
 
