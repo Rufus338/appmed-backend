@@ -22,7 +22,7 @@ export default registerAs('database', () => {
   const parsedDbUrl = parseDatabaseUrl(dbUrl);
   const databaseUrlSslMode = parsedDbUrl?.searchParams.get('sslmode');
   const databaseUrlRequiresSsl =
-    databaseUrlSslMode === 'require' || databaseUrlSslMode === 'prefer';
+    databaseUrlSslMode === 'require' || databaseUrlSslMode === 'prefer' || databaseUrlSslMode === 'no-verify';
   const hasExplicitDatabaseConfig =
     !!process.env.DATABASE_HOST ||
     !!process.env.DATABASE_USERNAME ||
@@ -37,12 +37,8 @@ export default registerAs('database', () => {
     if (envOverride) {
       return parseInteger(envOverride, 5000);
     }
-    if (isProduction) {
-      // Neon pooler cold starts can take 30-45s during NestJS module init.
-      // 60s gives enough headroom while still failing fast enough for crash-loop detection.
-      return 60000;
-    }
-    return usesNeon ? 15000 : 5000;
+    // For Cloud Run, give it a longer timeout to survive cold starts and network routing
+    return 60000;
   };
 
   if (hasExplicitDatabaseConfig) {
@@ -69,7 +65,9 @@ export default registerAs('database', () => {
 
   if (dbUrl) {
     const usesNeon = parsedDbUrl?.hostname.includes('neon.tech') ?? false;
-    const usesSsl = databaseUrlRequiresSsl || usesNeon;
+    const isLocalHost = ['localhost', '127.0.0.1', '::1'].includes(parsedDbUrl?.hostname || '');
+    // Toujours utiliser SSL pour les BDD distantes (Supabase, Neon, Cloud SQL, etc.)
+    const usesSsl = !isLocalHost;
 
     return {
       url: dbUrl,

@@ -309,7 +309,8 @@ try {
       useFactory: (configService: ConfigService) => {
         const dbConfig = configService.get('database');
         // Cloud Run / production : timeout par défaut 30s pour les cold starts et handshakes SSL
-        const isProduction = configService.get('NODE_ENV') === 'production';
+        const isCloudRun = !!(process.env.K_SERVICE || process.env.K_REVISION);
+        const isProduction = configService.get('NODE_ENV') === 'production' || isCloudRun;
         const connectionTimeoutMs = dbConfig?.connectionTimeoutMs || (isProduction ? 60000 : 5000);
         const retryAttempts = dbConfig?.retryAttempts || (isProduction ? 5 : 3);
         const retryDelayMs = dbConfig?.retryDelayMs || (isProduction ? 5000 : 3000);
