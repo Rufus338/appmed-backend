@@ -320,24 +320,32 @@ try {
           synchronize: false,
           migrationsRun: false,
           migrations: [__dirname + '/migrations/*.{ts,js}'],
-          logging: false,
+          logging: ['error'],
           retryAttempts,
           retryDelay: retryDelayMs,
           extra: {
-            max: dbConfig?.poolSize || 10,
+            max: isProduction ? 3 : (dbConfig?.poolSize || 10),
             connectionTimeoutMillis: connectionTimeoutMs,
             idleTimeoutMillis: 30000,
           },
         };
 
         if (dbConfig?.url) {
-          typeOrmOptions.url = dbConfig.url;
+          // Strip channel_binding param — pg driver doesn't support it and it breaks connections
+          const cleanUrl = dbConfig.url.replace(/[&?]channel_binding=[^&]*/g, '');
+          typeOrmOptions.url = cleanUrl;
+          // Log target host WITHOUT credentials for debugging
+          try {
+            const u = new URL(cleanUrl);
+            console.error(`[DB-CONFIG] Using DATABASE_URL → host=${u.hostname}:${u.port}, db=${u.pathname.replace(/^\//, '')}, ssl=${dbConfig?.ssl ? 'yes' : 'no'}, timeout=${connectionTimeoutMs}ms, poolMax=${typeOrmOptions.extra.max}`);
+          } catch {}
         } else {
           typeOrmOptions.host = dbConfig?.host || 'localhost';
           typeOrmOptions.port = dbConfig?.port || 5432;
           typeOrmOptions.username = dbConfig?.username || 'postgres';
           typeOrmOptions.password = dbConfig?.password || '';
           typeOrmOptions.database = dbConfig?.name || 'mediqora_db';
+          console.error(`[DB-CONFIG] Using DATABASE_* vars → host=${typeOrmOptions.host}:${typeOrmOptions.port}, db=${typeOrmOptions.database}, ssl=${dbConfig?.ssl ? 'yes' : 'no'}, timeout=${connectionTimeoutMs}ms`);
         }
 
         // Configuration SSL robuste
