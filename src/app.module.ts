@@ -331,9 +331,6 @@ try {
             connectionTimeoutMillis: connectionTimeoutMs,
             // Neon tue les connexions idle après 5 min — on garde 4 min pour marge
             idleTimeoutMillis: isProduction ? 240000 : 30000,
-            // TCP keepalive pour éviter les déconnexions silencieuses pendant l'init
-            keepAlive: true,
-            keepAliveInitialDelayMillis: 10000,
             // Identifiant pour Neon monitoring
             application_name: 'mediqora-api',
           },
@@ -341,7 +338,10 @@ try {
 
         if (dbConfig?.url) {
           // Strip channel_binding param — pg driver doesn't support it and it breaks connections
-          const cleanUrl = dbConfig.url.replace(/[&?]channel_binding=[^&]*/g, '');
+          let cleanUrl = dbConfig.url.replace(/[&?]channel_binding=[^&]*/g, '');
+          if (cleanUrl.includes('neon.tech') && !cleanUrl.includes('connect_timeout')) {
+            cleanUrl += (cleanUrl.includes('?') ? '&' : '?') + 'connect_timeout=60';
+          }
           typeOrmOptions.url = cleanUrl;
           // Log target host WITHOUT credentials for debugging
           try {
