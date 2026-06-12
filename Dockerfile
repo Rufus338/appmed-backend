@@ -45,5 +45,5 @@ ENV PORT=3000
 
 EXPOSE 3000
 
-# Start application
-CMD ["node", "dist/src/main.js"]
+# Start application — run DB connectivity diagnostic first, then NestJS
+CMD ["sh", "-c", "node scripts/db-startup-diag.js && node dist/src/main.js"]
