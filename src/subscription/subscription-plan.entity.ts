@@ -45,6 +45,7 @@ export class SubscriptionPlan {
     precision: 10,
     scale: 2,
     default: 0,
+    name: 'price_usd',
   })
   priceUsd!: number; // Prix mensuel en USD
 
@@ -52,36 +53,42 @@ export class SubscriptionPlan {
   @Column({
     type: 'int',
     nullable: true, // null = illimité
+    name: 'quota_staff',
   })
   quotaStaff!: number | null; // Staff (comptes utilisateurs)
 
   @Column({
     type: 'int',
     nullable: true,
+    name: 'quota_patients',
   })
   quotaPatients!: number | null; // Patients (nouveaux/mois)
 
   @Column({
     type: 'int',
     nullable: true,
+    name: 'quota_consultations',
   })
   quotaConsultations!: number | null; // Consultations (nouvelles/mois)
 
   @Column({
     type: 'int',
     nullable: true,
+    name: 'quota_ia_consultation',
   })
   quotaIaConsultation!: number | null; // Requêtes IA consultation/mois
 
   @Column({
     type: 'int',
     nullable: true,
+    name: 'quota_hospitalizations',
   })
   quotaHospitalizations!: number | null; // Hospitalisations/mois
 
   @Column({
     type: 'int',
     nullable: true,
+    name: 'quota_ia_hospitalisation',
   })
   quotaIaHospitalisation!: number | null; // Requêtes IA hospitalisation/mois
 
@@ -89,24 +96,28 @@ export class SubscriptionPlan {
   @Column({
     type: 'boolean',
     default: false,
+    name: 'feature_pharmacy',
   })
   featurePharmacy!: boolean; // Pharmacie
 
   @Column({
     type: 'boolean',
     default: false,
+    name: 'feature_schedule',
   })
   featureSchedule!: boolean; // Programme (schedule)
 
   @Column({
     type: 'boolean',
     default: false,
+    name: 'feature_messaging',
   })
   featureMessaging!: boolean; // Staff messaging
 
   @Column({
     type: 'boolean',
     default: false,
+    name: 'is_enterprise',
   })
   isEnterprise!: boolean; // true = devis, pas de quota
 
