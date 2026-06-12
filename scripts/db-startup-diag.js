@@ -1,14 +1,23 @@
 #!/usr/bin/env node
 /**
- * Startup network diagnostic — runs BEFORE NestJS to verify DB reachability.
- * Exits 0 on success (continue to NestJS), exits 1 on failure (blocks startup).
+ * Startup PostgreSQL diagnostic — runs BEFORE NestJS to:
+ * 1. Verify DB reachability (DNS, TCP, TLS)
+ * 2. Warm the Neon compute node with a real PostgreSQL connection (SELECT 1)
+ * 3. Block startup if DB is unreachable
+ *
+ * WHY: The Neon pooler accepts TCP+TLS instantly, but the actual PostgreSQL
+ * compute node may be cold. A cold Neon compute can take 30-45s to spin up.
+ * By doing a real pg connection here, we force the compute to wake up BEFORE
+ * TypeORM tries to connect during NestJS init (which can be 60s later).
  */
+
 const dns = require('dns');
 const net = require('net');
 const tls = require('tls');
+const { Client } = require('pg');
 
 const DB_URL = process.env.DATABASE_URL || '';
-const TIMEOUT_MS = 10000;
+const TIMEOUT_MS = 15000;
 
 function log(level, msg) {
   console.error(`[DB-DIAG][${level}] ${new Date().toISOString()} ${msg}`);
@@ -64,11 +73,56 @@ async function testTlsSocket(host, port) {
   });
 }
 
+/**
+ * Step 4: Real PostgreSQL connection with SELECT 1.
+ * This is the KEY step that wakes up the Neon compute node.
+ * Without this, the TypeORM pool connections will hit a cold compute
+ * and timeout even though TCP+TLS worked fine.
+ */
+async function testPostgresConnection(connectionString, host, port) {
+  return new Promise((resolve, reject) => {
+    log('INFO', `Opening real PostgreSQL connection to warm Neon compute...`);
+
+    const cleanUrl = connectionString.replace(/[&?]channel_binding=[^&]*/g, '');
+
+    const client = new Client({
+      connectionString: cleanUrl,
+      connectionTimeoutMillis: 60000, // 60s for Neon compute cold start
+      ssl: { rejectUnauthorized: false },
+    });
+
+    const timer = setTimeout(() => {
+      client.end().catch(() => {});
+      reject(new Error(`PostgreSQL connection timeout to ${host}:${port} (60s)`));
+    }, 65000);
+
+    client.connect()
+      .then(() => {
+        log('INFO', 'PostgreSQL connected — running SELECT 1...');
+        return client.query('SELECT 1 AS warm');
+      })
+      .then((result) => {
+        clearTimeout(timer);
+        log('INFO', `SELECT 1 returned: ${JSON.stringify(result.rows[0])}`);
+        return client.end();
+      })
+      .then(() => {
+        log('INFO', 'PostgreSQL connection closed cleanly — Neon compute is now WARM');
+        resolve(true);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        client.end().catch(() => {});
+        reject(err);
+      });
+  });
+}
+
 async function main() {
-  log('INFO', '=== STARTUP NETWORK DIAGNOSTIC ===');
+  log('INFO', '=== STARTUP POSTGRESQL DIAGNOSTIC ===');
 
   if (!DB_URL) {
-    log('WARN', 'DATABASE_URL not set — skipping connectivity test');
+    log('WARN', 'DATABASE_URL not set — skipping diagnostic');
     process.exit(0);
   }
 
@@ -91,7 +145,6 @@ async function main() {
     log('INFO', `DNS resolved to: ${addrs.join(', ')}`);
   } catch (err) {
     log('ERROR', `DNS resolution failed: ${err.message}`);
-    log('HINT', 'Check that Cloud Run has outbound DNS access and the hostname is correct.');
     process.exit(1);
   }
 
@@ -101,7 +154,6 @@ async function main() {
     log('INFO', `TCP connection to ${host}:${port} SUCCESS`);
   } catch (err) {
     log('ERROR', `TCP connection failed: ${err.message}`);
-    log('HINT', 'Possible causes: VPC egress restricted, firewall blocking port 5432, Neon IP allow list.');
     process.exit(1);
   }
 
@@ -111,11 +163,19 @@ async function main() {
     log('INFO', `TLS handshake SUCCESS — server cert CN: ${cn}`);
   } catch (err) {
     log('ERROR', `TLS handshake failed: ${err.message}`);
-    log('HINT', 'SSL/TLS misconfiguration. Try removing ?sslmode=require or check certificates.');
     process.exit(1);
   }
 
-  log('INFO', '=== ALL CHECKS PASSED — proceeding to NestJS ===');
+  // Step 4: Real PostgreSQL connection + SELECT 1 → WARMS NEON COMPUTE
+  try {
+    await testPostgresConnection(DB_URL, host, port);
+  } catch (err) {
+    log('ERROR', `PostgreSQL authentication/query failed: ${err.message}`);
+    log('HINT', 'Neon compute node may be unreachable. Check DATABASE_URL credentials and Neon dashboard.');
+    process.exit(1);
+  }
+
+  log('INFO', '=== ALL CHECKS PASSED (Neon compute WARM) — proceeding to NestJS ===');
   process.exit(0);
 }
 
