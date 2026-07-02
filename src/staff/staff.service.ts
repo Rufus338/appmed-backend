@@ -1904,7 +1904,8 @@ export class StaffService {
       membership.matricule = dto.matricule;
     }
     if (dto.departmentId !== undefined) {
-      membership.departmentId = dto.departmentId;
+      // null = effacer le département, convertir en undefined pour TypeORM
+      membership.departmentId = dto.departmentId ?? undefined;
     }
     if (dto.status !== undefined) {
       membership.status = dto.status;
