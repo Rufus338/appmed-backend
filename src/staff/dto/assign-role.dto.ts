@@ -20,14 +20,6 @@ import { ApiProperty } from '@nestjs/swagger';
  */
 export class AssignRoleDto {
   @ApiProperty({
-    description: 'Membership ID',
-    format: 'uuid',
-  })
-  @IsUUID(4)
-  @IsNotEmpty()
-  membershipId!: string;
-
-  @ApiProperty({
     enum: StaffRole,
     description: 'Role to assign (ex: MEDECIN_CHEF_SERVICE)',
     example: 'MEDECIN_CHEF_SERVICE',
