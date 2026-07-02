@@ -16,7 +16,7 @@
  */
 
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Type, Transform } from 'class-transformer';
 import {
   IsOptional,
   IsString,
@@ -50,14 +50,20 @@ export class UpdateMembershipDto {
   matricule?: string;
 
   @ApiPropertyOptional({
-    description: 'ID du département assigné',
+    description: "ID du département assigné (null pour effacer l'assignation)",
     example: 1,
     type: 'integer',
+    nullable: true,
   })
   @IsOptional()
-  @Type(() => Number)
+  @Transform(({ value }) => {
+    // null/undefined/'' → null (effacer le département)
+    if (value === null || value === undefined || value === '') return null;
+    const num = Number(value);
+    return Number.isNaN(num) ? value : num;
+  })
   @IsInt({ message: 'departmentId doit être un nombre entier' })
-  departmentId?: number;
+  departmentId?: number | null;
 
   @ApiPropertyOptional({
     description: "Statut d'affectation",

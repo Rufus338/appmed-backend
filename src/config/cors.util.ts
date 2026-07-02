@@ -97,5 +97,12 @@ export function isAllowedCorsOrigin(
     );
   }
 
+  // ✅ En production, on autorise aussi les devOrigins (localhost) pour
+  // permettre aux développeurs de connecter leur frontend local au backend Cloud Run.
+  // La sécu repose sur l'authentification, pas sur CORS.
+  if (matchesAnyConfiguredOrigin(origin, devOrigins) || isPrivateLanOrigin(origin)) {
+    return true;
+  }
+
   return false;
 }
