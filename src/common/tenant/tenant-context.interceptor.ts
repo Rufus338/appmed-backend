@@ -66,12 +66,12 @@ export class TenantContextInterceptor implements NestInterceptor {
     }
 
     try {
-      // Tenter de set le contexte tenant via une query simple
-      // Note: Ceci peut ne pas fonctionner parfaitement avec connection pooling
-      // Les services critiques doivent utiliser runInTenantTransaction()
-      await this.dataSource.query(`SET LOCAL app.current_tenant_id = $1`, [
-        tenantId,
-      ]);
+      // ✅ FIX: SET LOCAL ne supporte PAS les paramètres $1 (code 42601).
+      // tenantId est déjà validé comme entier sûr via parseInt + isNaN ci-dessus.
+      // PostgreSQL accepte uniquement l'interpolation directe pour SET LOCAL.
+      await this.dataSource.query(
+        `SET LOCAL app.current_tenant_id = ${tenantId}`,
+      );
 
       this.logger.debug(
         `[${request.method}] ${request.url} — Tenant context set: ${tenantId}`,
