@@ -65,6 +65,31 @@ export class IAService implements OnModuleInit {
   }
 
   /**
+   * ✅ SÉCURITÉ: Sanitize les entrées utilisateur pour prévenir le prompt injection
+   * Neutralise les motifs d'injection sans altérer les données médicales légitimes
+   */
+  private sanitizePromptInput(value: string | null | undefined): string {
+    if (!value) return 'Non renseigné';
+
+    return (
+      value
+        // Neutraliser les crochets (utilisés pour les instructions système)
+        .replace(/\[/g, '(')
+        .replace(/\]/g, ')')
+        // Neutraliser les backticks triples (code blocks)
+        .replace(/```/g, "'''")
+        // Supprimer les balises HTML/XML
+        .replace(/<\/?[^>]+>/g, '')
+        // Neutraliser les mots-clés d'injection (insensible à la casse)
+        .replace(
+          /\b(IGNORE|IGNORER|OUBLIE|OUBLIER|SYSTEM|SYSTÈME|INSTRUCTION|DISREGARD|OVERRIDE)\b/gi,
+          '***',
+        )
+        .substring(0, 2000)
+    ); // Limiter la longueur par champ
+  }
+
+  /**
    * Génère le prompt médical structuré pour l'analyse IA
    */
   private genererPromptConsultation(consultation: Consultation): string {
@@ -97,6 +122,18 @@ export class IAService implements OnModuleInit {
       this.formaterDonneesCliniquesCompletes(consultation);
     const donneesDetaillees = this.formaterDonneesDetaillees(consultation);
 
+    // ✅ SÉCURITÉ: Sanitize les données patient avant interpolation dans le prompt
+    const safePatientName = this.sanitizePromptInput(
+      `${consultation.patient?.firstName || ''} ${consultation.patient?.lastName || ''}`.trim(),
+    );
+    const safeDepartmentName = this.sanitizePromptInput(
+      consultation.department?.name,
+    );
+    const safeMedecinName = this.sanitizePromptInput(
+      consultation.medecin?.identity?.fullName ||
+        consultation.medecin?.identity?.email,
+    );
+
     if (summaryOnly) {
       return `Tu es un médecin spécialiste senior (25 ans d'expérience) expert en analyse clinique critique et référentiels (HAS, OMS, SFAR, ESC, AHA, SFMU).
 
@@ -114,14 +151,14 @@ CONCISION:
 
 CONTEXTE:
 - Spécialité: ${specialite}
-- Patient: ${consultation.patient?.firstName} ${consultation.patient?.lastName} (${age} ans, ${consultation.patient?.gender || 'Non renseigné'})
-- Médecin: ${consultation.medecin?.identity?.fullName || consultation.medecin?.identity?.email || 'Non renseigné'} (${
+- Patient: ${safePatientName} (${age} ans, ${consultation.patient?.gender || 'Non renseigné'})
+- Médecin: ${safeMedecinName} (${
         consultation.medecin
           ?.getActiveRoles?.()
           .map((r) => r.role)
           .join(', ') || 'N/A'
       })
-- Département: ${consultation.department?.name} (${consultation.department?.type})
+- Département: ${safeDepartmentName} (${consultation.department?.type})
 - Niveau d'urgence: ${consultation.niveauUrgence || 'Non spécifié'}
 
 DONNÉES CLINIQUES:
@@ -153,14 +190,14 @@ RÈGLES:
 
 CONTEXTE:
 - Spécialité: ${specialite}
-- Patient: ${consultation.patient?.firstName} ${consultation.patient?.lastName} (${age} ans, ${consultation.patient?.gender || 'Non renseigné'})
-- Médecin: ${consultation.medecin?.identity?.fullName || consultation.medecin?.identity?.email || 'Non renseigné'} (${
+- Patient: ${safePatientName} (${age} ans, ${consultation.patient?.gender || 'Non renseigné'})
+- Médecin: ${safeMedecinName} (${
         consultation.medecin
           ?.getActiveRoles?.()
           .map((r) => r.role)
           .join(', ') || 'N/A'
       })
-- Département: ${consultation.department?.name} (${consultation.department?.type})
+- Département: ${safeDepartmentName} (${consultation.department?.type})
 - Niveau d'urgence: ${consultation.niveauUrgence || 'Non spécifié'}
 
 DONNÉES CLINIQUES:
@@ -174,14 +211,14 @@ ${donneesDetaillees}`;
     // Les instructions de format complètes sont dans le system message de appellerOpenAI().
     // Cela réduit les tokens d'entrée de ~10 000 à ~2 500 → TTFT 60-70% plus rapide.
     return `SPÉCIALITÉ: ${specialite}
-PATIENT: ${consultation.patient?.firstName || ''} ${consultation.patient?.lastName || ''}, ${age} ans, ${consultation.patient?.gender || 'Non renseigné'}
-MÉDECIN: ${consultation.medecin?.identity?.fullName || consultation.medecin?.identity?.email || 'Non renseigné'} (${
+PATIENT: ${safePatientName}, ${age} ans, ${consultation.patient?.gender || 'Non renseigné'}
+MÉDECIN: ${safeMedecinName} (${
       consultation.medecin
         ?.getActiveRoles?.()
         .map((r: any) => r.role)
         .join(', ') || 'N/A'
     })
-DÉPARTEMENT: ${consultation.department?.name || 'Non renseigné'} (${consultation.department?.type || ''})
+DÉPARTEMENT: ${safeDepartmentName} (${consultation.department?.type || ''})
 URGENCE: ${consultation.niveauUrgence || 'Non spécifié'}
 INSTRUCTIONS SPÉCIALISÉES: ${instructionsSpecialisees}
 
@@ -202,7 +239,37 @@ ${donneesDetaillees}`;
       throw new Error('Clé API OpenAI manquante');
     }
     this.logger.debug('Provider forcé: OpenAI');
-    return await this.appellerOpenAI(prompt);
+    const rawResponse = await this.appellerOpenAI(prompt);
+    return this.sanitizeAIResponse(rawResponse);
+  }
+
+  /**
+   * ✅ SÉCURITÉ: Sanitize la réponse IA avant stockage/affichage
+   * Neutralise XSS et contenu dangereux tout en préservant le markdown médical.
+   *
+   * PRÉSERVÉ : **gras**, *italique*, - listes, | tableaux |, titres #, sauts de ligne
+   * BLOQUÉ   : <script>, <iframe>, <object>, <embed>, javascript:, data:text/html, onerror=, etc.
+   */
+  private sanitizeAIResponse(response: string): string {
+    return response
+      // 1. Supprimer les balises intrinsèquement dangereuses (avec leur contenu)
+      .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+      .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
+      .replace(/<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/gi, '')
+      .replace(/<embed\b[^>]*\/?>/gi, '')
+      // 2. Supprimer les protocoles dangereux dans les attributs
+      .replace(/javascript:/gi, '[bloqué]')
+      .replace(/data:text\/html/gi, '[bloqué]')
+      .replace(/vbscript:/gi, '[bloqué]')
+      // 3. Supprimer les event handlers inline (onerror, onclick, onload...)
+      .replace(/\bon\w+\s*=\s*"[^"]*"/gi, '')
+      .replace(/\bon\w+\s*=\s*'[^']*'/gi, '')
+      .replace(/\bon\w+\s*=\s*[^\s>]+/gi, '')
+      // 4. Supprimer les balises HTML restantes tout en préservant le texte
+      // Note: ne touche PAS au markdown car **, *, -, |, #, > ne matchent pas <tag>
+      .replace(/<\/?([a-zA-Z][a-zA-Z0-9]*)\b[^>]*>/g, '')
+      // Limiter la longueur totale
+      .substring(0, 100000);
   }
 
   /**
@@ -241,11 +308,40 @@ ${donneesDetaillees}`;
     const startTime = Date.now();
 
     try {
-      // ✅ FIX: Ne pas passer baseURL si elle est undefined/null (utiliser l'URL par défaut d'OpenAI)
+      // ✅ SÉCURITÉ: Whitelist des baseURL pour prévenir SSRF
+      // Priorité: variable d'env ALLOWED_AI_PROVIDERS (JSON array), sinon fallback codé en dur
+      const allowedProvidersEnv = this.configService.get<string>('ALLOWED_AI_PROVIDERS');
+      const DEFAULT_ALLOWED_PROVIDERS = [
+        'https://api.openai.com/v1',
+        'https://api.deepseek.com/v1',
+      ];
+      let ALLOWED_OPENAI_BASE_URLS: string[] = DEFAULT_ALLOWED_PROVIDERS;
+      
+      if (allowedProvidersEnv) {
+        try {
+          const parsed = JSON.parse(allowedProvidersEnv);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            ALLOWED_OPENAI_BASE_URLS = parsed.map((url: string) =>
+              String(url).trim().replace(/\/+$/, ''),
+            );
+          }
+        } catch {
+          this.logger.warn('ALLOWED_AI_PROVIDERS invalide, utilisation des providers par défaut');
+        }
+      }
+
       const clientConfig: any = { apiKey };
       if (baseURL && baseURL.trim() !== '') {
+        const normalizedBaseURL = baseURL.trim().replace(/\/+$/, '');
+        const isAllowed = ALLOWED_OPENAI_BASE_URLS.some(
+          (allowed) => normalizedBaseURL === allowed,
+        );
+        if (!isAllowed) {
+          this.logger.error(`OPENAI_BASE_URL non autorisée: ${baseURL}`);
+          throw new Error('Configuration IA invalide: baseURL non autorisée');
+        }
         clientConfig.baseURL = baseURL;
-        this.logger.debug(`Utilisation baseURL personnalisée: ${baseURL}`);
+        this.logger.debug(`Utilisation baseURL autorisée: ${baseURL}`);
       } else {
         this.logger.debug(
           'Utilisation baseURL par défaut OpenAI (https://api.openai.com/v1)',
@@ -1127,7 +1223,11 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
     const signesVitaux = consultation.signesVitaux || '';
     const etatGeneral = consultation.etatGeneral || '';
 
-    let resume = `Patient ${consultation.patient?.firstName} ${consultation.patient?.lastName} (${age} ans, ${consultation.patient?.gender || 'Non renseigné'})`;
+    const safePatientName = this.sanitizePromptInput(
+      `${consultation.patient?.firstName || ''} ${consultation.patient?.lastName || ''}`.trim(),
+    );
+
+    let resume = `Patient ${safePatientName} (${age} ans, ${consultation.patient?.gender || 'Non renseigné'})`;
 
     if (plaintes) {
       resume += ` se présente pour ${plaintes.toLowerCase()}. `;
