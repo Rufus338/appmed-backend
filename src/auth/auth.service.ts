@@ -1,5 +1,11 @@
 // src/auth/auth.service.ts
-import { Injectable, UnauthorizedException, Inject, forwardRef, Optional } from '@nestjs/common';
+import {
+  Injectable,
+  UnauthorizedException,
+  Inject,
+  forwardRef,
+  Optional,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { v4 as uuidv4 } from 'uuid';
@@ -10,14 +16,17 @@ import { HashService } from '../security/hash.service';
 import { CreateUserDto } from '../user/dto/create-user.dto';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
-import { User } from '../user/user.entity';
+import { User, ApprovalStatus } from '../user/user.entity';
 import { AppLogger } from '../common/logger/logger.service'; // <-- Ajoute cet import
 import { UserRole } from '../user/user.entity';
 import { TwoFactorAuthService } from './2fa/2fa.service';
 import { EmailService } from '../email/email.service';
 import { NotificationService } from '../notification/notification.service';
 import { AuditService } from '../audit/audit.service';
-import { NotificationType, NotificationPriority } from '../notification/notification.entity';
+import {
+  NotificationType,
+  NotificationPriority,
+} from '../notification/notification.entity';
 import { AuditAction, AuditResourceType } from '../audit/audit.entity';
 
 @Injectable()
@@ -30,27 +39,25 @@ export class AuthService {
     private readonly logger: AppLogger,
     private readonly twoFactorAuthService: TwoFactorAuthService,
     private readonly emailService: EmailService,
-    @Optional() @Inject(forwardRef(() => NotificationService))
+    @Optional()
+    @Inject(forwardRef(() => NotificationService))
     private readonly notificationService?: NotificationService, // Optionnel pour éviter erreurs circulaires
-    @Optional() @Inject(forwardRef(() => AuditService))
+    @Optional()
+    @Inject(forwardRef(() => AuditService))
     private readonly auditService?: AuditService, // Optionnel
   ) {}
 
   async signup(dto: CreateUserDto) {
     this.logger.log(`Nouvelle inscription: ${dto.email}`);
     const user = await this.userService.create(dto);
-    
-    // ✅ Envoi automatique de l'email de vérification après création
-    try {
-      await this.emailService.sendVerificationEmail(user.email);
-      this.logger.log(`Email de vérification envoyé automatiquement à ${user.email}`);
-    } catch (error) {
-      // Ne pas bloquer l'inscription si l'email échoue
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      this.logger.error(`Échec envoi email de vérification pour ${user.email}: ${errorMessage}`);
-    }
 
-    // ✅ Notification : Compte créé
+    // ✅ PHASE 2: Ne plus envoyer l'email de vérification immédiatement.
+    // L'email ne sera envoyé qu'après approbation par un admin.
+    this.logger.log(
+      `Compte créé en attente d'approbation pour ${user.email}. Email de vérification différé.`,
+    );
+
+    // ✅ Notification : Compte créé en attente
     if (this.notificationService) {
       try {
         await this.notificationService.createNotification({
@@ -58,12 +65,16 @@ export class AuthService {
           type: NotificationType.ACCOUNT_CREATED,
           priority: NotificationPriority.HIGH,
           title: 'Compte créé avec succès',
-          message: 'Votre compte MediQora a été créé. Veuillez vérifier votre email pour activer votre compte.',
-          data: { email: user.email },
+          message:
+            'Votre compte MediQora a été créé et est en attente de validation par notre équipe. Vous recevrez un email de vérification une fois votre compte approuvé.',
+          data: { email: user.email, approvalStatus: user.approvalStatus },
         });
       } catch (notifError) {
-        const errorMessage = notifError instanceof Error ? notifError.message : String(notifError);
-        this.logger.error(`Erreur création notification signup: ${errorMessage}`);
+        const errorMessage =
+          notifError instanceof Error ? notifError.message : String(notifError);
+        this.logger.error(
+          `Erreur création notification signup: ${errorMessage}`,
+        );
       }
     }
 
@@ -81,11 +92,12 @@ export class AuthService {
           metadata: { email: dto.email, username: dto.username },
         });
       } catch (auditError) {
-        const errorMessage = auditError instanceof Error ? auditError.message : String(auditError);
+        const errorMessage =
+          auditError instanceof Error ? auditError.message : String(auditError);
         this.logger.error(`Erreur audit log signup: ${errorMessage}`);
       }
     }
-    
+
     return user;
   }
 
@@ -121,7 +133,9 @@ export class AuthService {
     }
 
     if (!ok) {
-      this.logger.warn(`Mot de passe invalide pour: ${normalizedEmail || email}`);
+      this.logger.warn(
+        `Mot de passe invalide pour: ${normalizedEmail || email}`,
+      );
       // ✅ SÉCURITÉ: Même message générique que ci-dessus
       throw new UnauthorizedException('Email ou mot de passe incorrect');
     }
@@ -134,9 +148,11 @@ export class AuthService {
     const refreshSecret = this.configService.get<string>('JWT_REFRESH_SECRET');
     if (!refreshSecret) {
       this.logger.error('❌ JWT_REFRESH_SECRET non défini');
-      throw new Error('Configuration de sécurité invalide: JWT_REFRESH_SECRET manquant');
+      throw new Error(
+        'Configuration de sécurité invalide: JWT_REFRESH_SECRET manquant',
+      );
     }
-    
+
     const refreshExpiresIn = this.configService.get<string>(
       'JWT_REFRESH_EXPIRES_IN',
     );
@@ -163,7 +179,7 @@ export class AuthService {
       structureId: user.publicId,
       jti: refreshJti,
     };
-    
+
     const accessToken = this.jwtService.sign(accessPayload);
     const refreshToken = this.jwtService.sign(refreshPayload, {
       secret: refreshSecret,
@@ -199,10 +215,31 @@ export class AuthService {
       );
     }
 
+    // ✅ PHASE 2: Bloquer selon le statut d'approbation
+    if (user.approvalStatus === ApprovalStatus.PENDING_APPROVAL) {
+      this.logger.warn(
+        `Tentative de connexion avec compte en attente d'approbation: ${dto.email}`,
+      );
+      throw new UnauthorizedException(
+        'Votre compte est en attente de validation par notre équipe. Vous recevrez un email une fois votre compte approuvé.',
+      );
+    }
+
+    if (user.approvalStatus === ApprovalStatus.REJECTED) {
+      this.logger.warn(
+        `Tentative de connexion avec compte rejeté: ${dto.email}`,
+      );
+      throw new UnauthorizedException(
+        "Votre compte a été rejeté. Veuillez contacter le support pour plus d'informations.",
+      );
+    }
+
     // ✅ HIGH-03: Bloquer la connexion si l'email n'est pas vérifié
     // Une application médicale RGPD/HIPAA ne doit pas autoriser des comptes non confirmés
     if (!user.emailVerified) {
-      this.logger.warn(`Tentative de connexion avec email non vérifié: ${crypto.createHash('sha256').update(dto.email).digest('hex').substring(0, 8)}...`);
+      this.logger.warn(
+        `Tentative de connexion avec email non vérifié: ${crypto.createHash('sha256').update(dto.email).digest('hex').substring(0, 8)}...`,
+      );
       throw new UnauthorizedException(
         'Veuillez vérifier votre adresse email avant de vous connecter. Consultez votre boîte mail.',
       );
@@ -269,12 +306,15 @@ export class AuthService {
 
   async refreshTokens(refreshToken: string) {
     try {
-      const refreshSecret = this.configService.get<string>('JWT_REFRESH_SECRET');
+      const refreshSecret =
+        this.configService.get<string>('JWT_REFRESH_SECRET');
       if (!refreshSecret) {
         throw new Error('JWT_REFRESH_SECRET non défini');
       }
-      
-      const payload = this.jwtService.verify(refreshToken, { secret: refreshSecret }) as { sub: number; jti: string };
+
+      const payload = this.jwtService.verify(refreshToken, {
+        secret: refreshSecret,
+      }) as { sub: number; jti: string };
       return this.refresh(payload);
     } catch (error) {
       if (error instanceof UnauthorizedException) {
@@ -306,15 +346,22 @@ export class AuthService {
    */
   async forgotPassword(email: string): Promise<void> {
     const token = await this.userService.generatePasswordResetToken(email);
-    
+
     if (token) {
       // Envoyer l'email avec le token (en arrière-plan)
-      this.emailService.sendPasswordResetEmail(email, token)
-        .then(() => this.logger.log(`Email de réinitialisation envoyé à ${email}`))
-        .catch((error) => this.logger.error(`Erreur envoi email (arrière-plan): ${error}`));
+      this.emailService
+        .sendPasswordResetEmail(email, token)
+        .then(() =>
+          this.logger.log(`Email de réinitialisation envoyé à ${email}`),
+        )
+        .catch((error) =>
+          this.logger.error(`Erreur envoi email (arrière-plan): ${error}`),
+        );
     } else {
       // Ne pas révéler si l'email existe ou non
-      this.logger.warn(`Tentative de réinitialisation pour email inexistant: ${email}`);
+      this.logger.warn(
+        `Tentative de réinitialisation pour email inexistant: ${email}`,
+      );
     }
   }
 
@@ -329,7 +376,8 @@ export class AuthService {
       }
       return success;
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Erreur inconnue';
+      const errorMessage =
+        error instanceof Error ? error.message : 'Erreur inconnue';
       this.logger.error(`Erreur lors de la réinitialisation: ${errorMessage}`);
       throw error;
     }
@@ -338,7 +386,11 @@ export class AuthService {
   /**
    * Changer le mot de passe (pour utilisateur connecté)
    */
-  async changePassword(userId: number, oldPassword: string, newPassword: string): Promise<void> {
+  async changePassword(
+    userId: number,
+    oldPassword: string,
+    newPassword: string,
+  ): Promise<void> {
     await this.userService.changePassword(userId, oldPassword, newPassword);
     this.logger.log(`Mot de passe changé avec succès pour user ${userId}`);
 
@@ -357,8 +409,11 @@ export class AuthService {
           });
         }
       } catch (notifError) {
-        const errorMessage = notifError instanceof Error ? notifError.message : String(notifError);
-        this.logger.error(`Erreur création notification change password: ${errorMessage}`);
+        const errorMessage =
+          notifError instanceof Error ? notifError.message : String(notifError);
+        this.logger.error(
+          `Erreur création notification change password: ${errorMessage}`,
+        );
       }
     }
 
@@ -376,7 +431,8 @@ export class AuthService {
           metadata: { action: 'password_change' },
         });
       } catch (auditError) {
-        const errorMessage = auditError instanceof Error ? auditError.message : String(auditError);
+        const errorMessage =
+          auditError instanceof Error ? auditError.message : String(auditError);
         this.logger.error(`Erreur audit log change password: ${errorMessage}`);
       }
     }

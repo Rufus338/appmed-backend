@@ -3,6 +3,7 @@ import {
   Injectable,
   InternalServerErrorException,
   BadRequestException,
+  UnauthorizedException,
   Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -10,6 +11,7 @@ import { Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EmailToken } from './email-token.entity';
 import { UserService } from '../user/user.service';
+import { ApprovalStatus } from '../user/user.entity';
 import { Inject, forwardRef, Optional } from '@nestjs/common';
 import { NotificationService } from '../notification/notification.service';
 import * as nodemailer from 'nodemailer';
