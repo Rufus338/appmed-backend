@@ -39,12 +39,6 @@ export enum StructureType {
   OTHER = 'OTHER',
 }
 
-export enum ApprovalStatus {
-  PENDING_APPROVAL = 'PENDING_APPROVAL',
-  APPROVED = 'APPROVED',
-  REJECTED = 'REJECTED',
-}
-
 @Entity('user')
 export class User {
   @PrimaryGeneratedColumn() id!: number;
@@ -217,27 +211,6 @@ export class User {
   // ✅ Devise par défaut de la structure
   @Column({ name: 'default_currency', type: 'varchar', length: 10, default: 'FC' })
   defaultCurrency!: string;
-
-  // ✅ NOUVEAU: Statut d'approbation de la structure (validation manuelle admin)
-  @Column({
-    type: 'enum',
-    enum: ApprovalStatus,
-    default: ApprovalStatus.PENDING_APPROVAL,
-    name: 'approval_status',
-  })
-  approvalStatus!: ApprovalStatus;
-
-  // ✅ NOUVEAU: ID de l'admin qui a approuvé/rejeté
-  @Column({ type: 'int', nullable: true, name: 'approved_by' })
-  approvedBy?: number;
-
-  // ✅ NOUVEAU: Timestamp d'approbation/rejet
-  @Column({ type: 'timestamp', nullable: true, name: 'approved_at' })
-  approvedAt?: Date;
-
-  // ✅ NOUVEAU: Motif de rejet (si applicable)
-  @Column({ type: 'varchar', length: 500, nullable: true, name: 'rejection_reason' })
-  rejectionReason?: string;
 
   // ✅ Génération automatique de l'UUID avant insertion
   @BeforeInsert()

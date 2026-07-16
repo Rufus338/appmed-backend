@@ -1,6 +1,6 @@
 import { Expose, Exclude, Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
-import { UserRole, LegalForm, StructureType, ApprovalStatus } from '../user.entity';
+import { UserRole, LegalForm, StructureType } from '../user.entity';
 import {
   PlanType,
   SubscriptionBillingCycle,
@@ -59,11 +59,6 @@ export class UserResponseDto {
   @ApiProperty({ enum: UserRole }) @Expose() readonly role!: UserRole;
   @ApiProperty() @Expose() readonly emailVerified!: boolean;
 
-  // ✅ NOUVEAU: Statut d'approbation de la structure
-  @ApiProperty({ enum: ApprovalStatus, description: 'Statut d\'approbation (PENDING_APPROVAL, APPROVED, ou REJECTED)' })
-  @Expose()
-  readonly approvalStatus!: ApprovalStatus;
-
   // ✅ CHAMPS OBLIGATOIRES pour la structure de santé
   @ApiProperty() @Expose() readonly legalName!: string;
   @ApiProperty() @Expose() readonly registrationNumber!: string;
@@ -107,15 +102,6 @@ export class UserResponseDto {
   @ApiProperty() @Expose() readonly createdAt!: Date;
   @ApiProperty() @Expose() readonly updatedAt!: Date;
   @ApiProperty() @Expose() readonly isActive!: boolean;
-
-  // ✅ NOUVEAU: Informations d'approbation (pour admins)
-  @ApiProperty({ required: false, nullable: true, description: 'Motif de rejet (si applicable)' })
-  @Expose()
-  readonly rejectionReason?: string | null;
-
-  @ApiProperty({ required: false, nullable: true, description: 'Timestamp d\'approbation/rejet' })
-  @Expose()
-  readonly approvedAt?: Date | null;
 
   @ApiProperty({ type: () => UserSubscriptionSummaryDto, required: false })
   @Type(() => UserSubscriptionSummaryDto)

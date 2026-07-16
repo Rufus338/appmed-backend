@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { UserService } from './user.service';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { User, UserRole, ApprovalStatus } from './user.entity';
+import { User, UserRole } from './user.entity';
 import { Repository } from 'typeorm';
 import { PasswordHistory } from './password-history.entity';
 import { HashService } from '../security/hash.service';
@@ -11,14 +11,6 @@ import { CreateUserDto } from './dto/create-user.dto';
 import { ConflictException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
 import { Identity } from '../auth/entities/identity.entity';
-import { Subscription } from '../subscription/subscription.entity';
-import * as bcrypt from 'bcrypt';
-
-// Mock bcrypt
-jest.mock('bcrypt', () => ({
-  compare: jest.fn(),
-  hash: jest.fn(),
-}));
 
 // Mock repository
 const mockUserRepository = () => ({
@@ -85,14 +77,6 @@ describe('UserService', () => {
             logAsync: jest.fn(),
           },
         },
-        {
-          provide: getRepositoryToken(Subscription),
-          useValue: {
-            findOne: jest.fn(),
-            save: jest.fn(),
-            create: jest.fn(),
-          },
-        },
       ],
     }).compile();
 
@@ -151,7 +135,7 @@ describe('UserService', () => {
   });
 
   describe('create', () => {
-    it('should create a new user successfully with PENDING_APPROVAL status', async () => {
+    it('should create a new user successfully', async () => {
       const createUserDto: CreateUserDto = {
         email: 'test@example.com',
         username: 'testuser',
@@ -166,14 +150,7 @@ describe('UserService', () => {
         phone: '+1234567890',
       };
       const hashedPassword = 'hashed_password';
-      const savedUser = {
-        id: 1,
-        ...createUserDto,
-        hashedPassword,
-        approvalStatus: ApprovalStatus.PENDING_APPROVAL, // ✅ NOUVEAU: Vérifier PENDING_APPROVAL
-        isActive: false, // ✅ NOUVEAU: Vérifier isActive = false
-        emailVerified: false,
-      };
+      const savedUser = { id: 1, ...createUserDto, hashedPassword };
 
       jest.spyOn(repository, 'findOne').mockResolvedValue(null);
       jest.spyOn(hashService, 'hash').mockResolvedValue(hashedPassword);
@@ -184,10 +161,6 @@ describe('UserService', () => {
 
       expect(result).toBeDefined();
       expect(result.email).toEqual(createUserDto.email);
-      // ✅ NOUVEAU: Vérifier approvalStatus
-      expect(result.approvalStatus).toBe(ApprovalStatus.PENDING_APPROVAL);
-      // ✅ NOUVEAU: Vérifier isActive
-      expect(result.isActive).toBe(false);
       expect(repository.findOne).toHaveBeenCalledWith({
         where: [{ email: 'test@example.com' }, { username: 'testuser' }],
       });
@@ -270,16 +243,14 @@ describe('UserService', () => {
       } as unknown as User;
 
       // ✅ Fix: Mocker hashService.hash pour retourner le même hash que l'ancien mot de passe
-      // ✅ Fix: bcrypt.compare est appelé directement dans changePassword
       jest.spyOn(hashService, 'compare').mockResolvedValue(true);
       jest.spyOn(hashService, 'hash').mockResolvedValue(hashedOldPassword);
-      (bcrypt.compare as jest.Mock).mockResolvedValue(true);
       jest.spyOn(historyRepository, 'find').mockResolvedValue([recentPassword]);
       jest.spyOn(repository, 'findOne').mockResolvedValue(existingUser);
 
-      await expect(
-        service.changePassword(userId, oldPassword, newPassword),
-      ).rejects.toThrow(ConflictException);
+      await expect(service.changePassword(userId, oldPassword, newPassword)).rejects.toThrow(
+        ConflictException,
+      );
     });
   });
 });

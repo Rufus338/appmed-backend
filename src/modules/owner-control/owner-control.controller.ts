@@ -3,11 +3,9 @@ import {
   Controller,
   Get,
   Post,
-  Param,
   Query,
   Req,
   UseGuards,
-  BadRequestException,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
@@ -457,8 +455,7 @@ export class OwnerControlController {
   @Post('billing/extensions/ia')
   @ApiOperation({
     summary: 'Ajouter une extension de quota IA',
-    description:
-      "Ajoute manuellement 100 requêtes IA (5$) à une structure. Valable jusqu'à la fin du mois.",
+    description: 'Ajoute manuellement 100 requêtes IA (5$) à une structure. Valable jusqu\'à la fin du mois.',
   })
   async addIaExtension(
     @Req() req: any,
@@ -535,7 +532,7 @@ export class OwnerControlController {
   @Get('subscriptions/usage')
   @ApiOperation({
     summary: 'Tableau de bord global: usage des quotas',
-    description: "Vue d'ensemble de l'utilisation des quotas par plan",
+    description: 'Vue d\'ensemble de l\'utilisation des quotas par plan',
   })
   async getSubscriptionsUsageDashboard(@Req() req: any) {
     this.ownerControlService.assertOwnerAccess(req.user);
@@ -554,8 +551,8 @@ export class OwnerControlController {
 
   @Get('subscriptions/reports/by-plan')
   @ApiOperation({
-    summary: "Rapports d'utilisation par plan",
-    description: "Statistiques d'utilisation agrégées par plan tarifaire",
+    summary: 'Rapports d\'utilisation par plan',
+    description: 'Statistiques d\'utilisation agrégées par plan tarifaire',
   })
   async getSubscriptionsReportsByPlan(
     @Req() req: any,
@@ -571,7 +568,7 @@ export class OwnerControlController {
 
   @Get('subscriptions/reports/monthly-export')
   @ApiOperation({
-    summary: "Export mensuel des rapports d'utilisation",
+    summary: 'Export mensuel des rapports d\'utilisation',
     description: 'Données mensuelles pour export/billing',
   })
   async getSubscriptionsMonthlyExport(
@@ -588,9 +585,9 @@ export class OwnerControlController {
 
   @Get('subscriptions/structure-usage')
   @ApiOperation({
-    summary: "Détail quotas + usage d'une structure",
+    summary: 'Détail quotas + usage d\'une structure',
     description:
-      "Expose l'état d'abonnement, limites, consommation réelle et usage IA (consultation/suivi) pour une structure.",
+      'Expose l\'état d\'abonnement, limites, consommation réelle et usage IA (consultation/suivi) pour une structure.',
   })
   async getSubscriptionsStructureUsage(
     @Req() req: any,
@@ -604,43 +601,4 @@ export class OwnerControlController {
       from,
       to,
     );
-  }
-
-  // ========== PHASE 3: APPROBATION MANUELLE DES STRUCTURES ==========
-
-  @Post('structures/:id/approve')
-  @ApiOperation({
-    summary: 'Approuver une structure en attente',
-    description:
-      "Passe le statut à APPROVED, envoie l'email de vérification et débloque le compte.",
-  })
-  async approveStructure(@Req() req: any, @Param('id') id: string) {
-    this.ownerControlService.assertOwnerAccess(req.user);
-    return this.ownerControlService.approveStructure(
-      parseInt(id, 10),
-      req.user,
-    );
-  }
-
-  @Post('structures/:id/reject')
-  @ApiOperation({
-    summary: 'Rejeter une structure en attente',
-    description:
-      'Passe le statut à REJECTED, désactive le compte et enregistre le motif de rejet.',
-  })
-  async rejectStructure(
-    @Req() req: any,
-    @Param('id') id: string,
-    @Body('reason') reason: string,
-  ) {
-    this.ownerControlService.assertOwnerAccess(req.user);
-    if (!reason || reason.trim().length === 0) {
-      throw new BadRequestException('Un motif de rejet est requis.');
-    }
-    return this.ownerControlService.rejectStructure(
-      parseInt(id, 10),
-      req.user,
-      reason,
-    );
-  }
-}
+  }}

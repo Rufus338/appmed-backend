@@ -14,7 +14,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, Like, ILike } from 'typeorm';
 import { plainToInstance } from 'class-transformer';
-import { User, UserRole, ApprovalStatus } from './user.entity';
+import { User, UserRole } from './user.entity';
 import { PasswordHistory } from './password-history.entity';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateStructureDto } from './dto/update-structure.dto';
@@ -98,14 +98,11 @@ export class UserService {
 
     // ✅ SÉCURITÉ: Le rôle par défaut est toujours 'user' (Hospital Structure).
     // Le rôle 'admin' (Platform Owner) est unique et réservé.
-    // ✅ NOUVEAU: Compte créé en attente d'approbation manuelle par admin
     const user = this.userRepo.create({
       ...dto,
       hashedPassword,
       role: UserRole.USER, // ✅ Force le rôle user pour toute nouvelle inscription
       emailVerified: false,
-      isActive: false, // ✅ NOUVEAU: Compte inactif jusqu'à approbation + vérification email
-      approvalStatus: ApprovalStatus.PENDING_APPROVAL, // ✅ NOUVEAU: En attente de validation admin
       revokedRefreshTokenJtis: [],
     });
 
@@ -127,13 +124,10 @@ export class UserService {
     // Sauvegarder le mot de passe dans l'historique
     await this.savePasswordHistory(savedUser.id, hashedPassword);
 
-    // ✅ NOUVEAU: NE PAS initialiser l'abonnement trial ici
-    // Le trial sera initié APRÈS approbation admin + confirmation email
-    // await this.initializeTrialSubscription(savedUser.id);
+    // ✅ INITIALISATION ABONNEMENT: période d'essai backend-only
+    await this.initializeTrialSubscription(savedUser.id);
 
-    this.logger.log(
-      `Nouvel utilisateur créé (en attente d'approbation): ${savedUser.email}`,
-    );
+    this.logger.log(`Nouvel utilisateur créé: ${savedUser.email}`);
     return this.buildUserResponse(savedUser);
   }
 
@@ -610,33 +604,9 @@ export class UserService {
     if (!user) {
       throw new NotFoundException('User not found');
     }
-
-    // ✅ PHASE 2: Vérifier que le compte a été approuvé avant activation
-    if (user.approvalStatus !== ApprovalStatus.APPROVED) {
-      this.logger.warn(
-        `Tentative de vérification email pour un compte non approuvé: user=${userId}, status=${user.approvalStatus}`,
-      );
-      throw new ForbiddenException(
-        'Votre compte doit être approuvé par un administrateur avant de pouvoir vérifier votre email.',
-      );
-    }
-
     user.emailVerified = true;
-    // ✅ PHASE 2: Activer le compte après vérification email
-    user.isActive = true;
     await this.userRepo.save(user);
-    this.logger.log(`Email vérifié et compte activé pour user ${user.id}`);
-
-    // ✅ PHASE 2: Démarrer l'abonnement d'essai après activation
-    try {
-      await this.initializeTrialSubscription(userId);
-      this.logger.log(`Abonnement d'essai initialisé pour user ${user.id}`);
-    } catch (subError) {
-      this.logger.error(
-        `Échec initialisation abonnement pour user ${user.id}: ${subError instanceof Error ? subError.message : String(subError)}`,
-      );
-      // Ne pas bloquer l'activation si l'abonnement échoue
-    }
+    this.logger.log(`Email vérifié pour user ${user.id}`);
   }
 
   /**

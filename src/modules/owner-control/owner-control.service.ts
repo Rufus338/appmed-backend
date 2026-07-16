@@ -1,12 +1,7 @@
-import {
-  ForbiddenException,
-  Injectable,
-  NotFoundException,
-  BadRequestException,
-} from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Between, In, MoreThan, Repository } from 'typeorm';
-import { User, UserRole, ApprovalStatus } from '../../user/user.entity';
+import { User, UserRole } from '../../user/user.entity';
 import { Identity } from '../../auth/entities/identity.entity';
 import {
   StaffMembership,
@@ -50,18 +45,9 @@ import {
   resolvePlanType,
   getPlanConfig,
 } from '../../subscription/subscription-plan.config';
-import {
-  SubscriptionPlan,
-  PlanName,
-} from '../../subscription/subscription-plan.entity';
+import { SubscriptionPlan, PlanName } from '../../subscription/subscription-plan.entity';
 import { SubscriptionService } from '../../subscription/subscription.service';
 import { QuotaService } from '../../quota/services/quota.service';
-import { Inject, forwardRef, Optional as NestOptional } from '@nestjs/common';
-import { NotificationService } from '../../notification/notification.service';
-import {
-  NotificationType,
-  NotificationPriority,
-} from '../../notification/notification.entity';
 import { QuotaUsage } from '../../quota/entities/quota-usage.entity';
 import { QuotaUsage as SubscriptionQuotaUsage } from '../../subscription/quota-usage.entity';
 import { QuotaModuleType } from '../../quota/quota.types';
@@ -1938,15 +1924,13 @@ export class OwnerControlService {
     }
 
     const structureId = Number(input.structureId);
-
+    
     // Vérifier l'abonnement
     const subscription = await this.subscriptionRepository.findOne({
       where: { userId: structureId },
     });
     if (!subscription) {
-      throw new ForbiddenException(
-        'Abonnement introuvable pour cette structure.',
-      );
+      throw new ForbiddenException('Abonnement introuvable pour cette structure.');
     }
 
     // Chercher le plan via planId si disponible, sinon mapper PlanType -> PlanName
@@ -1966,15 +1950,14 @@ export class OwnerControlService {
         pro_plus: PlanName.PRO_PLUS,
         enterprise: PlanName.ENTREPRISE,
       };
-      const mappedName =
-        planTypeToName[subscription.planType || 'free'] || PlanName.GRATUIT;
+      const mappedName = planTypeToName[subscription.planType || 'free'] || PlanName.GRATUIT;
       plan = await this.subscriptionPlanRepository.findOne({
         where: { name: mappedName },
       });
     }
 
     if (!plan) {
-      throw new ForbiddenException("Plan d'abonnement introuvable.");
+      throw new ForbiddenException('Plan d\'abonnement introuvable.');
     }
 
     // Ajouter l'extension
@@ -1991,10 +1974,10 @@ export class OwnerControlService {
       endpoint: '/owner-control/billing/extensions/ia',
       httpMethod: 'POST',
       success: true,
-      newValues: {
-        extensionId: extension.id,
+      newValues: { 
+        extensionId: extension.id, 
         requestsTotal: extension.requestsTotal,
-        expiresAt: extension.expiresAt,
+        expiresAt: extension.expiresAt 
       },
       ipAddress: '127.0.0.1',
       userAgent: 'Owner Control Action',
@@ -3840,11 +3823,7 @@ export class OwnerControlService {
 
       const quotaChecks = [
         { name: 'Staff', used: usage.usedStaff, limit: plan.quotaStaff },
-        {
-          name: 'Patients',
-          used: usage.usedPatients,
-          limit: plan.quotaPatients,
-        },
+        { name: 'Patients', used: usage.usedPatients, limit: plan.quotaPatients },
         {
           name: 'Consultations',
           used: usage.usedConsultations,
@@ -3952,10 +3931,7 @@ export class OwnerControlService {
       period: `${queryYear}-${String(queryMonth).padStart(2, '0')}`,
       quotas: {
         staff: { used: usage.usedStaff, limit: usage.plan?.quotaStaff },
-        patients: {
-          used: usage.usedPatients,
-          limit: usage.plan?.quotaPatients,
-        },
+        patients: { used: usage.usedPatients, limit: usage.plan?.quotaPatients },
         consultations: {
           used: usage.usedConsultations,
           limit: usage.plan?.quotaConsultations,
@@ -4036,15 +4012,12 @@ export class OwnerControlService {
   /**
    * Agréger les statistiques de quotas
    */
-  private aggregateQuotaStats(
-    quotaUsages: SubscriptionQuotaUsage[],
-    plan: SubscriptionPlan,
-  ) {
+  private aggregateQuotaStats(quotaUsages: SubscriptionQuotaUsage[], plan: SubscriptionPlan) {
     if (quotaUsages.length === 0) {
       return {
         totalUsersTracked: 0,
         averageQuotaUsage: {},
-        message: "Aucune donnée d'utilisation pour cette période",
+        message: 'Aucune donnée d\'utilisation pour cette période',
       };
     }
 
@@ -4068,133 +4041,18 @@ export class OwnerControlService {
 
     return {
       totalUsersTracked: quotaUsages.length,
-      aggregatedUsage: Object.entries(stats).reduce((acc, [key, val]) => {
-        acc[key] = {
-          totalUsed: val.used,
-          quotaPerUser: plan.isEnterprise ? 'Illimité' : val.limit,
-          averagePerUser: Math.round(val.used / quotaUsages.length),
-        };
-        return acc;
-      }, {} as any),
-    };
-  }
-
-  // ========== PHASE 3: APPROBATION MANUELLE DES STRUCTURES ==========
-
-  /**
-   * Approuver une structure en attente
-   * - Passe le statut à APPROVED
-   * - Envoie l'email de vérification
-   * - Enregistre l'audit
-   */
-  async approveStructure(
-    structureId: number,
-    adminUser: any,
-  ): Promise<{ message: string; structureId: number }> {
-    const structure = await this.userRepository.findOne({
-      where: { id: structureId, role: UserRole.USER },
-    });
-
-    if (!structure) {
-      throw new NotFoundException('Structure introuvable.');
-    }
-
-    if (structure.approvalStatus !== ApprovalStatus.PENDING_APPROVAL) {
-      throw new BadRequestException(
-        `Cette structure n'est pas en attente d'approbation (statut actuel: ${structure.approvalStatus}).`,
-      );
-    }
-
-    const before = { approvalStatus: structure.approvalStatus };
-
-    structure.approvalStatus = ApprovalStatus.APPROVED;
-    structure.approvedBy = adminUser?.id || adminUser?.userId || null;
-    structure.approvedAt = new Date();
-
-    await this.userRepository.save(structure);
-
-    // Audit log
-    await this.logOwnerBillingAction(adminUser, {
-      endpoint: '/owner-control/structures/approve',
-      targetType: 'structure',
-      targetId: String(structureId),
-      operation: 'structure_approved',
-      reason: 'Approbation manuelle par admin',
-      before,
-      after: { approvalStatus: structure.approvalStatus },
-    });
-
-    // Envoyer l'email de vérification
-    try {
-      // On importe dynamiquement pour éviter les imports circulaires
-      const { EmailService } = await import('../../email/email.service');
-      // L'email sera envoyé via un appel API ou déclenché par le controller
-    } catch (e) {
-      // Email sending handled separately
-    }
-
-    return {
-      message: `Structure ${structureId} approuvée avec succès.`,
-      structureId,
-    };
-  }
-
-  /**
-   * Rejeter une structure en attente
-   * - Passe le statut à REJECTED
-   * - Désactive le compte
-   * - Enregistre le motif de rejet
-   * - Enregistre l'audit
-   */
-  async rejectStructure(
-    structureId: number,
-    adminUser: any,
-    reason: string,
-  ): Promise<{ message: string; structureId: number }> {
-    const structure = await this.userRepository.findOne({
-      where: { id: structureId, role: UserRole.USER },
-    });
-
-    if (!structure) {
-      throw new NotFoundException('Structure introuvable.');
-    }
-
-    if (structure.approvalStatus !== ApprovalStatus.PENDING_APPROVAL) {
-      throw new BadRequestException(
-        `Cette structure n'est pas en attente d'approbation (statut actuel: ${structure.approvalStatus}).`,
-      );
-    }
-
-    if (!reason || reason.trim().length === 0) {
-      throw new BadRequestException('Un motif de rejet est requis.');
-    }
-
-    const before = { approvalStatus: structure.approvalStatus };
-
-    structure.approvalStatus = ApprovalStatus.REJECTED;
-    structure.rejectionReason = reason.trim();
-    structure.isActive = false;
-    structure.approvedBy = adminUser?.id || adminUser?.userId || null;
-
-    await this.userRepository.save(structure);
-
-    // Audit log
-    await this.logOwnerBillingAction(adminUser, {
-      endpoint: '/owner-control/structures/reject',
-      targetType: 'structure',
-      targetId: String(structureId),
-      operation: 'structure_rejected',
-      reason: reason,
-      before,
-      after: {
-        approvalStatus: structure.approvalStatus,
-        rejectionReason: structure.rejectionReason,
-      },
-    });
-
-    return {
-      message: `Structure ${structureId} rejetée.`,
-      structureId,
+      aggregatedUsage: Object.entries(stats).reduce(
+        (acc, [key, val]) => {
+          acc[key] = {
+            totalUsed: val.used,
+            quotaPerUser: plan.isEnterprise ? 'Illimité' : val.limit,
+            averagePerUser: Math.round(val.used / quotaUsages.length),
+          };
+          return acc;
+        },
+        {} as any,
+      ),
     };
   }
 }
+

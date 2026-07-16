@@ -36,10 +36,6 @@ export enum AuditAction {
   ACCESS_DECISION = 'ACCESS_DECISION',
   ACCESS_DECISION_ERROR = 'ACCESS_DECISION_ERROR',
   ACCESS_DECISION_RATE_LIMIT = 'ACCESS_DECISION_RATE_LIMIT',
-
-  // ✅ Validation manuelle des structures (Phase 4)
-  APPROVE_STRUCTURE = 'APPROVE_STRUCTURE',
-  REJECT_STRUCTURE = 'REJECT_STRUCTURE',
 }
 
 export enum AuditResourceType {
