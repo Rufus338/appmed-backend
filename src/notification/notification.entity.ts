@@ -72,6 +72,10 @@ export enum NotificationType {
   // ✅ Types pour messagerie sécurisée du staff
   STAFF_MESSAGE = 'STAFF_MESSAGE',
   STAFF_CONVERSATION_INVITE = 'STAFF_CONVERSATION_INVITE',
+
+  // ✅ Types pour validation manuelle des structures (Phase 4)
+  STRUCTURE_APPROVED = 'STRUCTURE_APPROVED',
+  STRUCTURE_REJECTED = 'STRUCTURE_REJECTED',
 }
 
 export enum NotificationPriority {
