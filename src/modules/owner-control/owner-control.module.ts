@@ -23,11 +23,15 @@ import { BusinessMetric } from '../../subscription/business-metric.entity';
 import { QuotaUsage } from '../../quota/entities/quota-usage.entity';
 import { QuotaModule } from '../../quota/quota.module';
 import { SubscriptionModule } from '../../subscription/subscription.module';
+import { EmailModule } from '../../email/email.module';
+import { NotificationModule } from '../../notification/notification.module';
 
 @Module({
   imports: [
     QuotaModule,
     SubscriptionModule,
+    EmailModule,
+    NotificationModule,
     TypeOrmModule.forFeature([
       User,
       Identity,

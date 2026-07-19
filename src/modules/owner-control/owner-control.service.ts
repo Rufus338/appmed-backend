@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Between, In, MoreThan, Repository } from 'typeorm';
@@ -62,6 +63,7 @@ import {
   NotificationType,
   NotificationPriority,
 } from '../../notification/notification.entity';
+import { EmailService } from '../../email/email.service';
 import { QuotaUsage } from '../../quota/entities/quota-usage.entity';
 import { QuotaUsage as SubscriptionQuotaUsage } from '../../subscription/quota-usage.entity';
 import { QuotaModuleType } from '../../quota/quota.types';
@@ -87,6 +89,8 @@ type SubscriptionStatusInput =
 
 @Injectable()
 export class OwnerControlService {
+  private readonly logger = new Logger(OwnerControlService.name);
+
   constructor(
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
@@ -132,6 +136,12 @@ export class OwnerControlService {
     private readonly trackingService: TrackingService,
     private readonly subscriptionService: SubscriptionService,
     private readonly quotaExtensionService: QuotaExtensionService,
+    @NestOptional()
+    @Inject(forwardRef(() => NotificationService))
+    private readonly notificationService?: NotificationService,
+    @NestOptional()
+    @Inject(forwardRef(() => EmailService))
+    private readonly emailService?: EmailService,
   ) {}
 
   assertOwnerAccess(user: any): void {
@@ -750,6 +760,10 @@ export class OwnerControlService {
           structureType: structure.structureType,
           isActive: structure.isActive,
           isDeleted: structure.isDeleted,
+          approvalStatus: structure.approvalStatus,
+          approvedBy: structure.approvedBy ?? null,
+          approvedAt: structure.approvedAt ?? null,
+          rejectionReason: structure.rejectionReason ?? null,
           totalPatients,
           totalConsultations,
           activeStaffCount: totalStaff,
@@ -4124,13 +4138,31 @@ export class OwnerControlService {
       after: { approvalStatus: structure.approvalStatus },
     });
 
-    // Envoyer l'email de vérification
+    // Envoyer l'email de vérification et la notification système
     try {
-      // On importe dynamiquement pour éviter les imports circulaires
-      const { EmailService } = await import('../../email/email.service');
-      // L'email sera envoyé via un appel API ou déclenché par le controller
-    } catch (e) {
-      // Email sending handled separately
+      if (this.emailService) {
+        await this.emailService.sendVerificationEmail(structure.email);
+      }
+
+      if (this.notificationService) {
+        await this.notificationService.createNotification({
+          userId: structure.id,
+          type: NotificationType.STRUCTURE_APPROVED,
+          priority: NotificationPriority.HIGH,
+          title: 'Compte structure approuvé',
+          message:
+            'Votre structure a été approuvée. Vérifiez votre email pour activer votre compte.',
+          data: {
+            structureId: structure.id,
+            approvalStatus: structure.approvalStatus,
+          },
+        });
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Échec de l'envoi de la suite d'approbation pour la structure ${structureId}:`,
+        error,
+      );
     }
 
     return {
@@ -4191,6 +4223,36 @@ export class OwnerControlService {
         rejectionReason: structure.rejectionReason,
       },
     });
+
+    try {
+      if (this.emailService) {
+        await this.emailService.sendStructureRejectionEmail(structure.email, {
+          username: structure.username || structure.legalName || structure.name,
+          structureName: structure.legalName || structure.name,
+          rejectionReason: reason.trim(),
+        });
+      }
+
+      if (this.notificationService) {
+        await this.notificationService.createNotification({
+          userId: structure.id,
+          type: NotificationType.STRUCTURE_REJECTED,
+          priority: NotificationPriority.HIGH,
+          title: 'Compte structure rejeté',
+          message:
+            'Votre demande d’inscription a été rejetée. Consultez votre email pour plus de détails.',
+          data: {
+            structureId: structure.id,
+            rejectionReason: reason.trim(),
+          },
+        });
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Échec de l'envoi de la suite de rejet pour la structure ${structureId}:`,
+        error,
+      );
+    }
 
     return {
       message: `Structure ${structureId} rejetée.`,

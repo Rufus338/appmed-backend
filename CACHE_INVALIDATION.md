@@ -254,3 +254,4 @@ Pour garantir que vos mises à jour sont immédiatement visibles :
 
 Voulez-vous que je vous aide à ajouter l'invalidation automatique dans vos services ?
 
+sk-28d4eaad35b249a2b97828a7c91357c1

@@ -504,6 +504,49 @@ export class EmailService {
     }
   }
 
+  async sendStructureRejectionEmail(
+    email: string,
+    context: {
+      username?: string;
+      structureName?: string;
+      rejectionReason?: string;
+    } = {},
+  ): Promise<void> {
+    const user = await this.userService.findByEmail(email);
+    if (!user) {
+      return;
+    }
+
+    const frontendUrl =
+      this.config.get('FRONTEND_URL') || 'http://localhost:5173';
+    const htmlContent = this.renderTemplate('structure-rejected', {
+      username: context.username || user.username || 'Utilisateur',
+      structureName: context.structureName || user.legalName || user.name || 'Votre structure',
+      rejectionReason: context.rejectionReason,
+      supportEmail: this.config.get('SUPPORT_EMAIL') || 'support@mediqora.org',
+      appUrl: frontendUrl,
+    });
+
+    try {
+      const emailSent = await this.sendEmail({
+        to: user.email,
+        subject: 'MediQora - décision concernant votre inscription',
+        html: htmlContent,
+      });
+
+      if (!emailSent) {
+        this.logger.warn(
+          `⚠️ Impossible d'envoyer l'e-mail de rejet à ${user.email} (aucun provider email actif)`,
+        );
+        return;
+      }
+
+      this.logger.log(`Email de rejet envoyé à ${user.email}`);
+    } catch (err) {
+      this.logger.error("Échec de l'envoi de l'e-mail de rejet:", err);
+    }
+  }
+
   /** Réenvoie l'email de vérification si non vérifié */
   async resendVerificationEmail(email: string): Promise<void> {
     const user = await this.userService.findByEmail(email);
