@@ -466,7 +466,7 @@ export class OwnerControlService {
    * ✅ NOUVELLE MÉTHODE: Afficher toutes les structures avec leurs données
    */
   async getStructures(params: {
-    status?: 'all' | 'active' | 'deleted';
+    status?: 'all' | 'active' | 'deleted' | 'pending_approval' | 'approved' | 'rejected';
     search?: string;
     page?: number;
     limit?: number;
@@ -496,6 +496,12 @@ export class OwnerControlService {
       );
     } else if (status === 'deleted') {
       query = query.andWhere('u.isDeleted = :isDeleted', { isDeleted: true });
+    } else if (status === 'pending_approval') {
+      query = query.andWhere('u.approvalStatus = :approvalStatus', { approvalStatus: ApprovalStatus.PENDING_APPROVAL });
+    } else if (status === 'approved') {
+      query = query.andWhere('u.approvalStatus = :approvalStatus', { approvalStatus: ApprovalStatus.APPROVED });
+    } else if (status === 'rejected') {
+      query = query.andWhere('u.approvalStatus = :approvalStatus', { approvalStatus: ApprovalStatus.REJECTED });
     }
 
     // Filtrer par recherche
