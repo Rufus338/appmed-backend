@@ -150,6 +150,26 @@ describe('UserService', () => {
     );
   });
 
+  it('should find a user by email even if the account is not active yet', async () => {
+    const structure = {
+      id: 2,
+      email: 'structure@mediqora.org',
+      isActive: false,
+      isDeleted: false,
+    } as any;
+
+    jest
+      .spyOn(repository, 'findOne')
+      .mockResolvedValueOnce(structure);
+
+    const result = await service.findByEmail('Structure@mediqora.org');
+
+    expect(repository.findOne).toHaveBeenCalledWith({
+      where: { email: 'structure@mediqora.org', isDeleted: false },
+    });
+    expect(result).toBe(structure);
+  });
+
   describe('create', () => {
     it('should create a new user successfully with PENDING_APPROVAL status', async () => {
       const createUserDto: CreateUserDto = {

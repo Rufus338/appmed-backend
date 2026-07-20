@@ -147,8 +147,10 @@ export class UserService {
       return null;
     }
 
+    // Ne pas filtrer sur isActive ici : l'email de vérification doit pouvoir
+    // être envoyé à un compte approuvé mais pas encore activé.
     return this.userRepo.findOne({
-      where: { email: normalizedEmail, isActive: true, isDeleted: false },
+      where: { email: normalizedEmail, isDeleted: false },
     });
   }
 
