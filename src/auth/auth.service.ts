@@ -206,13 +206,12 @@ export class AuthService {
   async login(dto: LoginDto) {
     const user = await this.validateUser(dto.email, dto.password);
 
-    if (!user.isActive || user.isDeleted) {
+    // ✅ Vérifier d'abord la suppression logique
+    if (user.isDeleted) {
       this.logger.warn(
-        `Tentative de connexion pour un utilisateur inactif/supprimé: ${dto.email}`,
+        `Tentative de connexion pour un utilisateur supprimé: ${dto.email}`,
       );
-      throw new UnauthorizedException(
-        'Compte utilisateur inactif ou supprimé.',
-      );
+      throw new UnauthorizedException('Compte utilisateur supprimé.');
     }
 
     // ✅ PHASE 2: Bloquer selon le statut d'approbation
@@ -242,6 +241,16 @@ export class AuthService {
       );
       throw new UnauthorizedException(
         'Veuillez vérifier votre adresse email avant de vous connecter. Consultez votre boîte mail.',
+      );
+    }
+
+    // ✅ Vérification finale d'activité (normalement true après vérification email)
+    if (!user.isActive) {
+      this.logger.warn(
+        `Tentative de connexion pour un utilisateur inactif: ${dto.email}`,
+      );
+      throw new UnauthorizedException(
+        'Compte utilisateur inactif. Veuillez contacter le support.',
       );
     }
 

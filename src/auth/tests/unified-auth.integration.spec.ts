@@ -8,7 +8,7 @@ import { UserService } from '../../user/user.service';
 import { StaffService } from '../../staff/staff.service';
 import { HashService } from '../../security/hash.service';
 import { Staff, StaffRole } from '../../staff/staff.entity';
-import { User, UserRole } from '../../user/user.entity';
+import { User, UserRole, ApprovalStatus } from '../../user/user.entity';
 import { LoginDto } from '../dto/login.dto';
 import { UnauthorizedException } from '@nestjs/common';
 
@@ -29,6 +29,8 @@ describe("🔄 Authentification Unifiée - Tests d'Intégration", () => {
     role: UserRole.USER,
     isActive: true,
     isDeleted: false,
+    emailVerified: true,
+    approvalStatus: ApprovalStatus.APPROVED,
     isTwoFactorEnabled: false,
   } as User;
 
@@ -432,7 +434,13 @@ describe("🔄 Authentification Unifiée - Tests d'Intégration", () => {
 
     it('should reject user login when user account is inactive', async () => {
       // Arrange
-      const inactiveUser = { ...mockUser, isActive: false, generatePublicId: jest.fn() };
+      const inactiveUser = {
+        ...mockUser,
+        isActive: false,
+        emailVerified: true,
+        approvalStatus: ApprovalStatus.APPROVED,
+        generatePublicId: jest.fn(),
+      };
       const loginDto: LoginDto = {
         email: 'inactive@example.com',
         password: 'password123',
@@ -447,7 +455,7 @@ describe("🔄 Authentification Unifiée - Tests d'Intégration", () => {
         UnauthorizedException,
       );
       await expect(enhancedAuthService.unifiedLogin(loginDto)).rejects.toThrow(
-        'Compte utilisateur inactif ou supprimé',
+        'Compte utilisateur inactif',
       );
     });
 

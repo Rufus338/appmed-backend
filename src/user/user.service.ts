@@ -158,8 +158,10 @@ export class UserService {
    * Trouver un utilisateur par ID
    */
   async findUserById(id: number): Promise<User | null> {
+    // Ne pas filtrer sur isActive ici : un compte approuvé mais pas encore
+    // activé (email non vérifié) doit pouvoir être retrouvé pour la vérification d'email.
     const user = await this.userRepo.findOne({
-      where: { id, isActive: true, isDeleted: false },
+      where: { id, isDeleted: false },
     });
 
     if (!user) {

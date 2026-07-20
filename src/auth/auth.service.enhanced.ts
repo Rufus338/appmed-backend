@@ -7,7 +7,7 @@ import { UserService } from '../user/user.service';
 import { StaffService } from '../staff/staff.service';
 import { HashService } from '../security/hash.service';
 import { LoginDto } from './dto/login.dto';
-import { User } from '../user/user.entity';
+import { User, ApprovalStatus } from '../user/user.entity';
 import { Staff } from '../staff/staff.entity';
 
 export interface UnifiedAuthResponse {
@@ -314,12 +314,53 @@ export class EnhancedAuthService {
       throw new UnauthorizedException('Mot de passe incorrect');
     }
 
-    // Vérifier que l'utilisateur est actif
-    if (!user.isActive || user.isDeleted) {
+    // Vérifier que le compte n'est pas supprimé logiquement
+    if (user.isDeleted) {
       this.logger.warn(
-        `Tentative de connexion pour un utilisateur inactif/supprimé: ${user.email}`,
+        `Tentative de connexion pour un utilisateur supprimé: ${user.email}`,
       );
-      throw new UnauthorizedException('Compte utilisateur inactif ou supprimé');
+      throw new UnauthorizedException('Compte utilisateur supprimé.');
+    }
+
+    // Vérifier le statut d'approbation
+    if (
+      user.approvalStatus &&
+      user.approvalStatus === ApprovalStatus.PENDING_APPROVAL
+    ) {
+      this.logger.warn(
+        `Tentative de connexion avec compte en attente d'approbation: ${user.email}`,
+      );
+      throw new UnauthorizedException(
+        'Votre compte est en attente de validation par notre équipe. Vous recevrez un email une fois votre compte approuvé.',
+      );
+    }
+
+    if (user.approvalStatus && user.approvalStatus === ApprovalStatus.REJECTED) {
+      this.logger.warn(
+        `Tentative de connexion avec compte rejeté: ${user.email}`,
+      );
+      throw new UnauthorizedException(
+        "Votre compte a été rejeté. Veuillez contacter le support pour plus d'informations.",
+      );
+    }
+
+    if (!user.emailVerified) {
+      this.logger.warn(
+        `Tentative de connexion avec email non vérifié: ${user.email}`,
+      );
+      throw new UnauthorizedException(
+        'Veuillez vérifier votre adresse email avant de vous connecter. Consultez votre boîte mail.',
+      );
+    }
+
+    // Vérification finale d'activité (normalement true après vérification email)
+    if (!user.isActive) {
+      this.logger.warn(
+        `Tentative de connexion pour un utilisateur inactif: ${user.email}`,
+      );
+      throw new UnauthorizedException(
+        'Compte utilisateur inactif. Veuillez contacter le support.',
+      );
     }
 
     // Gérer l'authentification à deux facteurs si activée

@@ -127,7 +127,7 @@ describe('AuthService', () => {
   });
 
   describe('signup', () => {
-    it('should create user and send verification email', async () => {
+    it('should create user without sending verification email (différé après approbation)', async () => {
       const createUserDto = {
         email: 'test@example.com',
         password: 'Test1234@pass',
@@ -153,37 +153,12 @@ describe('AuthService', () => {
 
       expect(result).toEqual(mockUser);
       expect(userService.create).toHaveBeenCalledWith(createUserDto);
-      expect(emailService.sendVerificationEmail).toHaveBeenCalledWith(
-        mockUser.email,
-      );
+      // ✅ PHASE 2: L'email de vérification n'est plus envoyé à l'inscription,
+      // il est différé après l'approbation manuelle par un admin.
+      expect(emailService.sendVerificationEmail).not.toHaveBeenCalled();
+      // ✅ La notification de création de compte est toujours envoyée
       expect(notificationService.createNotification).toHaveBeenCalled();
       expect(auditService.logAsync).toHaveBeenCalled();
-    });
-
-    it('should not fail if email sending fails', async () => {
-      const createUserDto = {
-        email: 'test@example.com',
-        password: 'Test1234@pass',
-        username: 'testuser',
-        country: 'CD',
-        city: 'Kinshasa',
-        legalName: 'Test Structure',
-        registrationNumber: 'REG-001',
-        structureType: 'HOSPITAL' as any,
-        legalForm: 'SARL' as any,
-        address: '123 Test Street',
-        phone: '+243900000000',
-      };
-
-      userService.create.mockResolvedValue(mockUser as any);
-      emailService.sendVerificationEmail.mockRejectedValue(
-        new Error('Email failed'),
-      );
-
-      const result = await service.signup(createUserDto);
-
-      expect(result).toEqual(mockUser);
-      expect(emailService.sendVerificationEmail).toHaveBeenCalled();
     });
   });
 
