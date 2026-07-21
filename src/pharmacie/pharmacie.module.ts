@@ -29,12 +29,16 @@ import { LotMedicament } from './lot-medicament.entity';
 import { Depot } from './depot.entity';
 import { LigneOrdonnance } from './ligne-ordonnance.entity';
 import { MouvementStockHistorique } from './mouvement-historique.entity';
+// Phase 1 — Transferts
+import { TransfertStock } from './transfert-stock.entity';
 // Phase 2-3 — Entités supplémentaires
 import { AlerteStock } from './alerte-stock.entity';
 import { SubstitutionMedicament } from './substitution.entity';
 // Phase 0 — Services
 import { LotService } from './services/lot.service';
 import { DepotService } from './services/depot.service';
+// Phase 1 — Services
+import { TransfertService } from './services/transfert.service';
 // Phase 2 — Services
 import { OrdonnancePharmacieService } from './services/ordonnance-pharmacie.service';
 import { SubstitutionService } from './services/substitution.service';
@@ -45,6 +49,8 @@ import { StupefiantService } from './services/stupefiant.service';
 // Phase 0 — Contrôleurs
 import { LotController } from './controllers/lot.controller';
 import { DepotController } from './controllers/depot.controller';
+// Phase 1 — Contrôleurs
+import { TransfertController } from './controllers/transfert.controller';
 // Phase 2-3 — Contrôleurs
 import { OrdonnancePharmacieController } from './controllers/ordonnance-pharmacie.controller';
 import { SubstitutionController } from './controllers/substitution.controller';
@@ -76,6 +82,8 @@ import { Patient } from '../patient/patient.entity';
       Depot,
       LigneOrdonnance,
       MouvementStockHistorique,
+      // Phase 1 — Transferts
+      TransfertStock,
       // Phase 2-3 — Entités supplémentaires
       AlerteStock,
       SubstitutionMedicament,
@@ -97,6 +105,8 @@ import { Patient } from '../patient/patient.entity';
     // Phase 0
     LotController,
     DepotController,
+    // Phase 1
+    TransfertController,
     // Phase 2-3
     OrdonnancePharmacieController,
     SubstitutionController,
@@ -108,6 +118,8 @@ import { Patient } from '../patient/patient.entity';
     // Phase 0
     LotService,
     DepotService,
+    // Phase 1
+    TransfertService,
     // Phase 2
     OrdonnancePharmacieService,
     SubstitutionService,
@@ -121,6 +133,7 @@ import { Patient } from '../patient/patient.entity';
     PharmacyGuard,
     LotService,
     DepotService,
+    TransfertService,
     OrdonnancePharmacieService,
     SubstitutionService,
     AlertePharmacieService,

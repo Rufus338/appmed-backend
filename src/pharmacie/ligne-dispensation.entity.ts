@@ -9,6 +9,7 @@ import {
 } from 'typeorm';
 import { Dispensation } from './dispensation.entity';
 import { Medicament } from './medicament.entity';
+import { LotMedicament } from './lot-medicament.entity';
 
 @Entity('ligne_dispensation')
 export class LigneDispensation {
@@ -28,6 +29,14 @@ export class LigneDispensation {
 
   @Column({ name: 'medicament_id' })
   medicamentId!: number;
+
+  // Phase 1 — Lot utilisé pour cette dispensation (FEFO)
+  @ManyToOne(() => LotMedicament, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'lot_medicament_id' })
+  lotMedicament?: LotMedicament;
+
+  @Column({ name: 'lot_medicament_id', nullable: true })
+  lotMedicamentId?: number;
 
   // Quantités
   @Column({ type: 'int' })

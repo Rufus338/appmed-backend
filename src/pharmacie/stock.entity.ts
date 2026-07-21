@@ -11,11 +11,13 @@ import {
   Check,
 } from 'typeorm';
 import { Medicament } from './medicament.entity';
+import { Depot } from './depot.entity';
 import { User } from '../user/user.entity';
 
 @Entity('stock')
 @Unique('UQ_stock_medicament_user', ['medicament', 'user'])
 @Index('IDX_stock_user_quantite', ['user', 'quantiteDisponible'])
+@Index('IDX_stock_depot', ['depot'])
 export class Stock {
   @PrimaryGeneratedColumn()
   id!: number;
@@ -33,6 +35,14 @@ export class Stock {
 
   @Column({ name: 'user_id' })
   userId!: number;
+
+  // Phase 1 — Dépôt (multi-site). NULL = comportement legacy (stock global).
+  @ManyToOne(() => Depot, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'depot_id' })
+  depot?: Depot;
+
+  @Column({ name: 'depot_id', nullable: true })
+  depotId?: number;
 
   // Quantités
   @Column({ type: 'int', default: 0 })
@@ -55,6 +65,7 @@ export class Stock {
   @Column({ length: 100, nullable: true })
   emplacement?: string;
 
+  // ⚠️ Legacy — conservé pour compatibilité arrière (Phase 1+)
   @Column({ length: 50, nullable: true })
   lot?: string;
 
