@@ -375,6 +375,7 @@ export class EnhancedAuthService {
     // Générer le token user standard
     const payload = {
       sub: user.id, // User ID
+      userId: user.id, // ✅ Inclure userId pour compatibilité avec les guards (PharmacyGuard, etc.)
       email: user.email,
       role: user.role,
       type: 'user', // Type discriminant

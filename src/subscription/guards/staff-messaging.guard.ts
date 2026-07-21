@@ -11,10 +11,13 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import { SubscriptionService } from '../subscription.service';
 import { TrackingService } from '../tracking.service';
 import { SubscriptionStatus } from '../subscription.entity';
 import { getPlanConfig } from '../subscription-plan.config';
+import { User } from '../../user/user.entity';
 
 export const REQUIRE_STAFF_MESSAGING_ACCESS_KEY = 'requireStaffMessagingAccess';
 
@@ -34,6 +37,8 @@ export class StaffMessagingGuard implements CanActivate {
     private reflector: Reflector,
     private subscriptionService: SubscriptionService,
     private trackingService: TrackingService,
+    @InjectRepository(User)
+    private readonly userRepository: Repository<User>,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -49,11 +54,45 @@ export class StaffMessagingGuard implements CanActivate {
     const request = context.switchToHttp().getRequest();
     const user = request.user;
 
-    if (!user || !user.userId) {
-      throw new ForbiddenException('Utilisateur non authentifié');
+    // Résoudre le userId de la structure (owner) de manière robuste
+    let userId = user?.userId;
+
+    // Fallback 1: via structureId (UUID → User.id)
+    if (!userId && user?.structureId) {
+      try {
+        const owner = await this.userRepository.findOne({
+          where: { publicId: user.structureId },
+          select: ['id'],
+        });
+        userId = owner?.id;
+      } catch {
+        this.logger.warn(
+          `[StaffMessagingGuard] Impossible de résoudre userId depuis structureId: ${user.structureId}`,
+        );
+      }
     }
 
-    const userId = user.userId;
+    // Fallback 2: via membership.structureId
+    if (!userId && user?.membership?.structureId) {
+      try {
+        const owner = await this.userRepository.findOne({
+          where: { publicId: user.membership.structureId },
+          select: ['id'],
+        });
+        userId = owner?.id;
+      } catch {
+        this.logger.warn(
+          `[StaffMessagingGuard] Impossible de résoudre userId depuis membership.structureId: ${user.membership.structureId}`,
+        );
+      }
+    }
+
+    if (!userId) {
+      this.logger.warn(
+        `[StaffMessagingGuard] userId introuvable pour user sub=${user?.sub}, type=${user?.type}`,
+      );
+      throw new ForbiddenException('Utilisateur non authentifié');
+    }
     const subscription =
       await this.subscriptionService.getOrCreateDefaultSubscription(userId);
 

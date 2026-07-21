@@ -172,21 +172,25 @@ export class SecureAuthGuard implements CanActivate {
         payload.type === 'user' ||
         (!payload.membershipId && typeof payload.sub !== 'string')
       ) {
+        // ✅ S'assurer que userId est toujours défini (fallback sur sub si nécessaire)
+        const resolvedUserId = payload.userId ?? (typeof payload.sub === 'number' ? payload.sub : undefined);
+        const resolvedStructureId = payload.structureId ?? resolvedUserId;
+
         this.logger.log(
-          `[SecureAuthGuard] ✅ OWNER BYPASS - userId: ${payload.userId}, structureId: ${payload.structureId}, type: ${payload.type}`,
+          `[SecureAuthGuard] ✅ OWNER BYPASS - userId: ${resolvedUserId}, structureId: ${resolvedStructureId}, type: ${payload.type}`,
         );
         request.user = {
           sub: String(payload.sub),
-          userId: payload.userId,
+          userId: resolvedUserId,
           email: payload.email,
           role: payload.role,
           type: payload.type || 'user',
-          structureId: payload.structureId, // UUID publicId pour getUserIdFromStructureId
+          structureId: resolvedStructureId, // UUID publicId pour getUserIdFromStructureId
           isOwner: true, // flag spécial : propriétaire de la structure
           identity: null,
           membership: {
             // Objet synthétique pour compatibilité avec les controllers
-            structureId: payload.structureId,
+            structureId: resolvedStructureId,
             status: 'ACTIVE',
             isOwner: true, // ✅ Flag pour détection facile dans les services
             isCurrentlyActive: () => true,
