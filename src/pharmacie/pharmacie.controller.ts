@@ -24,18 +24,12 @@ import { DispenserDto } from './dto/dispenser.dto';
 import { CreateEntreeDto } from './dto/create-entree.dto';
 import {
   RequiredRoles,
-  RoleBasedGuard,
 } from '../security/guards/role-based.guard';
-import { SecureAuthGuard } from '../security/guards/secure-auth.guard';
-import { MembershipGuard } from '../staff/guards/membership.guard';
-import { TenantIsolationGuard } from '../common/guards/tenant-isolation.guard';
 import {
   RequireDepartmentScope,
-  DepartmentScopeGuard,
 } from '../staff/guards/department-scope.guard';
-import { GetIdentity } from '../auth/decorators/get-identity.decorator';
+import { UseStaffGuards } from '../staff/decorators/use-staff-guards.decorator';
 import { GetMembership } from '../staff/decorators/get-membership.decorator';
-import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { StaffRole } from '../staff/entities/membership-role.entity';
 import {
@@ -49,19 +43,12 @@ import {
   DISPENSATION_READ_ROLES,
 } from '../staff/permissions/role-groups';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
-import { PharmacyGuard } from '../subscription/guards/pharmacy.guard';
-import { RequirePharmacyAccess } from '../subscription/guards/pharmacy.guard';
+import { PharmacyGuard, RequirePharmacyAccess } from '../subscription/guards/pharmacy.guard';
 
 @ApiTags('Pharmacie')
 @ApiBearerAuth('JWT')
-@UseGuards(
-  SecureAuthGuard,
-  MembershipGuard,
-  TenantIsolationGuard,
-  DepartmentScopeGuard,
-  RoleBasedGuard,
-  PharmacyGuard,
-)
+@UseStaffGuards()
+@UseGuards(PharmacyGuard)
 @RequirePharmacyAccess()
 @Controller('pharmacie')
 export class PharmacieController {

@@ -9,6 +9,7 @@ import {
   ExecutionContext,
   ForbiddenException,
   Logger,
+  SetMetadata,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -23,11 +24,10 @@ export const REQUIRE_PHARMACY_ACCESS_KEY = 'requirePharmacyAccess';
 
 /**
  * Décorateur pour marquer une route comme nécessitant l'accès au module Pharmacy
+ * ✅ Utilise un import statique (pas de require() runtime fragile)
  */
-export const RequirePharmacyAccess = () => {
-  const { SetMetadata } = require('@nestjs/common');
-  return SetMetadata(REQUIRE_PHARMACY_ACCESS_KEY, true);
-};
+export const RequirePharmacyAccess = () =>
+  SetMetadata(REQUIRE_PHARMACY_ACCESS_KEY, true);
 
 @Injectable()
 export class PharmacyGuard implements CanActivate {
@@ -55,9 +55,26 @@ export class PharmacyGuard implements CanActivate {
     const user = request.user;
 
     // Résoudre le userId de la structure (owner) de manière robuste
+    // ✅ Priorité 1: request.user.userId (défini par SecureAuthGuard depuis le JWT)
     let userId = user?.userId;
 
-    // Fallback 1: si userId pas directement disponible, essayer via structureId (UUID → User.id)
+    // ✅ Fallback 1: request.userId top-level (défini par TenantIsolationGuard)
+    if (!userId && typeof request.userId === 'number') {
+      userId = request.userId;
+      this.logger.debug(
+        `[PharmacyGuard] userId résolu via request.userId (top-level): ${userId}`,
+      );
+    }
+
+    // ✅ Fallback 2: request.tenantId (alias défini par TenantIsolationGuard)
+    if (!userId && typeof request.tenantId === 'number') {
+      userId = request.tenantId;
+      this.logger.debug(
+        `[PharmacyGuard] userId résolu via request.tenantId: ${userId}`,
+      );
+    }
+
+    // Fallback 3: si userId pas directement disponible, essayer via structureId (UUID → User.id)
     if (!userId && user?.structureId) {
       try {
         const owner = await this.userRepository.findOne({
@@ -65,6 +82,11 @@ export class PharmacyGuard implements CanActivate {
           select: ['id'],
         });
         userId = owner?.id;
+        if (userId) {
+          this.logger.debug(
+            `[PharmacyGuard] userId résolu via user.structureId (UUID lookup): ${userId}`,
+          );
+        }
       } catch {
         this.logger.warn(
           `[PharmacyGuard] Impossible de résoudre userId depuis structureId: ${user.structureId}`,
@@ -72,7 +94,7 @@ export class PharmacyGuard implements CanActivate {
       }
     }
 
-    // Fallback 2: via membership.structureId (pour staff legacy sans userId direct)
+    // Fallback 4: via membership.structureId (pour staff legacy sans userId direct)
     if (!userId && user?.membership?.structureId) {
       try {
         const owner = await this.userRepository.findOne({
@@ -80,6 +102,11 @@ export class PharmacyGuard implements CanActivate {
           select: ['id'],
         });
         userId = owner?.id;
+        if (userId) {
+          this.logger.debug(
+            `[PharmacyGuard] userId résolu via membership.structureId (UUID lookup): ${userId}`,
+          );
+        }
       } catch {
         this.logger.warn(
           `[PharmacyGuard] Impossible de résoudre userId depuis membership.structureId: ${user.membership.structureId}`,
@@ -89,7 +116,8 @@ export class PharmacyGuard implements CanActivate {
 
     if (!userId) {
       this.logger.warn(
-        `[PharmacyGuard] userId introuvable pour user sub=${user?.sub}, type=${user?.type}`,
+        `[PharmacyGuard] userId introuvable - sub=${user?.sub}, type=${user?.type}, ` +
+        `request.userId=${request.userId}, request.tenantId=${request.tenantId}`,
       );
       throw new ForbiddenException('Utilisateur non authentifié');
     }
