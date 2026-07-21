@@ -24,6 +24,17 @@ import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { SubscriptionModule } from '../subscription/subscription.module';
 import { PharmacyGuard } from '../subscription/guards/pharmacy.guard';
+// Phase 0 — Nouvelles entités
+import { LotMedicament } from './lot-medicament.entity';
+import { Depot } from './depot.entity';
+import { LigneOrdonnance } from './ligne-ordonnance.entity';
+import { MouvementStockHistorique } from './mouvement-historique.entity';
+// Phase 0 — Nouveaux services
+import { LotService } from './services/lot.service';
+import { DepotService } from './services/depot.service';
+// Phase 0 — Nouveaux contrôleurs
+import { LotController } from './controllers/lot.controller';
+import { DepotController } from './controllers/depot.controller';
 
 @Module({
   imports: [
@@ -42,17 +53,39 @@ import { PharmacyGuard } from '../subscription/guards/pharmacy.guard';
       User,
       Identity,
       StaffMembership,
+      // Phase 0 — Nouvelles entités
+      LotMedicament,
+      Depot,
+      LigneOrdonnance,
+      MouvementStockHistorique,
     ]),
     forwardRef(() => StaffModule),
-    forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
+    forwardRef(() => SecurityModule),
     forwardRef(() => SubscriptionModule),
     AuditModule,
     PaginationModule,
     CurrencyModule,
     CacheModule.register(),
   ],
-  controllers: [PharmacieController],
-  providers: [PharmacieService, PharmacyGuard],
-  exports: [PharmacieService, PharmacyGuard],
+  controllers: [
+    PharmacieController,
+    // Phase 0 — Nouveaux contrôleurs
+    LotController,
+    DepotController,
+  ],
+  providers: [
+    PharmacieService,
+    PharmacyGuard,
+    // Phase 0 — Nouveaux services
+    LotService,
+    DepotService,
+  ],
+  exports: [
+    PharmacieService,
+    PharmacyGuard,
+    // Phase 0 — Exports pour les autres modules
+    LotService,
+    DepotService,
+  ],
 })
 export class PharmacieModule {}
