@@ -94,4 +94,7 @@ const dataSourceOptions: DataSourceOptions = {
   },
 };
 
-export const AppDataSource = new DataSource(dataSourceOptions);
+const AppDataSource = new DataSource(dataSourceOptions);
+
+// ✅ TypeORM CLI (-d flag) requires exactly ONE DataSource export = default
+export default AppDataSource;
