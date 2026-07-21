@@ -1,7 +1,15 @@
-# � Guide utilisateur — Pharmacie MediQora
+# 💊 Guide utilisateur — Pharmacie MediQora v2.1
 
 > **Conçu pour des pharmaciens, pas des informaticiens.**  
 > L'objectif : traiter plus de patients en moins de clics, sans erreur.
+
+**🆕 Nouveautés v2.1 (Juillet 2026) :**
+- File de Travail connectée aux vraies données (plus de mock)
+- Validation ordonnance : 1 clic
+- Dispensation : 1 clic, lot FEFO automatique
+- Pagination sur lots et alertes
+- Transferts inter-dépôts transactionnels
+- Facturation automatique à chaque dispensation
 
 ---
 

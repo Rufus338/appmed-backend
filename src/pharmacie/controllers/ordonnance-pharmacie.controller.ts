@@ -1,87 +1,44 @@
-import {
-  Controller,
-  Get,
-  Patch,
-  Param,
-  Body,
-  ParseIntPipe,
-} from '@nestjs/common';
-import { ApiBearerAuth, ApiTags, ApiOperation } from '@nestjs/swagger';
+import { Controller, Get, Patch, Param, Body, Query, ParseIntPipe, UseInterceptors } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import { OrdonnancePharmacieService } from '../services/ordonnance-pharmacie.service';
 import { ValidationOrdonnanceDto } from '../dto/validation-ordonnance.dto';
 import { UseStaffGuards } from '../../staff/decorators/use-staff-guards.decorator';
-import { GetMembership } from '../../staff/decorators/get-membership.decorator';
-import { StaffMembership } from '../../staff/entities/staff-membership.entity';
-import { LegacyCompatibilityService } from '../../staff/services/legacy-compatibility.service';
 import { RequiredRoles } from '../../security/guards/role-based.guard';
 import { DISPENSATION_READ_ROLES } from '../../staff/permissions/role-groups';
+import { ResolveUserIdInterceptor } from '../interceptors/resolve-user-id.interceptor';
+import { ResolvedUserId } from '../decorators/resolved-user-id.decorator';
 
 @ApiTags('Pharmacie - Ordonnances')
 @ApiBearerAuth('JWT')
 @UseStaffGuards()
+@UseInterceptors(ResolveUserIdInterceptor)
 @Controller('pharmacie/ordonnances')
 export class OrdonnancePharmacieController {
-  constructor(
-    private readonly ordonnancePharmacieService: OrdonnancePharmacieService,
-    private readonly legacyService: LegacyCompatibilityService,
-  ) {}
+  constructor(private readonly service: OrdonnancePharmacieService) {}
 
   @Get()
   @RequiredRoles(...DISPENSATION_READ_ROLES)
-  @ApiOperation({ summary: 'Ordonnances en attente de validation' })
-  async getOrdonnances(@GetMembership() membership: StaffMembership) {
-    const userId = await this.legacyService.getUserIdFromStructureId(
-      membership.structureId,
-    );
-    return this.ordonnancePharmacieService.getOrdonnancesEnAttente(userId);
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  async getOrdonnances(@ResolvedUserId() userId: number) {
+    return this.service.getOrdonnancesEnAttente(userId);
   }
 
   @Get(':id')
   @RequiredRoles(...DISPENSATION_READ_ROLES)
-  @ApiOperation({ summary: 'Détail d\'une ordonnance (vue pharmacie)' })
-  async getOrdonnance(
-    @Param('id', ParseIntPipe) id: number,
-    @GetMembership() membership: StaffMembership,
-  ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(
-      membership.structureId,
-    );
-    return this.ordonnancePharmacieService.getOrdonnanceDetail(id, userId);
+  async getOrdonnance(@Param('id', ParseIntPipe) id: number, @ResolvedUserId() userId: number) {
+    return this.service.getOrdonnanceDetail(id, userId);
   }
 
   @Patch(':ligneId/valider')
   @RequiredRoles(...DISPENSATION_READ_ROLES)
-  @ApiOperation({ summary: 'Valider une ligne d\'ordonnance' })
-  async validerLigne(
-    @Param('ligneId', ParseIntPipe) ligneId: number,
-    @Body() dto: ValidationOrdonnanceDto,
-    @GetMembership() membership: StaffMembership,
-  ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(
-      membership.structureId,
-    );
-    return this.ordonnancePharmacieService.validerLigne(
-      ligneId,
-      userId,
-      dto.commentaire,
-    );
+  async validerLigne(@Param('ligneId', ParseIntPipe) id: number, @Body() dto: ValidationOrdonnanceDto, @ResolvedUserId() userId: number) {
+    return this.service.validerLigne(id, userId, dto.commentaire);
   }
 
   @Patch(':ligneId/refuser')
   @RequiredRoles(...DISPENSATION_READ_ROLES)
-  @ApiOperation({ summary: 'Refuser une ligne d\'ordonnance' })
-  async refuserLigne(
-    @Param('ligneId', ParseIntPipe) ligneId: number,
-    @Body() dto: ValidationOrdonnanceDto,
-    @GetMembership() membership: StaffMembership,
-  ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(
-      membership.structureId,
-    );
-    return this.ordonnancePharmacieService.refuserLigne(
-      ligneId,
-      userId,
-      dto.commentaire || 'Refusé par le pharmacien',
-    );
+  async refuserLigne(@Param('ligneId', ParseIntPipe) id: number, @Body() dto: ValidationOrdonnanceDto, @ResolvedUserId() userId: number) {
+    return this.service.refuserLigne(id, userId, dto.commentaire || 'Refusé par le pharmacien');
   }
 }
