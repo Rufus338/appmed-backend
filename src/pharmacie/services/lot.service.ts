@@ -81,19 +81,26 @@ export class LotService {
 
   async getLots(
     userId: number,
-    filters?: { medicamentId?: number; depotId?: number; statut?: StatutLot },
-  ): Promise<LotMedicament[]> {
+    filters?: { medicamentId?: number; depotId?: number; statut?: StatutLot; page?: number; limit?: number },
+  ): Promise<{ items: LotMedicament[]; total: number; page: number; limit: number }> {
     const where: any = { userId };
-
     if (filters?.medicamentId) where.medicamentId = filters.medicamentId;
     if (filters?.depotId) where.depotId = filters.depotId;
     if (filters?.statut) where.statut = filters.statut;
 
-    return this.lotRepo.find({
+    const page = filters?.page || 1;
+    const limit = filters?.limit || 20;
+    const skip = (page - 1) * limit;
+
+    const [items, total] = await this.lotRepo.findAndCount({
       where,
       relations: ['medicament', 'depot'],
       order: { datePeremption: 'ASC' },
+      skip,
+      take: limit,
     });
+
+    return { items, total, page, limit };
   }
 
   async getLot(id: number, userId: number): Promise<LotMedicament> {

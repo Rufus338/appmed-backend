@@ -46,6 +46,7 @@ import { SubstitutionService } from './services/substitution.service';
 import { AlertePharmacieService } from './services/alerte-pharmacie.service';
 import { FacturationPharmacieService } from './services/facturation-pharmacie.service';
 import { StupefiantService } from './services/stupefiant.service';
+import { WorkQueueService } from './services/work-queue.service';
 // Phase 0 — Contrôleurs
 import { LotController } from './controllers/lot.controller';
 import { DepotController } from './controllers/depot.controller';
@@ -127,6 +128,7 @@ import { Patient } from '../patient/patient.entity';
     AlertePharmacieService,
     FacturationPharmacieService,
     StupefiantService,
+    WorkQueueService,
   ],
   exports: [
     PharmacieService,

@@ -29,9 +29,13 @@ export class AlerteController {
   @RequiredRoles(...STOCK_MANAGEMENT_ROLES)
   @ApiOperation({ summary: 'File d\'alertes pharmacie' })
   @ApiQuery({ name: 'acquittee', required: false, type: Boolean })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
   async getAlertes(
     @GetMembership() membership: StaffMembership,
     @Query('acquittee') acquittee?: string,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(
       membership.structureId,
@@ -39,6 +43,8 @@ export class AlerteController {
     return this.alerteService.getAlertes(
       userId,
       acquittee === 'true' || acquittee === '1' ? true : acquittee === 'false' || acquittee === '0' ? false : undefined,
+      page ? Number(page) : 1,
+      limit ? Number(limit) : 20,
     );
   }
 

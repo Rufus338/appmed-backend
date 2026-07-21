@@ -44,6 +44,7 @@ import {
 } from '../staff/permissions/role-groups';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
 import { PharmacyGuard, RequirePharmacyAccess } from '../subscription/guards/pharmacy.guard';
+import { WorkQueueService } from './services/work-queue.service';
 
 @ApiTags('Pharmacie')
 @ApiBearerAuth('JWT')
@@ -55,6 +56,7 @@ export class PharmacieController {
   constructor(
     private readonly pharmacieService: PharmacieService,
     private readonly legacyService: LegacyCompatibilityService,
+    private readonly workQueueService: WorkQueueService,
   ) {}
 
   // ========== MÉDICAMENTS ==========
@@ -416,6 +418,16 @@ export class PharmacieController {
       message: 'Top dispensations récupérées avec succès',
       data: top,
     };
+  }
+
+  // ========== WORK QUEUE ==========
+
+  @Get('work-queue')
+  @RequiredRoles(...DISPENSATION_READ_ROLES)
+  @ApiOperation({ summary: 'File de travail du pharmacien (ordonnances, préparations, alertes)' })
+  async getWorkQueue(@GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return this.workQueueService.getWorkQueue(userId);
   }
 
 }

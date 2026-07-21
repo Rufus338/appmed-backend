@@ -33,14 +33,22 @@ export class AlertePharmacieService {
   async getAlertes(
     userId: number,
     acquittee?: boolean,
-  ): Promise<AlerteStock[]> {
+    page: number = 1,
+    limit: number = 20,
+  ): Promise<{ items: AlerteStock[]; total: number; page: number; limit: number }> {
     const where: any = { userId };
     if (acquittee !== undefined) where.acquittee = acquittee;
-    return this.alerteRepo.find({
+    const skip = (page - 1) * limit;
+
+    const [items, total] = await this.alerteRepo.findAndCount({
       where,
       relations: ['medicament', 'depot'],
       order: { createdAt: 'DESC' },
+      skip,
+      take: limit,
     });
+
+    return { items, total, page, limit };
   }
 
   async acquitterAlerte(

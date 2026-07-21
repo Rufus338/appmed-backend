@@ -49,11 +49,15 @@ export class LotController {
   @ApiQuery({ name: 'medicamentId', required: false, type: Number })
   @ApiQuery({ name: 'depotId', required: false, type: Number })
   @ApiQuery({ name: 'statut', required: false })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
   async getLots(
     @GetMembership() membership: StaffMembership,
     @Query('medicamentId') medicamentId?: number,
     @Query('depotId') depotId?: number,
     @Query('statut') statut?: StatutLot,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(
       membership.structureId,
@@ -62,6 +66,8 @@ export class LotController {
       medicamentId: medicamentId ? Number(medicamentId) : undefined,
       depotId: depotId ? Number(depotId) : undefined,
       statut,
+      page: page ? Number(page) : 1,
+      limit: limit ? Number(limit) : 20,
     });
   }
 
