@@ -1,341 +1,208 @@
-# 📖 Guide d'utilisation — Module Pharmacie MediQora
+# � Guide utilisateur — Pharmacie MediQora
 
-> **Version :** 2.0 — Juillet 2026  
-> **Public :** Pharmaciens, Préparateurs, Médecins, Infirmiers, Administrateurs
-
----
-
-## 🎯 À quoi sert ce module ?
-
-Le module Pharmacie vous permet de gérer l'ensemble du circuit du médicament dans votre établissement :
-
-```
-Prescription → Validation → Dispensation → Traçabilité → Facturation
-```
-
-Tout est centralisé, tracé, et accessible en quelques clics.
+> **Conçu pour des pharmaciens, pas des informaticiens.**  
+> L'objectif : traiter plus de patients en moins de clics, sans erreur.
 
 ---
 
-## 🧭 Navigation
+## 🧠 Philosophie
 
-Le module Pharmacie se trouve dans le menu latéral sous **Pharmacie**. Il contient les onglets suivants :
-
-| Onglet | Rôle | Qui l'utilise ? |
-|---|---|---|
-| **Tableau de bord** | Vue d'ensemble | Tout le monde |
-| **Médicaments** | Catalogue | Pharmacien, Admin |
-| **Stocks** | Niveaux de stock | Pharmacien, Préparateur |
-| **Dispensations** | Délivrance aux patients | Pharmacien, Préparateur |
-| **Ordonnances** | Validation pharmaceutique | Pharmacien |
-| **Lots** | Traçabilité des lots | Pharmacien, Admin |
-| **Dépôts** | Gestion multi-sites | Admin |
-| **Transferts** | Mouvements entre dépôts | Pharmacien |
-| **Alertes** | Notifications stock/péremption | Pharmacien |
-| **Rapports** | Statistiques | Pharmacien, Admin |
-
----
-
-## 📊 Tableau de bord
-
-Le tableau de bord vous donne une vue instantanée de l'activité :
-
-- **Ordonnances en attente** — combien d'ordonnances doivent être validées
-- **Dispensations du jour** — combien de délivrances ont été faites aujourd'hui
-- **Alertes stock** — combien de médicaments sont en stock faible ou en rupture
-- **Top médicaments** — les médicaments les plus dispensés
-
-> 💡 **Astuce :** Consultez le tableau de bord chaque matin pour prioriser votre journée.
-
----
-
-## 💊 Médicaments
-
-### Lister les médicaments
-
-Allez dans l'onglet **Médicaments**. Vous voyez la liste de tous les médicaments de votre catalogue.
-
-- Utilisez la **barre de recherche** pour trouver un médicament par nom ou DCI
-- La liste est paginée — utilisez les flèches en bas pour naviguer
-
-### Ajouter un médicament
-
-1. Cliquez sur **+ Nouveau médicament**
-2. Remplissez les champs obligatoires :
-   - **Nom commercial** (ex : Doliprane)
-   - **DCI** (Dénomination Commune Internationale, ex : Paracétamol)
-   - **Forme** (comprimé, sirop, injectable...)
-   - **Dosage** (ex : 500 mg)
-3. Remplissez les champs optionnels : catégorie, voie d'administration, prix, code-barres
-4. Cochez **Prescription obligatoire** si le médicament nécessite une ordonnance
-5. Cochez **Stupéfiant** ou **Psychotrope** si applicable (traçabilité renforcée)
-6. Cliquez sur **Enregistrer**
-
-### Modifier ou supprimer
-
-- Cliquez sur un médicament pour voir ses détails
-- Utilisez le bouton **Modifier** pour changer ses informations
-- La suppression est réservée aux administrateurs
-
----
-
-## 📦 Stocks
-
-### Consulter les stocks
-
-L'onglet **Stocks** affiche pour chaque médicament :
-- La **quantité disponible**
-- La **quantité réservée** (en attente de dispensation)
-- Le **seuil minimum** d'alerte
-- L'**emplacement** dans la pharmacie
-- Le **dépôt** (si multi-dépôt activé)
-
-### Filtrer les stocks faibles
-
-Utilisez le filtre **Stock faible** pour voir uniquement les médicaments dont la quantité est passée sous le seuil minimum.
-
-### Définir un seuil d'alerte
-
-1. Cliquez sur un médicament dans la liste des stocks
-2. Définissez un **seuil minimum** (ex : 10 unités)
-3. Définissez un **seuil maximum** (optionnel, pour les commandes)
-4. Enregistrez
-
-> ⚠️ Quand le stock passe sous le seuil minimum, une **alerte** est générée automatiquement.
-
----
-
-## 🏥 Dispensations
-
-La dispensation, c'est le moment où vous délivrez un médicament à un patient.
-
-### Créer une dispensation
-
-1. Allez dans **Dispensations** → **+ Nouvelle dispensation**
-2. Sélectionnez le **patient**
-3. Si la dispensation est liée à une ordonnance, sélectionnez l'**ordonnance**
-4. Ajoutez les **lignes de dispensation** (médicament + quantité)
-5. Le système sélectionne automatiquement le **meilleur lot** (FEFO : péremption la plus proche)
-6. Cliquez sur **Créer**
-
-### Effectuer la dispensation
-
-Une fois la dispensation créée (statut EN_ATTENTE) :
-1. Vérifiez les médicaments préparés
-2. Cliquez sur **Dispenser**
-3. Confirmez
-
-> 🔒 **Stupéfiants :** La quantité délivrée ne peut pas dépasser la quantité prescrite. Une trace est enregistrée dans le registre.
-
-### Historique patient
-
-Pour voir tout l'historique des dispensations d'un patient :
-- Allez dans **Dispensations** → filtrez par **Patient**
-- Ou depuis la fiche patient → onglet **Pharmacie**
-
----
-
-## 📋 Ordonnances (Validation pharmaceutique)
-
-C'est ici que le pharmacien valide ou refuse les prescriptions des médecins.
-
-### Valider une ordonnance
-
-1. Allez dans l'onglet **Ordonnances**
-2. Vous voyez la liste des ordonnances en attente
-3. Cliquez sur **Détail** pour voir chaque ligne
-4. Pour chaque ligne :
-   - Cliquez sur ✅ **Valider** si le médicament, le dosage et la posologie sont corrects
-   - Cliquez sur ❌ **Refuser** si vous estimez qu'il y a un problème (contre-indication, interaction, dosage inapproprié...)
-5. En cas de refus, **un motif est obligatoire** — le médecin sera notifié
-
-> 💡 Le système vérifie automatiquement :
-> - Les stocks disponibles
-> - Les équivalents thérapeutiques (génériques)
-> - Les péremptions des lots
-
----
-
-## 🔢 Lots (Traçabilité)
-
-Un **lot** correspond à une réception physique de médicaments. Chaque lot a :
-- Un **numéro de lot** unique
-- Une **date de péremption**
-- Une **quantité disponible**
-- Un **dépôt** de stockage
-
-### Créer un lot
-
-1. Allez dans **Lots** → **+ Nouveau lot**
-2. Sélectionnez le **médicament**
-3. Sélectionnez le **dépôt** où il sera stocké
-4. Entrez le **numéro de lot** (inscrit sur l'emballage)
-5. Entrez la **quantité** reçue
-6. Entrez la **date de péremption**
-7. Entrez la **date de réception**
-8. Optionnel : prix d'achat, fournisseur
-9. Cliquez sur **Créer**
-
-### Rappel de lot
-
-Si un lot doit être retiré (défaut de fabrication, rappel fournisseur) :
-1. Trouvez le lot dans la liste
-2. Cliquez sur **Rappeler**
-3. Indiquez le **motif** du rappel
-4. Confirmez
-
-> 🚫 Un lot rappelé ne peut plus être dispensé.
-
-### FEFO automatique
-
-Lors d'une dispensation, le système choisit automatiquement le lot dont la **péremption est la plus proche** (FEFO : First Expired First Out). Si deux lots ont la même date, le plus ancien est choisi (FIFO). **Vous n'avez rien à faire.**
-
----
-
-## 🏗️ Dépôts (Multi-site)
-
-Si votre hôpital a plusieurs lieux de stockage (pharmacie centrale, dépôt des urgences, dépôt de pédiatrie...), vous pouvez les gérer ici.
-
-### Créer un dépôt
-
-1. Allez dans **Dépôts** → **+ Nouveau dépôt**
-2. Donnez un **nom** (ex : Pharmacie Centrale)
-3. Donnez un **code** (ex : PH-CENTRALE)
-4. Optionnel : **emplacement** (bâtiment, étage)
-5. Cliquez sur **Créer**
-
-> 💡 Un dépôt par défaut "Pharmacie Centrale" est créé automatiquement.
-
----
-
-## 🔄 Transferts (Inter-dépôts)
-
-Pour déplacer des médicaments d'un dépôt à un autre.
-
-### Créer un transfert
-
-1. Allez dans **Transferts** → **+ Nouveau transfert**
-2. Sélectionnez le **dépôt source** (celui qui envoie)
-3. Sélectionnez le **dépôt destination** (celui qui reçoit)
-4. Ajoutez les **lignes** (médicament + quantité + lot si applicable)
-5. Cliquez sur **Créer** (le transfert est en BROUILLON)
-
-### Valider un transfert
-
-1. Vérifiez le transfert
-2. Cliquez sur **Valider**
-3. Le système décrémente automatiquement le stock du dépôt source et incrémente le dépôt destination
-
-> 🔒 La validation est **transactionnelle** : tout réussit ou tout échoue.
-
----
-
-## 🚨 Alertes
-
-Les alertes sont générées automatiquement par le système :
-
-| Type | Déclencheur |
+| Principe | Application |
 |---|---|
-| **Stock faible** | Quantité disponible ≤ seuil minimum |
-| **Rupture** | Quantité disponible = 0 |
-| **Péremption proche** | Un lot périme dans moins de 30 jours |
-| **Lot rappelé** | Un lot a été marqué comme rappelé |
-
-### Gérer les alertes
-
-1. Allez dans l'onglet **Alertes**
-2. Les alertes non acquittées apparaissent en premier
-3. Pour acquitter une alerte, cliquez dessus
-4. L'alerte passe en "acquittée" avec votre nom et la date
+| **Moins de clics = moins d'erreurs** | Le logiciel décide, vous validez |
+| **1 écran pour 90% du travail** | La **File de Travail** centralise vos tâches quotidiennes |
+| **Les décisions automatiques** | FEFO, alerte interactions, substitutions : le système propose |
+| **Le complexe est masqué** | Catalogue, dépôts, rapports → paramètres d'administration |
+| **Wizards pour les opérations longues** | Réception, transfert, inventaire → guidé étape par étape |
 
 ---
 
-## 📈 Rapports
+## 🏠 L'écran principal : la File de Travail
 
-L'onglet **Rapports** vous donne trois vues :
+Quand vous ouvrez la pharmacie, vous voyez **un seul écran** divisé en trois colonnes :
 
-### Top médicaments
-Les médicaments les plus dispensés, par quantité.
+```
+┌──────────────────────────────────────────────────────────────────┐
+│  🔔 3 alertes stock    📋 5 ordonnances en attente               │
+├──────────────────┬──────────────────┬────────────────────────────┤
+│   À FAIRE        │   EN COURS       │   TERMINÉ AUJOURD'HUI      │
+│                  │                  │                            │
+│  📋 Ordo #1204   │  💊 Prep #56     │  ✅ Ordo #1201             │
+│  Dr. Mukadi      │  Patient Kasongo │  09:15 - Paracétamol       │
+│  Paracétamol     │  Paracétamol     │                            │
+│  Amoxicilline    │  500mg x20       │  ✅ Prep #54               │
+│  [Valider]       │  [Dispenser]     │  08:30 - Amoxicilline      │
+│                  │                  │                            │
+│  📋 Ordo #1205   │                  │  ✅ Transfert #12          │
+│  Dr. Kalonda     │                  │  07:45 - Urgences          │
+│  Ibuprofène      │                  │                            │
+│  [Valider]       │                  │                            │
+│                  │                  │                            │
+├──────────────────┴──────────────────┴────────────────────────────┤
+│  + Nouvelle dispensation    📦 Réception    🔄 Transfert          │
+└──────────────────────────────────────────────────────────────────┘
+```
 
-### Par service
-La consommation de médicaments ventilée par service hospitalier.
+### Ce que vous faites depuis cet écran :
 
-### Valorisation
-La valeur totale estimée de votre stock (prix d'achat × quantités disponibles).
+| Action | Combien de clics |
+|---|---|
+| Valider une prescription | **1 clic** (bouton Valider) |
+| Refuser une prescription | **2 clics** (Refuser → saisir le motif) |
+| Dispenser | **1 clic** (bouton Dispenser) |
+| Créer une dispensation rapide | **3 clics** (+ Nouvelle → patient → médicament → OK) |
+| Voir les alertes | **0 clic** (visibles en haut) |
+| Acquitter une alerte | **1 clic** |
+
+---
+
+## 📋 Colonne « À FAIRE »
+
+Tout ce qui attend votre action apparaît ici automatiquement :
+
+- **Ordonnances à valider** — prescrites par les médecins
+- **Préparations prêtes** — préparées, en attente de votre vérification
+
+Chaque carte montre :
+- Le nom du patient
+- Le médecin prescripteur
+- Les médicaments avec dosage
+- Un **bouton d'action** (Valider / Refuser / Dispenser)
+
+> 💡 **Rien à chercher, rien à filtrer.** Ce qui doit être fait apparaît ici.
+
+---
+
+## ✅ Colonne « TERMINÉ AUJOURD'HUI »
+
+L'historique de votre journée. Pour retrouver rapidement ce qui a été fait et par qui.
+
+---
+
+## ➕ Barre d'actions rapides
+
+| Bouton | Usage |
+|---|---|
+| **+ Nouvelle dispensation** | Médicament sans ordonnance (vente libre) |
+| **📦 Réception** | Wizard de réception de livraison |
+| **🔄 Transfert** | Wizard de transfert inter-dépôts |
+
+---
+
+## 🧙 Wizards (opérations guidées)
+
+### 📦 Réceptionner une livraison
+
+```
+Étape 1 → Scanner ou sélectionner le bon de livraison
+Étape 2 → Scanner les codes-barres ou saisir les quantités
+Étape 3 → Vérification automatique (quantités, péremptions, prix)
+Étape 4 → Confirmation → lots créés, stock mis à jour
+```
+
+> 🤖 Le système crée les lots, détecte les anomalies (péremption trop courte, prix incohérent) et vous alerte.
+
+### 🔄 Transférer des médicaments
+
+```
+Étape 1 → Sélectionner dépôt source et destination
+Étape 2 → Scanner ou sélectionner les médicaments
+Étape 3 → Confirmation → stocks ajustés automatiquement
+```
+
+### 🔍 Inventaire
+
+```
+Étape 1 → Sélectionner le dépôt
+Étape 2 → Scanner chaque médicament présent
+Étape 3 → Le système compare avec le stock théorique
+Étape 4 → Valider ou corriger les écarts
+```
+
+---
+
+## 🤖 Ce que le système fait automatiquement
+
+| Décision automatique | Déclencheur |
+|---|---|
+| **Choix du lot (FEFO)** | À chaque dispensation — lot le plus proche de la péremption |
+| **Alerte interaction** | Deux médicaments prescrits incompatibles → badge rouge |
+| **Alerte allergie** | Patient allergique au médicament prescrit → badge rouge |
+| **Alerte péremption** | Lot périme dans moins de 30 jours → notification |
+| **Alerte stock faible** | Quantité sous le seuil → badge orange |
+| **Proposition substitution** | Médicament en rupture → suggestion d'équivalent |
+| **Création facture** | À chaque dispensation → automatique |
+| **Historique mouvements** | Chaque entrée/sortie/transfert → enregistré |
+
+> 🎯 **Vous n'avez rien à faire.** Si le système détecte un problème, il vous le signale. Sinon, tout roule.
+
+---
+
+## ⚙️ Paramètres (Administration)
+
+Fonctions de configuration, utilisées occasionnellement. Regroupées dans **Paramètres > Pharmacie** :
+
+| Section | Usage | Fréquence |
+|---|---|---|
+| **Catalogue médicaments** | Ajouter/modifier un médicament | Rare |
+| **Règles de substitution** | Définir générique/équivalent/alternatif | Rare |
+| **Dépôts** | Gérer les lieux de stockage | Exceptionnel |
+| **Seuils d'alerte** | Stock min/max par médicament | Occasionnel |
+| **Rapports** | Consommation, valorisation, mouvements | Hebdomadaire |
 
 ---
 
 ## 🔐 Qui peut faire quoi ?
 
-| Action | Pharmacien | Préparateur | Médecin | Infirmier | Admin | Directeur |
-|---|---|---|---|---|---|---|
-| Voir médicaments | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Créer/modifier médicament | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| Voir stocks | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Gérer entrées stock | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| Créer dispensation | ✅ | ✅ | ❌ | ❌ | ✅ | ✅ |
-| Effectuer dispensation | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| Valider ordonnance | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Gérer lots | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| Gérer transferts | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| Gérer stupéfiants | ❌ | ❌ | ❌ | ❌ | ✅ | ✅ |
-| Rapports | ✅ | ❌ | ❌ | ❌ | ✅ | ✅ |
+| Rôle | File de Travail | Valider | Dispenser | Paramètres |
+|---|---|---|---|---|
+| **Pharmacien** | ✅ Tout | ✅ | ✅ | ⚙️ Catalogue, Substitutions |
+| **Préparateur** | ✅ Préparations | ❌ | ❌ | ❌ |
+| **Médecin** | ✅ (lecture) | ❌ | ❌ | ❌ |
+| **Infirmier** | ✅ (lecture) | ❌ | ❌ | ❌ |
+| **Admin** | ✅ Tout | ✅ | ✅ | ⚙️ Tout |
+| **Directeur** | ✅ Tout | ✅ | ✅ | ⚙️ Tout |
 
 ---
 
-## 🔄 Workflow type : de la prescription à la dispensation
+## 🔄 Journée type d'un pharmacien
 
 ```
-1. MÉDECIN
-   └─ Crée une ordonnance dans le module Consultation ou Hospitalisation
+08:00  Ouvrir la pharmacie
+       → File de Travail : 5 ordonnances à valider, 2 alertes stock
 
-2. PHARMACIEN
-   └─ Ouvre l'onglet "Ordonnances"
-   └─ Examine chaque ligne (médicament, dosage, posologie)
-   └─ Valide ✅ ou Refuse ❌ (avec motif)
-   └─ En cas de rupture, consulte les "Équivalents thérapeutiques"
+08:05  Valider les ordonnances (1 clic par ligne)
+       → Passent dans « Terminé aujourd'hui »
 
-3. PRÉPARATEUR
-   └─ Ouvre "Dispensations" → "+ Nouvelle dispensation"
-   └─ Sélectionne le patient et l'ordonnance
-   └─ Le système attribue automatiquement le meilleur lot (FEFO)
-   └─ Prépare les médicaments
+08:15  Le préparateur crée les dispensations
+       → Lots attribués automatiquement (FEFO)
 
-4. PHARMACIEN
-   └─ Vérifie la préparation
-   └─ Clique sur "Dispenser"
-   └─ La facture est générée automatiquement
+08:30  Vérifier et dispenser (1 clic)
+       → Passent dans « Terminé aujourd'hui »
 
-5. INFIRMIER
-   └─ Consulte l'historique des dispensations du patient
-   └─ Administre le médicament au patient
+09:00  Réceptionner une livraison (Wizard)
+       → Scanner, lots créés automatiquement
 
-6. TRAÇABILITÉ
-   └─ Chaque étape est enregistrée (qui, quand, quoi)
-   └─ Consultable dans l'historique des mouvements
+10:00  Acquitter les alertes (1 clic)
+       → Commander les médicaments en stock faible
 ```
 
 ---
 
 ## ❓ Questions fréquentes
 
-### Que faire si un médicament est en rupture de stock ?
-1. Consultez les **équivalents thérapeutiques** dans la fiche du médicament
-2. Si un équivalent existe, le pharmacien peut le proposer au médecin
-3. Créez un **transfert** depuis un autre dépôt si disponible
+**Un médicament est en rupture. Que faire ?**  
+→ Le système propose automatiquement un équivalent. Validez ou ignorez.
 
-### Comment savoir quels lots vont bientôt périmer ?
-Les **alertes de péremption** sont générées automatiquement 30 jours avant la date limite. Consultez l'onglet **Alertes** quotidiennement.
+**Comment savoir quels lots vont périmer ?**  
+→ Les alertes apparaissent en haut de la File de Travail, 30 jours avant.
 
-### Un médicament a été rappelé par le fabricant, que faire ?
-1. Allez dans l'onglet **Lots**
-2. Trouvez le lot concerné
-3. Cliquez sur **Rappeler** et indiquez le motif
-4. Le lot est immédiatement bloqué — plus aucune dispensation possible
+**Un lot doit être rappelé.**  
+→ Paramètres > Lots > cliquer sur « Rappeler ». Le lot est immédiatement bloqué.
 
-### Puis-je voir l'historique complet d'un patient ?
-Oui. Depuis la fiche patient ou l'onglet **Dispensations**, filtrez par patient. Vous verrez toutes les dispensations avec les détails (médicament, quantité, pharmacien, date, lot).
+**Voir l'historique d'un patient ?**  
+→ Colonne « Terminé aujourd'hui » ou fiche patient > Pharmacie.
 
 ---
 
-> **📌 Pour toute question, contactez l'administrateur de votre établissement.**
+> **📌 Le meilleur logiciel est celui qu'on oublie. Il fait le travail. Vous soignez.**
