@@ -29,12 +29,30 @@ import { LotMedicament } from './lot-medicament.entity';
 import { Depot } from './depot.entity';
 import { LigneOrdonnance } from './ligne-ordonnance.entity';
 import { MouvementStockHistorique } from './mouvement-historique.entity';
-// Phase 0 — Nouveaux services
+// Phase 2-3 — Entités supplémentaires
+import { AlerteStock } from './alerte-stock.entity';
+import { SubstitutionMedicament } from './substitution.entity';
+// Phase 0 — Services
 import { LotService } from './services/lot.service';
 import { DepotService } from './services/depot.service';
-// Phase 0 — Nouveaux contrôleurs
+// Phase 2 — Services
+import { OrdonnancePharmacieService } from './services/ordonnance-pharmacie.service';
+import { SubstitutionService } from './services/substitution.service';
+// Phase 3 — Services
+import { AlertePharmacieService } from './services/alerte-pharmacie.service';
+import { FacturationPharmacieService } from './services/facturation-pharmacie.service';
+import { StupefiantService } from './services/stupefiant.service';
+// Phase 0 — Contrôleurs
 import { LotController } from './controllers/lot.controller';
 import { DepotController } from './controllers/depot.controller';
+// Phase 2-3 — Contrôleurs
+import { OrdonnancePharmacieController } from './controllers/ordonnance-pharmacie.controller';
+import { SubstitutionController } from './controllers/substitution.controller';
+import { AlerteController } from './controllers/alerte.controller';
+// Phase 3 — Entités externes (facturation)
+import { Facture } from '../facturation/facture.entity';
+import { LigneFacture } from '../facturation/ligne-facture.entity';
+import { Patient } from '../patient/patient.entity';
 
 @Module({
   imports: [
@@ -58,6 +76,13 @@ import { DepotController } from './controllers/depot.controller';
       Depot,
       LigneOrdonnance,
       MouvementStockHistorique,
+      // Phase 2-3 — Entités supplémentaires
+      AlerteStock,
+      SubstitutionMedicament,
+      // Phase 3 — Entités externes
+      Facture,
+      LigneFacture,
+      Patient,
     ]),
     forwardRef(() => StaffModule),
     forwardRef(() => SecurityModule),
@@ -69,23 +94,38 @@ import { DepotController } from './controllers/depot.controller';
   ],
   controllers: [
     PharmacieController,
-    // Phase 0 — Nouveaux contrôleurs
+    // Phase 0
     LotController,
     DepotController,
+    // Phase 2-3
+    OrdonnancePharmacieController,
+    SubstitutionController,
+    AlerteController,
   ],
   providers: [
     PharmacieService,
     PharmacyGuard,
-    // Phase 0 — Nouveaux services
+    // Phase 0
     LotService,
     DepotService,
+    // Phase 2
+    OrdonnancePharmacieService,
+    SubstitutionService,
+    // Phase 3
+    AlertePharmacieService,
+    FacturationPharmacieService,
+    StupefiantService,
   ],
   exports: [
     PharmacieService,
     PharmacyGuard,
-    // Phase 0 — Exports pour les autres modules
     LotService,
     DepotService,
+    OrdonnancePharmacieService,
+    SubstitutionService,
+    AlertePharmacieService,
+    FacturationPharmacieService,
+    StupefiantService,
   ],
 })
 export class PharmacieModule {}
