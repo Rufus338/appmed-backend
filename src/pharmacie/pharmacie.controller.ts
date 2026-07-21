@@ -22,9 +22,17 @@ import { CreateMedicamentDto } from './dto/create-medicament.dto';
 import { CreateDispensationDto } from './dto/create-dispensation.dto';
 import { DispenserDto } from './dto/dispenser.dto';
 import { CreateEntreeDto } from './dto/create-entree.dto';
-import { RequiredRoles } from '../security/guards/role-based.guard';
-import { RequireDepartmentScope } from '../staff/guards/department-scope.guard';
-import { UseStaffGuards } from '../staff/decorators/use-staff-guards.decorator';
+import {
+  RequiredRoles,
+  RoleBasedGuard,
+} from '../security/guards/role-based.guard';
+import { SecureAuthGuard } from '../security/guards/secure-auth.guard';
+import { MembershipGuard } from '../staff/guards/membership.guard';
+import { TenantIsolationGuard } from '../common/guards/tenant-isolation.guard';
+import {
+  RequireDepartmentScope,
+  DepartmentScopeGuard,
+} from '../staff/guards/department-scope.guard';
 import { GetIdentity } from '../auth/decorators/get-identity.decorator';
 import { GetMembership } from '../staff/decorators/get-membership.decorator';
 import { Identity } from '../auth/entities/identity.entity';
@@ -46,8 +54,14 @@ import { RequirePharmacyAccess } from '../subscription/guards/pharmacy.guard';
 
 @ApiTags('Pharmacie')
 @ApiBearerAuth('JWT')
-@UseGuards(PharmacyGuard)
-@UseStaffGuards()
+@UseGuards(
+  SecureAuthGuard,
+  MembershipGuard,
+  TenantIsolationGuard,
+  DepartmentScopeGuard,
+  RoleBasedGuard,
+  PharmacyGuard,
+)
 @RequirePharmacyAccess()
 @Controller('pharmacie')
 export class PharmacieController {
