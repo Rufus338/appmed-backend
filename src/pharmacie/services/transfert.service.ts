@@ -159,14 +159,14 @@ export class TransfertService {
     membershipId: string,
     manager: any,
   ): Promise<void> {
-    const medicament = await this.medicamentRepo.findOne({
+    const medicament = await manager.findOne(Medicament, {
       where: { id: ligne.medicamentId, userId },
     });
     if (!medicament) throw new NotFoundException(`Médicament #${ligne.medicamentId} non trouvé`);
 
     if (ligne.lotMedicamentId) {
-      // Transfert d'un lot spécifique
-      const lot = await this.lotRepo.findOne({
+      // ✅ Transfert d'un lot spécifique — findOne via le manager transactionnel
+      const lot = await manager.findOne(LotMedicament, {
         where: { id: ligne.lotMedicamentId, userId, depotId: depotSourceId },
       });
       if (!lot) throw new NotFoundException(`Lot #${ligne.lotMedicamentId} non trouvé dans le dépôt source`);
@@ -181,8 +181,8 @@ export class TransfertService {
       if (lot.quantiteDisponible === 0) lot.statut = StatutLot.EPUISE;
       await manager.save(lot);
 
-      // Trouver ou créer le lot destination
-      let lotDest = await this.lotRepo.findOne({
+      // ✅ Trouver ou créer le lot destination via le manager transactionnel
+      let lotDest = await manager.findOne(LotMedicament, {
         where: {
           numeroLot: lot.numeroLot,
           medicamentId: ligne.medicamentId,
