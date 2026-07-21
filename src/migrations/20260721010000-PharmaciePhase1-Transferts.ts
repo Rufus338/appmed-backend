@@ -86,7 +86,7 @@ export class PharmaciePhase1Transferts20260721010000 implements MigrationInterfa
       columnNames: ['valide_par_membership_id'], referencedTableName: 'staff_membership', referencedColumnNames: ['id'], onDelete: 'SET NULL',
     }));
     await queryRunner.createForeignKey('transfert_stock', new TableForeignKey({
-      columnNames: ['user_id'], referencedTableName: '"user"', referencedColumnNames: ['id'], onDelete: 'CASCADE',
+      columnNames: ['user_id'], referencedTableName: 'user', referencedColumnNames: ['id'], onDelete: 'CASCADE',
     }));
 
     // =====================================================
@@ -111,8 +111,10 @@ export class PharmaciePhase1Transferts20260721010000 implements MigrationInterfa
       const fkLd = tableLd.foreignKeys.find(fk => fk.columnNames.includes('lot_medicament_id'));
       if (fkLd) await queryRunner.dropForeignKey('ligne_dispensation', fkLd);
     }
-    const hasLotIdx = await queryRunner.hasIndex('ligne_dispensation', 'IDX_ligne_disp_lot');
-    if (hasLotIdx) await queryRunner.dropIndex('ligne_dispensation', 'IDX_ligne_disp_lot');
+    const hasLotIdx = await queryRunner.query(
+      `SELECT 1 FROM pg_indexes WHERE tablename = 'ligne_dispensation' AND indexname = 'IDX_ligne_disp_lot'`
+    );
+    if (hasLotIdx.length > 0) await queryRunner.dropIndex('ligne_dispensation', 'IDX_ligne_disp_lot');
     const hasLotCol = await queryRunner.hasColumn('ligne_dispensation', 'lot_medicament_id');
     if (hasLotCol) await queryRunner.dropColumn('ligne_dispensation', 'lot_medicament_id');
 
@@ -122,8 +124,10 @@ export class PharmaciePhase1Transferts20260721010000 implements MigrationInterfa
       const fkStock = tableStock.foreignKeys.find(fk => fk.columnNames.includes('depot_id'));
       if (fkStock) await queryRunner.dropForeignKey('stock', fkStock);
     }
-    const hasDepotIdx = await queryRunner.hasIndex('stock', 'IDX_stock_depot');
-    if (hasDepotIdx) await queryRunner.dropIndex('stock', 'IDX_stock_depot');
+    const hasDepotIdx = await queryRunner.query(
+      `SELECT 1 FROM pg_indexes WHERE tablename = 'stock' AND indexname = 'IDX_stock_depot'`
+    );
+    if (hasDepotIdx.length > 0) await queryRunner.dropIndex('stock', 'IDX_stock_depot');
     const hasDepotCol = await queryRunner.hasColumn('stock', 'depot_id');
     if (hasDepotCol) await queryRunner.dropColumn('stock', 'depot_id');
   }

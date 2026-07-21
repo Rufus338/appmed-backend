@@ -39,7 +39,7 @@ export class PharmaciePhase23OrdonnanceAlertesFacturation20260721020000 implemen
       columnNames: ['acquittee_par_membership_id'], referencedTableName: 'staff_membership', referencedColumnNames: ['id'], onDelete: 'SET NULL',
     }));
     await queryRunner.createForeignKey('alerte_stock', new TableForeignKey({
-      columnNames: ['user_id'], referencedTableName: '"user"', referencedColumnNames: ['id'], onDelete: 'CASCADE',
+      columnNames: ['user_id'], referencedTableName: 'user', referencedColumnNames: ['id'], onDelete: 'CASCADE',
     }));
 
     // =====================================================
@@ -71,7 +71,7 @@ export class PharmaciePhase23OrdonnanceAlertesFacturation20260721020000 implemen
       columnNames: ['medicament_cible_id'], referencedTableName: 'medicament', referencedColumnNames: ['id'], onDelete: 'CASCADE',
     }));
     await queryRunner.createForeignKey('substitution_medicament', new TableForeignKey({
-      columnNames: ['user_id'], referencedTableName: '"user"', referencedColumnNames: ['id'], onDelete: 'CASCADE',
+      columnNames: ['user_id'], referencedTableName: 'user', referencedColumnNames: ['id'], onDelete: 'CASCADE',
     }));
   }
 

@@ -28,7 +28,7 @@ export class PharmaciePhase0Foundations20260721000000 implements MigrationInterf
 
     await queryRunner.createForeignKey('depot', new TableForeignKey({
       columnNames: ['user_id'],
-      referencedTableName: '"user"',
+      referencedTableName: 'user',
       referencedColumnNames: ['id'],
       onDelete: 'CASCADE',
     }));
@@ -72,7 +72,7 @@ export class PharmaciePhase0Foundations20260721000000 implements MigrationInterf
       columnNames: ['depot_id'], referencedTableName: 'depot', referencedColumnNames: ['id'], onDelete: 'RESTRICT',
     }));
     await queryRunner.createForeignKey('lot_medicament', new TableForeignKey({
-      columnNames: ['user_id'], referencedTableName: '"user"', referencedColumnNames: ['id'], onDelete: 'CASCADE',
+      columnNames: ['user_id'], referencedTableName: 'user', referencedColumnNames: ['id'], onDelete: 'CASCADE',
     }));
 
     // =====================================================
@@ -153,7 +153,7 @@ export class PharmaciePhase0Foundations20260721000000 implements MigrationInterf
       columnNames: ['effectue_par_membership_id'], referencedTableName: 'staff_membership', referencedColumnNames: ['id'], onDelete: 'SET NULL',
     }));
     await queryRunner.createForeignKey('mouvement_stock_historique', new TableForeignKey({
-      columnNames: ['user_id'], referencedTableName: '"user"', referencedColumnNames: ['id'], onDelete: 'CASCADE',
+      columnNames: ['user_id'], referencedTableName: 'user', referencedColumnNames: ['id'], onDelete: 'CASCADE',
     }));
 
     // =====================================================
