@@ -170,6 +170,7 @@ async function bootstrap() {
     // Create Express app for routing (using imported express module)
     const expressApp = express();
     let appReady = false;
+    let lastInitError: string | null = null;
     // ✅ MED-03: Trust Cloudflare (hop 1) + Railway (hop 2) proxies
     // 2 hops ensures req.ip returns the real client IP for rate-limiting
     expressApp.set('trust proxy', 2);
@@ -181,15 +182,43 @@ async function bootstrap() {
         status: 'ok',
         version: '0.1.5-SHERLOCK',
         mode: 'early-binding',
+        ready: appReady,
+        lastInitError,
+      });
+    });
+
+    expressApp.get('/api/ready', (_req: any, res: any) => {
+      if (appReady) {
+        return res.status(200).json({
+          status: 'ready',
+          ready: true,
+        });
+      }
+
+      return res.status(503).json({
+        status: 'starting_or_degraded',
+        ready: false,
+        lastInitError,
       });
     });
 
     expressApp.get('/health', (_req: any, res: any) => {
-      res.status(200).json({ status: 'ok' });
+      res.status(200).json({ status: 'ok', ready: appReady });
     });
 
     expressApp.get('/', (_req: any, res: any) => {
-      res.status(200).json({ status: 'ok', service: 'MediQora API' });
+      const payload = {
+        status: appReady ? 'ok' : 'starting_or_degraded',
+        service: 'MediQora API',
+        ready: appReady,
+        lastInitError,
+      };
+
+      if (!appReady) {
+        return res.status(503).json(payload);
+      }
+
+      return res.status(200).json(payload);
     });
 
     expressApp.use((req: any, res: any, next: any) => {
@@ -657,6 +686,10 @@ async function bootstrap() {
       if (initWarnTimeout) {
         clearTimeout(initWarnTimeout);
       }
+      lastInitError =
+        listenError instanceof Error
+          ? `${listenError.name}: ${listenError.message}`
+          : String(listenError);
       logStructuredBootstrapError('app.init', listenError);
       console.error(
         '[BOOTSTRAP] Error during app.init():',

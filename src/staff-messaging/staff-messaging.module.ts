@@ -15,6 +15,7 @@ import { StaffMessagingGateway } from './staff-messaging.gateway';
 import { StaffMessagingService } from './staff-messaging.service';
 import { SubscriptionModule } from '../subscription/subscription.module';
 import { StaffMessagingGuard } from '../subscription/guards/staff-messaging.guard';
+import { User } from '../user/user.entity';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { StaffMessagingGuard } from '../subscription/guards/staff-messaging.guar
       StaffConversationParticipant,
       StaffMessage,
       StaffMembership,
+      User,
     ]),
     JwtModule.registerAsync({
       imports: [ConfigModule],
