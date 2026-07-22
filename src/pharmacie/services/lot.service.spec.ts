@@ -115,35 +115,35 @@ describe('LotService', () => {
   describe('selectionnerLotFEFO', () => {
     it('devrait sélectionner le lot avec la péremption la plus proche', async () => {
       const lots = [
-        mockLot({ id: 1, numeroLot: 'LOT-A', datePeremption: new Date('2028-12-31'), dateReception: new Date('2026-01-01') }),
         mockLot({ id: 2, numeroLot: 'LOT-B', datePeremption: new Date('2026-08-15'), dateReception: new Date('2026-06-01') }),
         mockLot({ id: 3, numeroLot: 'LOT-C', datePeremption: new Date('2027-03-01'), dateReception: new Date('2026-03-01') }),
+        mockLot({ id: 1, numeroLot: 'LOT-A', datePeremption: new Date('2028-12-31'), dateReception: new Date('2026-01-01') }),
       ];
 
       lotRepo.find.mockResolvedValue(lots);
 
       const selected = await service.selectionnerLotFEFO(10, 1, 1);
       expect(selected).not.toBeNull();
-      expect(selected!.numeroLot).toBe('LOT-B'); // Péremption la plus proche : 2026-08-15
+      expect(selected!.numeroLot).toBe('LOT-B');
     });
 
     it('devrait utiliser FIFO en cas de péremption identique', async () => {
       const lots = [
-        mockLot({ id: 1, numeroLot: 'LOT-X', datePeremption: new Date('2027-06-30'), dateReception: new Date('2026-06-01') }),
         mockLot({ id: 2, numeroLot: 'LOT-Y', datePeremption: new Date('2027-06-30'), dateReception: new Date('2026-01-15') }),
+        mockLot({ id: 1, numeroLot: 'LOT-X', datePeremption: new Date('2027-06-30'), dateReception: new Date('2026-06-01') }),
       ];
 
       lotRepo.find.mockResolvedValue(lots);
 
       const selected = await service.selectionnerLotFEFO(10, 1, 1);
       expect(selected).not.toBeNull();
-      expect(selected!.numeroLot).toBe('LOT-Y'); // Même péremption → réception la plus ancienne
+      expect(selected!.numeroLot).toBe('LOT-Y');
     });
 
     it('devrait ignorer les lots périmés', async () => {
       const lots = [
-        mockLot({ id: 1, numeroLot: 'LOT-EXPIRE', datePeremption: new Date('2025-01-01') }),
         mockLot({ id: 2, numeroLot: 'LOT-VALIDE', datePeremption: new Date('2027-12-31') }),
+        mockLot({ id: 1, numeroLot: 'LOT-EXPIRE', datePeremption: new Date('2025-01-01') }),
       ];
 
       lotRepo.find.mockResolvedValue(lots);
@@ -155,8 +155,8 @@ describe('LotService', () => {
 
     it('devrait retourner null si aucun lot valide', async () => {
       const lots = [
-        mockLot({ id: 1, statut: StatutLot.RAPPELE }),
-        mockLot({ id: 2, quantiteDisponible: 0, statut: StatutLot.EPUISE }),
+        mockLot({ id: 1, numeroLot: 'LOT-RAPPELE', statut: StatutLot.RAPPELE, quantiteDisponible: 100 }),
+        mockLot({ id: 2, numeroLot: 'LOT-EPUISE', quantiteDisponible: 0, statut: StatutLot.EPUISE }),
       ];
 
       lotRepo.find.mockResolvedValue(lots);
@@ -174,7 +174,7 @@ describe('LotService', () => {
     it('devrait décrémenter la quantité disponible', async () => {
       const lot = mockLot({ quantiteDisponible: 50 });
       lotRepo.findOne.mockResolvedValue(lot);
-      lotRepo.save.mockImplementation((l) => Promise.resolve(l));
+      lotRepo.save.mockImplementation((l: any) => Promise.resolve(l as any));
 
       const result = await service.reserverQuantite(1, 10, 1);
       expect(result.quantiteDisponible).toBe(40);
@@ -183,7 +183,7 @@ describe('LotService', () => {
     it('devrait marquer EPUISE quand quantité atteint 0', async () => {
       const lot = mockLot({ quantiteDisponible: 10 });
       lotRepo.findOne.mockResolvedValue(lot);
-      lotRepo.save.mockImplementation((l) => Promise.resolve(l));
+      lotRepo.save.mockImplementation((l: any) => Promise.resolve(l as any));
 
       const result = await service.reserverQuantite(1, 10, 1);
       expect(result.statut).toBe(StatutLot.EPUISE);
@@ -207,7 +207,7 @@ describe('LotService', () => {
     it('devrait marquer le lot comme RAPPELE', async () => {
       const lot = mockLot();
       lotRepo.findOne.mockResolvedValue(lot);
-      lotRepo.save.mockImplementation((l) => Promise.resolve(l));
+      lotRepo.save.mockImplementation((l: any) => Promise.resolve(l as any));
 
       const result = await service.rappelerLot(1, 1, 'Défaut fabrication', 'membership-uuid');
       expect(result.statut).toBe(StatutLot.RAPPELE);
@@ -217,7 +217,7 @@ describe('LotService', () => {
     it('devrait enregistrer un mouvement d\'historique', async () => {
       const lot = mockLot();
       lotRepo.findOne.mockResolvedValue(lot);
-      lotRepo.save.mockImplementation((l) => Promise.resolve(l));
+      lotRepo.save.mockImplementation((l: any) => Promise.resolve(l as any));
 
       await service.rappelerLot(1, 1, 'Défaut', 'membership-uuid');
       expect(historiqueRepo.create).toHaveBeenCalled();

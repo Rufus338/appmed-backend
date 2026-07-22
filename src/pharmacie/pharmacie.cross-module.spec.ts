@@ -15,7 +15,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtService } from '@nestjs/jwt';
-import * as request from 'supertest';
+import request from 'supertest';
 import { PharmacieModule } from './pharmacie.module';
 import { PharmacieService } from './pharmacie.service';
 import { LotService } from './services/lot.service';

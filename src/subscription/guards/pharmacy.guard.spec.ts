@@ -380,7 +380,7 @@ describe('PharmacyGuard', () => {
       jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(true);
       subscriptionService.getOrCreateDefaultSubscription.mockResolvedValue({
         planType: 'STARTER',
-        status: SubscriptionStatus.CANCELLED,
+        status: SubscriptionStatus.CANCELED,
         featurePharmacy: true,
       } as any);
 

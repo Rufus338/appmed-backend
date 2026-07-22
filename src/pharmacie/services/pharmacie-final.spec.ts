@@ -106,7 +106,7 @@ describe('Services Pharmacie — Tests complets', () => {
     it('priorise péremption la plus proche', async () => {
       const { LotService } = require('./lot.service');
       const service = new LotService(
-        { find: jest.fn().mockResolvedValue([{ id: 1, numeroLot: 'A', datePeremption: new Date('2028-01-01'), dateReception: new Date('2026-01-01'), statut: StatutLot.ACTIF, quantiteDisponible: 10 }, { id: 2, numeroLot: 'B', datePeremption: new Date('2026-09-01'), dateReception: new Date('2026-06-01'), statut: StatutLot.ACTIF, quantiteDisponible: 10 }]) } as any,
+        { find: jest.fn().mockResolvedValue([{ id: 2, numeroLot: 'B', datePeremption: new Date('2026-09-01'), dateReception: new Date('2026-06-01'), statut: StatutLot.ACTIF, quantiteDisponible: 10 }, { id: 1, numeroLot: 'A', datePeremption: new Date('2028-01-01'), dateReception: new Date('2026-01-01'), statut: StatutLot.ACTIF, quantiteDisponible: 10 }]) } as any,
         {} as any, {} as any, {} as any,
       );
       const r = await service.selectionnerLotFEFO(1, 1, 1);

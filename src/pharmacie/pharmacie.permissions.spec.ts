@@ -31,7 +31,7 @@ import {
 } from '../staff/permissions/role-groups';
 import { StaffRole } from '../staff/entities/membership-role.entity';
 import { UseGuards } from '@nestjs/common';
-import { USE_GUARDS_METADATA } from '@nestjs/common/constants';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { SecureAuthGuard } from '../security/guards/secure-auth.guard';
 import { MembershipGuard } from '../staff/guards/membership.guard';
 import { TenantIsolationGuard } from '../common/guards/tenant-isolation.guard';

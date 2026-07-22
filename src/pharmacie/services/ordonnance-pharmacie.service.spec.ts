@@ -40,7 +40,7 @@ describe('OrdonnancePharmacieService', () => {
       } as LigneOrdonnance;
 
       ligneRepo.findOne.mockResolvedValue(ligne);
-      ligneRepo.save.mockImplementation((l) => Promise.resolve(l));
+      ligneRepo.save.mockImplementation((l: any) => Promise.resolve(l as any));
 
       const result = await service.validerLigne(1, 1, 'OK');
       expect(result.statut).toBe(StatutLigneOrdonnance.VALIDEE);
@@ -67,7 +67,7 @@ describe('OrdonnancePharmacieService', () => {
       } as LigneOrdonnance;
 
       ligneRepo.findOne.mockResolvedValue(ligne);
-      ligneRepo.save.mockImplementation((l) => Promise.resolve(l));
+      ligneRepo.save.mockImplementation((l: any) => Promise.resolve(l as any));
 
       const result = await service.refuserLigne(1, 1, 'Contre-indication');
       expect(result.statut).toBe(StatutLigneOrdonnance.REFUSEE);
