@@ -48,8 +48,8 @@ import { WorkQueueService } from './services/work-queue.service';
 
 @ApiTags('Pharmacie')
 @ApiBearerAuth('JWT')
-@UseStaffGuards()
 @UseGuards(PharmacyGuard)
+@UseStaffGuards()
 @RequirePharmacyAccess()
 @Controller('pharmacie')
 export class PharmacieController {

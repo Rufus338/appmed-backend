@@ -177,14 +177,23 @@ async function bootstrap() {
     console.error(`[BOOTSTRAP] Express instance created`);
 
     // ✅ Register health endpoints BEFORE anything else
+    // ⚠️ ZERO-DOWNTIME : /api/health ne retourne 200 QUE si NestJS est complètement prêt.
+    // Tant que appReady === false, on retourne 503 → Railway garde l'ancienne instance
+    // en vie et continue de la router. Dès que NestJS est prêt → 200 → Railway bascule.
     expressApp.get('/api/health', (_req: any, res: any) => {
-      res.status(200).json({
-        status: 'ok',
+      const payload = {
+        status: appReady ? 'ok' : 'starting',
         version: '0.1.5-SHERLOCK',
         mode: 'early-binding',
         ready: appReady,
         lastInitError,
-      });
+      };
+
+      if (!appReady) {
+        return res.status(503).json(payload);
+      }
+
+      return res.status(200).json(payload);
     });
 
     expressApp.get('/api/ready', (_req: any, res: any) => {
@@ -203,7 +212,10 @@ async function bootstrap() {
     });
 
     expressApp.get('/health', (_req: any, res: any) => {
-      res.status(200).json({ status: 'ok', ready: appReady });
+      if (!appReady) {
+        return res.status(503).json({ status: 'starting', ready: false });
+      }
+      res.status(200).json({ status: 'ok', ready: true });
     });
 
     expressApp.get('/', (_req: any, res: any) => {
