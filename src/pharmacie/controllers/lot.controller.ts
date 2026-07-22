@@ -1,14 +1,7 @@
 import {
-  Controller,
-  Get,
-  Post,
-  Patch,
-  Param,
-  Body,
-  Query,
-  ParseIntPipe,
-  UseGuards,
-import { UseGuards, UseInterceptors } from '@nestjs/common';
+  Controller, Get, Post, Patch, Param, Body, Query, ParseIntPipe,
+  UseInterceptors,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import { LotService } from '../services/lot.service';
 import { CreateLotDto } from '../dto/create-lot.dto';

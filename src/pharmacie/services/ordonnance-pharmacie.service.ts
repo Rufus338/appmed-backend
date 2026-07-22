@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Ordonnance } from '../ordonnance/ordonnance.entity';
+import { Ordonnance } from '../../ordonnance/ordonnance.entity';
 import { LigneOrdonnance, StatutLigneOrdonnance } from '../ligne-ordonnance.entity';
 
 /**
@@ -62,7 +62,7 @@ export class OrdonnancePharmacieService {
     }
 
     ligne.statut = StatutLigneOrdonnance.VALIDEE;
-    ligne.commentaireValidation = commentaire || null;
+    ligne.commentaireValidation = commentaire || undefined;
     const saved = await this.ligneRepo.save(ligne);
 
     this.logger.log(

@@ -5,7 +5,7 @@
  */
 
 import { StaffMembership, MembershipStatus } from '../staff/entities/staff-membership.entity';
-import { AppDataSource } from '../data-source';
+import AppDataSource from '../data-source';
 
 async function fixMembershipStartDates() {
   const connection = await AppDataSource.initialize();

@@ -152,7 +152,7 @@ export class LotService {
     if (lotsValides.length === 0) return null;
 
     // Le premier est le meilleur (péremption la plus proche + réception la plus ancienne)
-    return lotsValides[0];
+    return lotsValides[0] ?? null;
   }
 
   /**
