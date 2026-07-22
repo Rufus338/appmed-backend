@@ -81,7 +81,7 @@ export class Medicament {
   @Column({ type: 'boolean', default: false })
   prescriptionObligatoire!: boolean;
 
-  @Column({ type: 'boolean', default: false })
+  @Column({ type: 'boolean', default: false, name: 'stupfiant' })
   stupéfiant!: boolean;
 
   @Column({ type: 'boolean', default: false })

@@ -42,7 +42,7 @@ export class LigneDispensation {
   @Column({ type: 'int' })
   quantitePrescrite!: number;
 
-  @Column({ type: 'int', default: 0 })
+  @Column({ type: 'int', default: 0, name: 'quantiteDispensee' })
   quantiteDispensée!: number;
 
   @Column({ type: 'int', default: 0 })
