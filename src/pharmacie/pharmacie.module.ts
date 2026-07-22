@@ -49,6 +49,8 @@ import { StupefiantService } from './services/stupefiant.service';
 import { WorkQueueService } from './services/work-queue.service';
 import { MedicationService } from './services/medication.service';
 import { StockService } from './services/stock.service';
+import { DispensationService } from './services/dispensation.service';
+import { EmarService } from './services/emar.service';
 // Phase 0 — Contrôleurs
 import { LotController } from './controllers/lot.controller';
 import { DepotController } from './controllers/depot.controller';
@@ -59,10 +61,12 @@ import { OrdonnancePharmacieController } from './controllers/ordonnance-pharmaci
 import { SubstitutionController } from './controllers/substitution.controller';
 import { AlerteController } from './controllers/alerte.controller';
 import { PharmacieHealthController } from './controllers/health.controller';
+import { PharmacieFhirController } from './controllers/fhir.controller';
 // Phase 3 — Entités externes (facturation)
 import { Facture } from '../facturation/facture.entity';
 import { LigneFacture } from '../facturation/ligne-facture.entity';
 import { Patient } from '../patient/patient.entity';
+import { EmarAdministration } from './emar-administration.entity';
 
 @Module({
   imports: [
@@ -95,6 +99,7 @@ import { Patient } from '../patient/patient.entity';
       Facture,
       LigneFacture,
       Patient,
+      EmarAdministration,
     ]),
     forwardRef(() => StaffModule),
     forwardRef(() => SecurityModule),
@@ -116,6 +121,7 @@ import { Patient } from '../patient/patient.entity';
     SubstitutionController,
     AlerteController,
     PharmacieHealthController,
+    PharmacieFhirController,
   ],
   providers: [
     PharmacieService,
@@ -135,6 +141,8 @@ import { Patient } from '../patient/patient.entity';
     WorkQueueService,
     MedicationService,
     StockService,
+    DispensationService,
+    EmarService,
   ],
   exports: [
     PharmacieService,
