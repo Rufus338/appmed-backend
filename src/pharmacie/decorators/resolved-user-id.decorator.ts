@@ -1,22 +1,22 @@
-import { createParamDecorator, ExecutionContext } from '@nestjs/common';
+import { createParamDecorator, ExecutionContext, BadRequestException } from '@nestjs/common';
 
 /**
  * @ResolvedUserId() — Extrait le userId numérique résolu par ResolveUserIdInterceptor.
  *
- * L'interceptor résout le userId une fois par requête (depuis membership.structureId)
- * et l'attache à request.resolvedUserId. Ce décorateur le lit.
+ * L'interceptor résout le userId une fois par requête et l'attache à request.resolvedUserId.
  *
- * Usage :
- * async getLots(@ResolvedUserId() userId: number) {
- *   return this.lotService.getLots(userId);
- * }
+ * Fallbacks de l'interceptor :
+ * 1. membership.structureId → legacyService.getUserIdFromStructureId()
+ * 2. request.user.userId (numérique direct)
+ * 3. request.userId / request.tenantId (top-level)
  */
 export const ResolvedUserId = createParamDecorator(
   (_data: unknown, ctx: ExecutionContext): number => {
     const request = ctx.switchToHttp().getRequest();
     if (!request.resolvedUserId) {
-      throw new Error(
-        'resolvedUserId non disponible. Assurez-vous que ResolveUserIdInterceptor est appliqué.',
+      throw new BadRequestException(
+        'Impossible de résoudre l\'identifiant de la structure. ' +
+        'Vérifiez que votre compte est correctement configuré (membership + structure).',
       );
     }
     return request.resolvedUserId;
