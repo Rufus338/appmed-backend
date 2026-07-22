@@ -85,6 +85,7 @@ import { PermissionsModule } from './common/permissions/permissions.module';
 import { CacheService } from './common/services/cache.service';
 import { LoggerModule } from './common/logger/logger.module';
 import { CommonModule } from './common/common.module'; // ✅ Phase 8 — FeatureFlags + CircuitBreaker + SlowQuerySubscriber
+import { KeepAliveModule } from './keep-alive/keep-alive.module'; // ✅ Empêche Neon scale-to-zero
 
 // Middleware
 import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware';
@@ -393,6 +394,9 @@ try {
     // 7. MODULES SYSTÈME
     // ========================================
     NestScheduleModule.forRoot(),
+
+    // Keep-alive Neon (empêche scale-to-zero)
+    KeepAliveModule,
 
     // ========================================
     // 8. MODULES D'INFRASTRUCTURE

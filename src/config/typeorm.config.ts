@@ -25,7 +25,7 @@ export const typeOrmConfig = (
       retryAttempts: 3,
       retryDelay: 3000,
       extra: {
-        connectionTimeoutMillis: 5000,
+        connectionTimeoutMillis: 15000,
         idleTimeoutMillis: 30000,
       },
     };
