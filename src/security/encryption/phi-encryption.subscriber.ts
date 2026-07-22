@@ -205,11 +205,36 @@ export class PhiEncryptionSubscriber implements EntitySubscriberInterface {
         return;
       }
 
-      mutableEntity[fieldName] = this.encryptionService.decryptFromStorage(
+      mutableEntity[fieldName] = this.safeDecryptFromStorage(
         currentValue,
         fieldContext,
+        config.entity.name,
+        fieldName,
       );
     });
+  }
+
+  private safeDecryptFromStorage(
+    value: unknown,
+    context: EncryptionContext,
+    entityName: string,
+    fieldName: string,
+  ): unknown {
+    try {
+      return this.encryptionService.decryptFromStorage(value, context);
+    } catch (error) {
+      // En dev/local, la clé de chiffrement peut différer de celle de prod
+      // → les données chiffrées restent opaques sans crasher la requête
+      const isProduction = process.env.NODE_ENV === 'production';
+      if (!isProduction) {
+        this.logger.warn(
+          `[PHI] Décryptage impossible pour ${entityName}.${fieldName} — clé locale ≠ clé prod. ` +
+          `La donnée sera masquée.`,
+        );
+        return '[DONNÉE_CHIFFRÉE — clé différente de la production]';
+      }
+      throw error;
+    }
   }
 
   private resolveConfig(
