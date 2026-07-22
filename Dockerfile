@@ -68,9 +68,9 @@ USER nestjs
 
 ENV NODE_ENV=production
 ENV LOG_LEVEL=info
-ENV PORT=3000
 
-EXPOSE 3000
+# PORT est injecté par Cloud Run (8080). Fallback 3000 dans main.ts pour le dev local.
+# EXPOSE non spécifié pour éviter conflit avec le health check Cloud Run.
 
 # Start application — run DB connectivity diagnostic first, then NestJS
 CMD ["sh", "-c", "node scripts/db-startup-diag.js && node dist/src/main.js"]
