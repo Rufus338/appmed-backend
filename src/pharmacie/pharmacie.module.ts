@@ -47,6 +47,7 @@ import { AlertePharmacieService } from './services/alerte-pharmacie.service';
 import { FacturationPharmacieService } from './services/facturation-pharmacie.service';
 import { StupefiantService } from './services/stupefiant.service';
 import { WorkQueueService } from './services/work-queue.service';
+import { MedicationService } from './services/medication.service';
 // Phase 0 — Contrôleurs
 import { LotController } from './controllers/lot.controller';
 import { DepotController } from './controllers/depot.controller';
@@ -56,6 +57,7 @@ import { TransfertController } from './controllers/transfert.controller';
 import { OrdonnancePharmacieController } from './controllers/ordonnance-pharmacie.controller';
 import { SubstitutionController } from './controllers/substitution.controller';
 import { AlerteController } from './controllers/alerte.controller';
+import { PharmacieHealthController } from './controllers/health.controller';
 // Phase 3 — Entités externes (facturation)
 import { Facture } from '../facturation/facture.entity';
 import { LigneFacture } from '../facturation/ligne-facture.entity';
@@ -112,6 +114,7 @@ import { Patient } from '../patient/patient.entity';
     OrdonnancePharmacieController,
     SubstitutionController,
     AlerteController,
+    PharmacieHealthController,
   ],
   providers: [
     PharmacieService,
@@ -129,6 +132,7 @@ import { Patient } from '../patient/patient.entity';
     FacturationPharmacieService,
     StupefiantService,
     WorkQueueService,
+    MedicationService,
   ],
   exports: [
     PharmacieService,
