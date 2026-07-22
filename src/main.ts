@@ -153,9 +153,11 @@ async function bootstrap() {
     const port = Number(process.env.PORT) || 3000;
     const isCloudRun = Boolean(process.env.K_SERVICE || process.env.K_REVISION);
     const earlyBindOverride = process.env.EARLY_BIND_HEALTHCHECK;
-    const useEarlyBinding =
-      earlyBindOverride === 'true' ||
-      (!isCloudRun && earlyBindOverride !== 'false');
+    // ✅ Cloud Run a besoin d'un health check immédiat (timeout ~300s).
+    // Sans early-binding, NestFactory.create() peut prendre 2-4 min
+    // (Neon cold start + TypeORM), dépassant le timeout → échec déploiement.
+    // Early-binding = health endpoints actifs immédiatement, NestJS en arrière-plan.
+    const useEarlyBinding = earlyBindOverride !== 'false';
 
     console.error(
       `[BOOTSTRAP] NODE_ENV: ${process.env.NODE_ENV || 'development'}`,
