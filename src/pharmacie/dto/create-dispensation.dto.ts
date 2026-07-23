@@ -5,6 +5,7 @@ import {
   IsArray,
   ValidateNested,
   IsString,
+  IsBoolean,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
@@ -51,5 +52,15 @@ export class CreateDispensationDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  /** Ordonnance externe (hors système Mediqora) */
+  @IsOptional()
+  @IsBoolean()
+  estOrdonnanceExterne?: boolean;
+
+  /** Source de l'ordonnance externe (ex: "Hôpital Central", "Clinique X") */
+  @IsOptional()
+  @IsString()
+  sourceExterne?: string;
 }
 

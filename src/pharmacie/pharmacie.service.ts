@@ -591,6 +591,8 @@ export class PharmacieService {
       dateDispensation: new Date(),
       statut: StatutDispensation.EN_ATTENTE,
       notes: dto.notes,
+      estOrdonnanceExterne: dto.estOrdonnanceExterne ?? false,
+      sourceExterne: dto.sourceExterne,
       lignes,
     });
 

@@ -97,6 +97,14 @@ export class Dispensation {
   @Column({ type: 'text', nullable: true })
   notes?: string;
 
+  /** Ordonnance externe (hors système Mediqora) */
+  @Column({ name: 'est_ordonnance_externe', type: 'boolean', default: false })
+  estOrdonnanceExterne!: boolean;
+
+  /** Source de l'ordonnance externe (ex: "Hôpital Central", "Clinique X") */
+  @Column({ name: 'source_externe', type: 'varchar', length: 255, nullable: true })
+  sourceExterne?: string;
+
   @OneToMany(() => LigneDispensation, (ligne) => ligne.dispensation, {
     cascade: true,
   })
