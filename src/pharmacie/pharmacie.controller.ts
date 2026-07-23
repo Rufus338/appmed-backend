@@ -38,7 +38,6 @@ import { GetIdentity } from '../auth/decorators/get-identity.decorator';
 import { GetMembership } from '../staff/decorators/get-membership.decorator';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
-import { StaffRole } from '../staff/entities/membership-role.entity';
 import {
   MEDICATION_CREATE_ROLES,
   MEDICATION_READ_ROLES,
@@ -142,8 +141,7 @@ export class PharmacieController {
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
-    const role = membership.getActiveRoles()[0]?.role || StaffRole.MEDECIN_SIMPLE;
-    await this.pharmacieService.deleteMedicament(id, userId, role);
+    await this.pharmacieService.deleteMedicament(id, userId);
     return { message: 'Médicament supprimé avec succès' };
   }
 

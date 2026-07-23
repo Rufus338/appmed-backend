@@ -216,24 +216,13 @@ export class PharmacieService {
   }
 
   /**
-   * ✅ OPTIMISÉ: Vérification ADMIN_HOPITAL + Invalidation cache après suppression
+   * ✅ OPTIMISÉ: Suppression sécurisée + Invalidation cache
+   * Le contrôle d'accès est assuré par @RequiredRoles(...MEDICATION_DELETE_ROLES) dans le controller.
    */
   async deleteMedicament(
     id: number,
     userId: number,
-    staffRole: string,
   ): Promise<void> {
-    // ✅ SÉCURITÉ: Seul ADMIN_HOPITAL peut supprimer
-    // Compatibilité legacy: ADMIN_LOCAL est normalisé vers ADMIN_HOPITAL
-    const normalizedRole =
-      staffRole === 'ADMIN_LOCAL' ? 'ADMIN_HOPITAL' : staffRole;
-
-    if (normalizedRole !== 'ADMIN_HOPITAL') {
-      throw new ForbiddenException(
-        "Seul l'administrateur de l'hôpital peut supprimer un médicament",
-      );
-    }
-
     const medicament = await this.getMedicament(id, userId);
 
     // Vérifier si le médicament est utilisé dans des stocks, dispensations, etc.
