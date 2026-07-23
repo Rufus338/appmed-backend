@@ -49,7 +49,7 @@ export const PLAN_CONFIGS: Record<PlanType, SubscriptionPlanConfig> = {
     hasMultiDepartment: false,
     hasApiAccess: false,
     hasScheduleAccess: false,
-    featurePharmacy: false,
+    featurePharmacy: true,
     featureMessaging: false,
   },
   [PlanType.ESSENTIEL]: {
@@ -68,7 +68,7 @@ export const PLAN_CONFIGS: Record<PlanType, SubscriptionPlanConfig> = {
     hasMultiDepartment: false,
     hasApiAccess: false,
     hasScheduleAccess: false,
-    featurePharmacy: false,
+    featurePharmacy: true,
     featureMessaging: true,
   },
   [PlanType.STARTER]: {
