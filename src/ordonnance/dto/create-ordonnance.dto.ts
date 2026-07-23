@@ -27,4 +27,11 @@ export class CreateOrdonnanceDto {
   @IsOptional()
   @IsNumber()
   hospitalizationId?: number;
+
+  @IsOptional()
+  estExterne?: boolean;
+
+  @IsOptional()
+  @IsString()
+  sourceExterne?: string;
 }

@@ -1,9 +1,9 @@
 import { IsString, IsNotEmpty, IsOptional, IsInt, IsDateString, IsNumber, Min } from 'class-validator';
 
 export class CreateLotDto {
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  numeroLot!: string;
+  numeroLot?: string;
 
   @IsNotEmpty()
   @IsInt()

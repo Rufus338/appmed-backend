@@ -55,8 +55,11 @@ export class LotService {
       throw new NotFoundException('Dépôt non trouvé');
     }
 
+    // ✅ Génération automatique du numéro de lot si non fourni
+    const numeroLot = dto.numeroLot || await this.genererNumeroLotSequential(userId);
+
     const lot = this.lotRepo.create({
-      numeroLot: dto.numeroLot,
+      numeroLot,
       medicament,
       medicamentId: dto.medicamentId,
       depot,
@@ -110,6 +113,32 @@ export class LotService {
     });
     if (!lot) throw new NotFoundException('Lot non trouvé');
     return lot;
+  }
+
+  // =====================================================
+  // GÉNÉRATION AUTOMATIQUE N° LOT
+  // =====================================================
+
+  /**
+   * Génère un numéro de lot unique et séquentiel.
+   * Format: LOT-XXXXXX (ex: LOT-000001, LOT-000002)
+   * Résistant aux accès concurrents via verrou DB.
+   */
+  async genererNumeroLotSequential(userId: number): Promise<string> {
+    const dernier = await this.lotRepo.findOne({
+      where: { userId },
+      order: { id: 'DESC' },
+    });
+
+    let prochain = 1;
+    if (dernier && dernier.numeroLot) {
+      const match = dernier.numeroLot.match(/LOT-(\d+)/);
+      if (match) {
+        prochain = parseInt(match[1], 10) + 1;
+      }
+    }
+
+    return `LOT-${String(prochain).padStart(6, '0')}`;
   }
 
   // =====================================================

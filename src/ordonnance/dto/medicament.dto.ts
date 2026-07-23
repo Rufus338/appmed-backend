@@ -2,6 +2,10 @@ import { IsString, IsNotEmpty, IsOptional } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class MedicamentDto {
+  @ApiPropertyOptional({ description: 'ID du médicament dans le catalogue' })
+  @IsOptional()
+  medicamentId?: number;
+
   @ApiProperty({ description: 'Nom commercial du médicament' })
   @IsString()
   @IsNotEmpty()

@@ -115,6 +115,12 @@ export class Ordonnance {
   @CreateDateColumn()
   createdAt!: Date;
 
+  @Column({ type: 'boolean', default: false })
+  estExterne!: boolean;
+
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  sourceExterne?: string;
+
   @UpdateDateColumn()
   updatedAt!: Date;
 }
