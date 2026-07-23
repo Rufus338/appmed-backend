@@ -86,6 +86,11 @@ export class CreateMedicamentDto {
   codeBarre?: string;
 
   @IsOptional()
+  @IsNumber()
+  @Min(0)
+  seuilMinimum?: number;
+
+  @IsOptional()
   @IsString()
   notes?: string;
 }

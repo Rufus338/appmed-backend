@@ -76,11 +76,30 @@ export class PharmacieService {
     dto: CreateMedicamentDto,
     userId: number,
   ): Promise<Medicament> {
+    const { seuilMinimum, ...medicamentData } = dto;
     const medicament = this.medicamentRepo.create({
-      ...dto,
+      ...medicamentData,
       userId,
     });
     const saved = await this.medicamentRepo.save(medicament);
+
+    // ✅ Créer le stock initial avec seuil minimum si fourni
+    if (seuilMinimum !== undefined) {
+      let stock = await this.stockRepo.findOne({
+        where: { medicamentId: saved.id, userId },
+      });
+      if (!stock) {
+        stock = this.stockRepo.create({
+          medicamentId: saved.id,
+          userId,
+          quantiteDisponible: 0,
+          quantiteReservee: 0,
+          quantiteEnCommande: 0,
+        });
+      }
+      stock.seuilMinimum = seuilMinimum;
+      await this.stockRepo.save(stock);
+    }
 
     // ✅ Invalider cache après création (version bump)
     await this.bumpUserCacheVersion(userId);
