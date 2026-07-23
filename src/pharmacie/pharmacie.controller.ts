@@ -10,7 +10,6 @@ import {
   Query,
   ParseIntPipe,
   UseGuards,
-  UseInterceptors,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -23,14 +22,21 @@ import { CreateMedicamentDto } from './dto/create-medicament.dto';
 import { CreateDispensationDto } from './dto/create-dispensation.dto';
 import { DispenserDto } from './dto/dispenser.dto';
 import { CreateEntreeDto } from './dto/create-entree.dto';
+import { AnnulerDispensationDto } from './dto/annuler-dispensation.dto';
 import {
   RequiredRoles,
+  RoleBasedGuard,
 } from '../security/guards/role-based.guard';
+import { SecureAuthGuard } from '../security/guards/secure-auth.guard';
+import { MembershipGuard } from '../staff/guards/membership.guard';
+import { TenantIsolationGuard } from '../common/guards/tenant-isolation.guard';
 import {
   RequireDepartmentScope,
+  DepartmentScopeGuard,
 } from '../staff/guards/department-scope.guard';
-import { UseStaffGuards } from '../staff/decorators/use-staff-guards.decorator';
+import { GetIdentity } from '../auth/decorators/get-identity.decorator';
 import { GetMembership } from '../staff/decorators/get-membership.decorator';
+import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { StaffRole } from '../staff/entities/membership-role.entity';
 import {
@@ -44,23 +50,25 @@ import {
   DISPENSATION_READ_ROLES,
 } from '../staff/permissions/role-groups';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
-import { PharmacyGuard, RequirePharmacyAccess } from '../subscription/guards/pharmacy.guard';
-import { WorkQueueService } from './services/work-queue.service';
-import { ResolveUserIdInterceptor } from './interceptors/resolve-user-id.interceptor';
-import { ResolvedUserId } from './decorators/resolved-user-id.decorator';
+import { PharmacyGuard } from '../subscription/guards/pharmacy.guard';
+import { RequirePharmacyAccess } from '../subscription/guards/pharmacy.guard';
 
 @ApiTags('Pharmacie')
 @ApiBearerAuth('JWT')
-@UseGuards(PharmacyGuard)
-@UseStaffGuards()
+@UseGuards(
+  SecureAuthGuard,
+  MembershipGuard,
+  TenantIsolationGuard,
+  DepartmentScopeGuard,
+  RoleBasedGuard,
+  PharmacyGuard,
+)
 @RequirePharmacyAccess()
-@UseInterceptors(ResolveUserIdInterceptor)
 @Controller('pharmacie')
 export class PharmacieController {
   constructor(
     private readonly pharmacieService: PharmacieService,
     private readonly legacyService: LegacyCompatibilityService,
-    private readonly workQueueService: WorkQueueService,
   ) {}
 
   // ========== MÉDICAMENTS ==========
@@ -70,9 +78,9 @@ export class PharmacieController {
   @ApiOperation({ summary: 'Créer un médicament' })
   async createMedicament(
     @Body() dto: CreateMedicamentDto,
-    @ResolvedUserId() userId: number,
     @GetMembership() membership: StaffMembership,
   ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
     return await this.pharmacieService.createMedicament(dto, userId);
   }
 
@@ -84,12 +92,16 @@ export class PharmacieController {
   @ApiQuery({ name: 'cursor', required: false, type: String })
   @ApiQuery({ name: 'search', required: false, type: String })
   async getMedicaments(
-    @ResolvedUserId() userId: number,
     @Query('page') page: string = '1',
     @Query('limit') limit: string = '10',
     @Query('cursor') cursor?: string,
     @Query('search') search?: string,
+    @GetMembership() membership?: StaffMembership,
   ) {
+    if (!membership) {
+      throw new Error('Membership context is required to list medicaments');
+    }
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
     return await this.pharmacieService.getMedicaments(
       userId,
       parseInt(page),
@@ -104,8 +116,9 @@ export class PharmacieController {
   @ApiOperation({ summary: 'Détails d\'un médicament' })
   async getMedicament(
     @Param('id', ParseIntPipe) id: number,
-    @ResolvedUserId() userId: number,
+    @GetMembership() membership: StaffMembership,
   ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
     return await this.pharmacieService.getMedicament(id, userId);
   }
 
@@ -115,20 +128,21 @@ export class PharmacieController {
   async updateMedicament(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: Partial<CreateMedicamentDto>,
-    @ResolvedUserId() userId: number,
+    @GetMembership() membership: StaffMembership,
   ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
     return await this.pharmacieService.updateMedicament(id, dto, userId);
   }
 
   @Delete('medicaments/:id')
   @RequiredRoles(...MEDICATION_DELETE_ROLES)
-  @ApiOperation({ summary: 'Supprimer un médicament (ADMIN_LOCAL uniquement)' })
+  @ApiOperation({ summary: 'Supprimer un médicament (ADMIN_HOPITAL uniquement)' })
   async deleteMedicament(
     @Param('id', ParseIntPipe) id: number,
-    @ResolvedUserId() userId: number,
     @GetMembership() membership: StaffMembership,
   ) {
-    const role = membership?.getActiveRoles?.()?.[0]?.role || StaffRole.MEDECIN_SIMPLE;
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    const role = membership.getActiveRoles()[0]?.role || StaffRole.MEDECIN_SIMPLE;
     await this.pharmacieService.deleteMedicament(id, userId, role);
     return { message: 'Médicament supprimé avec succès' };
   }
@@ -163,12 +177,13 @@ export class PharmacieController {
     description: 'Filtrer uniquement les stocks faibles (true/false)',
   })
   async getStocks(
-    @ResolvedUserId() userId: number,
+    @GetMembership() membership: StaffMembership,
     @Query('medicamentId') medicamentId?: number,
     @Query('page') page?: number,
     @Query('limit') limit?: number,
     @Query('stockFaible') stockFaible?: string,
   ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
     return await this.pharmacieService.getStocks(userId, {
       medicamentId: medicamentId ? Number(medicamentId) : undefined,
       page: page ? Number(page) : undefined,
@@ -180,7 +195,8 @@ export class PharmacieController {
   @Get('stocks/alertes')
   @RequiredRoles(...STOCK_MANAGEMENT_ROLES)
   @ApiOperation({ summary: 'Stocks faibles (alertes)' })
-  async getStocksFaibles(@ResolvedUserId() userId: number) {
+  async getStocksFaibles(@GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
     return await this.pharmacieService.getStocksFaibles(userId);
   }
 
@@ -191,10 +207,14 @@ export class PharmacieController {
   @ApiOperation({ summary: 'Créer une entrée de stock' })
   async createEntree(
     @Body() dto: CreateEntreeDto,
-    @ResolvedUserId() userId: number,
     @GetMembership() membership: StaffMembership,
   ) {
-    return await this.pharmacieService.createEntree(dto, userId, membership.id);
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.pharmacieService.createEntree(
+      dto,
+      userId,
+      membership.id,
+    );
   }
 
   @Patch('entrees/:id/valider')
@@ -202,10 +222,14 @@ export class PharmacieController {
   @ApiOperation({ summary: 'Valider une entrée de stock' })
   async validerEntree(
     @Param('id', ParseIntPipe) id: number,
-    @ResolvedUserId() userId: number,
     @GetMembership() membership: StaffMembership,
   ) {
-    return await this.pharmacieService.validerEntree(id, userId, membership.id);
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.pharmacieService.validerEntree(
+      id,
+      userId,
+      membership.id,
+    );
   }
 
   // ========== DISPENSATIONS ==========
@@ -216,10 +240,14 @@ export class PharmacieController {
   @ApiOperation({ summary: 'Créer une dispensation' })
   async creerDispensation(
     @Body() dto: CreateDispensationDto,
-    @ResolvedUserId() userId: number,
     @GetMembership() membership: StaffMembership,
   ) {
-    return await this.pharmacieService.creerDispensation(dto, userId, membership.id);
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.pharmacieService.creerDispensation(
+      dto,
+      userId,
+      membership.id,
+    );
   }
 
   @Post('dispensations/:id/dispenser')
@@ -228,10 +256,32 @@ export class PharmacieController {
   async dispenser(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: DispenserDto,
-    @ResolvedUserId() userId: number,
     @GetMembership() membership: StaffMembership,
   ) {
-    return await this.pharmacieService.dispenser(id, dto, userId, membership.id);
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.pharmacieService.dispenser(
+      id,
+      dto,
+      userId,
+      membership.id,
+    );
+  }
+
+  @Patch('dispensations/:id/annuler')
+  @RequiredRoles(...DISPENSATION_DISPENSE_ROLES)
+  @ApiOperation({ summary: 'Annuler une dispensation en attente' })
+  async annulerDispensation(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: AnnulerDispensationDto,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.pharmacieService.annulerDispensation(
+      id,
+      dto,
+      userId,
+      membership.id,
+    );
   }
 
   @Get('dispensations/ordonnance/:ordonnanceId')
@@ -239,9 +289,13 @@ export class PharmacieController {
   @ApiOperation({ summary: 'Dispensations d\'une ordonnance' })
   async getDispensationsByOrdonnance(
     @Param('ordonnanceId', ParseIntPipe) ordonnanceId: number,
-    @ResolvedUserId() userId: number,
+    @GetMembership() membership: StaffMembership,
   ) {
-    return await this.pharmacieService.getDispensationsByOrdonnance(ordonnanceId, userId);
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.pharmacieService.getDispensationsByOrdonnance(
+      ordonnanceId,
+      userId,
+    );
   }
 
   @Get('dispensations/patient/:patientId')
@@ -249,9 +303,13 @@ export class PharmacieController {
   @ApiOperation({ summary: 'Historique dispensations patient' })
   async getDispensationsByPatient(
     @Param('patientId', ParseIntPipe) patientId: number,
-    @ResolvedUserId() userId: number,
+    @GetMembership() membership: StaffMembership,
   ) {
-    return await this.pharmacieService.getDispensationsByPatient(patientId, userId);
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.pharmacieService.getDispensationsByPatient(
+      patientId,
+      userId,
+    );
   }
 
   @Get('dispensations/:id')
@@ -259,8 +317,9 @@ export class PharmacieController {
   @ApiOperation({ summary: 'Détails d\'une dispensation' })
   async getDispensation(
     @Param('id', ParseIntPipe) id: number,
-    @ResolvedUserId() userId: number,
+    @GetMembership() membership: StaffMembership,
   ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
     return await this.pharmacieService.getDispensation(id, userId);
   }
 
@@ -274,7 +333,7 @@ export class PharmacieController {
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'cursor', required: false, type: String })
   async getDispensations(
-    @ResolvedUserId() userId: number,
+    @GetMembership() membership: StaffMembership,
     @Query('patientId') patientId?: number,
     @Query('ordonnanceId') ordonnanceId?: number,
     @Query('statut') statut?: string,
@@ -282,6 +341,7 @@ export class PharmacieController {
     @Query('limit') limit?: number,
     @Query('cursor') cursor?: string,
   ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
     return await this.pharmacieService.getDispensations(userId, {
       patientId: patientId ? Number(patientId) : undefined,
       ordonnanceId: ordonnanceId ? Number(ordonnanceId) : undefined,
@@ -300,12 +360,13 @@ export class PharmacieController {
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'cursor', required: false, type: String })
   async getInventaires(
-    @ResolvedUserId() userId: number,
+    @GetMembership() membership: StaffMembership,
     @Query('statut') statut?: string,
     @Query('page') page?: number,
     @Query('limit') limit?: number,
     @Query('cursor') cursor?: string,
   ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
     return await this.pharmacieService.getInventaires(userId, {
       statut: statut as any,
       page: page ? Number(page) : undefined,
@@ -323,13 +384,14 @@ export class PharmacieController {
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'cursor', required: false, type: String })
   async getSorties(
-    @ResolvedUserId() userId: number,
+    @GetMembership() membership: StaffMembership,
     @Query('type') type?: string,
     @Query('statut') statut?: string,
     @Query('page') page?: number,
     @Query('limit') limit?: number,
     @Query('cursor') cursor?: string,
   ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
     return await this.pharmacieService.getSorties(userId, {
       type: type as any,
       statut: statut as any,
@@ -342,42 +404,49 @@ export class PharmacieController {
   @Get('stats/overview')
   @RequiredRoles(...STOCK_MANAGEMENT_ROLES)
   @ApiOperation({ summary: 'Statistiques globales de la pharmacie' })
-  async getStats(@ResolvedUserId() userId: number) {
+  async getStats(@GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
     const stats = await this.pharmacieService.getPharmacieStats(userId);
-    return { message: 'Statistiques pharmacie récupérées avec succès', data: stats };
+    return {
+      message: 'Statistiques pharmacie récupérées avec succès',
+      data: stats,
+    };
   }
 
   @Get('stats/ruptures')
   @RequiredRoles(...STOCK_MANAGEMENT_ROLES)
   @ApiOperation({ summary: 'Liste des médicaments en rupture de stock' })
-  async getRupturesStock(@ResolvedUserId() userId: number) {
+  async getRupturesStock(@GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
     const ruptures = await this.pharmacieService.getRupturesStock(userId);
-    return { message: 'Ruptures de stock récupérées avec succès', data: ruptures };
+    return {
+      message: 'Ruptures de stock récupérées avec succès',
+      data: ruptures,
+    };
   }
 
   @Get('stats/peremptions')
   @RequiredRoles(...STOCK_MANAGEMENT_ROLES)
   @ApiOperation({ summary: 'Liste des médicaments proches de la péremption (<30j)' })
-  async getPeremptionsProches(@ResolvedUserId() userId: number) {
+  async getPeremptionsProches(@GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
     const peremptions = await this.pharmacieService.getPeremptionsProches(userId);
-    return { message: 'Péremptions proches récupérées avec succès', data: peremptions };
+    return {
+      message: 'Péremptions proches récupérées avec succès',
+      data: peremptions,
+    };
   }
 
   @Get('stats/top-dispensations')
   @RequiredRoles(...STOCK_MANAGEMENT_ROLES)
   @ApiOperation({ summary: 'Top 10 des médicaments les plus dispensés ce mois' })
-  async getTopDispensations(@ResolvedUserId() userId: number) {
+  async getTopDispensations(@GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
     const top = await this.pharmacieService.getTopDispensations(userId);
-    return { message: 'Top dispensations récupérées avec succès', data: top };
-  }
-
-  // ========== WORK QUEUE ==========
-
-  @Get('work-queue')
-  @RequiredRoles(...DISPENSATION_READ_ROLES)
-  @ApiOperation({ summary: 'File de travail du pharmacien (ordonnances, préparations, alertes)' })
-  async getWorkQueue(@ResolvedUserId() userId: number) {
-    return this.workQueueService.getWorkQueue(userId);
+    return {
+      message: 'Top dispensations récupérées avec succès',
+      data: top,
+    };
   }
 
 }

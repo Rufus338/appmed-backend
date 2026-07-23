@@ -63,6 +63,7 @@ describe('🔐 PharmacieController — Tests de permissions', () => {
             validerEntree: jest.fn(),
             creerDispensation: jest.fn(),
             dispenser: jest.fn(),
+            annulerDispensation: jest.fn(),
             getDispensationsByOrdonnance: jest.fn(),
             getDispensationsByPatient: jest.fn(),
             getDispensation: jest.fn(),

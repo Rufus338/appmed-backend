@@ -24,6 +24,7 @@ import { CreateMedicamentDto } from './dto/create-medicament.dto';
 import { CreateDispensationDto } from './dto/create-dispensation.dto';
 import { DispenserDto } from './dto/dispenser.dto';
 import { CreateEntreeDto } from './dto/create-entree.dto';
+import { AnnulerDispensationDto } from './dto/annuler-dispensation.dto';
 import { Ordonnance } from '../ordonnance/ordonnance.entity';
 import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
 import { CacheKeys } from '../common/cache/cache-keys';
@@ -215,17 +216,21 @@ export class PharmacieService {
   }
 
   /**
-   * ✅ OPTIMISÉ: Vérification ADMIN_LOCAL + Invalidation cache après suppression
+   * ✅ OPTIMISÉ: Vérification ADMIN_HOPITAL + Invalidation cache après suppression
    */
   async deleteMedicament(
     id: number,
     userId: number,
     staffRole: string,
   ): Promise<void> {
-    // ✅ SÉCURITÉ: Seul ADMIN_LOCAL peut supprimer
-    if (staffRole !== 'ADMIN_LOCAL') {
+    // ✅ SÉCURITÉ: Seul ADMIN_HOPITAL peut supprimer
+    // Compatibilité legacy: ADMIN_LOCAL est normalisé vers ADMIN_HOPITAL
+    const normalizedRole =
+      staffRole === 'ADMIN_LOCAL' ? 'ADMIN_HOPITAL' : staffRole;
+
+    if (normalizedRole !== 'ADMIN_HOPITAL') {
       throw new ForbiddenException(
-        "Seul l'administrateur local peut supprimer un médicament",
+        "Seul l'administrateur de l'hôpital peut supprimer un médicament",
       );
     }
 
@@ -413,8 +418,12 @@ export class PharmacieService {
     userId: number,
     staffMembershipId: string,
   ): Promise<EntreeStock> {
+    // currency est accepté au contrat API pour compatibilité frontend,
+    // mais n'est pas encore persisté dans EntreeStock.
+    const { currency: _currency, ...entreeSansCurrency } = dto;
+
     const entree = this.entreeRepo.create({
-      ...dto,
+      ...entreeSansCurrency,
       userId,
       creeParMembershipId: staffMembershipId,
       statut: StatutEntree.BROUILLON,
@@ -774,6 +783,54 @@ export class PharmacieService {
     });
 
     // ✅ Invalider cache après modification
+    await this.bumpUserCacheVersion(userId);
+    return saved;
+  }
+
+  async annulerDispensation(
+    id: number,
+    dto: AnnulerDispensationDto,
+    userId: number,
+    staffMembershipId: string,
+  ): Promise<Dispensation> {
+    const dispensation = await this.dispensationRepo.findOne({
+      where: { id, userId },
+    });
+
+    if (!dispensation) {
+      throw new NotFoundException('Dispensation non trouvée');
+    }
+
+    if (dispensation.statut === StatutDispensation.COMPLETE) {
+      throw new BadRequestException(
+        'Impossible d\'annuler une dispensation déjà complétée',
+      );
+    }
+
+    if (dispensation.statut === StatutDispensation.ANNULEE) {
+      return dispensation;
+    }
+
+    // Pour éviter les incohérences de stock, on autorise uniquement
+    // l'annulation des dispensations encore en attente.
+    if (dispensation.statut !== StatutDispensation.EN_ATTENTE) {
+      throw new BadRequestException(
+        'Seules les dispensations en attente peuvent être annulées',
+      );
+    }
+
+    dispensation.statut = StatutDispensation.ANNULEE;
+    dispensation.dispensateurMembershipId = staffMembershipId;
+
+    if (dto.motif?.trim()) {
+      const motif = dto.motif.trim();
+      const previousNotes = dispensation.notes?.trim();
+      dispensation.notes = previousNotes
+        ? `${previousNotes}\n[ANNULATION] ${motif}`
+        : `[ANNULATION] ${motif}`;
+    }
+
+    const saved = await this.dispensationRepo.save(dispensation);
     await this.bumpUserCacheVersion(userId);
     return saved;
   }

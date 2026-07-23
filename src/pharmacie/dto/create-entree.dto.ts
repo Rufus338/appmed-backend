@@ -3,6 +3,7 @@ import {
   IsDateString,
   IsOptional,
   IsString,
+  IsIn,
   IsArray,
   ValidateNested,
   IsNumber,
@@ -55,6 +56,11 @@ export class CreateEntreeDto {
   @IsOptional()
   @IsString()
   numeroBonReception?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(['FC', 'FCFA', 'USD', 'EUR', 'CDF'])
+  currency?: string;
 
   @IsArray()
   @ValidateNested({ each: true })
