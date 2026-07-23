@@ -184,11 +184,14 @@ export class OrdonnanceController {
     // ✅ Auto-dispensation : émettre un événement pour que le module Pharmacie
     // crée automatiquement une dispensation à partir de cette ordonnance
     if (createDto.medicaments?.length > 0) {
+      // Résoudre le patientId depuis la consultation (si fournie)
+      const patientId = createDto.consultationId ?? 0;
+
       this.eventEmitter.emit(
         'ordonnance.creee',
         new OrdonnanceCreeeEvent(
           created.id,
-          createDto.patientId ?? createDto.consultationId ?? 0,
+          patientId,
           createDto.consultationId,
           createDto.hospitalizationId,
           createDto.medicaments,
