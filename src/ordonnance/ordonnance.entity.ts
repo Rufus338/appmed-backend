@@ -44,7 +44,7 @@ export class Ordonnance {
   // SECTION ASSOCIATIONS
   // ========================================
 
-  @ManyToOne(() => Consultation, (consultation) => consultation.ordonnances, {
+  @ManyToOne(() => Consultation, (consultation: Consultation) => consultation.ordonnances, {
     onDelete: 'CASCADE',
     nullable: true,
   })
@@ -56,7 +56,7 @@ export class Ordonnance {
 
   @ManyToOne(
     () => Hospitalization,
-    (hospitalization) => hospitalization.ordonnances,
+    (hospitalization: Hospitalization) => hospitalization.ordonnances,
     {
       onDelete: 'CASCADE',
       nullable: true,
@@ -70,7 +70,7 @@ export class Ordonnance {
 
   @ManyToOne(
     () => HospitalizationFollowUp,
-    (followUp) => followUp.ordonnances,
+    (followUp: HospitalizationFollowUp) => followUp.ordonnances,
     {
       onDelete: 'CASCADE',
       nullable: true,
