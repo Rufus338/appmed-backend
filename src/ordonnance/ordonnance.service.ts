@@ -50,6 +50,19 @@ export class OrdonnanceService {
     private readonly dashboardCacheService: DashboardCacheService,
   ) {}
 
+  /** 🔍 Résoudre le patientId à partir d'une consultation (pour l'auto-dispensation) */
+  async resolvePatientFromConsultation(
+    consultationId: number,
+    userId: number,
+  ): Promise<{ patientId: number } | null> {
+    const consultation = await this.consultationRepo.findOne({
+      where: { id: consultationId, user: { id: userId } },
+      relations: ['patient'],
+    });
+    if (!consultation?.patient) return null;
+    return { patientId: consultation.patient.id };
+  }
+
   /** 🧾 Lister les ordonnances d'une consultation */
   async getOrdonnancesByConsultationId(
     consultationId: number,
