@@ -131,9 +131,9 @@ export class LotService {
     });
 
     let prochain = 1;
-    if (dernier && dernier.numeroLot) {
+    if (dernier?.numeroLot) {
       const match = dernier.numeroLot.match(/LOT-(\d+)/);
-      if (match) {
+      if (match?.[1]) {
         prochain = parseInt(match[1], 10) + 1;
       }
     }
