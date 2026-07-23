@@ -34,6 +34,8 @@ import {
   PRESCRIPTION_DELETE_ROLES,
 } from '../staff/permissions/role-groups';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { OrdonnanceCreeeEvent } from '../pharmacie/events/pharmacie.events';
 
 @ApiTags('Ordonnances')
 @ApiBearerAuth('JWT')
@@ -43,6 +45,7 @@ export class OrdonnanceController {
   constructor(
     private readonly ordonnanceService: OrdonnanceService,
     private readonly legacyService: LegacyCompatibilityService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   @Get()
@@ -177,6 +180,23 @@ export class OrdonnanceController {
       membership,
       userId,
     );
+
+    // ✅ Auto-dispensation : émettre un événement pour que le module Pharmacie
+    // crée automatiquement une dispensation à partir de cette ordonnance
+    if (createDto.medicaments?.length > 0) {
+      this.eventEmitter.emit(
+        'ordonnance.creee',
+        new OrdonnanceCreeeEvent(
+          created.id,
+          createDto.patientId ?? createDto.consultationId ?? 0,
+          createDto.consultationId,
+          createDto.hospitalizationId,
+          createDto.medicaments,
+          userId,
+        ),
+      );
+    }
+
     return {
       message: 'Ordonnance créée avec succès',
       data: created,

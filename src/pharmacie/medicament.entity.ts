@@ -10,6 +10,7 @@ import {
   JoinColumn,
 } from 'typeorm';
 import { User } from '../user/user.entity';
+import { VoieAdministration } from '../shared/pharmacie-ordonnance.constants';
 
 export enum MedicamentType {
   MEDICAMENT = 'MEDICAMENT',
@@ -28,16 +29,8 @@ export enum CategorieMedicament {
   AUTRE = 'AUTRE',
 }
 
-export enum VoieAdministration {
-  ORALE = 'ORALE',
-  INJECTABLE = 'INJECTABLE',
-  TOPIQUE = 'TOPIQUE',
-  RECTALE = 'RECTALE',
-  NASALE = 'NASALE',
-  OCULAIRE = 'OCULAIRE',
-  AURICULAIRE = 'AURICULAIRE',
-  INHALATION = 'INHALATION',
-}
+// ✅ Ré-export depuis shared pour rétrocompatibilité
+export { VoieAdministration } from '../shared/pharmacie-ordonnance.constants';
 
 @Entity('medicament')
 @Index('IDX_medicament_user', ['user'])

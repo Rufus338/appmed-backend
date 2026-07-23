@@ -2,6 +2,29 @@ import { Dispensation } from '../dispensation.entity';
 import { LigneDispensation } from '../ligne-dispensation.entity';
 
 /**
+ * OrdonnanceCreeeEvent — Émis quand une ordonnance est créée.
+ * Consommé par le module Pharmacie pour générer automatiquement une dispensation.
+ */
+export class OrdonnanceCreeeEvent {
+  constructor(
+    public readonly ordonnanceId: number,
+    public readonly patientId: number,
+    public readonly consultationId?: number,
+    public readonly hospitalizationId?: number,
+    public readonly medicaments: Array<{
+      nom: string;
+      forme: string;
+      frequence: string;
+      dci?: string;
+      dosage?: string;
+      duree?: string;
+      voieAdministration?: string;
+    }> = [],
+    public readonly userId: number = 0,
+  ) {}
+}
+
+/**
  * DispensationCompleteeEvent — Émis après une dispensation réussie.
  * Consommé par FacturationPharmacieService pour la facturation automatique.
  */

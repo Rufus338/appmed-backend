@@ -29,6 +29,8 @@ import { CursorPaginationService } from '../common/pagination/cursor-pagination.
 import { CacheKeys } from '../common/cache/cache-keys';
 import { GetListDto } from '../common/dto/get-list.dto';
 import { CurrencyService } from '../common/currency/currency.service';
+import { OnEvent } from '@nestjs/event-emitter';
+import { OrdonnanceCreeeEvent } from './events/pharmacie.events';
 
 @Injectable()
 export class PharmacieService {
@@ -1239,6 +1241,56 @@ export class PharmacieService {
       .orderBy('totalQuantite', 'DESC')
       .limit(10)
       .getRawMany();
+  }
+
+  // ========== AUTO-DISPENSATION ==========
+
+  /**
+   * 🏥 Auto-dispensation : quand une ordonnance est créée, générer automatiquement
+   * une dispensation EN_ATTENTE dans le module Pharmacie.
+   *
+   * Le pharmacien n'a plus qu'à valider et exécuter la dispensation.
+   */
+  @OnEvent('ordonnance.creee')
+  async handleOrdonnanceCreee(event: OrdonnanceCreeeEvent) {
+    try {
+      this.logger.log(
+        `Auto-dispensation déclenchée pour ordonnance #${event.ordonnanceId}, patient #${event.patientId}`,
+      );
+
+      // Créer une dispensation EN_ATTENTE
+      const dispensation = this.dispensationRepo.create({
+        patientId: event.patientId,
+        ordonnanceId: event.ordonnanceId,
+        consultationId: event.consultationId || undefined,
+        hospitalizationId: event.hospitalizationId || undefined,
+        userId: event.userId,
+        dateDispensation: new Date(),
+        statut: StatutDispensation.EN_ATTENTE,
+        lignes: event.medicaments.map((med) =>
+          this.ligneDispensationRepo.create({
+            medicamentId: 0, // Sera mis à jour par le pharmacien via la recherche par nom
+            quantitePrescrite: 1,
+            posologie: med.frequence,
+            duree: med.duree,
+            quantiteDispensée: 0,
+            quantiteEnAttente: 1,
+          }),
+        ),
+      });
+
+      await this.dispensationRepo.save(dispensation);
+      await this.bumpUserCacheVersion(event.userId);
+
+      this.logger.log(
+        `✅ Dispensation auto-créée #${dispensation.id} pour ordonnance #${event.ordonnanceId} (${event.medicaments.length} lignes)`,
+      );
+    } catch (error) {
+      // Ne pas bloquer la création d'ordonnance si l'auto-dispensation échoue
+      this.logger.error(
+        `Échec auto-dispensation pour ordonnance #${event.ordonnanceId}: ${(error as Error).message}`,
+      );
+    }
   }
 
   private async getUserCacheVersion(userId: number): Promise<number> {
