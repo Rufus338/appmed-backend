@@ -17,6 +17,7 @@ import { BreakGlassService } from '../security/break-glass.service';
 import { PharmacyGuard } from '../subscription/guards/pharmacy.guard';
 import { SubscriptionService } from '../subscription/subscription.service';
 import { TrackingService } from '../subscription/tracking.service';
+import { WorkQueueService } from './services/work-queue.service';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { User } from '../user/user.entity';
 import {
@@ -91,6 +92,8 @@ describe('🔐 PharmacieController — Tests de permissions', () => {
         { provide: SubscriptionService, useValue: { getOrCreateDefaultSubscription: jest.fn() } },
         { provide: TrackingService, useValue: { recordPharmacyAccessBlocked: jest.fn() } },
         { provide: getRepositoryToken(User), useValue: { findOne: jest.fn() } },
+        // WorkQueueService ajouté au controller
+        { provide: WorkQueueService, useValue: { getWorkQueue: jest.fn().mockResolvedValue([]) } },
       ],
     }).compile();
 
@@ -275,8 +278,12 @@ describe('🔐 PharmacieController — Tests de permissions', () => {
     });
 
     it('devrait avoir @ApiBearerAuth(\'JWT\') sur le contrôleur', () => {
-      const apiBearerAuths = Reflect.getMetadata('swagger/apiSecurity', PharmacieController) || [];
-      expect(apiBearerAuths).toContain('JWT');
+      const apiBearerAuths: any = Reflect.getMetadata('swagger/apiSecurity', PharmacieController) || [];
+      // L'API Swagger stocke la sécurité comme [{ JWT: [] }] ou ['JWT']
+      const hasJWT = Array.isArray(apiBearerAuths)
+        ? apiBearerAuths.some((s: any) => s === 'JWT' || s?.JWT)
+        : false;
+      expect(hasJWT).toBe(true);
     });
   });
 });
