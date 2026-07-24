@@ -1,6 +1,7 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { CacheModule } from '@nestjs/cache-manager';
+import { EventEmitterModule } from '@nestjs/event-emitter';
 import { PharmacieController } from './pharmacie.controller';
 import { PharmacieService } from './pharmacie.service';
 import { Medicament } from './medicament.entity';
@@ -108,6 +109,7 @@ import { EmarAdministration } from './emar-administration.entity';
     PaginationModule,
     CurrencyModule,
     CacheModule.register(),
+    EventEmitterModule,
   ],
   controllers: [
     PharmacieController,
