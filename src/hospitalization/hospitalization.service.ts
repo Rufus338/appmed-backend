@@ -300,6 +300,16 @@ export class HospitalizationService {
         doctorMembershipId: responsibleDoctorMembership.id,
       });
 
+      // Evenement de facturation admission
+      this.eventEmitter.emit('hospitalisation.facturable', {
+        hospitalizationId: savedHospitalization.id,
+        patientId: patient.id,
+        typeAdmission: (createHospitalizationDto as any).admissionType || 'ADMISSION',
+        userId,
+        membershipId: membership.id,
+        dateAdmission: new Date(),
+      });
+
       // Notifier via WebSocket
       try {
         this.gateway.notifyStatsUpdate();
@@ -690,6 +700,41 @@ export class HospitalizationService {
     this.logger.log(
       `Patient ${hospitalization.patient.id} libéré de l'hospitalisation ${id}`,
     );
+
+    // ✅ Facturation automatique des journées d'hospitalisation
+    // Calcule le nombre de nuits entre l'admission et la sortie
+    const admissionDate = new Date(hospitalization.admissionDate);
+    const dischargeDate = new Date(hospitalization.dischargeDate!);
+    const msPerDay = 1000 * 60 * 60 * 24;
+    const nombreJours = Math.max(1, Math.ceil((dischargeDate.getTime() - admissionDate.getTime()) / msPerDay));
+
+    // Détermine le type de chambre pour le tarif
+    const typeChambre = (hospitalization.room || '').toUpperCase().includes('VIP') ? 'VIP' : 'SIMPLE';
+
+    this.logger.log(
+      `Génération des factures journalières: ${nombreJours} jour(s) pour hospitalisation #${id} (chambre ${typeChambre})`,
+    );
+
+    // Émet un événement par journée
+    for (let jour = 1; jour <= nombreJours; jour++) {
+      this.eventEmitter.emit('hospitalisation.jour.facturable', {
+        hospitalizationId: hospitalization.id,
+        patientId: hospitalization.patient.id,
+        jourCount: jour,
+        typeChambre,
+        userId: ownerUserId,
+        membershipId: actor.id as any,
+        dateJour: new Date(admissionDate.getTime() + (jour - 1) * msPerDay),
+      });
+    }
+
+    // ✅ Événement de facturation sortie hospitalisation (frais de clôture)
+    this.eventEmitter.emit('hospitalisation.sortie', {
+      hospitalizationId: hospitalization.id,
+      patientId: hospitalization.patient.id,
+      userId: ownerUserId,
+      membershipId: actor.id as any,
+    });
 
     // Émettre un événement pour les WebSockets
     this.eventEmitter.emit('patient.discharged', {

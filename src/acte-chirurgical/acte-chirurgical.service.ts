@@ -22,6 +22,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuditAction, AuditResourceType } from '../audit/audit.entity';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
 
 @Injectable()
@@ -51,6 +52,7 @@ export class ActeChirurgicalService {
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
     private readonly cursorPaginationService: CursorPaginationService,
     private readonly subscriptionLimitsService: SubscriptionLimitsService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   private formatStaffName(membership: StaffMembership): string {
@@ -275,6 +277,21 @@ export class ActeChirurgicalService {
     });
 
     await this.bumpUserCacheVersion(userId);
+
+    // Evenement de facturation
+    try {
+      this.eventEmitter.emit('acte-chirurgical.facturable', {
+        acteId: saved.id,
+        patientId: (saved as any).patient?.id || (saved as any).patientId,
+        codeIntervention: saved.typeIntervention,
+        userId,
+        membershipId: membership.id,
+        consultationId: (saved as any).consultation?.id || (saved as any).consultationId,
+      });
+      this.logger.log(`Evenement facturation emis pour acte #${saved.id}`);
+    } catch (eventErr: any) {
+      this.logger.error(`Erreur emission evenement facturation: ${eventErr.message}`);
+    }
 
     return saved;
   }

@@ -6,6 +6,10 @@ export class MedicamentDto {
   @IsOptional()
   medicamentId?: number;
 
+  @ApiPropertyOptional({ description: 'Quantité prescrite (pour auto-dispensation)' })
+  @IsOptional()
+  quantite?: number;
+
   @ApiProperty({ description: 'Nom commercial du médicament' })
   @IsString()
   @IsNotEmpty()

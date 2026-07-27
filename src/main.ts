@@ -1,4 +1,5 @@
 // ✅ ULTRA-CRITICAL: Ensure we can see errors immediately
+// Note: LOG_LEVEL n'est pas encore chargé, on loggue toujours ce premier message
 console.error(
   `\n[STARTUP] ${new Date().toISOString()} - Node.js process starting...`,
 );
@@ -14,7 +15,6 @@ dns.setDefaultResultOrder('ipv4first');
 
 try {
   dotenv.config();
-  console.error(`[STARTUP] Environment variables loaded`);
 } catch (e) {
   console.error(
     `[STARTUP-ERROR] Failed to load dotenv:`,
@@ -22,46 +22,74 @@ try {
   );
 }
 
-// Suppress noisy debug console output coming from legacy console.log calls
-// Keep debug output only when LOG_LEVEL or CONSOLE_LOG_LEVEL is set to 'debug'
+// ─────────────────────────────────────────────────────────
+// 🔇 LOG LEVEL GATING
+//    LOG_LEVEL=error  → seules les erreurs critiques
+//    LOG_LEVEL=warn   → erreurs + avertissements
+//    LOG_LEVEL=log    → tout (défaut)
+//    LOG_LEVEL=debug  → tout + debug legacy
+// ─────────────────────────────────────────────────────────
+const LOG_LEVEL = (process.env.LOG_LEVEL || 'log').toLowerCase();
+const LEVEL_SCORE: Record<string, number> = { error: 0, warn: 1, log: 2, debug: 3 };
+const currentLevelScore = LEVEL_SCORE[LOG_LEVEL] ?? 2;
+
+function shouldLog(minLevel: 'error' | 'warn' | 'log' | 'debug'): boolean {
+  return currentLevelScore >= (LEVEL_SCORE[minLevel] ?? 2);
+}
+
+// Logguer le niveau actif (toujours, car critique pour le diagnostic)
+console.error(`[STARTUP] LOG_LEVEL=${LOG_LEVEL} | Environment variables loaded`);
+
 try {
   const _origConsoleLog = console.log.bind(console);
-  const _origConsoleDebug =
-    (console.debug && console.debug.bind(console)) || _origConsoleLog;
-  const isDebug =
-    process.env.DEBUG === 'true' ||
-    process.env.LOG_LEVEL?.toLowerCase() === 'debug' ||
-    process.env.CONSOLE_LOG_LEVEL?.toLowerCase() === 'debug';
+  const _origConsoleDebug = (console.debug?.bind(console)) || _origConsoleLog;
+  const _origConsoleWarn = console.warn.bind(console);
+  const _origConsoleError = console.error.bind(console);
 
-  if (!isDebug) {
-    console.debug = (..._args: any[]) => {
-      /* suppressed */
-    };
+  // ── console.debug → toujours supprimé sauf LOG_LEVEL=debug ──
+  if (LOG_LEVEL !== 'debug') {
+    console.debug = () => {};
+  }
 
+  // ── console.log → supprime [DEBUG]/[VERBOSE] sauf en mode debug ──
+  if (LOG_LEVEL !== 'debug') {
     console.log = (...args: any[]) => {
-      try {
-        const first = args[0];
-        if (
-          typeof first === 'string' &&
-          (first.includes('[DEBUG]') || first.includes('[VERBOSE]'))
-        ) {
-          return; // drop debug-prefixed console messages
-        }
-      } catch (e) {
-        // ignore
+      const first = args[0];
+      if (typeof first === 'string' && (first.includes('[DEBUG]') || first.includes('[VERBOSE]'))) {
+        return;
       }
       _origConsoleLog(...args);
     };
-  } else {
-    // restore original debug if debug requested
-    console.debug = _origConsoleDebug;
   }
-  console.error(`[STARTUP] Console suppression configured`);
+
+  // ── console.warn → muet en LOG_LEVEL=error ──
+  if (!shouldLog('warn')) {
+    console.warn = () => {};
+  }
+
+  // ── console.error → seulement les vraies erreurs en LOG_LEVEL=error/warn ──
+  //    En mode error/warn, on filtre les messages purement informatifs
+  if (!shouldLog('log')) {
+    const INFO_PREFIXES = ['[STARTUP]', '[BOOTSTRAP]', '[STARTUP-WARNING]'];
+    console.error = (...args: any[]) => {
+      const first = args[0];
+      if (typeof first === 'string') {
+        // Toujours laisser passer les vraies erreurs
+        const isError =
+          first.includes('[ERROR]') ||
+          first.includes('[BOOTSTRAP-ERROR') ||
+          first.includes('[STARTUP-ERROR]') ||
+          first.includes('[FATAL]');
+        const isInfo = INFO_PREFIXES.some((p) => first.startsWith(p));
+        if (isInfo && !isError) {
+          return; // supprimer les messages info en mode error/warn
+        }
+      }
+      _origConsoleError(...args);
+    };
+  }
 } catch (e) {
-  console.error(
-    `[STARTUP-WARNING] Failed to configure console suppression:`,
-    e instanceof Error ? e.message : e,
-  );
+  // silencieux : si la suppression échoue, tant pis
 }
 
 import { NestFactory } from '@nestjs/core';
@@ -316,14 +344,22 @@ async function bootstrap() {
     }
 
     // Now start the full NestJS app initialization in background
-    console.error(
-      '--- ⏳ Loading NestJS application (health check active during init)... ---',
-    );
+    if (shouldLog('log')) {
+      console.error(
+        '--- ⏳ Loading NestJS application (health check active during init)... ---',
+      );
+    }
     const createPromise = NestFactory.create(
       AppModule,
       new ExpressAdapter(expressApp),
       {
-        logger: ['error', 'warn', 'log'],
+        logger: LOG_LEVEL === 'error'
+          ? ['error']
+          : LOG_LEVEL === 'warn'
+            ? ['error', 'warn']
+            : LOG_LEVEL === 'debug'
+              ? ['error', 'warn', 'log', 'debug', 'verbose']
+              : ['error', 'warn', 'log'],
         abortOnError: false, // ✅ Démarre NestJS même si TypeORM échoue temporairement
       },
     ).catch((error) => {
@@ -350,8 +386,10 @@ async function bootstrap() {
       }
     }
 
-    console.log('🚀🚀🚀 [MEDIQORA-API] VERSION 0.1.5-SHERLOCK (BOOT) 🚀🚀🚀');
-    console.log('--- ✅ NestFactory.create completed ---');
+    if (shouldLog('log')) {
+      console.log('🚀🚀🚀 [MEDIQORA-API] VERSION 0.1.5-SHERLOCK (BOOT) 🚀🚀🚀');
+      console.log('--- ✅ NestFactory.create completed ---');
+    }
     const configService = tempApp.get(ConfigService) as ConfigService;
     const nodeEnv = configService.get<string>(
       'NODE_ENV',
@@ -367,7 +405,7 @@ async function bootstrap() {
     if (!fs.existsSync(staffPhotosDir))
       fs.mkdirSync(staffPhotosDir, { recursive: true });
 
-    console.log("📁 Dossiers d'uploads vérifiés/créés.");
+    if (shouldLog('log')) console.log("📁 Dossiers d'uploads vérifiés/créés.");
 
     // ✅ Configuration centralisée des origines
     const corsOrigin = configService.get<string>('CORS_ORIGIN', '');
@@ -692,8 +730,10 @@ async function bootstrap() {
         initWarnTimeout = undefined;
       }
       appReady = true;
-      console.log(`✅ Application NestJS fully initialized on 0.0.0.0:${port}`);
-      console.log(`📚 Documentation API: http://0.0.0.0:${port}/api/docs`);
+      if (shouldLog('log')) {
+        console.log(`✅ Application NestJS fully initialized on 0.0.0.0:${port}`);
+        console.log(`📚 Documentation API: http://0.0.0.0:${port}/api/docs`);
+      }
     } catch (listenError) {
       if (initWarnTimeout) {
         clearTimeout(initWarnTimeout);

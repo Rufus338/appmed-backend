@@ -172,6 +172,21 @@ export class HospitalizationFollowUpService {
       `Suivi ${savedFollowUp.id} créé pour l'hospitalisation ${hospitalization.id}`,
     );
 
+    // ✅ Événement de facturation automatique du suivi d'hospitalisation
+    try {
+      this.eventEmitter.emit('hospitalisation.suivi.facturable', {
+        followupId: savedFollowUp.id,
+        hospitalizationId: hospitalization.id,
+        patientId: hospitalization.patient?.id,
+        typeSuivi: savedFollowUp.type,
+        userId,
+        membershipId: membership.id,
+        dateSuivi: savedFollowUp.dateTime || new Date(),
+      });
+    } catch (eventErr: any) {
+      this.logger.error(`Erreur emission evenement facturation suivi #${savedFollowUp.id}: ${eventErr.message}`);
+    }
+
     // Si l'option "alertDoctor" est activée, notifier le médecin responsable
     if (savedFollowUp.alertDoctor) {
       this.eventEmitter.emit('hospitalization.alert', {

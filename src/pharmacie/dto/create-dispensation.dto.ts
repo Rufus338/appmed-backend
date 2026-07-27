@@ -28,9 +28,9 @@ export class LigneDispensationDto {
 }
 
 export class CreateDispensationDto {
-  @IsNotEmpty()
+  @IsOptional()
   @IsNumber()
-  patientId!: number;
+  patientId?: number;
 
   @IsOptional()
   @IsNumber()

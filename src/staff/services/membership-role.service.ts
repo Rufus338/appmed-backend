@@ -358,19 +358,25 @@ export class MembershipRoleService {
     if (active.length === 0) return null;
 
     const priority: Record<StaffRole, number> = {
-      ADMIN_HOPITAL: 10,
-      MEDECIN_DIRECTEUR: 9,
-      MEDECIN_CHEF_SERVICE: 8,
-      MEDECIN_SUPERVISEUR: 7,
-      INFIRMIER_CHEF: 6,
-      INFIRMIER_SUPERVISEUR: 5,
-      PHARMACIEN: 5,
-      MEDECIN_SIMPLE: 4,
-      INFIRMIER_SIMPLE: 3,
-      LABORANTIN: 3,
-      SECRETAIRE: 2,
-      MEDECIN_STAGIAIRE: 1,
-      INFIRMIER_STAGIAIRE: 1,
+      [StaffRole.SUPER_ADMIN]: 12,
+      [StaffRole.ADMIN_HOPITAL]: 10,
+      [StaffRole.MEDECIN_DIRECTEUR]: 9,
+      [StaffRole.MEDECIN_CHEF_SERVICE]: 8,
+      [StaffRole.MEDECIN_SUPERVISEUR]: 7,
+      [StaffRole.INFIRMIER_CHEF]: 6,
+      [StaffRole.INFIRMIER_SUPERVISEUR]: 5,
+      [StaffRole.PHARMACIEN]: 5,
+      [StaffRole.COMPTABLE]: 4,
+      [StaffRole.MEDECIN_SIMPLE]: 4,
+      [StaffRole.INFIRMIER_SIMPLE]: 3,
+      [StaffRole.LABORANTIN]: 3,
+      [StaffRole.TECHNICIEN_LABO]: 3,
+      [StaffRole.SECRETAIRE]: 2,
+      [StaffRole.RECEPTIONNISTE]: 2,
+      [StaffRole.CAISSIER]: 2,
+      [StaffRole.AIDE_SOIGNANT]: 2,
+      [StaffRole.MEDECIN_STAGIAIRE]: 1,
+      [StaffRole.INFIRMIER_STAGIAIRE]: 1,
     };
 
     return active.reduce((primary, current) => {

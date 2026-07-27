@@ -311,17 +311,23 @@ export class StaffMembership {
 
     // Ordre de priorité des rôles
     const rolePriority = {
+      SUPER_ADMIN: 12,
       ADMIN_HOPITAL: 10,
       MEDECIN_DIRECTEUR: 9,
       MEDECIN_CHEF_SERVICE: 8,
       MEDECIN_SUPERVISEUR: 7,
       INFIRMIER_CHEF: 6,
       INFIRMIER_SUPERVISEUR: 5,
-      PHARMACIEN: 4,
+      PHARMACIEN: 5,
+      COMPTABLE: 4,
       MEDECIN_SIMPLE: 3,
-      INFIRMIER_SIMPLE: 2,
-      LABORANTIN: 2,
-      SECRETAIRE: 1,
+      INFIRMIER_SIMPLE: 3,
+      LABORANTIN: 3,
+      TECHNICIEN_LABO: 3,
+      SECRETAIRE: 2,
+      RECEPTIONNISTE: 2,
+      CAISSIER: 2,
+      AIDE_SOIGNANT: 2,
       MEDECIN_STAGIAIRE: 1,
       INFIRMIER_STAGIAIRE: 1,
     };
@@ -456,6 +462,7 @@ export class StaffMembership {
     }
 
     const roleLevels = {
+      SUPER_ADMIN: 12,
       ADMIN_HOPITAL: 10,
       MEDECIN_DIRECTEUR: 9,
       MEDECIN_CHEF_SERVICE: 8,
@@ -463,10 +470,15 @@ export class StaffMembership {
       INFIRMIER_CHEF: 6,
       INFIRMIER_SUPERVISEUR: 5,
       PHARMACIEN: 5,
+      COMPTABLE: 4,
       MEDECIN_SIMPLE: 4,
       INFIRMIER_SIMPLE: 3,
       LABORANTIN: 3,
+      TECHNICIEN_LABO: 3,
       SECRETAIRE: 2,
+      RECEPTIONNISTE: 2,
+      CAISSIER: 2,
+      AIDE_SOIGNANT: 2,
       MEDECIN_STAGIAIRE: 1,
       INFIRMIER_STAGIAIRE: 1,
     };

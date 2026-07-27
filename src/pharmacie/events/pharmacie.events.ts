@@ -19,6 +19,8 @@ export class OrdonnanceCreeeEvent {
       dosage?: string;
       duree?: string;
       voieAdministration?: string;
+      medicamentId?: number;
+      quantite?: number;
     }> = [],
     public readonly userId: number = 0,
   ) {}

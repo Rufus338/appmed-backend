@@ -11,15 +11,19 @@ import { Repository, DataSource, Between } from 'typeorm';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import PDFDocument from 'pdfkit';
-import { Facture, StatutFacture } from './facture.entity';
-import { LigneFacture } from './ligne-facture.entity';
+import { Facture, StatutFacture, TypeFacture } from './facture.entity';
+import { LigneFacture, TypeLigneFacture } from './ligne-facture.entity';
 import { Paiement, StatutPaiement } from './paiement.entity';
 import { Remise, TypeRemise } from './remise.entity';
 import { Assurance } from './assurance.entity';
 import { Tarif } from './tarif.entity';
+import { Caution, StatutCaution, MouvementCaution, TypeMouvementCaution } from './caution.entity';
 import { CreateFactureDto } from './dto/create-facture.dto';
 import { CreatePaiementDto } from './dto/create-paiement.dto';
 import { CreateRemiseDto } from './dto/create-remise.dto';
+import { CreateCautionDto, RembourserCautionDto, DeduireCautionDto } from './dto/create-caution.dto';
+import { CreateTarifDto, UpdateTarifDto } from './dto/create-tarif.dto';
+import { CreateAssuranceDto, UpdateAssuranceDto } from './dto/create-assurance.dto';
 import { Dispensation } from '../pharmacie/dispensation.entity';
 import { Consultation } from '../consultation/consultation.entity';
 import { Hospitalization } from '../hospitalization/hospitalization.entity';
@@ -48,6 +52,10 @@ export class FacturationService {
     private assuranceRepo: Repository<Assurance>,
     @InjectRepository(Tarif)
     private tarifRepo: Repository<Tarif>,
+    @InjectRepository(Caution)
+    private cautionRepo: Repository<Caution>,
+    @InjectRepository(MouvementCaution)
+    private mouvementCautionRepo: Repository<MouvementCaution>,
     @InjectRepository(Dispensation)
     private dispensationRepo: Repository<Dispensation>,
     @InjectRepository(Consultation)
@@ -70,32 +78,33 @@ export class FacturationService {
   ): Promise<Facture> {
     const numeroFacture = await this.genererNumeroFacture(userId);
 
-    const lignes = dto.lignes.map((l) => {
-      const montantHT = l.prixUnitaire * l.quantite;
-      const tauxTVA = l.tauxTVA || 0;
-      const montantTVA = (montantHT * tauxTVA) / 100;
-      const montantTTC = montantHT + montantTVA;
+    return await this.dataSource.transaction(async (manager) => {
+      const lignes = dto.lignes.map((l) => {
+        const montantHT = l.prixUnitaire * l.quantite;
+        const tauxTVA = l.tauxTVA || 0;
+        const montantTVA = (montantHT * tauxTVA) / 100;
+        const montantTTC = montantHT + montantTVA;
 
-      return this.ligneFactureRepo.create({
-        ...l,
-        montantHT,
-        montantTVA,
-        montantTTC,
+        return manager.create(LigneFacture, {
+          ...l,
+          montantHT,
+          montantTVA,
+          montantTTC,
+        });
       });
-    });
 
-    const facture = this.factureRepo.create({
-      ...dto,
-      userId,
-      creeParMembershipId: membershipId,
-      numeroFacture,
-      statut: StatutFacture.BROUILLON,
-      lignes,
-    });
+      const facture = manager.create(Facture, {
+        ...dto,
+        userId,
+        creeParMembershipId: membershipId,
+        numeroFacture,
+        statut: StatutFacture.BROUILLON,
+        lignes,
+      } as any);
 
-    const savedFacture = await this.factureRepo.save(facture);
-    savedFacture.calculerMontants();
-    const finalFacture = await this.factureRepo.save(savedFacture);
+      const savedFacture = await manager.save(facture);
+      savedFacture.calculerMontants();
+      const finalFacture = await manager.save(savedFacture);
 
     // ✅ AUDIT EXPLICIT: Création de facture
     this.auditService
@@ -105,21 +114,22 @@ export class FacturationService {
         action: AuditAction.CREATE,
         resourceType: AuditResourceType.FACTURE,
         resourceId: finalFacture.id,
-        endpoint: '/facturation/factures', // Endpoint approx ou passer via les params si possible
+        endpoint: '/facturation/factures',
         httpMethod: 'POST',
         metadata: {
           numeroFacture: finalFacture.numeroFacture,
           total: finalFacture.montantNet,
         },
         success: true,
-        containsSensitiveData: true, // Contient des infos financières/patientes
+        containsSensitiveData: true,
       })
       .catch((err) => this.logger.error('Audit failure', err));
 
     // ✅ Invalider cache après création
     await this.invalidateFacturationCache(userId);
 
-    return finalFacture;
+      return finalFacture;
+    });
   }
 
   /**
@@ -271,52 +281,50 @@ export class FacturationService {
       );
     }
 
-    // Mettre à jour les lignes si fournies
-    if (dto.lignes) {
-      // Supprimer les anciennes lignes
-      await this.ligneFactureRepo.delete({ factureId: id });
+    return await this.dataSource.transaction(async (manager) => {
+      // Mettre à jour les lignes si fournies
+      if (dto.lignes) {
+        await manager.delete(LigneFacture, { factureId: id });
 
-      // Créer les nouvelles lignes
-      const lignes = dto.lignes.map((l) => {
-        const montantHT = l.prixUnitaire * l.quantite;
-        const tauxTVA = l.tauxTVA || 0;
-        const montantTVA = (montantHT * tauxTVA) / 100;
-        const montantTTC = montantHT + montantTVA;
+        const lignes = dto.lignes.map((l) => {
+          const montantHT = l.prixUnitaire * l.quantite;
+          const tauxTVA = l.tauxTVA || 0;
+          const montantTVA = (montantHT * tauxTVA) / 100;
+          const montantTTC = montantHT + montantTVA;
 
-        return this.ligneFactureRepo.create({
-          ...l,
-          factureId: id,
-          montantHT,
-          montantTVA,
-          montantTTC,
+          return manager.create(LigneFacture, {
+            ...l,
+            factureId: id,
+            montantHT,
+            montantTVA,
+            montantTTC,
+          });
         });
-      });
 
-      await this.ligneFactureRepo.save(lignes);
-      facture.lignes = lignes;
-    }
+        await manager.save(lignes);
+        facture.lignes = lignes;
+      }
 
-    // Mettre à jour les autres champs
-    if (dto.patientId) facture.patientId = dto.patientId;
-    if (dto.dateFacture)
-      facture.dateFacture =
-        typeof dto.dateFacture === 'string'
-          ? new Date(dto.dateFacture)
-          : dto.dateFacture;
-    if (dto.dateEcheance)
-      facture.dateEcheance =
-        typeof dto.dateEcheance === 'string'
-          ? new Date(dto.dateEcheance)
-          : dto.dateEcheance;
-    if (dto.notes) facture.notes = dto.notes;
+      if (dto.patientId) facture.patientId = dto.patientId;
+      if (dto.dateFacture)
+        facture.dateFacture =
+          typeof dto.dateFacture === 'string'
+            ? new Date(dto.dateFacture)
+            : dto.dateFacture;
+      if (dto.dateEcheance)
+        facture.dateEcheance =
+          typeof dto.dateEcheance === 'string'
+            ? new Date(dto.dateEcheance)
+            : dto.dateEcheance;
+      if (dto.notes) facture.notes = dto.notes;
 
-    facture.calculerMontants();
-    const updated = await this.factureRepo.save(facture);
+      facture.calculerMontants();
+      const updated = await manager.save(facture);
 
-    // ✅ Invalider cache après modification
-    await this.invalidateFacturationCache(userId, id);
+      await this.invalidateFacturationCache(userId, id);
 
-    return updated;
+      return updated;
+    });
   }
 
   /**
@@ -468,7 +476,7 @@ export class FacturationService {
 
         return this.ligneFactureRepo.create({
           type: 'MEDICAMENT' as any,
-          description: `${l.medicament.nom} - ${l.quantiteDispensée} unité(s)`,
+          description: `${l.medicament?.nom || `Médicament #${l.medicamentId || l.id}`} - ${l.quantiteDispensée} unité(s)`,
           quantite,
           prixUnitaire,
           tauxTVA,
@@ -485,7 +493,7 @@ export class FacturationService {
       numeroFacture,
       dateFacture: new Date(),
       type: 'PHARMACIE' as any,
-      statut: StatutFacture.BROUILLON,
+      statut: StatutFacture.VALIDEE,
       creeParMembershipId: membershipId,
       lignes,
     });
@@ -495,6 +503,337 @@ export class FacturationService {
     const finalFacture = await this.factureRepo.save(savedFacture);
     await this.invalidateFacturationCache(userId, finalFacture.id);
     return finalFacture;
+  }
+
+  // ========== AUTO-FACTURATION (Events) ==========
+
+  async genererFactureDepuisConsultation(
+    consultationId: number,
+    patientId: number,
+    typeConsultation: string,
+    userId: number,
+    membershipId: string,
+  ): Promise<Facture> {
+    const numeroFacture = await this.genererNumeroFacture(userId);
+
+    // Chercher le tarif correspondant
+    const tarif = await this.tarifRepo.findOne({
+      where: { userId, type: typeConsultation as any, isActive: true },
+    });
+
+    const prixUnitaire = tarif?.prixHT || 0;
+    const tauxTVA = tarif?.tauxTVA || 0;
+    const montantHT = prixUnitaire;
+    const montantTVA = (montantHT * tauxTVA) / 100;
+    const montantTTC = montantHT + montantTVA;
+
+    const ligne = this.ligneFactureRepo.create({
+      type: TypeLigneFacture.CONSULTATION,
+      description: `Consultation ${typeConsultation} #${consultationId}`,
+      consultationId,
+      quantite: 1,
+      prixUnitaire,
+      tauxTVA,
+      montantHT,
+      montantTVA,
+      montantTTC,
+    });
+
+    const facture = this.factureRepo.create({
+      userId,
+      patientId,
+      consultationId,
+      numeroFacture,
+      dateFacture: new Date(),
+      type: TypeFacture.CONSULTATION,
+      statut: StatutFacture.BROUILLON,  // ✅ Modifiable par le caissier avant validation (spécialité, etc.)
+      creeParMembershipId: membershipId,
+      lignes: [ligne],
+    });
+
+    const saved = await this.factureRepo.save(facture);
+    saved.calculerMontants();
+    const final = await this.factureRepo.save(saved);
+    await this.invalidateFacturationCache(userId, final.id);
+    return final;
+  }
+
+  async genererFactureDepuisHospitalisation(
+    hospitalizationId: number,
+    patientId: number,
+    typeAdmission: string,
+    userId: number,
+    membershipId: string,
+    isAdmission: boolean,
+    forfaitNuit?: boolean,
+  ): Promise<Facture> {
+    const numeroFacture = await this.genererNumeroFacture(userId);
+    const typeTarif = isAdmission ? 'HOSPITALISATION_ADMISSION' : 'HOSPITALISATION';
+
+    const tarif = await this.tarifRepo.findOne({
+      where: { userId, type: typeTarif as any, isActive: true },
+    });
+
+    const prixUnitaire = tarif?.prixHT || 0;
+    const tauxTVA = tarif?.tauxTVA || 0;
+    const montantHT = prixUnitaire;
+    const montantTVA = (montantHT * tauxTVA) / 100;
+    const montantTTC = montantHT + montantTVA;
+
+    const ligne = this.ligneFactureRepo.create({
+      type: TypeLigneFacture.HOSPITALISATION,
+      description: `Hospitalisation ${typeAdmission} #${hospitalizationId}${forfaitNuit ? ' (avec nuit)' : ''}`,
+      consultationId: undefined,
+      quantite: 1,
+      prixUnitaire,
+      tauxTVA,
+      montantHT,
+      montantTVA,
+      montantTTC,
+    });
+
+    const facture = this.factureRepo.create({
+      userId,
+      patientId,
+      hospitalizationId,
+      numeroFacture,
+      dateFacture: new Date(),
+      type: TypeFacture.HOSPITALISATION,
+      statut: StatutFacture.VALIDEE,
+      creeParMembershipId: membershipId,
+      lignes: [ligne],
+    });
+
+    const saved = await this.factureRepo.save(facture);
+    saved.calculerMontants();
+    const final = await this.factureRepo.save(saved);
+    await this.invalidateFacturationCache(userId, final.id);
+    return final;
+  }
+
+  async genererFactureJourHospitalisation(
+    hospitalizationId: number,
+    patientId: number,
+    jourCount: number,
+    typeChambre: string,
+    userId: number,
+    membershipId: string,
+  ): Promise<Facture> {
+    const numeroFacture = await this.genererNumeroFacture(userId);
+    const typeTarif = typeChambre === 'VIP' ? 'CHAMBRE_VIP' : 'CHAMBRE_SIMPLE';
+
+    const tarif = await this.tarifRepo.findOne({
+      where: { userId, type: typeTarif as any, isActive: true },
+    });
+
+    const prixUnitaire = tarif?.prixHT || 0;
+    const tauxTVA = tarif?.tauxTVA || 0;
+    const montantHT = prixUnitaire;
+    const montantTVA = (montantHT * tauxTVA) / 100;
+    const montantTTC = montantHT + montantTVA;
+
+    const ligne = this.ligneFactureRepo.create({
+      type: TypeLigneFacture.HOSPITALISATION,
+      description: `Jour ${jourCount} d'hospitalisation #${hospitalizationId} - ${typeChambre}`,
+      consultationId: undefined,
+      quantite: 1,
+      prixUnitaire,
+      tauxTVA,
+      montantHT,
+      montantTVA,
+      montantTTC,
+    });
+
+    const facture = this.factureRepo.create({
+      userId,
+      patientId,
+      hospitalizationId,
+      numeroFacture,
+      dateFacture: new Date(),
+      type: 'HOSPITALISATION' as any,
+      statut: StatutFacture.VALIDEE,
+      creeParMembershipId: membershipId,
+      lignes: [ligne],
+    });
+
+    const saved = await this.factureRepo.save(facture);
+    saved.calculerMontants();
+    const final = await this.factureRepo.save(saved);
+    await this.invalidateFacturationCache(userId, final.id);
+    return final;
+  }
+
+  async genererFactureDepuisExamen(
+    examenId: number,
+    patientId: number,
+    codeExamen: string,
+    typeExamen: 'LABO' | 'IMAGERIE',
+    userId: number,
+    membershipId: string,
+    consultationId?: number,
+    hospitalizationId?: number,
+    prixUnitaire?: number,
+    quantite?: number,
+  ): Promise<Facture> {
+    const numeroFacture = await this.genererNumeroFacture(userId);
+    const typeTarif = typeExamen === 'LABO' ? 'EXAMEN_LABO' : 'EXAMEN_IMAGERIE';
+
+    // Chercher le tarif dans le catalogue
+    const tarif = !prixUnitaire ? await this.tarifRepo.findOne({
+      where: { userId, code: codeExamen, isActive: true },
+    }) : null;
+
+    const prix = prixUnitaire || tarif?.prixHT || 0;
+    const qte = quantite || 1;
+    const tva = tarif?.tauxTVA || 0;
+    const montantHT = prix * qte;
+    const montantTVA = (montantHT * tva) / 100;
+    const montantTTC = montantHT + montantTVA;
+
+    const ligne = this.ligneFactureRepo.create({
+      type: typeExamen === 'LABO' ? TypeLigneFacture.EXAMEN_LABO : TypeLigneFacture.EXAMEN_IMAGERIE,
+      description: `Examen ${codeExamen} #${examenId}`,
+      examenId,
+      consultationId,
+      quantite: qte,
+      prixUnitaire: prix,
+      tauxTVA: tva,
+      montantHT,
+      montantTVA,
+      montantTTC,
+    });
+
+    const facture = this.factureRepo.create({
+      userId,
+      patientId,
+      consultationId,
+      hospitalizationId,
+      numeroFacture,
+      dateFacture: new Date(),
+      type: TypeFacture.EXAMEN,
+      statut: StatutFacture.VALIDEE,
+      creeParMembershipId: membershipId,
+      lignes: [ligne],
+    });
+
+    const saved = await this.factureRepo.save(facture);
+    saved.calculerMontants();
+    const final = await this.factureRepo.save(saved);
+    await this.invalidateFacturationCache(userId, final.id);
+    return final;
+  }
+
+  async genererFactureDepuisActeInfirmier(
+    acteId: number,
+    patientId: number,
+    typeActe: string,
+    userId: number,
+    membershipId: string,
+  ): Promise<Facture> {
+    const numeroFacture = await this.genererNumeroFacture(userId);
+
+    // ✅ Recherche par code = typeActe (ex: INJECTION, WOUND_CARE, PERFUSION...)
+    // puis fallback sur le tarif générique ACTE_INFIRMIER
+    let tarif = await this.tarifRepo.findOne({
+      where: { userId, code: typeActe, isActive: true },
+    });
+    if (!tarif) {
+      tarif = await this.tarifRepo.findOne({
+        where: { userId, type: 'ACTE_INFIRMIER' as any, isActive: true },
+      });
+    }
+
+    const prixUnitaire = tarif?.prixHT || 0;
+    const tauxTVA = tarif?.tauxTVA || 0;
+    const montantHT = prixUnitaire;
+    const montantTVA = (montantHT * tauxTVA) / 100;
+    const montantTTC = montantHT + montantTVA;
+
+    const ligne = this.ligneFactureRepo.create({
+      type: TypeLigneFacture.ACTE_MEDICAL,
+      description: `Acte infirmier: ${typeActe} #${acteId}`,
+      quantite: 1,
+      prixUnitaire,
+      tauxTVA,
+      montantHT,
+      montantTVA,
+      montantTTC,
+    });
+
+    const facture = this.factureRepo.create({
+      userId,
+      patientId,
+      numeroFacture,
+      dateFacture: new Date(),
+      type: TypeFacture.CONSULTATION,
+      statut: StatutFacture.VALIDEE,
+      creeParMembershipId: membershipId,
+      lignes: [ligne],
+    });
+
+    const saved = await this.factureRepo.save(facture);
+    saved.calculerMontants();
+    const final = await this.factureRepo.save(saved);
+    await this.invalidateFacturationCache(userId, final.id);
+    return final;
+  }
+
+  async genererFactureDepuisSuiviHospitalisation(
+    followupId: number,
+    hospitalizationId: number,
+    patientId: number,
+    typeSuivi: string,
+    userId: number,
+    membershipId: string,
+  ): Promise<Facture> {
+    const numeroFacture = await this.genererNumeroFacture(userId);
+
+    // ✅ Recherche par code = typeSuivi (ex: ROUTINE, MEDICATION, CARE, VITAL_SIGNS...)
+    // puis fallback sur le tarif générique SUIVI_HOSPITALISATION
+    let tarif = await this.tarifRepo.findOne({
+      where: { userId, code: typeSuivi, isActive: true },
+    });
+    if (!tarif) {
+      tarif = await this.tarifRepo.findOne({
+        where: { userId, type: 'SUIVI_HOSPITALISATION' as any, isActive: true },
+      });
+    }
+
+    const prixUnitaire = tarif?.prixHT || 0;
+    const tauxTVA = tarif?.tauxTVA || 0;
+    const montantHT = prixUnitaire;
+    const montantTVA = (montantHT * tauxTVA) / 100;
+    const montantTTC = montantHT + montantTVA;
+
+    const ligne = this.ligneFactureRepo.create({
+      type: TypeLigneFacture.HOSPITALISATION,
+      description: `Suivi hospitalisation: ${typeSuivi} #${followupId} (Hosp #${hospitalizationId})`,
+      hospitalizationId,
+      quantite: 1,
+      prixUnitaire,
+      tauxTVA,
+      montantHT,
+      montantTVA,
+      montantTTC,
+    });
+
+    const facture = this.factureRepo.create({
+      userId,
+      patientId,
+      hospitalizationId,
+      numeroFacture,
+      dateFacture: new Date(),
+      type: TypeFacture.HOSPITALISATION,
+      statut: StatutFacture.VALIDEE,
+      creeParMembershipId: membershipId,
+      lignes: [ligne],
+    });
+
+    const saved = await this.factureRepo.save(facture);
+    saved.calculerMontants();
+    const final = await this.factureRepo.save(saved);
+    await this.invalidateFacturationCache(userId, final.id);
+    return final;
   }
 
   // ========== PAIEMENTS ==========
@@ -526,6 +865,35 @@ export class FacturationService {
         );
       }
 
+      if (dto.ligneFactureId) {
+        const ligne = facture.lignes.find(
+          (item) => item.id === dto.ligneFactureId,
+        );
+        if (!ligne) {
+          throw new BadRequestException(
+            'La ligne de facture sélectionnée n’appartient pas à cette facture',
+          );
+        }
+
+        const montantDejaPayeSurLigne = facture.paiements
+          .filter(
+            (paiement) =>
+              paiement.statut === StatutPaiement.VALIDE &&
+              paiement.ligneFactureId === ligne.id,
+          )
+          .reduce((total, paiement) => total + Number(paiement.montant || 0), 0);
+        const montantRestantLigne = Math.max(
+          0,
+          Number(ligne.montantTTC || 0) - montantDejaPayeSurLigne,
+        );
+
+        if (dto.montant > montantRestantLigne) {
+          throw new BadRequestException(
+            'Le montant du paiement dépasse le restant à payer pour cet examen',
+          );
+        }
+      }
+
       const paiement = manager.create(Paiement, {
         ...dto,
         userId,
@@ -553,6 +921,11 @@ export class FacturationService {
 
       // ✅ Invalider cache après paiement
       await this.invalidateFacturationCache(userId, dto.factureId);
+      await this.cacheManager.set(
+        `examens:cache-version:${userId}`,
+        Date.now(),
+        24 * 60 * 60 * 1000,
+      );
 
       return savedPaiement;
     });
@@ -647,6 +1020,40 @@ export class FacturationService {
 
       return savedRemise;
     });
+  }
+
+  // ========== ASSURANCES ==========
+
+  async createAssurance(dto: CreateAssuranceDto, userId: number): Promise<Assurance> {
+    const assurance = this.assuranceRepo.create({
+      ...dto,
+      userId,
+      plafondAnnuel: dto.plafondAnnuel ? Number(dto.plafondAnnuel) : undefined,
+      plafondParActe: dto.plafondParActe ? Number(dto.plafondParActe) : undefined,
+      franchise: dto.franchise ? Number(dto.franchise) : undefined,
+      dateDebut: dto.dateDebut ? new Date(dto.dateDebut) : undefined,
+      dateFin: dto.dateFin ? new Date(dto.dateFin) : undefined,
+    } as Assurance);
+    return this.assuranceRepo.save(assurance);
+  }
+
+  async updateAssurance(id: number, dto: any, userId: number): Promise<Assurance> {
+    const assurance = await this.assuranceRepo.findOne({ where: { id, userId } });
+    if (!assurance) throw new NotFoundException('Assurance non trouvee');
+
+    if (dto.type !== undefined) assurance.type = dto.type;
+    if (dto.nom !== undefined) assurance.nom = dto.nom;
+    if (dto.code !== undefined) assurance.code = dto.code;
+    if (dto.tauxPriseEnCharge !== undefined) assurance.tauxPriseEnCharge = dto.tauxPriseEnCharge;
+    if (dto.plafondAnnuel !== undefined) assurance.plafondAnnuel = Number(dto.plafondAnnuel);
+    if (dto.plafondParActe !== undefined) assurance.plafondParActe = Number(dto.plafondParActe);
+    if (dto.franchise !== undefined) assurance.franchise = Number(dto.franchise);
+    if (dto.isActive !== undefined) assurance.isActive = dto.isActive;
+    if (dto.dateDebut !== undefined) assurance.dateDebut = new Date(dto.dateDebut);
+    if (dto.dateFin !== undefined) assurance.dateFin = new Date(dto.dateFin);
+    if (dto.notes !== undefined) assurance.notes = dto.notes;
+
+    return this.assuranceRepo.save(assurance);
   }
 
   // ========== UTILITAIRES ==========
@@ -820,6 +1227,88 @@ export class FacturationService {
     );
 
     return result;
+  }
+
+  // ========== CRUD TARIFS ==========
+
+  async createTarif(
+    dto: CreateTarifDto,
+    userId: number,
+  ): Promise<Tarif> {
+    const tva = dto.tauxTVA || 0;
+    const prixTTC = dto.prixHT + (dto.prixHT * tva) / 100;
+
+    // ✅ Auto-générer le code si vide → utilise le type
+    const code = dto.code?.trim() || dto.type;
+
+    const tarif = this.tarifRepo.create({
+      userId,
+      type: dto.type,
+      categorie: dto.categorie,
+      code,
+      libelle: dto.libelle,
+      description: dto.description,
+      prixHT: dto.prixHT,
+      tauxTVA: tva,
+      prixTTC,
+      dureeEstimee: dto.dureeEstimee,
+      serviceConcerne: dto.serviceConcerne,
+      dateDebut: dto.dateDebut ? new Date(dto.dateDebut) : undefined,
+      dateFin: dto.dateFin ? new Date(dto.dateFin) : undefined,
+      isActive: dto.isActive ?? true,
+    });
+
+    const saved = await this.tarifRepo.save(tarif);
+    await this.invalidateFacturationCache(userId);
+    return saved;
+  }
+
+  async updateTarif(
+    id: number,
+    dto: UpdateTarifDto,
+    userId: number,
+  ): Promise<Tarif> {
+    const tarif = await this.tarifRepo.findOne({
+      where: { id, userId },
+    });
+
+    if (!tarif) {
+      throw new NotFoundException('Tarif non trouve');
+    }
+
+    if (dto.type !== undefined) tarif.type = dto.type;
+    if (dto.categorie !== undefined) tarif.categorie = dto.categorie;
+    if (dto.code !== undefined) tarif.code = dto.code;
+    if (dto.libelle !== undefined) tarif.libelle = dto.libelle;
+    if (dto.description !== undefined) tarif.description = dto.description;
+    if (dto.prixHT !== undefined) tarif.prixHT = dto.prixHT;
+    if (dto.tauxTVA !== undefined) tarif.tauxTVA = dto.tauxTVA;
+    if (dto.dureeEstimee !== undefined) tarif.dureeEstimee = dto.dureeEstimee;
+    if (dto.serviceConcerne !== undefined) tarif.serviceConcerne = dto.serviceConcerne;
+    if (dto.dateDebut !== undefined) tarif.dateDebut = new Date(dto.dateDebut);
+    if (dto.dateFin !== undefined) tarif.dateFin = new Date(dto.dateFin);
+    if (dto.isActive !== undefined) tarif.isActive = dto.isActive;
+
+    // Recalculer prixTTC
+    const tva = tarif.tauxTVA || 0;
+    tarif.prixTTC = tarif.prixHT + (tarif.prixHT * tva) / 100;
+
+    const saved = await this.tarifRepo.save(tarif);
+    await this.invalidateFacturationCache(userId);
+    return saved;
+  }
+
+  async deleteTarif(id: number, userId: number): Promise<void> {
+    const tarif = await this.tarifRepo.findOne({
+      where: { id, userId },
+    });
+
+    if (!tarif) {
+      throw new NotFoundException('Tarif non trouve');
+    }
+
+    await this.tarifRepo.remove(tarif);
+    await this.invalidateFacturationCache(userId);
   }
 
   private async genererNumeroFacture(userId: number): Promise<string> {
@@ -1327,6 +1816,240 @@ export class FacturationService {
       this.cacheKeys.TTL.STATS * 1000,
     );
     return result;
+  }
+
+  // ========== CAUTIONS ==========
+
+  async createCaution(
+    dto: CreateCautionDto,
+    userId: number,
+    membershipId: string,
+  ): Promise<Caution> {
+    return await this.dataSource.transaction(async (manager) => {
+      const caution = manager.create(Caution, {
+        userId,
+        patientId: dto.patientId,
+        hospitalizationId: dto.hospitalizationId,
+        dateCaution: new Date(dto.dateCaution),
+        montant: dto.montant,
+        soldeDisponible: dto.montant,
+        statut: StatutCaution.ACTIVE,
+        encaisseParMembershipId: membershipId,
+        motif: dto.motif,
+        notes: dto.notes,
+      });
+
+      const saved = await manager.save(caution);
+
+      // Creer le mouvement d'encaissement
+      const mouvement = manager.create(MouvementCaution, {
+        cautionId: saved.id,
+        type: TypeMouvementCaution.ENCAISSEMENT,
+        montant: dto.montant,
+        soldeApres: dto.montant,
+        description: `Encaissement de ${dto.montant} FC - ${dto.motif || 'Caution hospitalisation'}`,
+        effectueParMembershipId: membershipId,
+      });
+      await manager.save(mouvement);
+
+      return manager.findOne(Caution, {
+        where: { id: saved.id },
+        relations: ['patient', 'mouvements'],
+      }) as Promise<Caution>;
+    });
+  }
+
+  async getCautions(
+    userId: number,
+    options?: {
+      page?: number;
+      limit?: number;
+      patientId?: number;
+      statut?: StatutCaution;
+      hospitalizationId?: number;
+    },
+  ) {
+    const page = options?.page || 1;
+    const limit = options?.limit || 20;
+    const skip = (page - 1) * limit;
+
+    const query = this.cautionRepo
+      .createQueryBuilder('caution')
+      .leftJoinAndSelect('caution.patient', 'patient')
+      .where('caution.userId = :userId', { userId });
+
+    if (options?.patientId) {
+      query.andWhere('caution.patientId = :patientId', { patientId: options.patientId });
+    }
+    if (options?.statut) {
+      query.andWhere('caution.statut = :statut', { statut: options.statut });
+    }
+    if (options?.hospitalizationId) {
+      query.andWhere('caution.hospitalizationId = :hospitalizationId', {
+        hospitalizationId: options.hospitalizationId,
+      });
+    }
+
+    const [items, total] = await query
+      .orderBy('caution.dateCaution', 'DESC')
+      .skip(skip)
+      .take(limit)
+      .getManyAndCount();
+
+    return {
+      data: items,
+      items,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    };
+  }
+
+  async getCaution(id: number, userId: number): Promise<Caution> {
+    const caution = await this.cautionRepo
+      .createQueryBuilder('caution')
+      .leftJoinAndSelect('caution.patient', 'patient')
+      .leftJoinAndSelect('caution.mouvements', 'mouvements')
+      .leftJoinAndSelect('caution.encaisseParMembership', 'encaissePar')
+      .leftJoinAndSelect('caution.rembourseParMembership', 'remboursePar')
+      .where('caution.id = :id', { id })
+      .andWhere('caution.userId = :userId', { userId })
+      .getOne();
+
+    if (!caution) {
+      throw new NotFoundException('Caution non trouvee');
+    }
+
+    return caution;
+  }
+
+  async deduireCaution(
+    id: number,
+    dto: DeduireCautionDto,
+    userId: number,
+    membershipId: string,
+  ): Promise<Caution> {
+    return await this.dataSource.transaction(async (manager) => {
+      const caution = await manager.findOne(Caution, {
+        where: { id, userId },
+      });
+
+      if (!caution) {
+        throw new NotFoundException('Caution non trouvee');
+      }
+
+      if (caution.statut === StatutCaution.REMBOURSEE) {
+        throw new BadRequestException('Cette caution a deja ete remboursee');
+      }
+
+      if (dto.montant > caution.soldeDisponible) {
+        throw new BadRequestException(
+          `Solde insuffisant. Disponible: ${caution.soldeDisponible}, demande: ${dto.montant}`,
+        );
+      }
+
+      caution.montantUtilise = Number(caution.montantUtilise) + dto.montant;
+      caution.calculerSolde();
+
+      const mouvement = manager.create(MouvementCaution, {
+        cautionId: id,
+        type: TypeMouvementCaution.DEDUCTION_ACTE,
+        montant: dto.montant,
+        soldeApres: caution.soldeDisponible,
+        description: dto.description || `Deduction de ${dto.montant} FC`,
+        factureId: dto.factureId,
+        effectueParMembershipId: membershipId,
+      });
+
+      await manager.save(mouvement);
+      await manager.save(caution);
+
+      return manager.findOne(Caution, {
+        where: { id },
+        relations: ['mouvements'],
+      }) as Promise<Caution>;
+    });
+  }
+
+  async rembourserCaution(
+    id: number,
+    dto: RembourserCautionDto,
+    userId: number,
+    membershipId: string,
+  ): Promise<Caution> {
+    return await this.dataSource.transaction(async (manager) => {
+      const caution = await manager.findOne(Caution, {
+        where: { id, userId },
+      });
+
+      if (!caution) {
+        throw new NotFoundException('Caution non trouvee');
+      }
+
+      const soldeRemboursable = caution.soldeDisponible;
+      if (dto.montant > soldeRemboursable) {
+        throw new BadRequestException(
+          `Solde remboursable insuffisant. Disponible: ${soldeRemboursable}`,
+        );
+      }
+
+      caution.montantRembourse = Number(caution.montantRembourse) + dto.montant;
+      caution.dateRemboursement = new Date();
+      caution.rembourseParMembershipId = membershipId;
+      caution.calculerSolde();
+
+      const mouvement = manager.create(MouvementCaution, {
+        cautionId: id,
+        type: TypeMouvementCaution.REMBOURSEMENT,
+        montant: dto.montant,
+        soldeApres: caution.soldeDisponible,
+        description: dto.motif || `Remboursement de ${dto.montant} FC`,
+        effectueParMembershipId: membershipId,
+      });
+
+      await manager.save(mouvement);
+      await manager.save(caution);
+
+      return manager.findOne(Caution, {
+        where: { id },
+        relations: ['mouvements'],
+      }) as Promise<Caution>;
+    });
+  }
+
+  async getStatistiquesCautions(userId: number) {
+    const stats = await this.cautionRepo
+      .createQueryBuilder('caution')
+      .select('COUNT(*)', 'totalCautions')
+      .addSelect('COALESCE(SUM(caution.montant), 0)', 'montantTotalCautions')
+      .addSelect('COALESCE(SUM(caution.montantUtilise), 0)', 'montantTotalUtilise')
+      .addSelect('COALESCE(SUM(caution.montantRembourse), 0)', 'montantTotalRembourse')
+      .addSelect('COALESCE(SUM(caution.soldeDisponible), 0)', 'soldeTotalDisponible')
+      .addSelect(
+        `SUM(CASE WHEN caution.statut = :statutActif THEN 1 ELSE 0 END)`,
+        'cautionsActives',
+      )
+      .addSelect(
+        `SUM(CASE WHEN caution.statut = :statutRembourse THEN 1 ELSE 0 END)`,
+        'cautionsRemboursees',
+      )
+      .setParameters({
+        statutActif: StatutCaution.ACTIVE,
+        statutRembourse: StatutCaution.REMBOURSEE,
+      })
+      .where('caution.userId = :userId', { userId })
+      .getRawOne();
+
+    return {
+      totalCautions: Number(stats?.totalCautions || 0),
+      montantTotalCautions: Number(stats?.montantTotalCautions || 0),
+      montantTotalUtilise: Number(stats?.montantTotalUtilise || 0),
+      montantTotalRembourse: Number(stats?.montantTotalRembourse || 0),
+      soldeTotalDisponible: Number(stats?.soldeTotalDisponible || 0),
+      cautionsActives: Number(stats?.cautionsActives || 0),
+      cautionsRemboursees: Number(stats?.cautionsRemboursees || 0),
+    };
   }
 
   private async getFacturationCacheVersion(userId: number): Promise<number> {

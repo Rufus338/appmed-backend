@@ -63,15 +63,7 @@ import { ConsultationRepositoryRouter } from './repositories/consultation.reposi
 @Module({
   imports: [
     // Event Emitter pour la communication inter-services
-    EventEmitterModule.forRoot({
-      wildcard: false,
-      delimiter: '.',
-      newListener: false,
-      removeListener: false,
-      maxListeners: 20,
-      verboseMemoryLeak: false,
-      ignoreErrors: false,
-    }),
+    EventEmitterModule,
 
     // Scheduler pour les tâches périodiques
     ScheduleModule.forRoot(),

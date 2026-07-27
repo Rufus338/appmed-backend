@@ -23,12 +23,12 @@ export class LigneDispensation {
   @Column({ name: 'dispensation_id' })
   dispensationId!: number;
 
-  @ManyToOne(() => Medicament, { nullable: false, onDelete: 'RESTRICT' })
+  @ManyToOne(() => Medicament, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'medicament_id' })
-  medicament!: Medicament;
+  medicament?: Medicament;
 
-  @Column({ name: 'medicament_id' })
-  medicamentId!: number;
+  @Column({ name: 'medicament_id', nullable: true })
+  medicamentId?: number;
 
   // Phase 1 — Lot utilisé pour cette dispensation (FEFO)
   @ManyToOne(() => LotMedicament, { nullable: true, onDelete: 'SET NULL' })

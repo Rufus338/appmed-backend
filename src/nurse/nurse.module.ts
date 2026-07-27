@@ -2,6 +2,7 @@ import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { EventEmitterModule } from '@nestjs/event-emitter';
 
 // Entities
 import { NurseAction } from './nurse-action.entity';
@@ -35,6 +36,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
 
 @Module({
   imports: [
+    EventEmitterModule,
     TypeOrmModule.forFeature([
       NurseAction,
       NurseMedicationAdministration,

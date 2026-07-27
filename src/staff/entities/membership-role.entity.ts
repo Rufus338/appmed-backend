@@ -17,6 +17,9 @@ import { IsEnum, IsInt, IsOptional, IsUUID, Min } from 'class-validator';
  * Rôles staff hospitaliers (hiérarchie réaliste)
  */
 export enum StaffRole {
+  // Super-administrateur (tout)
+  SUPER_ADMIN = 'SUPER_ADMIN',
+
   // Direction & Administration
   ADMIN_HOPITAL = 'ADMIN_HOPITAL',
   MEDECIN_DIRECTEUR = 'MEDECIN_DIRECTEUR',
@@ -33,10 +36,19 @@ export enum StaffRole {
   INFIRMIER_SIMPLE = 'INFIRMIER_SIMPLE',
   INFIRMIER_STAGIAIRE = 'INFIRMIER_STAGIAIRE',
 
-  // Autres professionnels
+  // Laboratoire & Pharmacie
   PHARMACIEN = 'PHARMACIEN',
   LABORANTIN = 'LABORANTIN',
+  TECHNICIEN_LABO = 'TECHNICIEN_LABO',
+
+  // Administratif & Accueil
   SECRETAIRE = 'SECRETAIRE',
+  RECEPTIONNISTE = 'RECEPTIONNISTE',
+  CAISSIER = 'CAISSIER',
+  COMPTABLE = 'COMPTABLE',
+
+  // Soins
+  AIDE_SOIGNANT = 'AIDE_SOIGNANT',
 }
 
 /**
@@ -291,6 +303,7 @@ export class MembershipRole {
    */
   getHierarchyLevel(): number {
     const levels = {
+      [StaffRole.SUPER_ADMIN]: 12,
       [StaffRole.ADMIN_HOPITAL]: 10,
       [StaffRole.MEDECIN_DIRECTEUR]: 9,
       [StaffRole.MEDECIN_CHEF_SERVICE]: 8,
@@ -301,7 +314,12 @@ export class MembershipRole {
       [StaffRole.MEDECIN_SIMPLE]: 4,
       [StaffRole.INFIRMIER_SIMPLE]: 3,
       [StaffRole.LABORANTIN]: 3,
+      [StaffRole.TECHNICIEN_LABO]: 3,
       [StaffRole.SECRETAIRE]: 2,
+      [StaffRole.RECEPTIONNISTE]: 2,
+      [StaffRole.CAISSIER]: 2,
+      [StaffRole.COMPTABLE]: 3,
+      [StaffRole.AIDE_SOIGNANT]: 2,
       [StaffRole.MEDECIN_STAGIAIRE]: 1,
       [StaffRole.INFIRMIER_STAGIAIRE]: 1,
     };
@@ -459,6 +477,46 @@ export class MembershipRole {
         'MANAGE_APPOINTMENTS',
         'UPDATE_PATIENT_INFO',
         'GENERATE_REPORTS',
+      ],
+      [StaffRole.SUPER_ADMIN]: [
+        'BASIC_ACCESS',
+        'FULL_ACCESS',
+        'MANAGE_SYSTEM',
+        'MANAGE_ALL_STRUCTURES',
+        'BYpass_ALL_CHECKS',
+      ],
+      [StaffRole.TECHNICIEN_LABO]: [
+        'BASIC_ACCESS',
+        'PROCESS_SAMPLES',
+        'ENTER_RESULTS',
+        'VIEW_LAB_ORDERS',
+      ],
+      [StaffRole.RECEPTIONNISTE]: [
+        'BASIC_ACCESS',
+        'MANAGE_APPOINTMENTS',
+        'REGISTER_PATIENTS',
+        'VIEW_SCHEDULE',
+      ],
+      [StaffRole.CAISSIER]: [
+        'BASIC_ACCESS',
+        'RECEIVE_PAYMENTS',
+        'VIEW_INVOICES',
+        'MANAGE_DAILY_CASH',
+      ],
+      [StaffRole.COMPTABLE]: [
+        'BASIC_ACCESS',
+        'VIEW_FINANCIAL_REPORTS',
+        'MANAGE_INVOICES',
+        'MANAGE_BILLING',
+        'PROCESS_REFUNDS',
+        'VIEW_ALL_TRANSACTIONS',
+      ],
+      [StaffRole.AIDE_SOIGNANT]: [
+        'BASIC_ACCESS',
+        'PROVIDE_BASIC_CARE',
+        'ASSIST_NURSING',
+        'VIEW_PATIENT_RECORDS',
+        'UPDATE_VITAL_SIGNS',
       ],
     };
 

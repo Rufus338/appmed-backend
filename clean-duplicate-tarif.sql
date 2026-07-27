@@ -1,0 +1,1 @@
+DELETE FROM tarif WHERE user_id=1 AND type='CONSULTATION_GENERALE' AND code='CG';

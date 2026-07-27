@@ -77,6 +77,18 @@ export class ExamensResponseDto {
   @Expose()
   instructions?: string;
 
+  @ApiProperty({ required: false, description: 'Prix de l\'examen' })
+  @Expose()
+  prix?: number;
+
+  @ApiProperty({ required: false, description: 'Code de l\'examen' })
+  @Expose()
+  code?: string;
+
+  @ApiProperty({ required: false, description: 'Indique si l\'examen est entièrement réglé' })
+  @Expose()
+  isPayee?: boolean;
+
   // ========================================
   // SECTION RÉSULTATS
   // ========================================

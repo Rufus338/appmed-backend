@@ -36,6 +36,7 @@ import * as ExcelJS from 'exceljs';
 import * as fs from 'fs';
 import * as path from 'path';
 import { UpdateExamenResultatsDto } from './dto/update-examen-resultats.dto';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { AuditService } from '../audit/audit.service';
 import { AuditAction, AuditResourceType } from '../audit/audit.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
@@ -56,6 +57,8 @@ import {
   getDepartmentScopeCacheKey,
 } from '../staff/utils/department-access.util';
 import { CloudflareR2Service } from '../cloudflare-r2/cloudflare-r2.service';
+import { LigneFacture } from '../facturation/ligne-facture.entity';
+import { Paiement, StatutPaiement } from '../facturation/paiement.entity';
 import {
   getExamenReferential as buildExamenReferential,
   isExamenNatureAllowedForType,
@@ -77,6 +80,10 @@ export class ExamenService {
     private readonly ordonnanceRepo: Repository<Ordonnance>,
     @InjectRepository(StaffMembership)
     private readonly membershipRepo: Repository<StaffMembership>,
+    @InjectRepository(LigneFacture)
+    private readonly ligneFactureRepo: Repository<LigneFacture>,
+    @InjectRepository(Paiement)
+    private readonly paiementRepo: Repository<Paiement>,
     private readonly examensIntegrationService: ExamensIntegrationService,
     private readonly auditService: AuditService,
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
@@ -86,6 +93,8 @@ export class ExamenService {
     @Inject(forwardRef(() => NotificationService))
     private readonly notificationService?: NotificationService,
     private readonly r2Service?: CloudflareR2Service,
+    @Optional()
+    private readonly eventEmitter?: EventEmitter2,
   ) {
     // Créer le dossier d'upload s'il n'existe pas
     if (!fs.existsSync(this.uploadDir)) {
@@ -216,6 +225,8 @@ export class ExamenService {
       datePrescription: new Date(),
       datePrevue: dto.datePrevue,
       instructions: dto.instructions,
+      prix: dto.prix,
+      code: dto.code,
     };
 
     // Ajouter les données de résultats si disponibles
@@ -292,14 +303,18 @@ export class ExamenService {
     membership: StaffMembership,
     userId: number,
   ) {
-    if (!dto.consultationId) {
-      throw new BadRequestException('consultationId est requis');
+    if (!dto.consultationId && !dto.patientId) {
+      throw new BadRequestException('consultationId ou patientId est requis');
     }
 
     this.assertTypeNatureCompatibility(dto.type, dto.nature);
 
     // ✅ SÉCURITÉ: Vérifier que la consultation appartient au tenant
-    const consultation = await this.consultationRepo.findOne({
+    let consultation: Consultation | null = null;
+    let patientId: number;
+
+    if (dto.consultationId) {
+    consultation = await this.consultationRepo.findOne({
       where: {
         id: dto.consultationId,
         user: { id: userId }, // ✅ Isolation tenant stricte
@@ -315,12 +330,13 @@ export class ExamenService {
       `la consultation ${dto.consultationId}`,
     );
 
-    const consultationPatientId = consultation.patient?.id;
+    const consultationPatientId = consultation?.patient?.id;
     if (!consultationPatientId) {
       throw new BadRequestException(
         'La consultation sélectionnée n’est associée à aucun patient.',
       );
     }
+    patientId = consultationPatientId;
 
     if (dto.patientId && dto.patientId !== consultationPatientId) {
       throw new BadRequestException(
@@ -330,16 +346,20 @@ export class ExamenService {
 
     // ✅ SÉCURITÉ CRÉATEUR-ONLY: Vérifier que seul le créateur de la consultation peut ajouter des examens
     if (
-      consultation.createdByMembershipId &&
-      consultation.createdByMembershipId !== membership.id
+      consultation!.createdByMembershipId &&
+      consultation!.createdByMembershipId !== membership.id
     ) {
-      // Permettre aussi au médecin prescripteur de la consultation
-      const isMedecinPrescripteur = consultation.medecin?.id === membership.id;
+      // Permettre aussi au medecin prescripteur de la consultation
+      const isMedecinPrescripteur = consultation!.medecin?.id === membership.id;
       if (!isMedecinPrescripteur) {
         throw new ForbiddenException(
-          'Seul le membership ayant créé cette consultation peut y ajouter des examens.',
+          'Seul le membership ayant cree cette consultation peut y ajouter des examens.',
         );
       }
+    }
+    } else {
+      // Flux libre : prescription directe pour un patient
+      patientId = dto.patientId!;
     }
 
     // ✅ Vérifier le prescripteur si fourni
@@ -363,9 +383,9 @@ export class ExamenService {
     }
 
     const examenData: any = {
-      consultation,
-      consultationId: consultation.id,
-      patientId: consultation.patient?.id,
+      consultation: consultation ?? undefined,
+      consultationId: consultation?.id ?? null,
+      patientId: patientId,
       userId: userId, // ✅ SÉCURITÉ: Isolation tenant
       prescripteurMembership: { id: prescripteurMembership.id },
       prescripteurMembershipId: prescripteurMembership.id,
@@ -378,6 +398,8 @@ export class ExamenService {
       datePrescription: new Date(),
       datePrevue: dto.datePrevue,
       instructions: dto.instructions,
+      prix: dto.prix,
+      code: dto.code,
     };
 
     // Ajouter les données de résultats si disponibles
@@ -406,6 +428,22 @@ export class ExamenService {
     }
 
     // Si l'examen a une interprétation IA, créer automatiquement un dossier médical
+    // Evenement de facturation
+    try {
+      this.eventEmitter?.emit('examen.facturable', {
+        examenId: savedExamen.id,
+        patientId: dto.patientId,
+        codeExamen: dto.code || savedExamen.code,
+        typeExamen: dto.type === 'IMAGERIE' ? 'IMAGERIE' : 'LABO',
+        userId,
+        membershipId: membership.id,
+        consultationId: dto.consultationId,
+        hospitalizationId: (dto as any).hospitalisationId,
+      });
+    } catch (eventErr: any) {
+      this.logger.error(`Erreur emission evenement facturation examen: ${eventErr.message}`);
+    }
+
     if (dto.interpretationIA) {
       await this.examensIntegrationService.createDossierFromExamen(
         savedExamen,
@@ -443,7 +481,7 @@ export class ExamenService {
         type: dto.type,
         nature: dto.nature,
         consultationId: dto.consultationId,
-        patientId: consultation.patient?.id,
+        patientId: patientId,
       },
       metadata: {
         message: 'Examen créé',
@@ -454,9 +492,9 @@ export class ExamenService {
     const notificationService = this.notificationService;
     if (notificationService) {
       try {
-        const patientName = consultation.patient
+        const patientName = consultation?.patient
           ? `${consultation.patient.firstName} ${consultation.patient.lastName}`
-          : 'Patient';
+          : `Patient #${patientId}`;
 
         const priority =
           dto.priorite === ExamenPriorite.URGENTE
@@ -477,13 +515,13 @@ export class ExamenService {
           relations: ['roles'],
         });
 
-        const labos = laboMemberships.filter((m) => {
-          return m.roles.some((r) => r.role === StaffRole.LABORANTIN);
+        const labos = laboMemberships.filter((m: StaffMembership) => {
+          return m.roles.some((r: { role: StaffRole }) => r.role === StaffRole.LABORANTIN);
         });
 
         // ✅ PHASE 6 N+1 FIX: notifications envoyées en parallèle (Promise.all) au lieu de séquentiellement
         await Promise.all(
-          labos.map((laboMembership) =>
+          labos.map((laboMembership: StaffMembership) =>
             notificationService.createNotification({
               membershipId: laboMembership.id,
               type: notificationType,
@@ -495,7 +533,7 @@ export class ExamenService {
               message: `${dto.type} - ${dto.nature} pour ${patientName}`,
               data: {
                 examenId: savedExamen.id,
-                patientId: consultation.patient?.id,
+                patientId: patientId,
                 type: dto.type,
                 nature: dto.nature,
                 priorite: dto.priorite,
@@ -1009,6 +1047,19 @@ export class ExamenService {
     const effectiveNature = dto.nature ?? examen.nature;
     if (dto.type || dto.nature) {
       this.assertTypeNatureCompatibility(effectiveType, effectiveNature);
+    }
+
+    if (
+      dto.status &&
+      [
+        ExamenStatus.EN_COURS,
+        ExamenStatus.REALISE,
+        ExamenStatus.RESULTATS_DISPONIBLES,
+        ExamenStatus.TERMINE,
+        ExamenStatus.VALIDE,
+      ].includes(dto.status)
+    ) {
+      await this.assertExamPaidForRealization(examen.id, userId);
     }
 
     // Sauvegarder les anciennes valeurs pour l'audit
@@ -1575,44 +1626,18 @@ export class ExamenService {
     membership?: StaffMembership,
   ) {
     const limit = Math.min(dto.limit || 50, 100);
-    const cacheVersion = await this.getUserCacheVersion(userId);
-    const cacheKey = `examens:v${cacheVersion}:${userId}:${getDepartmentScopeCacheKey(membership)}:${dto.cursor || 'first'}:${limit}:${dto.patientId || ''}:${dto.consultationId || ''}:${dto.type || ''}:${dto.status || ''}`;
 
-    // Vérifier le cache
-    const cached = await this.cacheManager.get<any>(cacheKey);
-    if (cached) {
-      this.logger.debug(`Cache HIT for examens list: ${cacheKey}`);
-      return cached;
-    }
-
-    // ✅ OPTIMISATION SQL: QueryBuilder optimisé
+    // ✅ OPTIMISATION SQL: QueryBuilder avec JOINs minimaux
+    // On ne garde que les JOINs strictement nécessaires :
+    // - patient (pour le nom affiché dans la liste)
+    // - consultation (pour le filtre departmentScope uniquement)
+    // - hospitalization (pour le filtre departmentScope uniquement)
     const queryBuilder = this.examenRepo
       .createQueryBuilder('examen')
-      .leftJoinAndSelect('examen.consultation', 'consultation')
-      .leftJoinAndSelect('consultation.patient', 'consultationPatient')
-      .leftJoinAndSelect('consultation.department', 'consultationDepartment')
-      .leftJoinAndSelect('consultationPatient.user', 'consultationPatientUser')
-      .leftJoinAndSelect('consultation.user', 'consultationUser')
-      .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
-      .leftJoinAndSelect('hospitalization.patient', 'hospPatient')
-      .leftJoinAndSelect(
-        'hospitalization.department',
-        'hospitalizationDepartment',
-      )
-      .leftJoinAndSelect('hospPatient.user', 'hospPatientUser')
       .leftJoinAndSelect('examen.patient', 'patient')
-      .leftJoinAndSelect('patient.user', 'patientUser')
-      .leftJoinAndSelect('examen.user', 'examenUser')
-      .where(
-        `(
-        examen.userId = :userId
-        OR consultationPatientUser.id = :userId
-        OR consultationUser.id = :userId
-        OR hospPatientUser.id = :userId
-        OR patientUser.id = :userId
-      )`,
-        { userId },
-      );
+      .leftJoin('examen.consultation', 'consultation')
+      .leftJoin('examen.hospitalization', 'hospitalization')
+      .where('examen.userId = :userId', { userId });
 
     applyDepartmentScopeToQuery(queryBuilder, membership, [
       'consultation.departmentId',
@@ -1621,12 +1646,7 @@ export class ExamenService {
 
     // Filtres
     if (dto.patientId) {
-      queryBuilder.andWhere(
-        '(consultationPatient.id = :patientId OR hospPatient.id = :patientId OR patient.id = :patientId)',
-        {
-          patientId: dto.patientId,
-        },
-      );
+      queryBuilder.andWhere('patient.id = :patientId', { patientId: dto.patientId });
     }
 
     if (dto.consultationId) {
@@ -1672,9 +1692,14 @@ export class ExamenService {
       sort,
     );
 
-    const mappedData = result.data.map((examen: any) =>
-      this.attachPatientInfo(examen),
+    const paymentStatuses = await this.getExamPaymentStatuses(
+      userId,
+      result.data.map((examen) => examen.id),
     );
+    const mappedData = result.data.map((examen: any) => ({
+      ...this.attachPatientInfo(examen),
+      isPayee: paymentStatuses.get(examen.id) ?? false,
+    }));
 
     const response = {
       ...result,
@@ -1683,9 +1708,7 @@ export class ExamenService {
       }),
     };
 
-    // ✅ Mettre en cache (TTL: 60s)
-    await this.cacheManager.set(cacheKey, response, 60 * 1000);
-
+    // ✅ Cache désactivé pour garantir isPayee frais après paiement
     return response;
   }
 
@@ -1784,6 +1807,7 @@ export class ExamenService {
     membership?: StaffMembership,
   ) {
     const examen = await this.getExamenById(id, userId, membership);
+    await this.assertExamPaidForRealization(id, userId);
 
     // Traiter les fichiers uploadés
     const fichiersResultats: FichierResultat[] = [];
@@ -1801,12 +1825,17 @@ export class ExamenService {
       }
     }
 
-    // Mettre à jour l'examen avec les résultats et fichiers
+    // ═══════════════════════════════════════════════════════════
+    // Construction additive des données de mise à jour
+    // ═══════════════════════════════════════════════════════════
     const updateData: any = {
-      ...updateDto,
       dateReceptionResultats: new Date(),
       status: updateDto.status || ExamenStatus.TERMINE,
     };
+
+    // Champs legacy
+    if (updateDto.resultats !== undefined) updateData.resultats = updateDto.resultats;
+    if (updateDto.notesInfirmieres !== undefined) updateData.notesInfirmieres = updateDto.notesInfirmieres;
 
     // Ajouter les nouveaux fichiers aux fichiers existants
     if (fichiersResultats.length > 0) {
@@ -1815,6 +1844,49 @@ export class ExamenService {
         ...fichiersExistants,
         ...fichiersResultats,
       ];
+    } else if (updateDto.fichiersResultats !== undefined) {
+      updateData.fichiersResultats = updateDto.fichiersResultats;
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    // Fusion des nouveaux champs structurés dans resultatsStructures
+    // ═══════════════════════════════════════════════════════════
+    const hasNewStructuredFields =
+      updateDto.parametresResultats !== undefined ||
+      updateDto.compteRendu !== undefined ||
+      updateDto.conclusion !== undefined ||
+      updateDto.interpretation !== undefined ||
+      updateDto.resultatsStructures !== undefined;
+
+    if (hasNewStructuredFields) {
+      const existingStructures: Record<string, any> =
+        (examen.resultatsStructures as Record<string, any>) || {};
+
+      const mergedStructures = { ...existingStructures };
+
+      if (updateDto.resultatsStructures !== undefined) {
+        // Fusion des champs du legacy resultatsStructures dans le merged
+        const legacyStructures = updateDto.resultatsStructures as Record<string, any>;
+        Object.keys(legacyStructures).forEach((key) => {
+          if (legacyStructures[key] !== undefined) {
+            mergedStructures[key] = legacyStructures[key];
+          }
+        });
+      }
+      if (updateDto.parametresResultats !== undefined) {
+        mergedStructures.parametresResultats = updateDto.parametresResultats;
+      }
+      if (updateDto.compteRendu !== undefined) {
+        mergedStructures.compteRendu = updateDto.compteRendu;
+      }
+      if (updateDto.conclusion !== undefined) {
+        mergedStructures.conclusion = updateDto.conclusion;
+      }
+      if (updateDto.interpretation !== undefined) {
+        mergedStructures.interpretation = updateDto.interpretation;
+      }
+
+      updateData.resultatsStructures = mergedStructures;
     }
 
     await this.examenRepo.update(id, updateData);
@@ -1841,12 +1913,59 @@ export class ExamenService {
     membership?: StaffMembership,
   ) {
     const examen = await this.getExamenById(id, userId, membership);
+    await this.assertExamPaidForRealization(id, userId);
 
+    // ═══════════════════════════════════════════════════════════
+    // Construction additive des données de mise à jour
+    // Les champs legacy sont étalés directement
+    // Les nouveaux champs structurés sont fusionnés dans resultatsStructures
+    // ═══════════════════════════════════════════════════════════
     const updateData: any = {
-      ...updateDto,
       dateReceptionResultats: new Date(),
       status: updateDto.status || ExamenStatus.TERMINE,
     };
+
+    // Champs legacy (conservés tels quels)
+    if (updateDto.resultats !== undefined) updateData.resultats = updateDto.resultats;
+    if (updateDto.resultatsStructures !== undefined) updateData.resultatsStructures = updateDto.resultatsStructures;
+    if (updateDto.fichiersResultats !== undefined) updateData.fichiersResultats = updateDto.fichiersResultats;
+    if (updateDto.notesInfirmieres !== undefined) updateData.notesInfirmieres = updateDto.notesInfirmieres;
+
+    // ═══════════════════════════════════════════════════════════
+    // Fusion des nouveaux champs structurés dans resultatsStructures
+    // pour éviter de créer des colonnes non prévues dans l'entité
+    // ═══════════════════════════════════════════════════════════
+    const hasNewStructuredFields =
+      updateDto.parametresResultats !== undefined ||
+      updateDto.compteRendu !== undefined ||
+      updateDto.conclusion !== undefined ||
+      updateDto.interpretation !== undefined;
+
+    if (hasNewStructuredFields) {
+      // Récupérer les resultatsStructures existants ou créer un nouvel objet
+      const existingStructures: Record<string, any> =
+        (examen.resultatsStructures as Record<string, any>) || {};
+
+      const mergedStructures = {
+        ...existingStructures,
+      };
+
+      // Fusionner les nouveaux champs dans resultatsStructures
+      if (updateDto.parametresResultats !== undefined) {
+        mergedStructures.parametresResultats = updateDto.parametresResultats;
+      }
+      if (updateDto.compteRendu !== undefined) {
+        mergedStructures.compteRendu = updateDto.compteRendu;
+      }
+      if (updateDto.conclusion !== undefined) {
+        mergedStructures.conclusion = updateDto.conclusion;
+      }
+      if (updateDto.interpretation !== undefined) {
+        mergedStructures.interpretation = updateDto.interpretation;
+      }
+
+      updateData.resultatsStructures = mergedStructures;
+    }
 
     await this.examenRepo.update(id, updateData);
     await this.bumpUserCacheVersion(userId);
@@ -1934,6 +2053,91 @@ export class ExamenService {
   /**
    * Enrichir un examen avec les informations du patient
    */
+  /**
+   * Vérifie qu'au moins une ligne de facture liée à l'examen est totalement réglée.
+   * Un paiement global ne libère les lignes que lorsque la facture entière est payée.
+   */
+  private async assertExamPaidForRealization(
+    examenId: number,
+    userId: number,
+  ): Promise<void> {
+    const lignes = await this.ligneFactureRepo
+      .createQueryBuilder('ligne')
+      .leftJoinAndSelect('ligne.facture', 'facture')
+      .where('ligne.examenId = :examenId', { examenId })
+      .andWhere('facture.userId = :userId', { userId })
+      .getMany();
+
+    if (lignes.length === 0) {
+      throw new BadRequestException(
+        'Cet examen doit être facturé et payé avant sa réalisation',
+      );
+    }
+
+    const paiements = await this.paiementRepo.find({
+      where: { userId, statut: StatutPaiement.VALIDE },
+    });
+
+    const estPaye = lignes.some((ligne: LigneFacture) => {
+      // Une facture entièrement réglée libère toutes ses lignes.
+      if (Number(ligne.facture?.montantRestant || 0) <= 0) {
+        return true;
+      }
+
+      const montantPayeSurLigne = paiements
+        .filter((paiement: Paiement) => paiement.ligneFactureId === ligne.id)
+        .reduce((total: number, paiement: Paiement) => total + Number(paiement.montant || 0), 0);
+      return montantPayeSurLigne >= Number(ligne.montantTTC || 0);
+    });
+
+    if (!estPaye) {
+      throw new BadRequestException(
+        'Le paiement complet de cet examen est requis avant sa réalisation',
+      );
+    }
+  }
+
+  private async getExamPaymentStatuses(
+    userId: number,
+    examenIds: number[],
+  ): Promise<Map<number, boolean>> {
+    const statuses = new Map<number, boolean>();
+    // Initialiser tous les examens à false
+    for (const id of examenIds) statuses.set(id, false);
+    if (examenIds.length === 0) return statuses;
+
+    const lignes = await this.ligneFactureRepo
+      .createQueryBuilder('ligne')
+      .leftJoinAndSelect('ligne.facture', 'facture')
+      .leftJoinAndSelect('facture.paiements', 'paiements')
+      .where('ligne.examenId IN (:...examenIds)', { examenIds })
+      .andWhere('facture.userId = :userId', { userId })
+      .getMany();
+
+    this.logger.log(`getExamPaymentStatuses: ${examenIds.length} examens, ${lignes.length} lignes facture trouvées`);
+
+    for (const ligne of lignes) {
+      const facturePayee = (ligne.facture?.statut === 'PAYEE' as any) || Number(ligne.facture?.montantRestant || 0) <= 0;
+      const montantPayeSurLigne = (ligne.facture?.paiements || [])
+        .filter(
+          (paiement: Paiement) =>
+            paiement.statut === StatutPaiement.VALIDE &&
+            (paiement.ligneFactureId === ligne.id || !paiement.ligneFactureId),
+        )
+        .reduce((total: number, paiement: Paiement) => total + Number(paiement.montant || 0), 0);
+      const montantTotalLigne = Number(ligne.montantTTC || ligne.montantHT || 0);
+      const lignePayee = montantTotalLigne <= 0 || montantPayeSurLigne >= montantTotalLigne;
+
+      this.logger.log(`  Examen #${ligne.examenId}: statut=${ligne.facture?.statut}, reste=${ligne.facture?.montantRestant}, payé ligne=${montantPayeSurLigne}/${montantTotalLigne}, facturePayee=${facturePayee}, lignePayee=${lignePayee}`);
+
+      if (facturePayee || lignePayee) {
+        statuses.set(ligne.examenId!, true);
+      }
+    }
+
+    return statuses;
+  }
+
   private attachPatientInfo(examen: any) {
     const patient =
       examen?.consultation?.patient ||

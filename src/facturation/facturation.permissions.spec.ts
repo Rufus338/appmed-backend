@@ -10,6 +10,11 @@ import { JwtService } from '@nestjs/jwt';
 import { Reflector } from '@nestjs/core';
 import { FacturationController } from './facturation.controller';
 import { FacturationService } from './facturation.service';
+import { CompteFinancierService } from './compte-financier.service';
+import { AssuranceCalculationService } from './assurance-calculation.service';
+import { PaymentAuthorizationService } from './payment-authorization.service';
+import { DevisService } from './devis.service';
+import { PackageMedicalService } from './package-medical.service';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
 import { AccessDecisionService } from '../security/access-decision.service';
 import { BreakGlassService } from '../security/break-glass.service';
@@ -19,6 +24,10 @@ import {
   BILLING_UPDATE_ROLES,
   BILLING_VALIDATE_ROLES,
   BILLING_DELETE_ROLES,
+  BILLING_REFUND_ROLES,
+  BILLING_CAUTION_ROLES,
+  BILLING_REPORT_ROLES,
+  BILLING_EXPORT_ROLES,
 } from '../staff/permissions/role-groups';
 import { StaffRole } from '../staff/entities/membership-role.entity';
 
@@ -61,6 +70,12 @@ describe('🔐 FacturationController — Tests de permissions', () => {
         { provide: 'StaffMembershipRepository', useValue: { findByIdentityId: jest.fn() } },
         { provide: AccessDecisionService, useValue: { canPerform: jest.fn() } },
         { provide: BreakGlassService, useValue: { canBreakGlass: jest.fn() } },
+        // Nouveaux services injectés dans le controller
+        { provide: CompteFinancierService, useValue: { getComptes: jest.fn(), getCompte: jest.fn(), getOrCreateCompte: jest.fn(), recalculerCompte: jest.fn(), lierFacture: jest.fn() } },
+        { provide: AssuranceCalculationService, useValue: { getPrisesEnCharge: jest.fn(), createPriseEnCharge: jest.fn(), calculerRepartition: jest.fn() } },
+        { provide: PaymentAuthorizationService, useValue: { authorize: jest.fn() } },
+        { provide: DevisService, useValue: { create: jest.fn(), findAll: jest.fn(), findOne: jest.fn(), update: jest.fn(), valider: jest.fn(), refuser: jest.fn(), transformerEnFacture: jest.fn() } },
+        { provide: PackageMedicalService, useValue: { create: jest.fn(), findAll: jest.fn(), findOne: jest.fn(), update: jest.fn(), delete: jest.fn(), genererFacture: jest.fn() } },
       ],
     }).compile();
 
@@ -82,6 +97,10 @@ describe('🔐 FacturationController — Tests de permissions', () => {
       expect(BILLING_UPDATE_ROLES).toBeDefined();
       expect(BILLING_VALIDATE_ROLES).toBeDefined();
       expect(BILLING_DELETE_ROLES).toBeDefined();
+      expect(BILLING_REFUND_ROLES).toBeDefined();
+      expect(BILLING_CAUTION_ROLES).toBeDefined();
+      expect(BILLING_REPORT_ROLES).toBeDefined();
+      expect(BILLING_EXPORT_ROLES).toBeDefined();
     });
 
     it('READ devrait être plus permissif que CREATE', () => {
@@ -90,6 +109,18 @@ describe('🔐 FacturationController — Tests de permissions', () => {
 
     it('DELETE devrait être très restreint', () => {
       expect(BILLING_DELETE_ROLES.length).toBeLessThanOrEqual(BILLING_CREATE_ROLES.length);
+    });
+
+    it('REPORT devrait être plus restrictif que READ', () => {
+      expect(BILLING_REPORT_ROLES.length).toBeLessThan(BILLING_READ_ROLES.length);
+    });
+
+    it('EXPORT devrait être plus restrictif que REPORT', () => {
+      expect(BILLING_EXPORT_ROLES.length).toBeLessThanOrEqual(BILLING_REPORT_ROLES.length);
+    });
+
+    it('CAUTION devrait être plus restrictif que READ', () => {
+      expect(BILLING_CAUTION_ROLES.length).toBeLessThan(BILLING_READ_ROLES.length);
     });
   });
 
@@ -104,20 +135,53 @@ describe('🔐 FacturationController — Tests de permissions', () => {
       expect(BILLING_CREATE_ROLES).not.toContain(StaffRole.INFIRMIER_STAGIAIRE);
     });
 
-    it('rôles cliniques peuvent lire les factures', () => {
-      expect(BILLING_READ_ROLES).toContain(StaffRole.MEDECIN_SIMPLE);
-      expect(BILLING_READ_ROLES).toContain(StaffRole.INFIRMIER_SIMPLE);
+    it('roles financiers et direction peuvent lire les factures', () => {
+      // BILLING_READ_ROLES reste large pour la lecture courante
+      expect(BILLING_READ_ROLES).toContain(StaffRole.ADMIN_HOPITAL);
+      expect(BILLING_READ_ROLES).toContain(StaffRole.MEDECIN_DIRECTEUR);
+      expect(BILLING_READ_ROLES).toContain(StaffRole.COMPTABLE);
+      expect(BILLING_READ_ROLES).toContain(StaffRole.CAISSIER);
       expect(BILLING_READ_ROLES).toContain(StaffRole.PHARMACIEN);
+      expect(BILLING_READ_ROLES).not.toContain(StaffRole.MEDECIN_SIMPLE);
     });
 
-    it('validation restreinte à admin/direction', () => {
+    it('validation restreinte aux roles autorises', () => {
       expect(BILLING_VALIDATE_ROLES).toContain(StaffRole.ADMIN_HOPITAL);
-      expect(BILLING_VALIDATE_ROLES.length).toBeLessThanOrEqual(2);
+      expect(BILLING_VALIDATE_ROLES).toContain(StaffRole.COMPTABLE);
+      expect(BILLING_VALIDATE_ROLES).toContain(StaffRole.CAISSIER);
+      expect(BILLING_VALIDATE_ROLES.length).toBe(4);
     });
 
-    it('suppression très restreinte (admin seulement)', () => {
-      expect(BILLING_DELETE_ROLES).toContain(StaffRole.ADMIN_HOPITAL);
+    it('suppression tres restreinte (SUPER_ADMIN seulement)', () => {
+      expect(BILLING_DELETE_ROLES).not.toContain(StaffRole.ADMIN_HOPITAL);
+      expect(BILLING_DELETE_ROLES).toContain(StaffRole.SUPER_ADMIN);
       expect(BILLING_DELETE_ROLES.length).toBe(1);
+    });
+
+    it('reporting finance doit rester plus restrictif que la lecture courante', () => {
+      expect(BILLING_REPORT_ROLES).toContain(StaffRole.SUPER_ADMIN);
+      expect(BILLING_REPORT_ROLES).toContain(StaffRole.ADMIN_HOPITAL);
+      expect(BILLING_REPORT_ROLES).toContain(StaffRole.MEDECIN_DIRECTEUR);
+      expect(BILLING_REPORT_ROLES).toContain(StaffRole.COMPTABLE);
+      expect(BILLING_REPORT_ROLES).not.toContain(StaffRole.CAISSIER);
+      expect(BILLING_REPORT_ROLES).not.toContain(StaffRole.SECRETAIRE);
+    });
+
+    it('export pdf doit etre plus restrictif que les rapports', () => {
+      expect(BILLING_EXPORT_ROLES).toContain(StaffRole.SUPER_ADMIN);
+      expect(BILLING_EXPORT_ROLES).toContain(StaffRole.ADMIN_HOPITAL);
+      expect(BILLING_EXPORT_ROLES).toContain(StaffRole.COMPTABLE);
+      expect(BILLING_EXPORT_ROLES).not.toContain(StaffRole.MEDECIN_DIRECTEUR);
+      expect(BILLING_EXPORT_ROLES.length).toBe(3);
+    });
+
+    it('gestion des cautions doit etre isolee', () => {
+      expect(BILLING_CAUTION_ROLES).toContain(StaffRole.SUPER_ADMIN);
+      expect(BILLING_CAUTION_ROLES).toContain(StaffRole.ADMIN_HOPITAL);
+      expect(BILLING_CAUTION_ROLES).toContain(StaffRole.COMPTABLE);
+      expect(BILLING_CAUTION_ROLES).toContain(StaffRole.CAISSIER);
+      expect(BILLING_CAUTION_ROLES).not.toContain(StaffRole.SECRETAIRE);
+      expect(BILLING_CAUTION_ROLES).not.toContain(StaffRole.PHARMACIEN);
     });
   });
 
@@ -138,19 +202,20 @@ describe('🔐 FacturationController — Tests de permissions', () => {
       expect(BILLING_VALIDATE_ROLES).not.toContain(secretaire);
     });
 
-    it('médecin peut lire mais pas créer', () => {
+    it('medecin ne peut pas acceder aux finances (securite renforcee)', () => {
       const medecin = StaffRole.MEDECIN_SIMPLE;
-      expect(BILLING_READ_ROLES).toContain(medecin);
+      expect(BILLING_READ_ROLES).not.toContain(medecin);
       expect(BILLING_CREATE_ROLES).not.toContain(medecin);
     });
 
-    it('admin a tous les droits', () => {
+    it('admin a tous les droits sauf suppression', () => {
       const admin = StaffRole.ADMIN_HOPITAL;
       expect(BILLING_CREATE_ROLES).toContain(admin);
       expect(BILLING_READ_ROLES).toContain(admin);
       expect(BILLING_UPDATE_ROLES).toContain(admin);
       expect(BILLING_VALIDATE_ROLES).toContain(admin);
-      expect(BILLING_DELETE_ROLES).toContain(admin);
+      // Suppression reservee au SUPER_ADMIN (securite financiere renforcee)
+      expect(BILLING_DELETE_ROLES).not.toContain(admin);
     });
   });
 

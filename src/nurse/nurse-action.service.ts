@@ -20,6 +20,7 @@ import { GetNurseActionsDto } from './dto/get-nurse-actions.dto';
 import { Patient } from '../patient/patient.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { StaffRole } from '../staff/entities/membership-role.entity';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 
 @Injectable()
 export class NurseActionService extends BaseService<NurseAction> {
@@ -28,6 +29,7 @@ export class NurseActionService extends BaseService<NurseAction> {
     private readonly nurseActionRepository: Repository<NurseAction>,
     @InjectRepository(Patient)
     private readonly patientRepository: Repository<Patient>,
+    private readonly eventEmitter: EventEmitter2,
   ) {
     super(
       nurseActionRepository,
@@ -95,6 +97,21 @@ export class NurseActionService extends BaseService<NurseAction> {
       );
     }
 
+    // Evenement de facturation
+    try {
+      this.eventEmitter.emit('acte-infirmier.facturable', {
+        acteId: savedAction.id,
+        patientId: savedAction.patientId || createDto.patientId,
+        typeActe: savedAction.typeAction,  // ✅ Le vrai type d'acte (INJECTION, WOUND_CARE, etc.)
+        userId: (membership as any).userId || 0,
+        membershipId: membership.id,
+        consultationId: (savedAction as any).consultationId,
+        hospitalizationId: (savedAction as any).hospitalizationId,
+      });
+    } catch (eventErr: any) {
+      this.logger.error(`Erreur emission evenement facturation acte infirmier: ${eventErr.message}`);
+    }
+
     return savedAction;
   }
 
@@ -143,7 +160,26 @@ export class NurseActionService extends BaseService<NurseAction> {
       });
     });
 
-    return await this.nurseActionRepository.save(actions);
+    const savedActions = await this.nurseActionRepository.save(actions);
+
+    // ✅ Événements de facturation automatique pour chaque acte du batch
+    for (const savedAction of savedActions) {
+      try {
+        this.eventEmitter.emit('acte-infirmier.facturable', {
+          acteId: savedAction.id,
+          patientId: savedAction.patientId,
+          typeActe: savedAction.typeAction,
+          userId: (membership as any).userId || 0,
+          membershipId: membership.id,
+          consultationId: (savedAction as any).consultationId,
+          hospitalizationId: (savedAction as any).hospitalizationId,
+        });
+      } catch (eventErr: any) {
+        this.logger.error(`Erreur emission evenement facturation batch acte #${savedAction.id}: ${eventErr.message}`);
+      }
+    }
+
+    return savedActions;
   }
 
   async findAllPaginated(dto: GetNurseActionsDto, membership: StaffMembership) {

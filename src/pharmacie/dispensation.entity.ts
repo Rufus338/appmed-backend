@@ -39,12 +39,12 @@ export class Dispensation {
   @Column({ name: 'user_id' })
   userId!: number;
 
-  @ManyToOne(() => Patient, { nullable: false, onDelete: 'RESTRICT' })
+  @ManyToOne(() => Patient, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'patient_id' })
-  patient!: Patient;
+  patient?: Patient;
 
-  @Column({ name: 'patient_id' })
-  patientId!: number;
+  @Column({ name: 'patient_id', nullable: true })
+  patientId?: number;
 
   // Source de la prescription
   @ManyToOne(() => Ordonnance, { nullable: true, onDelete: 'SET NULL' })

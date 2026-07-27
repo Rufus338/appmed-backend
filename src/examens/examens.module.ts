@@ -1,10 +1,12 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ExamensController } from './examens.controller';
 import { ExamenService } from './examens.service';
 import { ExamensIAService } from './examens-ia.service';
 import { ExamensIntegrationService } from './examens-integration.service';
 import { Examen } from './examens.entity';
+import { CatalogueExamen } from './catalogue-examen.entity';
 import { Consultation } from '../consultation/consultation.entity';
 import { Hospitalization } from '../hospitalization/hospitalization.entity';
 import { HospitalizationFollowUp } from '../hospitalization/hospitalization-followup.entity';
@@ -23,17 +25,23 @@ import { DashboardModule } from '../dashboard/dashboard.module';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { CloudflareR2Module } from '../cloudflare-r2/cloudflare-r2.module';
+import { LigneFacture } from '../facturation/ligne-facture.entity';
+import { Paiement } from '../facturation/paiement.entity';
 
 @Module({
   imports: [
+    EventEmitterModule,
     TypeOrmModule.forFeature([
       Examen,
+      CatalogueExamen,
       Consultation,
       Hospitalization,
       HospitalizationFollowUp,
       Ordonnance,
       Identity,
       StaffMembership,
+      LigneFacture,
+      Paiement,
     ]),
     CloudflareR2Module,
     DossierMedicalModule,

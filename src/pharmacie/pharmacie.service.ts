@@ -31,6 +31,7 @@ import { CacheKeys } from '../common/cache/cache-keys';
 import { GetListDto } from '../common/dto/get-list.dto';
 import { CurrencyService } from '../common/currency/currency.service';
 import { OnEvent } from '@nestjs/event-emitter';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { OrdonnanceCreeeEvent } from './events/pharmacie.events';
 
 @Injectable()
@@ -65,6 +66,7 @@ export class PharmacieService {
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
     private readonly cursorPaginationService: CursorPaginationService,
     private readonly currencyService: CurrencyService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   // ========== MÉDICAMENTS ==========
@@ -582,6 +584,21 @@ export class PharmacieService {
       );
     }
 
+    // Pré-calculer les prix depuis le catalogue
+    const allMedicamentIds = lignes.map((l) => l.medicamentId).filter((id: any) => id != null && id > 0);
+    if (allMedicamentIds.length > 0) {
+      const medicaments = await this.medicamentRepo.findBy({ id: In(allMedicamentIds as number[]) });
+      const prixMap = new Map(medicaments.map((m) => [m.id, m.prixVente]));
+      lignes = lignes.map((l) => {
+        const prix = l.medicamentId ? prixMap.get(l.medicamentId) : undefined;
+        if (prix) {
+          l.prixUnitaire = prix;
+          l.prixTotal = prix * (l.quantitePrescrite || 1);
+        }
+        return l;
+      });
+    }
+
     const dispensation = this.dispensationRepo.create({
       patientId: dto.patientId,
       ordonnanceId: dto.ordonnanceId,
@@ -794,6 +811,24 @@ export class PharmacieService {
 
     // ✅ Invalider cache après modification
     await this.bumpUserCacheVersion(userId);
+
+    // ✅ Événement de facturation automatique (identique au mécanisme Labo)
+    try {
+      this.eventEmitter.emit('dispensation.facturable', {
+        dispensationId: saved.id,
+        patientId: saved.patientId,
+        userId,
+        membershipId: staffMembershipId,
+        lignes: (saved.lignes || []).map((l) => ({
+          medicamentNom: (l as any).medicament?.nom || `Medicament #${l.medicamentId}`,
+          quantite: l.quantiteDispensée || l.quantitePrescrite,
+          prixUnitaire: Number(l.prixUnitaire || 0),
+        })),
+      });
+    } catch (eventErr: any) {
+      this.logger.error(`Erreur emission evenement facturation dispensation: ${eventErr.message}`);
+    }
+
     return saved;
   }
 
@@ -1325,25 +1360,39 @@ export class PharmacieService {
         `Auto-dispensation déclenchée pour ordonnance #${event.ordonnanceId}, patient #${event.patientId}`,
       );
 
-      // Créer une dispensation EN_ATTENTE
+      // Pré-calculer les prix depuis le catalogue
+      const medicamentIds = event.medicaments
+        .map((m: any) => m.medicamentId)
+        .filter((id: any) => id != null && id > 0);
+      const medicaments = medicamentIds.length > 0
+        ? await this.medicamentRepo.findBy({ id: In(medicamentIds as number[]) })
+        : [];
+      const prixMap = new Map(medicaments.map((m) => [m.id, m.prixVente]));
+
+      // Créer une dispensation EN_ATTENTE avec prix estimés
       const dispensation = this.dispensationRepo.create({
-        patientId: event.patientId,
+        patientId: event.patientId || undefined,
         ordonnanceId: event.ordonnanceId,
         consultationId: event.consultationId || undefined,
         hospitalizationId: event.hospitalizationId || undefined,
         userId: event.userId,
         dateDispensation: new Date(),
         statut: StatutDispensation.EN_ATTENTE,
-        lignes: event.medicaments.map((med) =>
-          this.ligneDispensationRepo.create({
-            medicamentId: 0, // Sera mis à jour par le pharmacien via la recherche par nom
-            quantitePrescrite: 1,
+        estOrdonnanceExterne: false,
+        lignes: event.medicaments.map((med: any) => {
+          const prixUnitaire = prixMap.get(med.medicamentId) || undefined;
+          const qte = med.quantite || 1;
+          return this.ligneDispensationRepo.create({
+            medicamentId: med.medicamentId || null,
+            quantitePrescrite: qte,
             posologie: med.frequence,
             duree: med.duree,
             quantiteDispensée: 0,
-            quantiteEnAttente: 1,
-          }),
-        ),
+            quantiteEnAttente: qte,
+            prixUnitaire,
+            prixTotal: prixUnitaire ? prixUnitaire * qte : undefined,
+          });
+        }),
       });
 
       await this.dispensationRepo.save(dispensation);
@@ -1353,7 +1402,6 @@ export class PharmacieService {
         `✅ Dispensation auto-créée #${dispensation.id} pour ordonnance #${event.ordonnanceId} (${event.medicaments.length} lignes)`,
       );
     } catch (error) {
-      // Ne pas bloquer la création d'ordonnance si l'auto-dispensation échoue
       this.logger.error(
         `Échec auto-dispensation pour ordonnance #${event.ordonnanceId}: ${(error as Error).message}`,
       );

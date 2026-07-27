@@ -247,11 +247,14 @@ export enum ExamenNature {
  * Statut de l'examen simplifié
  */
 export enum ExamenStatus {
-  DEMANDE = 'DEMANDE', // Demande créée
-  EN_COURS = 'EN_COURS', // En cours de réalisation
-  TERMINE = 'TERMINE', // Terminé, en attente de validation
-  VALIDE = 'VALIDE', // Validé par le médecin
-  ANNULE = 'ANNULE', // Annulé
+  PRESCRIT = 'PRESCRIT',               // Prescrit par le médecin
+  DEMANDE = 'DEMANDE',                 // Demande créée (legacy)
+  EN_COURS = 'EN_COURS',               // En cours de réalisation
+  REALISE = 'REALISE',                 // Réalisé par le technicien
+  RESULTATS_DISPONIBLES = 'RESULTATS_DISPONIBLES', // Résultats saisis
+  TERMINE = 'TERMINE',                 // Terminé (legacy)
+  VALIDE = 'VALIDE',                   // Validé par le médecin
+  ANNULE = 'ANNULE',                   // Annulé
 }
 
 /**
@@ -276,10 +279,31 @@ export interface FichierResultat {
 }
 
 /**
+ * Structure d'un paramètre de résultat avec statut biologique (nouveau format)
+ */
+export interface ParametreResultat {
+  /** Nom du paramètre (issu du catalogue) */
+  nom: string;
+  /** Valeur saisie par le technicien */
+  valeur: string | number;
+  /** Unité de mesure (issue du catalogue) */
+  unite?: string;
+  /** Valeurs normales de référence (issues du catalogue) */
+  valeurNormale: string;
+  /** Statut biologique : Normal, Élevé ou Faible */
+  statutBiologique: 'NORMAL' | 'ELEVE' | 'FAIBLE';
+  /** Interprétation facultative du paramètre */
+  interpretation?: string;
+}
+
+/**
  * Interface pour les résultats structurés simplifiés
  */
 export interface ResultatStructure {
-  // Paramètres biologiques
+  // ═══════════════════════════════════════════════
+  // PARAMÈTRES BIOLOGIQUES (format legacy)
+  // Conservé pour compatibilité ascendante
+  // ═══════════════════════════════════════════════
   parametres?: {
     nom: string;
     valeur: string | number;
@@ -288,10 +312,27 @@ export interface ResultatStructure {
     statut: 'NORMAL' | 'ELEVE' | 'DIMINUE' | 'CRITIQUE';
   }[];
 
-  // Résumé technique
-  resume?: string;
+  // ═══════════════════════════════════════════════
+  // PARAMÈTRES BIOLOGIQUES (nouveau format structuré)
+  // Avec statut biologique et interprétation par paramètre
+  // ═══════════════════════════════════════════════
+  parametresResultats?: ParametreResultat[];
 
-  // Informations techniques
+  // ═══════════════════════════════════════════════
+  // CHAMPS IMAGERIE
+  // Compte rendu structuré pour les examens d'imagerie
+  // ═══════════════════════════════════════════════
+  /** Compte rendu détaillé (imagerie) */
+  compteRendu?: string;
+  /** Conclusion médicale (imagerie) */
+  conclusion?: string;
+  /** Interprétation médicale (imagerie) */
+  interpretation?: string;
+
+  // ═══════════════════════════════════════════════
+  // CHAMPS LEGACY (inchangés)
+  // ═══════════════════════════════════════════════
+  resume?: string;
   laboratoire?: string;
   datePrelevement?: Date;
   methodeAnalyse?: string;
@@ -434,6 +475,18 @@ export class Examen {
   instructions?: string;
 
   // ========================================
+  // SECTION FACTURATION
+  // ========================================
+  @Column({ type: 'decimal', precision: 10, scale: 2, nullable: true })
+  prix?: number;
+
+  @Column({ type: 'varchar', length: 50, nullable: true })
+  code?: string;
+
+  @Column({ type: 'varchar', length: 50, nullable: true })
+  delaiEstime?: string;
+
+  // ========================================
   // SECTION RÉSULTATS
   // ========================================
 
@@ -509,17 +562,17 @@ export class Examen {
   @BeforeInsert()
   @BeforeUpdate()
   validateAssociations() {
-    // Un examen doit être lié soit à une consultation, soit à une hospitalisation
-    if (!this.consultationId && !this.hospitalisationId) {
+    // Un examen doit être lié à une consultation, une hospitalisation, ou un patient (prescription libre)
+    if (!this.consultationId && !this.hospitalisationId && !this.patientId) {
       throw new Error(
-        'Un examen doit être lié soit à une consultation, soit à une hospitalisation',
+        'Un examen doit etre lie a une consultation, une hospitalisation ou un patient',
       );
     }
 
     // Un examen ne peut pas être lié aux deux en même temps
     if (this.consultationId && this.hospitalisationId) {
       throw new Error(
-        'Un examen ne peut pas être lié à la fois à une consultation et à une hospitalisation',
+        'Un examen ne peut pas etre lie a la fois a une consultation et a une hospitalisation',
       );
     }
   }

@@ -14,6 +14,10 @@ export class CreatePaiementDto {
   @IsNumber()
   factureId!: number;
 
+  @IsOptional()
+  @IsNumber()
+  ligneFactureId?: number;
+
   @IsDateString()
   datePaiement!: string;
 
@@ -31,5 +35,13 @@ export class CreatePaiementDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @IsOptional()
+  @IsString()
+  currency?: string;
+
+  @IsOptional()
+  @IsNumber()
+  montantEnFC?: number;
 }
 

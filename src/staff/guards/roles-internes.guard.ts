@@ -60,6 +60,12 @@ export class RolesInternesGuard implements CanActivate {
       throw new ForbiddenException('Rôle non défini');
     }
 
+    // ✅ SUPER_ADMIN bypass — accès complet à toutes les ressources
+    if (userRole === StaffRole.SUPER_ADMIN) {
+      this.logger.log(`[RolesInternesGuard] ✅ SUPER_ADMIN BYPASS`);
+      return true;
+    }
+
     // Vérifier si le rôle de l'utilisateur est dans les rôles requis
     const hasRole = requiredRoles.includes(userRole);
 

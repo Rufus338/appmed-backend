@@ -77,6 +77,12 @@ export class RoleBasedGuard implements CanActivate {
       .getActiveRoles()
       .map((roleObj) => roleObj.role);
 
+    // ✅ SUPER_ADMIN bypass — accès complet à toutes les ressources
+    if (userRoles.includes(StaffRole.SUPER_ADMIN)) {
+      this.logger.log(`[RoleBasedGuard] ✅ SUPER_ADMIN BYPASS`);
+      return true;
+    }
+
     // Vérifier si l'utilisateur a au moins un des rôles requis
     const hasRequiredRole = userRoles.some((role) =>
       requiredRoles.includes(role),

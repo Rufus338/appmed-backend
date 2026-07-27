@@ -71,7 +71,7 @@ import { User } from '../user/user.entity';
       Patient,
       User,
     ]),
-    EventEmitterModule.forRoot(),
+    EventEmitterModule,
     forwardRef(() => StaffModule),
     forwardRef(() => DepartmentModule),
     forwardRef(() => PatientModule),

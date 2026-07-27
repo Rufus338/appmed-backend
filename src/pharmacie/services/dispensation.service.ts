@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { Dispensation, StatutDispensation } from '../dispensation.entity';
@@ -18,6 +19,7 @@ export class DispensationService {
     @InjectRepository(Stock) private readonly stockRepo: Repository<Stock>,
     @InjectRepository(Ordonnance) private readonly ordonnanceRepo: Repository<Ordonnance>,
     private readonly dataSource: DataSource,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   async create(dto: CreateDispensationDto, userId: number, membershipId: string): Promise<Dispensation> {
@@ -41,7 +43,25 @@ export class DispensationService {
       hospitalizationId: dto.hospitalizationId, userId, dateDispensation: new Date(),
       statut: StatutDispensation.EN_ATTENTE, notes: dto.notes, lignes,
     });
-    return this.dispensationRepo.save(d);
+    const saved = await this.dispensationRepo.save(d);
+
+    try {
+      this.eventEmitter.emit('dispensation.facturable', {
+        dispensationId: saved.id,
+        patientId: dto.patientId,
+        userId,
+        membershipId,
+        lignes: (saved.lignes || []).map((l) => ({
+          medicamentNom: l.medicament?.nom || `Medicament #${l.medicamentId}`,
+          quantite: l.quantiteDispensée || l.quantitePrescrite,
+          prixUnitaire: Number(l.prixUnitaire || 0),
+        })),
+      });
+    } catch (eventErr: any) {
+      this.logger.error(`Erreur emission evenement facturation dispensation: ${eventErr.message}`);
+    }
+
+    return saved;
   }
 
   async dispenser(id: number, dto: DispenserDto, userId: number, membershipId: string): Promise<Dispensation> {

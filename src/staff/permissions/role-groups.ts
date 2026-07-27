@@ -1,40 +1,85 @@
 /**
  * 📋 src/staff/permissions/role-groups.ts
  *
- * Groupes de rôles réutilisables pour l'RBAC du système SIH.
+ * Groupes de rôles réutilisables pour le RBAC du système SIH.
  *
- * ✅ OBJECTIF :
- * - Centraliser les combinaisons récurrentes de StaffRole
- * - Éliminer la duplication dans les @RequiredRoles(...)
- * - Faciliter l'ajout de nouveaux rôles (ex. MEDECIN_SUPERVISEUR)
- * - Rendre le code plus lisible et plus sûr
+ * 🏥 ORGANISATION PAR PÔLES HOSPITALIERS :
+ *
+ *   PÔLE DIRECTION (niveaux 12-9)
+ *     SUPER_ADMIN          → Système / IT (tout)
+ *     ADMIN_HOPITAL        → Direction administrative
+ *     MEDECIN_DIRECTEUR    → Direction médicale (CMO)
+ *
+ *   PÔLE MÉDICAL (niveaux 7-2)
+ *     MEDECIN_CHEF_SERVICE → Chef de service
+ *     MEDECIN_SUPERVISEUR  → Praticien superviseur
+ *     MEDECIN_SIMPLE       → Praticien
+ *     MEDECIN_STAGIAIRE    → Interne / FFI
+ *
+ *   PÔLE SOINS INFIRMIERS (niveaux 6-1)
+ *     INFIRMIER_CHEF       → Cadre de santé
+ *     INFIRMIER_SUPERVISEUR→ IDE coordinateur
+ *     INFIRMIER_SIMPLE     → IDE
+ *     AIDE_SOIGNANT        → Aide-soignant
+ *     INFIRMIER_STAGIAIRE  → Élève infirmier
+ *
+ *   PÔLE MÉDICO-TECHNIQUE (niveaux 4-3)
+ *     PHARMACIEN           → Pharmacien
+ *     LABORANTIN           → Biologiste / Technicien supérieur
+ *     TECHNICIEN_LABO      → Technicien de laboratoire
+ *
+ *   PÔLE ADMINISTRATIF (niveaux 3)
+ *     SECRETAIRE           → Secrétaire médicale
+ *     RECEPTIONNISTE       → Agent d'accueil
+ *     CAISSIER             → Caissier
+ *     COMPTABLE            → Comptable
  *
  * 📌 RÈGLE :
  * - Utiliser TOUJOURS ces constantes dans les controllers
  * - Ne JAMAIS lister les rôles directement dans @RequiredRoles()
- * - Mettre à jour ce fichier lors d'ajout de rôle
  */
 
 import { StaffRole } from '../entities/membership-role.entity';
 
 // ============================================
-// 🔴 ADMINISTRATEURS UNIQUEMENT
+// 🏥 PÔLE DIRECTION
+// ============================================
+
+/** SUPER_ADMIN uniquement — accès système total */
+export const SUPER_ADMIN_ONLY = [StaffRole.SUPER_ADMIN];
+
+/** Pôle Direction complet */
+export const DIRECTION_POLE = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+];
+
+// ============================================
+// 🔴 ADMINISTRATEURS
 // ============================================
 
 /**
- * Administrateur système et directeur médical.
- * Droits maximaux : staff, structure, permissions.
+ * Super-admin + administrateur hôpital.
+ * Droits complets : staff, structure, permissions.
+ * ADMIN_HOPITAL = purement administratif (pas d'accès clinique).
  */
 export const ADMIN_ONLY_ROLES = [
+  StaffRole.SUPER_ADMIN,
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
 ];
 
 /**
- * Administrateur système strictement (ADMIN_HOPITAL).
- * Utilisé pour les opérations critiques (suppression, audit, observabilité).
+ * Rôles administratifs (sans accès clinique).
  */
-export const SUPER_ADMIN_ONLY = [StaffRole.ADMIN_HOPITAL];
+export const ADMINISTRATIVE_ROLES = [
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.SECRETAIRE,
+  StaffRole.RECEPTIONNISTE,
+  StaffRole.CAISSIER,
+  StaffRole.COMPTABLE,
+];
 
 // ============================================
 // 🔵 DIRECTION MÉDICALE
@@ -149,9 +194,19 @@ export const JUNIOR_NURSING_ROLES = [
 export const PHARMACY_ROLES = [StaffRole.PHARMACIEN];
 
 /**
- * Laborantins (traitement des échantillons, rapports).
+ * Laborantins (traitement des échantillons, rapports, validation).
  */
 export const LAB_ROLES = [StaffRole.LABORANTIN];
+
+/**
+ * Techniciens de labo (exécution, saisie, sans validation).
+ */
+export const LAB_TECH_ROLES = [StaffRole.TECHNICIEN_LABO];
+
+/**
+ * Tout le personnel de laboratoire.
+ */
+export const ALL_LAB_ROLES = [StaffRole.LABORANTIN, StaffRole.TECHNICIEN_LABO];
 
 /**
  * Pharmaciens + Laborantins.
@@ -200,7 +255,14 @@ export const CLINICAL_READ_ROLES = [
   // Supports
   StaffRole.PHARMACIEN,
   StaffRole.LABORANTIN,
+  StaffRole.TECHNICIEN_LABO,
   StaffRole.SECRETAIRE,
+  StaffRole.RECEPTIONNISTE,
+  StaffRole.CAISSIER,
+  StaffRole.COMPTABLE,
+
+  // Soins
+  StaffRole.AIDE_SOIGNANT,
 ];
 
 // ============================================
@@ -468,6 +530,7 @@ export const EXAM_UPDATE_ROLES = [
 
   // Labo
   StaffRole.LABORANTIN,
+  StaffRole.TECHNICIEN_LABO,
 ];
 
 /**
@@ -639,22 +702,118 @@ export const DISPENSATION_DISPENSE_ROLES = [
 export const DISPENSATION_READ_ROLES = CLINICAL_READ_ROLES;
 
 // ============================================
-// 💳 FACTURATION
+// 💳 FINANCES & FACTURATION
 // ============================================
 
 /**
- * Rôles autorisés à CRÉER une facture.
- * ✅ Inclut : secrétaires, pharmaciens, admin.
+ * Rôles autorisés à CRÉER une facture / encaisser un paiement.
+ * ✅ Inclut : caissiers, secrétaires, comptables, pharmaciens, admin.
  */
 export const BILLING_CREATE_ROLES = [
-  // Admin & direction
+  // Admin & Direction
+  StaffRole.SUPER_ADMIN,
   StaffRole.ADMIN_HOPITAL,
+
+  // Caisse (agent de caisse, chef de caisse)
+  StaffRole.CAISSIER,
+
+  // Comptabilité
+  StaffRole.COMPTABLE,
 
   // Pharmaciens
   StaffRole.PHARMACIEN,
 
-  // Secrétaires
+  // Accueil & Secrétariat
+  StaffRole.RECEPTIONNISTE,
   StaffRole.SECRETAIRE,
+];
+
+/**
+ * Rôles autorisés à LIRE les données financières.
+ * ✅ Inclut : tous les rôles financiers + direction médicale.
+ */
+export const BILLING_READ_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.COMPTABLE,
+  StaffRole.CAISSIER,
+  StaffRole.PHARMACIEN,
+  StaffRole.RECEPTIONNISTE,
+  StaffRole.SECRETAIRE,
+];
+
+/**
+ * Rôles autorisés à MODIFIER une facture (brouillon uniquement).
+ * ✅ Inclut : createurs + comptables + admin.
+ */
+export const BILLING_UPDATE_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.COMPTABLE,
+  StaffRole.CAISSIER,
+  StaffRole.PHARMACIEN,
+  StaffRole.RECEPTIONNISTE,
+  StaffRole.SECRETAIRE,
+];
+
+/**
+ * Rôles autorisés à VALIDER une facture / approuver une remise.
+ * ✅ Inclut : admin, chef de caisse, responsable financier (COMPTABLE).
+ */
+export const BILLING_VALIDATE_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.COMPTABLE,
+  StaffRole.CAISSIER,
+];
+
+/**
+ * Rôles autorisés à SUPPRIMER une facture.
+ * ✅ Réservé à : super admin uniquement (sécurité financière).
+ */
+export const BILLING_DELETE_ROLES = SUPER_ADMIN_ONLY;
+
+/**
+ * Rôles autorisés à effectuer un remboursement.
+ * ✅ Réservé à : admin et responsable financier.
+ */
+export const BILLING_REFUND_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.COMPTABLE,
+];
+
+/**
+ * Rôles autorisés à gérer les cautions.
+ * ✅ Inclut : caissiers, comptables, admin.
+ */
+export const BILLING_CAUTION_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.COMPTABLE,
+  StaffRole.CAISSIER,
+];
+
+/**
+ * Rôles autorisés à consulter les rapports financiers.
+ * ✅ Inclut : admin, comptable, médecin directeur.
+ */
+export const BILLING_REPORT_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.COMPTABLE,
+  StaffRole.MEDECIN_DIRECTEUR,
+];
+
+/**
+ * Rôles autorisés à exporter les données financières.
+ * ✅ Inclut : admin, comptable.
+ */
+export const BILLING_EXPORT_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.COMPTABLE,
 ];
 
 // ============================================
@@ -669,7 +828,6 @@ export const SUBSCRIPTION_READ_ROLES = [
   // Admin & direction
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
-
   // Secrétaires
   StaffRole.SECRETAIRE,
 ];
@@ -679,34 +837,6 @@ export const SUBSCRIPTION_READ_ROLES = [
  * ✅ Inclut : admin uniquement.
  */
 export const SUBSCRIPTION_MANAGE_ROLES = [StaffRole.ADMIN_HOPITAL];
-
-export const BILLING_READ_ROLES = [
-  // Admin & direction
-  StaffRole.ADMIN_HOPITAL,
-  StaffRole.MEDECIN_DIRECTEUR,
-
-  // Supports financiers
-  StaffRole.PHARMACIEN,
-  StaffRole.SECRETAIRE,
-];
-
-/**
- * Rôles autorisés à MODIFIER une facture.
- * ✅ Inclut : secrétaires, pharmaciens, admin.
- */
-export const BILLING_UPDATE_ROLES = BILLING_CREATE_ROLES;
-
-/**
- * Rôles autorisés à VALIDER une facture.
- * ✅ Réservé à : admin.
- */
-export const BILLING_VALIDATE_ROLES = [StaffRole.ADMIN_HOPITAL];
-
-/**
- * Rôles autorisés à SUPPRIMER une facture.
- * ✅ Réservé à : admin uniquement.
- */
-export const BILLING_DELETE_ROLES = SUPER_ADMIN_ONLY;
 
 // ============================================
 // 📅 PLANIFICATION (SCHEDULES)
@@ -915,6 +1045,7 @@ export const APPOINTMENT_DELETE_ROLES = [
  * ❌ INTERDIT : Un rôle ne peut PAS s'auto-octroyer des rôles de niveau >= son propre niveau.
  */
 export const ROLE_PRIVILEGE_LEVEL: Record<StaffRole, number> = {
+  [StaffRole.SUPER_ADMIN]: 12,
   [StaffRole.ADMIN_HOPITAL]: 10,
   [StaffRole.MEDECIN_DIRECTEUR]: 9,
   [StaffRole.MEDECIN_CHEF_SERVICE]: 7,
@@ -925,7 +1056,12 @@ export const ROLE_PRIVILEGE_LEVEL: Record<StaffRole, number> = {
   [StaffRole.INFIRMIER_SIMPLE]: 4,
   [StaffRole.PHARMACIEN]: 4,
   [StaffRole.LABORANTIN]: 4,
+  [StaffRole.TECHNICIEN_LABO]: 3,
   [StaffRole.SECRETAIRE]: 3,
+  [StaffRole.RECEPTIONNISTE]: 3,
+  [StaffRole.CAISSIER]: 3,
+  [StaffRole.COMPTABLE]: 3,
+  [StaffRole.AIDE_SOIGNANT]: 2,
   [StaffRole.MEDECIN_STAGIAIRE]: 2,
   [StaffRole.INFIRMIER_STAGIAIRE]: 1,
 };
@@ -1061,9 +1197,12 @@ export const USER_MANAGEMENT_ROLES = SUPER_ADMIN_ONLY;
 
 /**
  * Rôles autorisés à EFFECTUER des actions de soins.
- * ✅ Inclut : médecins, infirmiers.
+ * ✅ Inclut : médecins, infirmiers, aide-soignants.
  */
-export const NURSE_ACTION_ROLES = CLINICAL_WRITE_ROLES;
+export const NURSE_ACTION_ROLES = [
+  ...CLINICAL_WRITE_ROLES,
+  StaffRole.AIDE_SOIGNANT,
+];
 
 /**
  * Rôles autorisés à LIRE les soins infirmiers.
@@ -1180,6 +1319,39 @@ export const DATA_EXPORT_ROLES = [
 
   // Secrétaires
   StaffRole.SECRETAIRE,
+];
+
+// ============================================
+// 🏥 PÔLES HOSPITALIERS (regroupements structurels)
+// ============================================
+
+/** Pôle Médical complet (tous médecins) */
+export const POLE_MEDICAL = ALL_MEDICAL_ROLES;
+
+/** Pôle Soins Infirmiers complet */
+export const POLE_SOINS = [
+  ...ALL_NURSING_ROLES,
+  StaffRole.AIDE_SOIGNANT,
+];
+
+/** Pôle Médico-Technique (pharmacie + labo) */
+export const POLE_MEDICO_TECHNIQUE = [
+  StaffRole.PHARMACIEN,
+  StaffRole.LABORANTIN,
+  StaffRole.TECHNICIEN_LABO,
+];
+
+/** Pôle Administratif */
+export const POLE_ADMINISTRATIF = ADMINISTRATIVE_ROLES;
+
+/** Tous les rôles de l'hôpital (hors SUPER_ADMIN) */
+export const ALL_HOSPITAL_ROLES = [
+  ...POLE_MEDICAL,
+  ...POLE_SOINS,
+  ...POLE_MEDICO_TECHNIQUE,
+  ...POLE_ADMINISTRATIF,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
 ];
 
 // ============================================

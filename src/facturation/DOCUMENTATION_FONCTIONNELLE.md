@@ -1,0 +1,1119 @@
+# Module Finances & Facturation — Documentation fonctionnelle
+
+> Version : 5.1.0  
+> Date : 27 juillet 2026  
+> Projet : Mediqora SIH — Niveau Enterprise
+
+---
+
+## 0. Journal d'avancement
+
+### v5.1.1 — Tarification fine + Factures modifiables + Journalières (27 juillet 2026)
+
+| # | Amélioration | Fichiers impactés |
+|---|-------------|-------------------|
+| 9 | **Soins Infirmiers** : lookup par `code = typeActe` (INJECTION, WOUND_CARE...) + fallback `ACTE_INFIRMIER` | `facturation.service.ts`, `nurse-action.service.ts` |
+| 10 | **Consultation** : facture en `BROUILLON` (modifiable avant validation par le caissier) | `facturation.service.ts` |
+| 11 | **Hospitalisation** : factures journalières automatiques (1 facture/jour calculée à la sortie) + sortie | `hospitalization.service.ts` |
+| 12 | **PaiementBons** : composant générique (tous modules : Labo, Imagerie, Pharmacie, Consultation, Hospitalisation, Chirurgie) | `PaiementBons.tsx`, `FacturationPage.tsx` |
+
+#### Comment créer les tarifs par acte infirmier
+
+```
+Dans Finances → Tarifs, créer une entrée par type d'acte :
+┌────────────────────┬──────────────┬───────────────────┬─────────┐
+│ type               │ code         │ libelle           │ prixHT  │
+├────────────────────┼──────────────┼───────────────────┼─────────┤
+│ ACTE_INFIRMIER     │ INJECTION    │ Injection          │ 3 000   │
+│ ACTE_INFIRMIER     │ WOUND_CARE   │ Pansement          │ 5 000   │
+│ ACTE_INFIRMIER     │ PERFUSION    │ Perfusion          │ 8 000   │
+│ ACTE_INFIRMIER     │ VITAL_SIGNS  │ Constantes vitales │ 2 000   │
+│ ...                │ ...          │ ...                │ ...     │
+└────────────────────┴──────────────┴───────────────────┴─────────┘
+Le lookup : d'abord par code (typeActe), puis fallback sur le tarif générique.
+```
+
+#### Workflow consultation (modifiable)
+
+```
+Création consultation → médecin termine → valide
+    ↓
+Facture en BROUILLON (prix du catalogue, modifiable)
+    ↓
+Caissier ajuste le prix si nécessaire (spécialité, urgence...)
+    ↓
+Caissier valide → Facture en VALIDEE
+    ↓
+Paiement possible
+```
+
+#### Workflow hospitalisation (journalier)
+
+```
+Admission → Facture admission (HOSPITALISATION_ADMISSION)
+    ↓
+Jour 1, Jour 2, ... Jour N
+    ↓
+Sortie → Calcul automatique : N factures journalières (CHAMBRE_SIMPLE/VIP)
+       + 1 facture sortie (HOSPITALISATION)
+```
+
+### v5.1.0 — Synchronisation automatique cross-module
+
+**Principe :** Tous les modules métier utilisent désormais le **même moteur de facturation** basé sur EventEmitter2, identique à celui du Laboratoire.
+
+#### Corrections appliquées
+
+| # | Correction | Fichiers impactés |
+|---|-----------|-------------------|
+| 1 | **DTO Paiement** : accepte `currency` et `montantEnFC` (whitelist) | `dto/create-paiement.dto.ts` |
+| 2 | **Migration Caisse** : création des tables `caisse` + `mouvement_caisse` | `migrations/20260727000000-CreateCaisseAndMouvementCaisse.ts` |
+| 3 | **EventEmitterModule** centralisé dans `app.module.ts` (un seul `forRoot()`) | `app.module.ts`, `hospitalization.module.ts`, `offline.module.ts`, `schedule.module.ts`, `consultation.module.ts`, `nurse.module.ts`, `examens.module.ts` |
+| 4 | **Consultation** : facture créée à la **validation** (Post-Consultation), pas à la création | `consultation.service.ts` |
+| 5 | **Pharmacie** : EventEmitter2 injecté + événement `dispensation.facturable` après `dispenser()` | `pharmacie.service.ts` |
+| 6 | **Hospitalisation** : événement `hospitalisation.sortie` ajouté dans `dischargePatient()` | `hospitalization.service.ts`, `finances-event-listener.service.ts` |
+| 7 | **Soins Infirmiers** : événements `acte-infirmier.facturable` pour chaque acte du batch | `nurse-action.service.ts` |
+| 8 | **Statut facture Pharmacie** : `BROUILLON` → `VALIDEE` (permet le paiement immédiat) | `facturation.service.ts` |
+
+#### État des événements de facturation
+
+| Événement | Module | Statut |
+|-----------|--------|--------|
+| `consultation.facturable` | Consultation | ✅ Émis à la **validation** (Post-Consultation) |
+| `examen.facturable` | Examens (Labo/Imagerie) | ✅ Émis à la création |
+| `dispensation.facturable` | Pharmacie | ✅ Émis après `dispenser()` |
+| `hospitalisation.facturable` | Hospitalisation | ✅ Émis à l'admission |
+| `hospitalisation.sortie` | Hospitalisation | ✅ Émis à la sortie |
+| `acte-infirmier.facturable` | Soins Infirmiers | ✅ Émis par acte (individuel + batch) |
+
+### Etat de synchronisation actuel
+
+| Statut | Endpoints back | Hooks front | Couverture |
+|--------|----------------|-------------|------------|
+| Synchronisés | 56 endpoints | 56 hooks RTK | 100% |
+
+- Navigation simplifiée : 11 → 8 onglets (Dashboard, Factures, Encaissements, Tarifs, Assurances, Cautions, Devis, Rapports)
+- `CaisseManager` : fonctionnel avec endpoints réels (ouverture, fermeture, caisse du jour, solde théorique)
+- `CaisseService` + `CaisseController` : nouveaux endpoints REST exposés
+- `StatistiqueService.getStatsByProfessionnel()` : nouvel endpoint d'agrégation par médecin/professionnel
+- `facturationApi.ts` : ajout des hooks Caisse (5) et StatsProfessionnel (1)
+
+### Restent à traiter
+- Lier les examens Labo/Imagerie au catalogue tarifaire (`tarifId` sur `examen`)
+- Tests CI complets
+- Exécuter la migration `20260727000000-CreateCaisseAndMouvementCaisse`
+
+### Regle de conduite
+
+Cette documentation doit etre mise a jour apres chaque etape de sync frontend/backend du module facturation.
+
+---
+
+## 1. Architecture du module
+
+### 1.1 Principe fondateur
+
+Le module **Finances & Facturation** est le **point central unique** de toutes les operations financières de l'hopital.  
+Aucun autre module metier ne gere directement les paiements.
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────┐
+│                           FINANCES & FACTURATION                                   │
+│                                                                                    │
+│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────┐  │
+│  │ Factures │  │Paiements │  │ Cautions │  │  Caisse  │  │  Devis   │  │Stats │  │
+│  └──────────┘  └──────────┘  └──────────┘  └──────────┘  └──────────┘  └──────┘  │
+│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────┐  │
+│  │ Remises  │  │Assurances│  │Compte    │  │ Packages │  │ Controle │  │Compta│  │
+│  │          │  │avancées  │  │financier │  │ medicaux │  │ avant    │  │ (futur)  │
+│  └──────────┘  └──────────┘  └──────────┘  └──────────┘  │realisation│  └──────┘  │
+│  ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────┐  └──────────┘            │
+│  │ Journal  │  │Dashboard │  │ Rapports │  │ Catalogue│  ┌──────────┐            │
+│  │ financier│  │executif  │  │  financier│  │ des tarifs│  │ Taux de │            │
+│  └──────────┘  └──────────┘  └──────────┘  └──────────┘  │ change   │            │
+│                                                           └──────────┘            │
+└──────────────────────────────────────────────────────────────────────────────────┘
+                              ▲
+                              │ Événements de facturation (EventEmitter2)
+                              │
+       ┌──────────┬───────────┼───────────┬──────────┐
+       │          │           │           │          │
+ Consultation  Hospitalisation  Examens   Pharmacie  Bloc op.
+       │                                          │
+ Soins Infirmiers                          Actes chirurgicaux
+```
+
+### 1.2 Flux de facturation automatique
+
+1. Un module metier cree un acte (consultation, examen, dispensation, etc.)
+2. Le module emet un **evenement** via `EventEmitter2`
+3. Le `FinancesEventListenerService` capture l'evenement
+4. Le service consulte le **catalogue des tarifs** pour le prix
+5. Une **facture** est creee automatiquement (statut VALIDEE par defaut)
+6. La caution est deduite automatiquement si applicable
+
+---
+
+## 2. Modeles de donnees
+
+### 2.1 Facture
+
+| Champ | Type | Description |
+|-------|------|-------------|
+| `id` | PK | Identifiant unique |
+| `userId` | FK -> User | Structure de sante |
+| `patientId` | FK -> Patient | Patient concerne |
+| `numeroFacture` | string | Numero unique (FACT-AAAA-XXXXX) |
+| `dateFacture` | date | Date d'emission |
+| `dateEcheance` | date? | Date d'echeance |
+| `consultationId` | FK? | Source consultation |
+| `hospitalizationId` | FK? | Source hospitalisation |
+| `acteChirurgicalId` | FK? | Source acte chirurgical |
+| `montantHT` | decimal | Montant hors taxes |
+| `montantTVA` | decimal | Montant TVA |
+| `montantTTC` | decimal | Montant TTC |
+| `montantRemise` | decimal | Remise appliquee |
+| `montantNet` | decimal | Montant net a payer |
+| `montantPaye` | decimal | Montant deja paye |
+| `montantRestant` | decimal | Reste a payer |
+| `montantAssurance` | decimal | Part assurance |
+| `montantPatient` | decimal | Part patient |
+| `statut` | enum | BROUILLON, VALIDEE, ENVOYEE, PAYEE, PARTIELLE, ANNULEE, IMPAYEE |
+| `type` | enum | CONSULTATION, HOSPITALISATION, ACTE_CHIRURGICAL, EXAMEN, PHARMACIE, MIXTE |
+| `currency` | string | Devise (defaut: FC) |
+| `creeParMembershipId` | UUID? | Createur |
+| `valideeParMembershipId` | UUID? | Validateur |
+| `dateValidation` | timestamp? | Date de validation |
+
+### 2.2 LigneFacture
+
+| Champ | Type | Description |
+|-------|------|-------------|
+| `type` | enum | CONSULTATION, EXAMEN, EXAMEN_LABO, EXAMEN_IMAGERIE, ACTE_MEDICAL, ACTE_CHIRURGICAL, HOSPITALISATION, MEDICAMENT, AUTRE |
+| `description` | text | Description de la ligne |
+| `quantite` | int | Quantite |
+| `prixUnitaire` | decimal | Prix unitaire HT |
+| `montantHT` | decimal | Montant HT (prixUnitaire * quantite) |
+| `montantTTC` | decimal | Montant TTC |
+
+### 2.3 Paiement
+
+| Champ | Type | Description |
+|-------|------|-------------|
+| `factureId` | FK | Facture concernee |
+| `montant` | decimal | Montant paye |
+| `modePaiement` | enum | ESPECES, CHEQUE, VIREMENT, CARTE_BANCAIRE, MOBILE_MONEY, ASSURANCE, AUTRE |
+| `datePaiement` | date | Date du paiement |
+| `statut` | enum | VALIDE, ANNULE, REMBOURSE |
+| `encaisseParMembershipId` | UUID? | Caissier |
+
+### 2.4 Caution
+
+| Champ | Type | Description |
+|-------|------|-------------|
+| `patientId` | FK | Patient |
+| `hospitalizationId` | int? | Hospitalisation liee |
+| `montant` | decimal | Montant de la caution |
+| `montantUtilise` | decimal | Montant deja utilise |
+| `montantRembourse` | decimal | Montant rembourse |
+| `soldeDisponible` | decimal | Solde restant |
+| `statut` | enum | ACTIVE, EPUISEE, REMBOURSEE, PARTIELLEMENT_REMBOURSEE |
+| `encaisseParMembershipId` | UUID? | Caissier ayant encaisse |
+
+### 2.5 Tarif (Catalogue)
+
+| Champ | Type | Description |
+|-------|------|-------------|
+| `type` | enum | Voir ci-dessous |
+| `categorie` | enum? | CONSULTATION, HOSPITALISATION, LABORATOIRE, IMAGERIE, CHIRURGIE, PHARMACIE, SOINS_INFIRMIERS, ADMINISTRATIF, PRESTATION_EXTERNE |
+| `code` | string | Code unique du tarif |
+| `libelle` | string | Libelle |
+| `prixHT` | decimal | Prix hors taxes |
+| `tauxTVA` | decimal | Taux TVA |
+| `dureeEstimee` | int? | Duree estimee en minutes |
+| `serviceConcerne` | string? | Service concerne |
+
+---
+
+## 3. Workflows metier
+
+### 3.1 Creation d'une facture
+
+```
+[Module metier] → evenement → [FinancesEventListener] 
+    → [FacturationService.genererFacture*] 
+    → [Recherche tarif catalogue] 
+    → [Creation facture + lignes] 
+    → [Calcul montants] 
+    → [Audit log]
+```
+
+### 3.2 Paiement d'une facture
+
+```
+[Utilisateur] → POST /paiements 
+    → [Verification facture existe] 
+    → [Verification montant <= restant] 
+    → [Transaction: creation paiement + maj statut facture] 
+    → [Si solde = 0 → PAYEE, si > 0 → PARTIELLE]
+```
+
+### 3.3 Gestion des cautions
+
+```
+[Admission] → Encaissement caution → [Caution creee (ACTIVE)]
+    ↓
+[Actes realises] → Deduction caution → [MouvementCaution]
+    ↓
+[Sortie] → Remboursement solde → [Caution (REMBOURSEE)]
+```
+
+### 3.4 Catalogue des tarifs
+
+```
+[Administrateur] → POST /tarifs → [Tarif cree]
+[Administrateur] → PUT /tarifs/:id → [Tarif modifie]
+[Administrateur] → DELETE /tarifs/:id → [Tarif supprime]
+[Modules] → Utilisent le catalogue pour auto-facturation
+```
+
+---
+
+## 4. Ecrans et navigation
+
+### 4.1 Dashboard Financier (`/finances`)
+
+| Element | Description |
+|---------|-------------|
+| KPIs | CA jour, Recettes encaissees, Impayes, Factures emises |
+| Taux de recouvrement | Pourcentage de factures payees |
+| Filtres periode | Aujourd'hui, Cette semaine, Ce mois, Cette annee, Personnalise |
+| Onglet Synthese | Detail des montants (HT, TTC, remises, net, encaisse) |
+| Onglet Par service | Recettes par service (Consultation, Hospitalisation, Labo, etc.) |
+| Onglet Moyens de paiement | Repartition par mode de paiement |
+| Acces rapide | Boutons vers Nouvelle facture, Encaisser, Factures, Cautions, Tarifs |
+
+### 4.2 Liste des factures (`/finances/factures`)
+
+| Element | Description |
+|---------|-------------|
+| Tableau | Factures avec numero, patient, montant, statut, date |
+| Recherche | Par ID patient |
+| Actions | Voir, Modifier (brouillon), Supprimer (admin), Valider, PDF |
+| Pagination | Curseur ou offset |
+
+### 4.3 Details facture (`/finances/factures/:id`)
+
+| Element | Description |
+|---------|-------------|
+| En-tete | Numero, date, statut, patient |
+| Lignes | Tableau des prestations |
+| Paiements | Historique des paiements |
+| Remises | Remises appliquees |
+| Actions | Valider, Appliquer remise, Exporter PDF, Enregistrer paiement |
+
+### 4.4 Creation facture (`/finances/factures/nouvelle`)
+
+| Element | Description |
+|---------|-------------|
+| Patient | Selection du patient |
+| Date facture | Date d'emission |
+| Lignes | Ajout/suppression de lignes de prestation |
+| Devise | Choix de la devise (FC, USD, EUR) |
+| Validation | Zod schema |
+
+### 4.5 Catalogue des tarifs (dans `/finances/factures`)
+
+| Element | Description |
+|---------|-------------|
+| Tableau | Code, libelle, categorie, prix HT, prix TTC, duree, statut |
+| Filtre | Par type de tarif |
+| Creation | Dialog avec type, code, libelle, prix, TVA, duree, service |
+| Edition | Modification d'un tarif existant |
+| Suppression | Suppression (admin uniquement) |
+
+---
+
+## 5. Permissions (RBAC)
+
+| Permission | Roles autorises |
+|------------|----------------|
+| `BILLING_CREATE_ROLES` | SUPER_ADMIN, ADMIN_HOPITAL, CAISSIER, COMPTABLE, PHARMACIEN, RECEPTIONNISTE, SECRETAIRE |
+| `BILLING_READ_ROLES` | SUPER_ADMIN, ADMIN_HOPITAL, MEDECIN_DIRECTEUR, COMPTABLE, CAISSIER, PHARMACIEN, RECEPTIONNISTE, SECRETAIRE |
+| `BILLING_UPDATE_ROLES` | SUPER_ADMIN, ADMIN_HOPITAL, COMPTABLE, CAISSIER, PHARMACIEN, RECEPTIONNISTE, SECRETAIRE |
+| `BILLING_VALIDATE_ROLES` | SUPER_ADMIN, ADMIN_HOPITAL, COMPTABLE, CAISSIER |
+| `BILLING_DELETE_ROLES` | SUPER_ADMIN uniquement |
+| `BILLING_REFUND_ROLES` | SUPER_ADMIN, ADMIN_HOPITAL, COMPTABLE |
+| `BILLING_CAUTION_ROLES` | SUPER_ADMIN, ADMIN_HOPITAL, COMPTABLE, CAISSIER |
+| `BILLING_REPORT_ROLES` | SUPER_ADMIN, ADMIN_HOPITAL, COMPTABLE, MEDECIN_DIRECTEUR |
+| `BILLING_EXPORT_ROLES` | SUPER_ADMIN, ADMIN_HOPITAL, COMPTABLE |
+
+### Contrat frontend cible
+
+Le frontend doit afficher ou masquer les actions selon ces groupes:
+
+| Ecran / action | Garde recommandee |
+|----------------|-------------------|
+| Liste / detail factures | `BILLING_READ_ROLES` |
+| Creation / modification brouillon | `BILLING_CREATE_ROLES` / `BILLING_UPDATE_ROLES` |
+| Validation facture / remise | `BILLING_VALIDATE_ROLES` |
+| Suppression facture / tarif / package | `BILLING_DELETE_ROLES` |
+| PDF facture | `BILLING_EXPORT_ROLES` |
+| Statistiques financieres | `BILLING_REPORT_ROLES` |
+| Cautions / prises en charge / repartition | `BILLING_CAUTION_ROLES` |
+| Remboursement caution | `BILLING_REFUND_ROLES` |
+
+### Hooks frontend attendus
+
+Le front peut se brancher directement sur ces blocs:
+
+- `factures`
+- `paiements`
+- `remises`
+- `tarifs`
+- `assurances`
+- `prises-en-charge`
+- `statistiques`
+- `stats/moyens-paiement`
+- `cautions`
+- `comptes`
+- `devis`
+- `packages`
+- `autoriser/patient/:patientId`
+
+Le front doit traiter ces écrans comme source unique de vérité pour la navigation finances:
+
+- `Dashboard Financier`
+- `Liste des factures`
+- `Detail facture`
+- `Creation facture`
+- `Catalogue des tarifs`
+- `Assurances / prises en charge`
+- `Cautions`
+- `Comptes financiers`
+- `Devis`
+- `Packages`
+- `Controle avant realisation`
+
+---
+
+## 6. API
+
+### 6.1 Factures
+
+| Methode | Endpoint | Description |
+|---------|----------|-------------|
+| GET | `/api/facturation/factures` | Liste paginee des factures |
+| GET | `/api/facturation/factures/:id` | Details d'une facture |
+| POST | `/api/facturation/factures` | Creer une facture manuelle |
+| PUT | `/api/facturation/factures/:id` | Modifier une facture (brouillon) |
+| DELETE | `/api/facturation/factures/:id` | Supprimer une facture (brouillon, admin) |
+| PATCH | `/api/facturation/factures/:id/valider` | Valider une facture |
+| GET | `/api/facturation/factures/:id/pdf` | Exporter en PDF |
+
+### 6.2 Paiements
+
+| Methode | Endpoint | Description |
+|---------|----------|-------------|
+| POST | `/api/facturation/paiements` | Enregistrer un paiement |
+| GET | `/api/facturation/paiements/facture/:factureId` | Paiements d'une facture |
+
+### 6.3 Remises
+
+| Methode | Endpoint | Description |
+|---------|----------|-------------|
+| POST | `/api/facturation/factures/:factureId/remises` | Appliquer une remise |
+| GET | `/api/facturation/factures/:factureId/remises` | Remises d'une facture |
+
+### 6.4 Cautions
+
+| Methode | Endpoint | Description |
+|---------|----------|-------------|
+| POST | `/api/facturation/cautions` | Creer une caution |
+| GET | `/api/facturation/cautions` | Lister les cautions |
+| GET | `/api/facturation/cautions/:id` | Details d'une caution |
+| POST | `/api/facturation/cautions/:id/deduire` | Deduire un montant |
+| POST | `/api/facturation/cautions/:id/rembourser` | Rembourser une caution |
+| GET | `/api/facturation/cautions/stats/resume` | Stats des cautions |
+
+### 6.5 Tarifs
+
+| Methode | Endpoint | Description |
+|---------|----------|-------------|
+| GET | `/api/facturation/tarifs` | Liste paginee des tarifs |
+| POST | `/api/facturation/tarifs` | Creer un tarif |
+| PUT | `/api/facturation/tarifs/:id` | Modifier un tarif |
+| DELETE | `/api/facturation/tarifs/:id` | Supprimer un tarif |
+
+### 6.6 Statistiques
+
+| Methode | Endpoint | Description |
+|---------|----------|-------------|
+| GET | `/api/facturation/statistiques` | Statistiques globales |
+| GET | `/api/facturation/stats/moyens-paiement` | Stats par mode de paiement |
+
+---
+
+## 7. Evenements de facturation
+
+| Evenement | Emetteur | Declencheur |
+|-----------|----------|-------------|
+| `consultation.facturable` | Module Consultation | Nouvelle consultation creee |
+| `hospitalisation.facturable` | Module Hospitalisation | Nouvelle admission |
+| `hospitalisation.jour.facturable` | Module Hospitalisation | Chaque jour d'hospitalisation |
+| `examen.facturable` | Module Examens | Nouveau bon d'examens |
+| `dispensation.facturable` | Module Pharmacie | Dispensation effectuee |
+| `acte-infirmier.facturable` | Module Soins Infirmiers | Acte infirmier realise |
+| `acte-chirurgical.facturable` | Module Bloc | Intervention chirurgicale |
+
+---
+
+## 8. Regles metier
+
+1. **Centralisation** : Seul le module Finances peut gerer les paiements
+2. **Auto-facturation** : Les factures sont creees automatiquement sur evenement
+3. **Catalogue** : Les tarifs sont recuperes depuis le catalogue configurable
+4. **Cautions** : Deduction automatique du solde disponible avant paiement
+5. **Devises** : Support multi-devises avec conversion automatique
+6. **Audit** : Toutes les operations financieres sont tracees
+7. **RBAC** : Permissions fines par role (principe du moindre privilege)
+8. **Validation** : Seules les factures validees peuvent etre payees
+9. **Remises** : Applicables uniquement sur facture en brouillon
+10. **Suppression** : Reservee au SUPER_ADMIN (securite financiere)
+
+---
+
+## 9. Compte Financier du Patient
+
+Chaque patient possede un **Compte Financier unique** qui regroupe automatiquement toutes ses operations financieres.
+
+| Champ | Type | Description |
+|-------|------|-------------|
+| `id` | PK | Identifiant unique |
+| `userId` | FK | Structure de sante |
+| `patientId` | FK | Patient concerne |
+| `statut` | enum | ACTIF, BLOQUE, FERME |
+| `totalFacture` | decimal | Somme de toutes les factures |
+| `totalPaye` | decimal | Total encaisse |
+| `totalDu` | decimal | Total du |
+| `totalAssurance` | decimal | Part couverte par les assurances |
+| `totalRemise` | decimal | Remises totales |
+| `totalAvance` | decimal | Avances |
+| `totalRembourse` | decimal | Remboursements |
+| `totalCaution` | decimal | Total des cautions |
+| `soldeCautionDisponible` | decimal | Solde caution utilisable |
+
+### Endpoints API
+
+| Methode | Endpoint | Description |
+|---------|----------|-------------|
+| GET | `/api/facturation/comptes` | Lister les comptes |
+| GET | `/api/facturation/comptes/:id` | Detail d'un compte |
+| POST | `/api/facturation/comptes/patient/:patientId` | Creer/recuperer le compte d'un patient |
+| POST | `/api/facturation/comptes/:compteId/recalculer` | Recalculer la synthese |
+| POST | `/api/facturation/comptes/:compteId/lier-facture/:factureId` | Lier une facture |
+
+---
+
+## 10. Assurances et Prises en charge
+
+### Types d'assurance supportes
+
+| Type | Description |
+|------|-------------|
+| PRIVEE | Assurance privee |
+| MUTUELLE | Mutuelle de sante |
+| ENTREPRISE | Prise en charge par l'entreprise |
+| ONG | Prise en charge par une ONG |
+| ETAT | Prise en charge par l'Etat |
+| PRISE_EN_CHARGE_FAMILIALE | Prise en charge familiale |
+| GRATUITE | Gratuite totale |
+| AUTRE | Autre type |
+
+### Moteur de calcul
+
+Le `AssuranceCalculationService` calcule automatiquement la repartition :
+
+```
+Montant total
+    ↓
+[Verifier plafond annuel] → si atteint → 100% patient
+    ↓
+[Appliquer taux prise en charge] → Part assurance = montant * taux%
+    ↓
+[Verifier plafond par acte]
+    ↓
+[Verifier franchise]
+    ↓
+[Verifier plafond annuel restant]
+    ↓
+Resultat : partAssurance / partPatient / franchise / plafondAtteint
+```
+
+### Endpoints API
+
+| Methode | Endpoint | Description |
+|---------|----------|-------------|
+| GET | `/api/facturation/assurances` | Lister les assurances |
+| POST | `/api/facturation/assurances` | Creer une assurance |
+| PUT | `/api/facturation/assurances/:id` | Modifier |
+| GET | `/api/facturation/prises-en-charge/patient/:patientId` | PEC d'un patient |
+| POST | `/api/facturation/prises-en-charge` | Creer une PEC |
+| POST | `/api/facturation/factures/:factureId/calculer-repartition` | Calculer repartition |
+
+---
+
+## 11. Devis
+
+Le module **Devis** permet de creer des estimations de couts pour des prestations importantes (chirurgie, hospitalisation, soins couteux).
+
+### Workflow
+
+```
+Devis (BROUILLON)
+    ↓ [Validation]
+Devis (VALIDE)
+    ↓ [Paiement client]
+Devis (TRANSFORME) → Facture (VALIDEE)
+```
+
+### Statuts du devis
+
+| Statut | Description |
+|--------|-------------|
+| BROUILLON | En cours d'edition |
+| EN_ATTENTE | En attente de validation |
+| VALIDE | Approuve, peut etre transforme en facture |
+| REFUSE | Rejete |
+| TRANSFORME | Deja converti en facture |
+| EXPIRE | Periode de validite depassee |
+
+### Entites
+
+- **Devis** : numeroDevis, patient, statut, montants (HT/TVA/TTC/Net), lignes, validite
+- **LigneDevis** : type, code, libelle, quantite, prixUnitaire, montants
+
+### Endpoints API
+
+| Methode | Endpoint | Description |
+|---------|----------|-------------|
+| POST | `/api/facturation/devis` | Creer un devis |
+| GET | `/api/facturation/devis` | Lister les devis |
+| GET | `/api/facturation/devis/:id` | Detail d'un devis |
+| PUT | `/api/facturation/devis/:id` | Modifier un devis (brouillon) |
+| POST | `/api/facturation/devis/:id/valider` | Valider un devis |
+| POST | `/api/facturation/devis/:id/refuser` | Refuser un devis |
+| POST | `/api/facturation/devis/:id/transformer-en-facture` | Convertir en facture |
+
+---
+
+## 12. Packages medicaux
+
+Les **packages medicaux** sont des forfaits predefinis regroupant plusieurs prestations.
+
+### Exemples
+
+| Package | Prestations incluses |
+|---------|---------------------|
+| Forfait Accouchement | Consultation prenatale (x4), echographie (x2), NFS, chambre simple (x3j), medicaments, soins infirmiers (x3j), accouchement |
+| Forfait Cesarienne | Consultation, examens pre-operatoires, bloc, chambre (x5j), soins intensifs (x1j), medicaments |
+| Forfait Dialyse | Seance de dialyse (x12), examens biologiques, medicaments, consultation nephrologue |
+| Forfait Bilan annuel | Consultation generale, NFS, glycemie, bilan lipidique, ECG, imagerie thoracique |
+
+### Entites
+
+- **PackageMedical** : code, libelle, categorie, prixForfaitaire, lignes
+- **PackageMedicalLigne** : type, code, libelle, quantite, prixUnitaire, tarifId (optionnel)
+
+### Endpoints API
+
+| Methode | Endpoint | Description |
+|---------|----------|-------------|
+| POST | `/api/facturation/packages` | Creer un package |
+| GET | `/api/facturation/packages` | Lister les packages |
+| GET | `/api/facturation/packages/:id` | Detail d'un package |
+| PUT | `/api/facturation/packages/:id` | Modifier un package |
+| DELETE | `/api/facturation/packages/:id` | Supprimer un package |
+| POST | `/api/facturation/packages/:packageId/generer-facture/:patientId` | Generer une facture depuis un package |
+
+---
+
+## 13. Module Caisse
+
+Gere l'ouverture et la fermeture de la caisse journaliere avec tracabilite complete.
+
+### Entites
+
+- **Caisse** : dateOuverture, dateFermeture, statut (OUVERTE/FERMEE/SUSPENDUE), fondInitial, totalRecettes, totalDepenses, soldeTheorique, soldeReel, ecart
+- **MouvementCaisse** : type (RECETTE/DEPENSE/RETRAIT/APPROVISIONNEMENT/AJUSTEMENT), montant, description, modePaiement
+
+Chaque mouvement est signe par `effectueParMembershipId`.
+
+---
+
+## 14. Controle avant realisation
+
+Le `PaymentAuthorizationService` est le moteur unique de verification financiere.
+
+### Statuts retournes
+
+| Statut | Description |
+|--------|-------------|
+| AUTHORIZED | Acte autorise (paye ou solde suffisant) |
+| PARTIAL_OK | Paiement partiel accepte |
+| REFUSED | Non paye, montant trop eleve |
+| INSURANCE | Prise en charge par assurance |
+| EMERGENCY | Urgence autorisee sans verification |
+| NOT_REQUIRED | Pas de verification necessaire |
+
+### Endpoint
+
+| Methode | Endpoint | Description |
+|---------|----------|-------------|
+| POST | `/api/facturation/autoriser/patient/:patientId` | Verifier autorisation |
+
+---
+
+## 12. Module Caisse
+
+Gere l'ouverture et la fermeture de la caisse journaliere.
+
+### Entites
+
+- **Caisse** : ouverture/fermeture, fond initial, recettes, depenses, solde theorique, solde reel, ecart
+- **MouvementCaisse** : chaque mouvement (RECETTE, DEPENSE, RETRAIT, APPROVISIONNEMENT, AJUSTEMENT)
+
+Chaque mouvement est signe par l'utilisateur connecte via `effectueParMembershipId`.
+
+---
+
+## 13. Dashboard Executif
+
+### Indicateurs affiches
+
+- Chiffre d'affaires du jour / mois / annee
+- Recettes encaissees
+- Impayes
+- Taux de recouvrement
+- Factures emises / payees / validees / impayees
+- Evolution mensuelle (graphique barres)
+- Repartition encaisse/impaye (graphique donut)
+- Repartition par moyen de paiement (graphique + tableau)
+
+### Fonctionnalites
+
+- Filtres periode : Aujourd'hui, Cette semaine, Ce mois, Cette annee, Personnalise
+- 4 onglets : Synthese, Tendance mensuelle, Moyens de paiement, Par service
+- **Export CSV** : Telechargement du rapport financier
+- Graphiques Recharts (BarChart, PieChart)
+
+---
+
+## 14. Evenements de facturation automatique
+
+Les evenements sont maintenant **connectes a tous les modules metier** :
+
+| Evenement | Module emetteur | Fichier emetteur |
+|-----------|----------------|------------------|
+| `consultation.facturable` | Consultation | `consultation.service.ts` |
+| `hospitalisation.facturable` | Hospitalisation | `hospitalization.service.ts` |
+| `examen.facturable` | Examens | `examens.service.ts` |
+| `dispensation.facturable` | Pharmacie | `dispensation.service.ts` |
+| `acte-chirurgical.facturable` | Bloc operatoire | `acte-chirurgical.service.ts` |
+| `acte-infirmier.facturable` | Soins Infirmiers | `nurse-action.service.ts` |
+
+---
+
+## 15. Tests
+
+### Backend
+
+| Fichier de test | Type | Contenu |
+|----------------|------|---------|
+| `facturation.service.spec.ts` | Unitaire | Creation facture, validation, auto-facturation, tarifs, assurances, stats |
+| `facturation.permissions.spec.ts` | Permissions RBAC | Verification des 9 groupes BILLING_*_ROLES |
+
+### Frontend
+
+| Fichier de test | Type | Contenu |
+|----------------|------|---------|
+| `facturation.permissions.test.tsx` | Permissions | Affichage selon READ/CREATE, visibilite bouton Nouvelle Facture |
+
+---
+
+## 20. Navigation simplifiée (v5.0)
+
+La navigation est passée de 11 à **8 onglets** pour éliminer les redondances :
+
+| # | Onglet | Contenu | Justification |
+|---|--------|---------|---------------|
+| 1 | Dashboard | KPIs financiers + synthèse | Vue rapide pour la direction |
+| 2 | Factures | Liste, création, détail, validation | Gestion des factures |
+| 3 | Encaissements | Paiements + Caisse (fusionnés) | Tout l'argent qui rentre |
+| 4 | Tarifs | Catalogue des tarifs + Packages | Référence unique des prix |
+| 5 | Assurances | Organismes + prises en charge | Gestion des tiers payants |
+| 6 | Cautions | Dépôts patients + déductions | Gestion des acomptes |
+| 7 | Devis | Estimations + transformation | Cycle de vie des devis |
+| 8 | Rapports | Financiers, par médecin, export | Aide à la décision |
+
+**Fusions appliquées :**
+- `Paiements` + `Caisse` → `Encaissements`
+- `Packages` → intégré dans `Tarifs`
+- `Comptes` → données visibles dans Rapports
+
+---
+
+## 21. Module Caisse — Fonctionnement métier
+
+### 21.1 Principe
+La caisse représente la session d'encaissement journalière. Chaque jour, un caissier ouvre la caisse avec un fond initial, enregistre les recettes et dépenses, puis la ferme en fin de journée.
+
+### 21.2 Cycle de vie
+
+```
+Ouverture (matin)
+    ↓
+Encaissements (journée)
+    ↓
+Fermeture (soir)
+    ↓
+Contrôle des écarts
+```
+
+### 21.3 Workflow détaillé
+
+**Ouverture :**
+1. Le caissier saisit le fond initial (monnaie disponible)
+2. Le système crée une caisse avec `statut = OUVERTE`
+3. La date d'ouverture est enregistrée
+
+**Pendant la journée :**
+- Chaque paiement valide est automatiquement comptabilisé
+- Les recettes (`totalRecettes`) sont mises à jour en temps réel
+- Le solde théorique = fond initial + recettes - dépenses
+
+**Fermeture :**
+1. Le caissier compte physiquement l'argent en caisse
+2. Il saisit le `soldeReel` (montant compté)
+3. Le système calcule l'écart = soldeReel - soldeTheorique
+4. La caisse passe en `statut = FERMEE`
+5. Les notes de fermeture sont enregistrées
+
+**Changement d'équipe :**
+- Une caisse peut être suspendue (`SUSPENDUE`) pour passation
+- La nouvelle équipe rouvre une nouvelle caisse
+
+**Annulation de paiement :**
+- Un paiement annulé (`statut = ANNULE`) n'est pas compté dans les recettes
+- Un remboursement (`statut = REMBOURSE`) est tracé
+
+### 21.4 Endpoints API
+
+| Méthode | Endpoint | Description |
+|---------|----------|-------------|
+| POST | `/caisse/ouvrir` | Ouvrir la caisse (fondInitial) |
+| POST | `/caisse/:id/fermer` | Fermer la caisse (soldeReel, notes) |
+| GET | `/caisse` | Historique des caisses |
+| GET | `/caisse/jour` | Caisse du jour |
+| GET | `/caisse/:id` | Détail avec paiements |
+
+---
+
+## 22. Tableau de performance par professionnel
+
+### 22.1 Principe
+Chaque facture conserve l'identité de son créateur via `creeParMembershipId`. Le système agrège ces données pour produire des rapports par professionnel.
+
+### 22.2 Données affichées
+- Nom et prénom du professionnel
+- Nombre de consultations réalisées
+- Nombre de factures émises
+- Montant total facturé
+- Montant encaissé
+- Montant restant à payer
+- Période (jour, semaine, mois, année)
+
+### 22.3 Filtres disponibles
+- Par département
+- Par service
+- Par période (startDate/endDate)
+
+### 22.4 Endpoint
+| Méthode | Endpoint | Description |
+|---------|----------|-------------|
+| GET | `/statistiques/par-professionnel` | Agrégation par `creeParMembershipId` |
+
+---
+
+## 23. Distinction Devis vs Compte Patient
+
+### Devis
+- **Rôle :** Estimation préalable avant réalisation d'un acte
+- **Quand :** Avant une intervention chirurgicale, une hospitalisation programmée, un package médical
+- **Cycle :** BROUILLON → VALIDE → TRANSFORME (en facture)
+- **Usage :** Le patient sait combien il va payer avant l'acte
+
+### CompteFinancier (Compte Patient)
+- **Rôle :** Solde cumulé de toutes les opérations financières d'un patient
+- **Quand :** Consultable à tout moment
+- **Contenu :** totalFacture, totalPaye, totalDu, cautions, assurances
+- **Usage :** La structure sait où en est le patient financièrement
+
+### Différence fondamentale
+| | Devis | CompteFinancier |
+|---|-------|-----------------|
+| Moment | Avant l'acte | Après cumul des actes |
+| Périmètre | Un acte/préstation | Tout l'historique |
+| Action | Transformé en facture | Recalculé automatiquement |
+| Visible par | Patient + Admin | Admin + Comptable |
+
+---
+
+## 24. Packages Médicaux
+
+### 24.1 Définition
+Un package médical est un **forfait prédéfini** regroupant plusieurs prestations à prix fixe, utilisé pour simplifier la facturation de parcours de soins standardisés.
+
+### 24.2 Exemples
+| Package | Prestations |
+|---------|-------------|
+| Forfait Accouchement | Consultations prénatales (x4), échographies (x2), NFS, chambre (x3j), accouchement |
+| Forfait Césarienne | Consultation, examens pré-opératoires, bloc, chambre (x5j), soins intensifs |
+| Forfait Dialyse | Séances dialyse (x12), examens biologiques, consultation néphrologue |
+| Bilan annuel | Consultation, NFS, glycémie, bilan lipidique, ECG |
+
+### 24.3 Fonctionnement
+1. L'administrateur crée le package avec ses lignes
+2. À l'admission : `POST /packages/:id/generer-facture/:patientId`
+3. La facture est créée automatiquement avec toutes les lignes
+4. Le prix forfaitaire remplace la somme des lignes si défini
+
+### 24.4 Avantages
+- Gain de temps (pas de saisie ligne par ligne)
+- Standardisation des parcours
+- Tarification transparente pour le patient
+- Idéal pour les forfaits maternité, dialyse, bilans de santé
+
+---
+
+## 25. Synchronisation cross-module
+
+### 25.1 Principe
+Le catalogue des tarifs de Finances & Facturation est la **référence financière unique**. Les autres modules (Pharmacie, Labo, Imagerie) conservent leurs catalogues métier mais les prix sont synchronisés.
+
+### 25.2 Pharmacie → Finances
+- Les prix des médicaments sont gérés dans le module Pharmacie
+- `FacturationPharmacieService` crée automatiquement les factures lors des dispensations
+- Les ventes Pharmacie sont comptabilisées dans les statistiques financières
+- **Pas de duplication :** Finances ne gère ni les stocks ni les fournisseurs
+
+### 25.3 Labo/Imagerie → Finances
+- Les examens prescrits sont visibles dans l'onglet Encaissements
+- Le paiement d'un bon met à jour le statut dans Labo/Imagerie
+- À terme : colonne `tarifId` sur `examen` pour lier au catalogue tarifaire
+
+### 25.4 Soins Infirmiers → Finances
+- Chaque acte infirmier réalisé émet un événement `acte-infirmier.facturable`
+- `FinancesEventListenerService` crée automatiquement la facture
+- Les tarifs sont issus du catalogue (catégorie SOINS_INFIRMIERS)
+
+### 25.5 Architecture des événements
+```
+Module métier → EventEmitter2 → FinancesEventListenerService → FacturationService
+```
+
+| Service | Responsabilite | Dependances |
+|---------|---------------|-------------|
+| `FacturationService` | Facade principale : paiements, remises, cautions, tarifs, assurances, auto-facturation, devis, packages | Tous les repositories |
+| `FactureService` | CRUD factures, validation, PDF, numerotation | Facture, LigneFacture, Paiement, Remise |
+| `StatistiqueService` | Statistiques globales, moyens de paiement, cautions | Facture, Paiement, Caution + Cache |
+| `CompteFinancierService` | Compte financier du patient | CompteFinancier, Facture, Paiement, Caution |
+| `AssuranceCalculationService` | Calcul part assurance/patient, plafonds | Assurance, PriseEnCharge |
+| `PaymentAuthorizationService` | Controle avant realisation des actes | Facture, PriseEnCharge |
+| `DevisService` | Cycle de vie complet des devis | Devis, LigneDevis, Facture |
+| `PackageMedicalService` | Forfaits medicaux et generation de factures | PackageMedical, Facture, Tarif |
+| `FinancesEventListenerService` | Ecoute des evenements de facturation | FacturationService |
+
+---
+
+## 17. Preparation comptable
+
+### Entites preparees pour le futur module de comptabilite
+
+| Entite | Description |
+|--------|-------------|
+| `ExerciceComptable` | Exercice fiscal (code, libelle, dateDebut, dateFin, cloture) |
+| `PlanComptable` | Plan de comptes SYSCOHADE ou personnalise (code, libelle, type) |
+| `EcritureComptable` | Ecriture au grand livre (debit, credit, montant, factureId, exerciceId) |
+| `TauxChange` | Taux de change historique par date |
+
+### Interface d integration
+
+L'interface `IComptabiliteIntegration` dans `accounting-integration.interface.ts` definit le contrat :
+- `genererEcrituresFromFacture()` → Ecritures comptables depuis une facture
+- `genererEcrituresFromPaiement()` → Ecritures comptables depuis un paiement
+- `getSoldeCompte()` → Solde d'un compte comptable
+- `cloturerExercice()` → Cloture d'un exercice
+
+Ces fonctionnalites ne sont pas implementees. Elles sont uniquement preparees architecturalement.
+
+---
+
+## 18. Gestion multi-devise
+
+### Architecture
+
+Le systeme supporte deja :
+- Devise principale configurable (FC, USD, EUR)
+- Conversion automatique via `CurrencyService`
+- Montants multidevises dans les statistiques (`montantsMultidevises`)
+- `TauxChange` entity pour les taux historiques
+
+### Entite TauxChange
+
+| Champ | Description |
+|-------|-------------|
+| `deviseSource` | Devise source (ex: USD) |
+| `deviseCible` | Devise cible (ex: FC) |
+| `taux` | Taux de conversion |
+| `dateTaux` | Date d application du taux |
+
+---
+
+## 19. Migration et index base de donnees
+
+### Migration creee
+
+| Fichier | Description |
+|---------|-------------|
+| `20260725100000-AddFinancesIndexesAndConstraints.ts` | Ajout de 8 index et 1 contrainte UNIQUE |
+
+### Index ajoutes
+
+| Table | Index | Colonnes |
+|-------|-------|----------|
+| `facture` | `IDX_facture_user_id` | `user_id` |
+| `facture` | `IDX_facture_type` | `type` |
+| `facture` | `IDX_facture_date_facture` | `dateFacture` |
+| `facture` | `IDX_facture_assurance_id` | `assurance_id` |
+| `paiement` | `IDX_paiement_statut` | `statut` |
+| `paiement` | `IDX_paiement_mode_paiement` | `modePaiement` |
+| `prise_en_charge` | `IDX_pec_user_id` | `user_id` |
+| `devis` | `IDX_devis_user_id` | `user_id` |
+| `devis` | `UQ_devis_numero` | `(user_id, numeroDevis)` UNIQUE |
+
+### Commande d execution
+
+```bash
+cd Mediqora-backend
+npm run migration:run
+```
+
+---
+
+## 17. Tests
+
+### Backend
+
+| Fichier de test | Type | Contenu |
+|----------------|------|---------|
+| `facturation.service.spec.ts` | Unitaire | Creation facture, validation, auto-facturation, tarifs, assurances, stats |
+| `facturation.permissions.spec.ts` | Permissions RBAC | Verification des 9 groupes BILLING_*_ROLES |
+
+### Frontend
+
+| Fichier de test | Type | Contenu |
+|----------------|------|---------|
+| `facturation.permissions.test.tsx` | Permissions | Affichage selon READ/CREATE, visibilite bouton Nouvelle Facture |
+
+---
+
+## 18. Notes d'audit (25 juillet 2026)
+
+### Note globale : 81.4 / 100
+
+| Categorie | Note |
+|-----------|------|
+| Architecture | 82/100 |
+| Securite | 88/100 |
+| Performances | 78/100 |
+| Qualite du code | 72/100 |
+| UX/UI | 85/100 |
+| API | 84/100 |
+| RBAC | 88/100 |
+| Base de donnees | 75/100 |
+| Maintenabilite | 74/100 |
+| Documentation | 88/100 |
+
+### Corrections appliquees
+
+1. Transactions SQL securisees sur `createFacture()`, `updateFacture()`, `deleteFacture()`
+2. 8 index + 1 contrainte UNIQUE ajoutes (migration `20260725100000`)
+3. Permissions RBAC harmonisees (`BILLING_REFUND_ROLES` integre)
+4. DTOs `CreateAssuranceDto` / `UpdateAssuranceDto` crees avec `class-validator`
+5. Contrainte `UNIQUE(user_id, numeroDevis)` sur `devis`
+6. Erreurs TypeScript corrigees dans 12 fichiers (modules facturation, consultation, examens, etc.)
+
+---
+
+## 22. Scenarios d'utilisation
+
+### 22.1 Consultation simple
+1. Medecin cree une consultation
+2. Evenement `consultation.facturable` emis depuis `consultation.service.ts`
+3. `FinancesEventListenerService` capture l'evenement
+4. `FacturationService.genererFactureDepuisConsultation()` recherche le tarif dans le catalogue
+5. Facture creee automatiquement (statut VALIDEE)
+6. Caissier encaisse le paiement
+7. Facture passee en PAYEE, compte financier du patient mis a jour
+
+### 22.2 Hospitalisation avec caution
+1. Patient admis, evenement `hospitalisation.facturable` emis
+2. Caution de 500 000 FC encaissee via `POST /cautions`
+3. Caution creee (ACTIVE, solde disponible: 500 000 FC)
+4. Actes realises, deductions automatiques de la caution (transaction SQL)
+5. Facture d'admission + factures journalieres automatiques
+6. A la sortie, solde rembourse au patient via `POST /cautions/:id/rembourser`
+
+### 22.4 Devis → Facture
+1. Chirurgien cree un devis pour une intervention
+2. `POST /devis` → Devis (BROUILLON)
+3. `POST /devis/:id/valider` → Devis (VALIDE)
+4. Patient paie le montant du devis
+5. `POST /devis/:id/transformer-en-facture` → Facture liee au devis
+6. Transaction SQL protege toute l'operation
+
+### 22.5 Package medical
+1. Administrateur cree un package "Forfait Accouchement"
+2. `POST /packages` avec les lignes de prestations
+3. A l'admission d'une patiente, `POST /packages/:id/generer-facture/:patientId`
+4. Facture creee avec toutes les lignes du package
+5. Si un prix forfaitaire est defini, il remplace la somme des lignes
+
+### 22.6 Paiement partiel multiple
+1. Facture de 100 000 FC emise
+2. Patient paie 40 000 FC en especes
+3. Patient paie 30 000 FC en Mobile Money
+4. Systeme recalcule : paye = 70 000 FC, restant = 30 000 FC
+5. Statut facture : PARTIELLE
+6. Troisieme paiement de 30 000 FC → statut PAYEE
+
+### 22.7 Assurance avec plafond
+1. Patient avec assurance mutuelle (taux 80%, plafond 500 000 FC)
+2. Facture de 200 000 FC
+3. Moteur calcule : part assurance = 160 000 FC, part patient = 40 000 FC
+4. Consommation PEC = 160 000 FC / 500 000 FC
+5. Facture suivante de 300 000 FC : assurance = 240 000 FC
+6. Troisieme facture : plafond atteint, 100% patient
+
+### 22.8 Controle avant realisation
+1. Laboratoire appelle `POST /autoriser/patient/:patientId`
+2. Moteur verifie les impayes, cautions, prises en charge
+3. Retourne AUTHORIZED / REFUSED / INSURANCE / EMERGENCY
+4. Laboratoire realise ou refuse l'examen selon le statut
+
+### 22.9 Facturation hors parcours
+1. Acces rapide → Nouvelle facture
+2. Selection du patient
+3. Ajout manuel des lignes de prestation
+4. Validation et impression PDF

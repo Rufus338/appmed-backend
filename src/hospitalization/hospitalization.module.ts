@@ -58,7 +58,7 @@ import { ClinicalContextModule } from '../clinical-context/clinical-context.modu
     DashboardModule, // ✅ Pour invalider le cache du dashboard
     forwardRef(() => ClinicalContextModule),
     ConfigModule,
-    EventEmitterModule.forRoot(),
+    EventEmitterModule,
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: async (configService: ConfigService) => {

@@ -22,13 +22,22 @@ import { FacturationService } from './facturation.service';
 import { CreateFactureDto } from './dto/create-facture.dto';
 import { CreatePaiementDto } from './dto/create-paiement.dto';
 import { CreateRemiseDto } from './dto/create-remise.dto';
+import { CreateCautionDto, RembourserCautionDto, DeduireCautionDto } from './dto/create-caution.dto';
+import { CreateTarifDto, UpdateTarifDto } from './dto/create-tarif.dto';
+import { CreateAssuranceDto, UpdateAssuranceDto } from './dto/create-assurance.dto';
+import { CompteFinancierService } from './compte-financier.service';
+import { AssuranceCalculationService } from './assurance-calculation.service';
+import { PaymentAuthorizationService } from './payment-authorization.service';
+import { DevisService } from './devis.service';
+import { PackageMedicalService } from './package-medical.service';
+import { CaisseService } from './caisse.service';
+import { StatistiqueService } from './statistique.service';
+import { CreateDevisDto, UpdateDevisDto, ValiderDevisDto } from './dto/create-devis.dto';
 import { RequiredRoles } from '../security/guards/role-based.guard';
 import { RequireDepartmentScope } from '../staff/guards/department-scope.guard';
 import { UseStaffGuards } from '../staff/decorators/use-staff-guards.decorator';
 import { StatutFacture } from './facture.entity';
-import { GetIdentity } from '../auth/decorators/get-identity.decorator';
 import { GetMembership } from '../staff/decorators/get-membership.decorator';
-import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { StaffRole } from '../staff/entities/membership-role.entity';
 import {
@@ -37,10 +46,14 @@ import {
   BILLING_UPDATE_ROLES,
   BILLING_VALIDATE_ROLES,
   BILLING_DELETE_ROLES,
+  BILLING_REFUND_ROLES,
+  BILLING_CAUTION_ROLES,
+  BILLING_REPORT_ROLES,
+  BILLING_EXPORT_ROLES,
 } from '../staff/permissions/role-groups';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
 
-@ApiTags('Facturation')
+@ApiTags('Finances & Facturation')
 @ApiBearerAuth('JWT')
 @UseStaffGuards()
 // AuditInterceptor est maintenant global, pas besoin de @UseInterceptors
@@ -48,6 +61,13 @@ import { LegacyCompatibilityService } from '../staff/services/legacy-compatibili
 export class FacturationController {
   constructor(
     private readonly facturationService: FacturationService,
+    private readonly compteFinancierService: CompteFinancierService,
+    private readonly assuranceCalculationService: AssuranceCalculationService,
+    private readonly paymentAuthorizationService: PaymentAuthorizationService,
+    private readonly devisService: DevisService,
+    private readonly packageMedicalService: PackageMedicalService,
+    private readonly caisseService: CaisseService,
+    private readonly statistiqueService: StatistiqueService,
     private readonly legacyService: LegacyCompatibilityService,
   ) {}
 
@@ -260,7 +280,7 @@ export class FacturationController {
   }
 
   @Get('factures/:id/pdf')
-  @RequiredRoles(...BILLING_READ_ROLES)
+  @RequiredRoles(...BILLING_EXPORT_ROLES)
   @ApiOperation({ summary: 'Exporter facture en PDF' })
   async exportFacturePDF(
     @Param('id', ParseIntPipe) id: number,
@@ -302,15 +322,56 @@ export class FacturationController {
     );
     return await this.facturationService.getTarifs(userId, {
       type,
-      isActive: isActive === 'true' || isActive === '1',
+      isActive: isActive !== undefined ? (isActive === 'true' || isActive === '1') : undefined,
       page: page ? Number(page) : undefined,
       limit: limit ? Number(limit) : undefined,
       cursor,
     });
   }
 
-  @Get('assurances')
+  @Post('tarifs')
   @RequiredRoles(...BILLING_CREATE_ROLES)
+  @ApiOperation({ summary: 'Creer un tarif dans le catalogue' })
+  async createTarif(
+    @Body() dto: CreateTarifDto,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.facturationService.createTarif(dto, userId);
+  }
+
+  @Put('tarifs/:id')
+  @RequiredRoles(...BILLING_UPDATE_ROLES)
+  @ApiOperation({ summary: 'Modifier un tarif' })
+  async updateTarif(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateTarifDto,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.facturationService.updateTarif(id, dto, userId);
+  }
+
+  @Delete('tarifs/:id')
+  @RequiredRoles(...BILLING_DELETE_ROLES)
+  @ApiOperation({ summary: 'Supprimer un tarif' })
+  async deleteTarif(
+    @Param('id', ParseIntPipe) id: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    await this.facturationService.deleteTarif(id, userId);
+    return { message: 'Tarif supprime avec succes' };
+  }
+
+  @Get('assurances')
+  @RequiredRoles(...BILLING_READ_ROLES)
   @ApiOperation({ summary: 'Liste paginée des assurances' })
   @ApiQuery({ name: 'isActive', required: false, type: String })
   @ApiQuery({ name: 'page', required: false, type: Number })
@@ -327,17 +388,92 @@ export class FacturationController {
       membership.structureId,
     );
     return await this.facturationService.getAssurances(userId, {
-      isActive: isActive === 'true' || isActive === '1',
+      isActive: isActive !== undefined ? (isActive === 'true' || isActive === '1') : undefined,
       page: page ? Number(page) : undefined,
       limit: limit ? Number(limit) : undefined,
       cursor,
     });
   }
 
+  @Post('assurances')
+  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @ApiOperation({ summary: 'Creer une assurance' })
+  async createAssurance(
+    @Body() dto: CreateAssuranceDto,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.facturationService.createAssurance(dto, userId);
+  }
+
+  @Put('assurances/:id')
+  @RequiredRoles(...BILLING_UPDATE_ROLES)
+  @ApiOperation({ summary: 'Modifier une assurance' })
+  async updateAssurance(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: UpdateAssuranceDto,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.facturationService.updateAssurance(id, dto, userId);
+  }
+
+  // ========== PRISES EN CHARGE ==========
+
+  @Get('prises-en-charge/patient/:patientId')
+  @RequiredRoles(...BILLING_CAUTION_ROLES)
+  @ApiOperation({ summary: 'Prises en charge d un patient' })
+  async getPrisesEnCharge(
+    @Param('patientId', ParseIntPipe) patientId: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.assuranceCalculationService.getPrisesEnCharge(patientId, userId);
+  }
+
+  @Post('prises-en-charge')
+  @RequiredRoles(...BILLING_CAUTION_ROLES)
+  @ApiOperation({ summary: 'Creer une prise en charge' })
+  async createPriseEnCharge(
+    @Body() dto: any,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.assuranceCalculationService.createPriseEnCharge({
+      ...dto,
+      userId,
+      dateDebut: new Date(dto.dateDebut),
+      dateFin: dto.dateFin ? new Date(dto.dateFin) : undefined,
+    });
+  }
+
+  @Post('factures/:factureId/calculer-repartition')
+  @RequiredRoles(...BILLING_CAUTION_ROLES)
+  @ApiOperation({ summary: "Calculer la repartition assurance/patient d'une facture" })
+  async calculerRepartition(
+    @Param('factureId', ParseIntPipe) factureId: number,
+    @Body('priseEnChargeId') priseEnChargeId: number | undefined,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const facture = await this.facturationService.getFacture(factureId, userId);
+    return await this.assuranceCalculationService.calculerRepartition(facture, priseEnChargeId);
+  }
+
   // ========== STATISTIQUES ADMIN ==========
 
   @Get('statistiques')
-  @RequiredRoles(...BILLING_READ_ROLES)
+  @RequiredRoles(...BILLING_REPORT_ROLES)
   @ApiOperation({ summary: 'Statistiques de facturation pour les admins' })
   @ApiQuery({
     name: 'startDate',
@@ -369,7 +505,7 @@ export class FacturationController {
   }
 
   @Get('stats/moyens-paiement')
-  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @RequiredRoles(...BILLING_REPORT_ROLES)
   @ApiOperation({ summary: 'Statistiques des moyens de paiement' })
   @ApiQuery({
     name: 'startDate',
@@ -402,5 +538,411 @@ export class FacturationController {
       message: 'Statistiques des moyens de paiement récupérées avec succès',
       data: stats,
     };
+  }
+
+  // ========== CAUTIONS ==========
+
+  @Post('cautions')
+  @RequiredRoles(...BILLING_CAUTION_ROLES)
+  @ApiOperation({ summary: "Creer une caution d'hospitalisation" })
+  async createCaution(
+    @Body() dto: CreateCautionDto,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.facturationService.createCaution(
+      dto,
+      userId,
+      membership.id,
+    );
+  }
+
+  @Get('cautions')
+  @RequiredRoles(...BILLING_CAUTION_ROLES)
+  @ApiOperation({ summary: 'Lister les cautions' })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiQuery({ name: 'patientId', required: false, type: Number })
+  @ApiQuery({ name: 'statut', required: false, type: String })
+  @ApiQuery({ name: 'hospitalizationId', required: false, type: Number })
+  async getCautions(
+    @GetMembership() membership: StaffMembership,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+    @Query('patientId') patientId?: number,
+    @Query('statut') statut?: string,
+    @Query('hospitalizationId') hospitalizationId?: number,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.facturationService.getCautions(userId, {
+      page: page ? Number(page) : undefined,
+      limit: limit ? Number(limit) : undefined,
+      patientId: patientId ? Number(patientId) : undefined,
+      statut: statut as any,
+      hospitalizationId: hospitalizationId ? Number(hospitalizationId) : undefined,
+    });
+  }
+
+  @Get('cautions/stats/resume')
+  @RequiredRoles(...BILLING_REPORT_ROLES)
+  @ApiOperation({ summary: "Statistiques des cautions" })
+  async getStatistiquesCautions(
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.facturationService.getStatistiquesCautions(userId);
+  }
+
+  @Get('cautions/:id')
+  @RequiredRoles(...BILLING_CAUTION_ROLES)
+  @ApiOperation({ summary: "Details d'une caution" })
+  async getCaution(
+    @Param('id', ParseIntPipe) id: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.facturationService.getCaution(id, userId);
+  }
+
+  @Post('cautions/:id/deduire')
+  @RequiredRoles(...BILLING_CAUTION_ROLES)
+  @ApiOperation({ summary: "Deduire un montant d'une caution" })
+  async deduireCaution(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: DeduireCautionDto,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.facturationService.deduireCaution(
+      id,
+      dto,
+      userId,
+      membership.id,
+    );
+  }
+
+  @Post('cautions/:id/rembourser')
+  @RequiredRoles(...BILLING_REFUND_ROLES)
+  @ApiOperation({ summary: "Rembourser une caution" })
+  async rembourserCaution(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: RembourserCautionDto,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.facturationService.rembourserCaution(
+      id,
+      dto,
+      userId,
+      membership.id,
+    );
+  }
+
+  // ========== COMPTES FINANCIERS ==========
+
+  @Get('comptes')
+  @RequiredRoles(...BILLING_REPORT_ROLES)
+  @ApiOperation({ summary: 'Lister les comptes financiers des patients' })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiQuery({ name: 'search', required: false, type: String })
+  @ApiQuery({ name: 'statut', required: false, type: String })
+  async getComptesFinanciers(
+    @GetMembership() membership: StaffMembership,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+    @Query('search') search?: string,
+    @Query('statut') statut?: string,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.compteFinancierService.getComptes(userId, {
+      page: page ? Number(page) : undefined,
+      limit: limit ? Number(limit) : undefined,
+      search,
+      statut: statut as any,
+    });
+  }
+
+  @Get('comptes/:id')
+  @RequiredRoles(...BILLING_REPORT_ROLES)
+  @ApiOperation({ summary: "Detail d'un compte financier patient" })
+  async getCompteFinancier(
+    @Param('id', ParseIntPipe) id: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.compteFinancierService.getCompte(id, userId);
+  }
+
+  @Post('comptes/patient/:patientId')
+  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @ApiOperation({ summary: "Creer ou recuperer le compte financier d'un patient" })
+  async getOrCreateCompteFinancier(
+    @Param('patientId', ParseIntPipe) patientId: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.compteFinancierService.getOrCreateCompte(userId, patientId);
+  }
+
+  @Post('comptes/:compteId/recalculer')
+  @RequiredRoles(...BILLING_UPDATE_ROLES)
+  @ApiOperation({ summary: 'Recalculer la synthese du compte financier' })
+  async recalculerCompteFinancier(
+    @Param('compteId', ParseIntPipe) compteId: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.compteFinancierService.recalculerCompte(compteId, userId);
+  }
+
+  @Post('comptes/:compteId/lier-facture/:factureId')
+  @RequiredRoles(...BILLING_UPDATE_ROLES)
+  @ApiOperation({ summary: 'Lier une facture a un compte financier' })
+  async lierFactureAuCompte(
+    @Param('compteId', ParseIntPipe) compteId: number,
+    @Param('factureId', ParseIntPipe) factureId: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    await this.compteFinancierService.lierFacture(compteId, factureId, userId);
+    return { message: 'Facture liee au compte financier' };
+  }
+
+  // ========== AUTORISATION AVANT REALISATION ==========
+
+  // ========== DEVIS ==========
+
+  @Post('devis')
+  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @ApiOperation({ summary: 'Creer un devis' })
+  async createDevis(@Body() dto: CreateDevisDto, @GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.devisService.create(dto, userId, membership.id);
+  }
+
+  @Get('devis')
+  @RequiredRoles(...BILLING_READ_ROLES)
+  @ApiOperation({ summary: 'Lister les devis' })
+  async getDevis(@GetMembership() membership: StaffMembership, @Query('page') page?: number, @Query('limit') limit?: number, @Query('statut') statut?: string) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.devisService.findAll(userId, { page: page ? Number(page) : undefined, limit: limit ? Number(limit) : undefined, statut: statut as any });
+  }
+
+  @Get('devis/:id')
+  @RequiredRoles(...BILLING_READ_ROLES)
+  @ApiOperation({ summary: 'Detail d un devis' })
+  async getDevisById(@Param('id', ParseIntPipe) id: number, @GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.devisService.findOne(id, userId);
+  }
+
+  @Put('devis/:id')
+  @RequiredRoles(...BILLING_UPDATE_ROLES)
+  @ApiOperation({ summary: 'Modifier un devis' })
+  async updateDevis(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateDevisDto, @GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.devisService.update(id, dto, userId);
+  }
+
+  @Post('devis/:id/valider')
+  @RequiredRoles(...BILLING_VALIDATE_ROLES)
+  @ApiOperation({ summary: 'Valider un devis' })
+  async validerDevis(@Param('id', ParseIntPipe) id: number, @Body() dto: ValiderDevisDto, @GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.devisService.valider(id, dto, userId, membership.id);
+  }
+
+  @Post('devis/:id/refuser')
+  @RequiredRoles(...BILLING_VALIDATE_ROLES)
+  @ApiOperation({ summary: 'Refuser un devis' })
+  async refuserDevis(@Param('id', ParseIntPipe) id: number, @Body('motif') motif: string, @GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.devisService.refuser(id, userId, motif);
+  }
+
+  @Post('devis/:id/transformer-en-facture')
+  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @ApiOperation({ summary: 'Transformer un devis valide en facture' })
+  async transformerDevisEnFacture(@Param('id', ParseIntPipe) id: number, @GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.devisService.transformerEnFacture(id, userId, membership.id);
+  }
+
+  // ========== PACKAGES MEDICAUX ==========
+
+  @Post('packages')
+  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @ApiOperation({ summary: 'Creer un package medical' })
+  async createPackage(@Body() dto: any, @GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.packageMedicalService.create({ ...dto, userId });
+  }
+
+  @Get('packages')
+  @RequiredRoles(...BILLING_READ_ROLES)
+  @ApiOperation({ summary: 'Lister les packages medicaux' })
+  async getPackages(@GetMembership() membership: StaffMembership, @Query('categorie') categorie?: string) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.packageMedicalService.findAll(userId, categorie);
+  }
+
+  @Get('packages/:id')
+  @RequiredRoles(...BILLING_READ_ROLES)
+  @ApiOperation({ summary: 'Detail d un package' })
+  async getPackage(@Param('id', ParseIntPipe) id: number, @GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.packageMedicalService.findOne(id, userId);
+  }
+
+  @Put('packages/:id')
+  @RequiredRoles(...BILLING_UPDATE_ROLES)
+  @ApiOperation({ summary: 'Modifier un package' })
+  async updatePackage(@Param('id', ParseIntPipe) id: number, @Body() dto: any, @GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.packageMedicalService.update(id, userId, dto);
+  }
+
+  @Delete('packages/:id')
+  @RequiredRoles(...BILLING_DELETE_ROLES)
+  @ApiOperation({ summary: 'Supprimer un package' })
+  async deletePackage(@Param('id', ParseIntPipe) id: number, @GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    await this.packageMedicalService.delete(id, userId);
+    return { message: 'Package supprime' };
+  }
+
+  @Post('packages/:packageId/generer-facture/:patientId')
+  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @ApiOperation({ summary: 'Generer une facture depuis un package medical' })
+  async genererFacturePackage(@Param('packageId', ParseIntPipe) packageId: number, @Param('patientId', ParseIntPipe) patientId: number, @GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.packageMedicalService.genererFacture(packageId, patientId, userId, membership.id);
+  }
+
+  @Post('autoriser/patient/:patientId')
+  @RequiredRoles(...BILLING_READ_ROLES)
+  @ApiOperation({ summary: "Verifier si un acte peut etre realise (controle financier)" })
+  @ApiQuery({ name: 'montantEstime', required: false, type: Number })
+  @ApiQuery({ name: 'acteType', required: false, type: String })
+  @ApiQuery({ name: 'isUrgence', required: false, type: String })
+  async verifierAutorisation(
+    @Param('patientId', ParseIntPipe) patientId: number,
+    @GetMembership() membership: StaffMembership,
+    @Query('montantEstime') montantEstime?: string,
+    @Query('acteType') acteType?: string,
+    @Query('isUrgence') isUrgence?: string,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.paymentAuthorizationService.authorize(
+      patientId,
+      userId,
+      {
+        montantEstime: montantEstime ? Number(montantEstime) : undefined,
+        acteType,
+        isUrgence: isUrgence === 'true',
+      },
+    );
+  }
+
+  // ========== CAISSE ==========
+
+  @Post('caisse/ouvrir')
+  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @ApiOperation({ summary: 'Ouvrir la caisse journalière' })
+  async ouvrirCaisse(
+    @Body('fondInitial') fondInitial: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.caisseService.ouvrir(userId, membership.id, fondInitial);
+  }
+
+  @Post('caisse/:id/fermer')
+  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @ApiOperation({ summary: 'Fermer la caisse' })
+  async fermerCaisse(
+    @Param('id', ParseIntPipe) id: number,
+    @Body('soldeReel') soldeReel: number,
+    @Body('notes') notes: string,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.caisseService.fermer(id, userId, membership.id, soldeReel, notes);
+  }
+
+  @Get('caisse')
+  @RequiredRoles(...BILLING_READ_ROLES)
+  @ApiOperation({ summary: 'Lister les caisses' })
+  async listerCaisses(
+    @GetMembership() membership: StaffMembership,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.caisseService.lister(userId, page || 1, limit || 20);
+  }
+
+  @Get('caisse/jour')
+  @RequiredRoles(...BILLING_READ_ROLES)
+  @ApiOperation({ summary: 'Caisse du jour' })
+  async caisseDuJour(@GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.caisseService.caisseDuJour(userId);
+  }
+
+  @Get('caisse/:id')
+  @RequiredRoles(...BILLING_READ_ROLES)
+  @ApiOperation({ summary: 'Détail d\'une caisse' })
+  async detailCaisse(
+    @Param('id', ParseIntPipe) id: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.caisseService.detail(id, userId);
+  }
+
+  // ========== STATS PAR PROFESSIONNEL ==========
+
+  @Get('statistiques/par-professionnel')
+  @RequiredRoles(...BILLING_REPORT_ROLES)
+  @ApiOperation({ summary: 'Statistiques par professionnel de santé' })
+  @ApiQuery({ name: 'startDate', required: false, type: String })
+  @ApiQuery({ name: 'endDate', required: false, type: String })
+  async getStatsByProfessionnel(
+    @GetMembership() membership: StaffMembership,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.statistiqueService.getStatsByProfessionnel(
+      userId,
+      startDate ? new Date(startDate) : undefined,
+      endDate ? new Date(endDate) : undefined,
+    );
   }
 }

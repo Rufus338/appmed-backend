@@ -55,6 +55,9 @@ import {
   EXAM_DELETE_ROLES,
 } from '../staff/permissions/role-groups';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { CatalogueExamen } from './catalogue-examen.entity';
 
 @ApiTags('Examens')
 @ApiBearerAuth('JWT')
@@ -67,6 +70,8 @@ export class ExamensController {
     private readonly examenService: ExamenService,
     private readonly iaService: IAService,
     private readonly legacyService: LegacyCompatibilityService,
+    @InjectRepository(CatalogueExamen)
+    private readonly catalogueRepo: Repository<CatalogueExamen>,
   ) {}
 
   @Post()
@@ -296,6 +301,52 @@ export class ExamensController {
 
     res.setHeader('Content-Type', 'application/json');
     return res.status(200).send(payload);
+  }
+
+  @Get('catalogue')
+  @RequiredRoles(...EXAM_READ_ROLES)
+  @ApiOperation({ summary: 'Récupérer le catalogue des examens (avec prix, disponibilité)' })
+  async getCatalogue() {
+    return this.catalogueRepo.find({ where: { isActive: true }, order: { categorie: 'ASC', nom: 'ASC' } });
+  }
+
+  @Patch('catalogue/:id')
+  @RequiredRoles(...EXAM_UPDATE_ROLES)
+  @ApiOperation({ summary: 'Mettre à jour un examen du catalogue (prix, disponibilité, etc.)' })
+  async updateCatalogue(@Param('id', ParseIntPipe) id: number, @Body() dto: any) {
+    const item = await this.catalogueRepo.findOne({ where: { id } });
+    if (!item) throw new BadRequestException('Examen du catalogue non trouvé');
+    if (dto.prix !== undefined) item.prix = dto.prix;
+    if (dto.disponible !== undefined) item.disponible = dto.disponible;
+    if (dto.delaiEstime !== undefined) item.delaiEstime = dto.delaiEstime;
+    if (dto.prerequis !== undefined) item.prerequis = dto.prerequis;
+    if (dto.nom !== undefined) item.nom = dto.nom;
+    if (dto.valeurNormale !== undefined) item.valeurNormale = dto.valeurNormale;
+    if (dto.unite !== undefined) item.unite = dto.unite;
+    if (dto.categorie !== undefined) item.categorie = dto.categorie;
+    return this.catalogueRepo.save(item);
+  }
+
+  @Post('catalogue')
+  @RequiredRoles(...EXAM_CREATE_ROLES)
+  @ApiOperation({ summary: 'Ajouter un nouvel examen au catalogue' })
+  async addCatalogue(@Body() dto: any) {
+    const exists = await this.catalogueRepo.findOne({ where: { code: dto.code } });
+    if (exists) throw new BadRequestException(`Le code ${dto.code} existe déjà`);
+    const item = this.catalogueRepo.create({
+      code: dto.code,
+      nom: dto.nom,
+      type: dto.type,
+      nature: dto.nature || dto.code,
+      categorie: dto.categorie || 'Autre',
+      prix: dto.prix || 0,
+      delaiEstime: dto.delaiEstime,
+      prerequis: dto.prerequis,
+      valeurNormale: dto.valeurNormale,
+      unite: dto.unite,
+      disponible: dto.disponible ?? true,
+    });
+    return this.catalogueRepo.save(item);
   }
 
   @Get(':id')

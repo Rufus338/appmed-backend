@@ -10,9 +10,11 @@ import {
   Check,
 } from 'typeorm';
 import { Facture } from './facture.entity';
+import { LigneFacture } from './ligne-facture.entity';
 import { User } from '../user/user.entity';
 import { Patient } from '../patient/patient.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { CompteFinancier } from './compte-financier.entity';
 
 export enum ModePaiement {
   ESPECES = 'ESPECES',
@@ -33,6 +35,8 @@ export enum StatutPaiement {
 @Entity('paiement')
 @Index('IDX_paiement_facture_date', ['facture', 'datePaiement'])
 @Index('IDX_paiement_patient', ['patient'])
+@Index('IDX_paiement_statut', ['statut'])
+@Index('IDX_paiement_mode', ['modePaiement'])  
 @Check('CHK_paiement_montant', '"montant" > 0')
 export class Paiement {
   @PrimaryGeneratedColumn()
@@ -44,6 +48,14 @@ export class Paiement {
 
   @Column({ name: 'facture_id' })
   factureId!: number;
+
+  // Ligne ciblée facultativement. Sans ligne, le paiement concerne la facture entière.
+  @ManyToOne(() => LigneFacture, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'ligne_facture_id' })
+  ligneFacture?: LigneFacture;
+
+  @Column({ name: 'ligne_facture_id', nullable: true })
+  ligneFactureId?: number;
 
   @ManyToOne(() => User, { nullable: false, onDelete: 'CASCADE' })
   @JoinColumn({ name: 'user_id' })
@@ -88,6 +100,17 @@ export class Paiement {
     default: StatutPaiement.VALIDE,
   })
   statut!: StatutPaiement;
+
+  // Compte financier
+  @ManyToOne(() => CompteFinancier, (cf) => cf.paiements, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'compte_financier_id' })
+  compteFinancier?: CompteFinancier;
+
+  @Column({ name: 'compte_financier_id', nullable: true })
+  compteFinancierId?: number;
+
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  typePaiement?: string;
 
   // ✅ Devise du paiement
   @Column({ type: 'varchar', length: 10, default: 'FC' })

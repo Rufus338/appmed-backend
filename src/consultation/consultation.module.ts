@@ -2,6 +2,7 @@ import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { EventEmitterModule } from '@nestjs/event-emitter';
 import { Consultation } from './consultation.entity';
 import { Patient } from '../patient/patient.entity';
 import { Staff } from '../staff/staff.entity';
@@ -28,6 +29,7 @@ import { ClinicalContextModule } from '../clinical-context/clinical-context.modu
 
 @Module({
   imports: [
+    EventEmitterModule,
     TypeOrmModule.forFeature([
       Consultation,
       Patient,

@@ -165,9 +165,10 @@ export class CreateExamenDto {
 
   @ApiProperty({ 
     example: 5, 
-    description: 'ID de la consultation concernée (obligatoire si pas d\'hospitalisation)',
+    description: 'ID de la consultation concernee (optionnel si prescription libre)',
     required: false 
   })
+  @IsOptional()
   @ValidateIf(o => !o.hospitalisationId)
   @Type(() => Number)
   @IsInt()
@@ -175,9 +176,10 @@ export class CreateExamenDto {
 
   @ApiProperty({ 
     example: 3, 
-    description: 'ID de l\'hospitalisation concernée (obligatoire si pas de consultation)',
+    description: 'ID de l\'hospitalisation concernee (optionnel si prescription libre)',
     required: false 
   })
+  @IsOptional()
   @ValidateIf(o => !o.consultationId)
   @Type(() => Number)
   @IsInt()
@@ -251,6 +253,24 @@ export class CreateExamenDto {
   @IsOptional()
   @IsString()
   instructions?: string;
+
+  // ========================================
+  // SECTION FACTURATION
+  // ========================================
+  @ApiProperty({ example: 15000, description: 'Prix de l\'examen en FC', required: false })
+  @IsOptional()
+  @IsNumber()
+  prix?: number;
+
+  @ApiProperty({ example: 'NFS', description: 'Code unique de l\'examen', required: false })
+  @IsOptional()
+  @IsString()
+  code?: string;
+
+  @ApiProperty({ example: '2h', description: 'Délai estimé pour le résultat', required: false })
+  @IsOptional()
+  @IsString()
+  delaiEstime?: string;
 
   // ========================================
   // SECTION RÉSULTATS

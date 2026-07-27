@@ -29,6 +29,7 @@ import { CursorPaginationResult } from '../common/pagination/cursor-pagination.d
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Inject } from '@nestjs/common';
 import { Cache } from 'cache-manager';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { NotificationService } from '../notification/notification.service';
 import { DashboardCacheService } from '../dashboard/dashboard-cache.service';
 import {
@@ -73,6 +74,8 @@ export class ConsultationService {
     private readonly notificationService?: NotificationService,
     @Optional()
     private readonly clinicalContextShadowWriteService?: ClinicalContextShadowWriteService,
+    @Optional()
+    private readonly eventEmitter?: EventEmitter2,
   ) {}
 
   async create(
@@ -279,6 +282,9 @@ export class ConsultationService {
     this.clinicalContextShadowWriteService?.scheduleConsultationShadowWrite(
       savedConsultation as Consultation,
     );
+
+    // ✅ La facturation est déclenchée UNIQUEMENT à la validation (Post-Consultation)
+    // Pas de facturation automatique à la création de la consultation.
 
     return response;
   }
@@ -738,6 +744,22 @@ export class ConsultationService {
         message: 'Consultation validée',
       },
     });
+
+    // ✅ Événement de facturation automatique (Post-Consultation)
+    // La facture est créée UNIQUEMENT quand la consultation est validée
+    try {
+      this.eventEmitter?.emit('consultation.facturable', {
+        consultationId: updatedConsultation.id,
+        patientId: (updatedConsultation as any).patientId || consultation.patientId,
+        typeConsultation: (updatedConsultation as any).typeConsultation || 'CONSULTATION_GENERALE',
+        medecinId: membership.id,
+        userId,
+        membershipId: membership.id,
+        dateConsultation: new Date(),
+      });
+    } catch (eventErr: any) {
+      this.logger.error(`Erreur emission evenement facturation consultation validée: ${eventErr.message}`);
+    }
 
     // ✅ Notification: Consultation validée
     if (this.notificationService) {

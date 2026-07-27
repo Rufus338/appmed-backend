@@ -21,6 +21,7 @@ import { LigneFacture } from './ligne-facture.entity';
 import { Paiement } from './paiement.entity';
 import { Remise } from './remise.entity';
 import { Assurance } from './assurance.entity';
+import { CompteFinancier } from './compte-financier.entity';
 
 export enum StatutFacture {
   BROUILLON = 'BROUILLON',
@@ -43,8 +44,12 @@ export enum TypeFacture {
 
 @Entity('facture')
 @Unique('UQ_facture_numero', ['user', 'numeroFacture'])
+@Index('IDX_facture_user', ['user'])
 @Index('IDX_facture_patient_date', ['patient', 'dateFacture'])
+@Index('IDX_facture_date', ['dateFacture'])
 @Index('IDX_facture_statut', ['statut'])
+@Index('IDX_facture_type', ['type'])
+@Index('IDX_facture_assurance', ['assurance'])  
 @Check(
   'CHK_facture_montants',
   '"montantNet" >= 0 AND "montantPaye" >= 0 AND "montantPaye" <= "montantNet"',
@@ -128,6 +133,14 @@ export class Facture {
 
   @Column({ name: 'assurance_id', nullable: true })
   assuranceId?: number;
+
+  // Compte financier
+  @ManyToOne(() => CompteFinancier, (cf) => cf.factures, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'compte_financier_id' })
+  compteFinancier?: CompteFinancier;
+
+  @Column({ name: 'compte_financier_id', nullable: true })
+  compteFinancierId?: number;
 
   @Column({ type: 'decimal', precision: 12, scale: 2, default: 0 })
   montantAssurance!: number;

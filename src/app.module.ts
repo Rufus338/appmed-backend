@@ -82,6 +82,7 @@ import { CloudflareR2Module } from './cloudflare-r2/cloudflare-r2.module';
 // Modules communs et services
 import { AppLogger } from './common/logger/logger.service';
 import { PermissionsModule } from './common/permissions/permissions.module';
+import { EventEmitterModule } from '@nestjs/event-emitter';
 import { CacheService } from './common/services/cache.service';
 import { LoggerModule } from './common/logger/logger.module';
 import { CommonModule } from './common/common.module'; // ✅ Phase 8 — FeatureFlags + CircuitBreaker + SlowQuerySubscriber
@@ -274,6 +275,16 @@ try {
     // 3. SYSTÈME DE PERMISSIONS
     // ========================================
     PermissionsModule,
+
+    // ========================================
+    // 3b. EVENT EMITTER — Global (facturation automatique)
+    // ========================================
+    EventEmitterModule.forRoot({
+      wildcard: false,
+      delimiter: '.',
+      maxListeners: 50,
+      verboseMemoryLeak: process.env.NODE_ENV === 'development',
+    }),
 
     // ========================================
     // 4. RATE LIMITING ADAPTATIF

@@ -94,5 +94,9 @@ export class CreateFactureDto {
   @IsOptional()
   @IsString()
   conditionsPaiement?: string;
+
+  @IsOptional()
+  @IsString()
+  currency?: string;
 }
 
