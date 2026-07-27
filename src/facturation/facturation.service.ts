@@ -808,7 +808,6 @@ export class FacturationService {
     const ligne = this.ligneFactureRepo.create({
       type: TypeLigneFacture.HOSPITALISATION,
       description: `Suivi hospitalisation: ${typeSuivi} #${followupId} (Hosp #${hospitalizationId})`,
-      hospitalizationId,
       quantite: 1,
       prixUnitaire,
       tauxTVA,
