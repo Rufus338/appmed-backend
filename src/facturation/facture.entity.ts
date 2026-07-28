@@ -225,14 +225,15 @@ export class Facture {
       ? this.remises.reduce((sum, remise) => sum + Number(remise.montant || 0), 0)
       : 0;
     this.montantRemise = totalRemises;
-    this.montantNet = this.montantTTC - this.montantRemise;
+    this.montantNet = Math.max(0, this.montantTTC - this.montantRemise);
 
     const totalPaiements = this.paiements
       ? this.paiements
           .filter((p) => p.statut === 'VALIDE')
           .reduce((sum, p) => sum + Number(p.montant || 0), 0)
       : 0;
-    this.montantPaye = totalPaiements;
+    // ✅ Clamp : montantPaye ne doit jamais dépasser montantNet (sinon CHK_facture_montants échoue)
+    this.montantPaye = Math.min(totalPaiements, this.montantNet);
     this.montantRestant = this.montantNet - this.montantPaye;
 
     // Calcul assurance
