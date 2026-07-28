@@ -1,12 +1,27 @@
 # Module Finances & Facturation — Documentation fonctionnelle
 
-> Version : 5.1.0  
-> Date : 27 juillet 2026  
+> Version : 5.2.0  
+> Date : 28 juillet 2026  
 > Projet : Mediqora SIH — Niveau Enterprise
 
 ---
 
 ## 0. Journal d'avancement
+
+### v5.2.0 — Corrections formulaire paiement + fiabilité facturation (28 juillet 2026)
+
+| # | Correction | Fichiers impactés |
+|---|-----------|-------------------|
+| 13 | **Remise fix** : `CHK_facture_montants` ne crash plus — `montantPaye` clampé dans `calculerMontants()` | `facture.entity.ts` |
+| 14 | **Édition facture** : patient pré-rempli et désactivé en mode édition | `CreateFactureForm.tsx` |
+| 15 | **Paiement auto-sélection** : dropdown facture désactivé quand `factureId` vient de l'URL | `CreatePaiementForm.tsx` |
+| 16 | **Lignes détaillées** : toutes les lignes affichées avec statut (✅ Payé / 🟡 Partiel / 🔴 Non payé) | `CreatePaiementForm.tsx` |
+| 17 | **Thème sombre** : `info.50` → `action.hover` (compatible MUI v6) | `CreatePaiementForm.tsx` |
+| 18 | **Résumé remise** : brut → remise → net → payé → reste visible dans le formulaire de paiement | `CreatePaiementForm.tsx` |
+| 19 | **Dashboard** : montant brut + remises + net + encaissé + impayé | `FinancesDashboard.tsx` |
+| 20 | **RBAC** : 6 rôles ajoutés, SUPER_ADMIN bypass, CLINICAL_READ 19 rôles, sync front↔back | `permissions.ts`, `roleGroups.ts`, `usePermissions.ts`, guards backend |
+| 21 | **PHI résilient** : déchiffrement non-bloquant, placeholder `[DONNÉE_CHIFFRÉE]` au lieu du blob brut | `phi-encryption.subscriber.ts` |
+| 22 | **Code tarif auto** : champ code verrouillé, auto-généré = `type` sélectionné | `TarifsManager.tsx`, `create-tarif.dto.ts` |
 
 ### v5.1.1 — Tarification fine + Factures modifiables + Journalières (27 juillet 2026)
 
