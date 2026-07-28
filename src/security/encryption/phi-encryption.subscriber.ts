@@ -230,10 +230,9 @@ export class PhiEncryptionSubscriber implements EntitySubscriberInterface {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.error(
         `[PHI] Décryptage impossible pour ${entityName}.${fieldName}: ${message}. ` +
-        `Vérifiez ENCRYPTION_KEY et ENCRYPTION_SALT dans les variables d'environnement. ` +
-        `Donnée retournée chiffrée.`,
+        `Vérifiez ENCRYPTION_KEY et ENCRYPTION_SALT dans les variables d'environnement.`,
       );
-      return value; // ← retourne la valeur brute (chiffrée) sans crasher
+      return '[DONNÉE_CHIFFRÉE]'; // ← placeholder propre, pas le blob brut
     }
   }
 
