@@ -223,17 +223,17 @@ export class PhiEncryptionSubscriber implements EntitySubscriberInterface {
     try {
       return this.encryptionService.decryptFromStorage(value, context);
     } catch (error) {
-      // En dev/local, la clé de chiffrement peut différer de celle de prod
-      // → les données chiffrées restent opaques sans crasher la requête
-      const isProduction = process.env.NODE_ENV === 'production';
-      if (!isProduction) {
-        this.logger.warn(
-          `[PHI] Décryptage impossible pour ${entityName}.${fieldName} — clé locale ≠ clé prod. ` +
-          `La donnée sera masquée.`,
-        );
-        return '[DONNÉE_CHIFFRÉE — clé différente de la production]';
-      }
-      throw error;
+      // ✅ RÉSILIENCE : ne jamais crasher une requête à cause d'un déchiffrement PHI.
+      // - Dev/local : clé peut différer de la prod → valeur masquée
+      // - Prod/Cloud Run : clé absente ou placeholder → valeur masquée avec alerte
+      // La donnée chiffrée d'origine est retournée pour éviter toute perte.
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(
+        `[PHI] Décryptage impossible pour ${entityName}.${fieldName}: ${message}. ` +
+        `Vérifiez ENCRYPTION_KEY et ENCRYPTION_SALT dans les variables d'environnement. ` +
+        `Donnée retournée chiffrée.`,
+      );
+      return value; // ← retourne la valeur brute (chiffrée) sans crasher
     }
   }
 
