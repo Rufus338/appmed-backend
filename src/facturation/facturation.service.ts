@@ -837,96 +837,115 @@ export class FacturationService {
 
   // ========== PAIEMENTS ==========
 
+  /**
+   * Enregistre un paiement avec support combine :
+   * Paiement direct, deduction de caution (useCaution), prise en charge assurance
+   * Combinaison : assurance -> caution -> direct
+   */
   async enregistrerPaiement(
     dto: CreatePaiementDto,
     userId: number,
     membershipId: string,
-  ): Promise<Paiement> {
+  ): Promise<{ paiement: Paiement[]; caution?: Caution | null; montantRestantApres: number }> {
     return await this.dataSource.transaction(async (manager) => {
       const facture = await manager.findOne(Facture, {
         where: { id: dto.factureId, userId },
         relations: ['paiements', 'patient', 'lignes', 'remises', 'assurance'],
       });
-
-      if (!facture) {
-        throw new NotFoundException('Facture non trouvée');
-      }
-
+      if (!facture) throw new NotFoundException('Facture non trouvee');
       if (facture.statut === StatutFacture.ANNULEE) {
-        throw new BadRequestException(
-          'Impossible de payer une facture annulée',
-        );
+        throw new BadRequestException('Impossible de payer une facture annulee');
       }
 
-      if (dto.montant > facture.montantRestant) {
-        throw new BadRequestException(
-          'Le montant du paiement dépasse le montant restant',
-        );
+      const montantRestantReel = Math.max(0, facture.montantRestant);
+      let montantADeduire = 0;
+      let cautionUtilisee: Caution | null = null;
+      const paiementsCrees: Paiement[] = [];
+
+      // Etape 1 : Prise en charge assurance
+      if (dto.assuranceId || dto.montantAssurance) {
+        const assuranceId = dto.assuranceId || facture.assuranceId;
+        if (assuranceId) {
+          const assurance = await manager.findOne(Assurance, { where: { id: assuranceId, userId } });
+          if (assurance && assurance.isActive) {
+            const taux = Number(assurance.tauxPriseEnCharge) || 0;
+            const restantDispo = montantRestantReel - montantADeduire;
+            const montantCalc = dto.montantAssurance
+              ? Math.min(dto.montantAssurance, restantDispo)
+              : Math.round((restantDispo * taux) / 100);
+            if (montantCalc > 0) {
+              paiementsCrees.push(await manager.save(manager.create(Paiement, {
+                factureId: dto.factureId, userId, patientId: facture.patientId,
+                datePaiement: new Date(dto.datePaiement), montant: montantCalc,
+                modePaiement: ModePaiement.ASSURANCE, encaisseParMembershipId: membershipId,
+                reference: 'ASSUR-' + assuranceId, statut: StatutPaiement.VALIDE, currency: dto.currency || 'FC',
+              })));
+              montantADeduire += montantCalc;
+            }
+          }
+        }
       }
 
+      // Etape 2 : Deduction caution
+      if (dto.useCaution) {
+        const cautionsActives = await manager.find(Caution, {
+          where: { patientId: facture.patientId, userId, statut: StatutCaution.ACTIVE },
+        });
+        for (const caution of cautionsActives) {
+          const soldeDispo = Number(caution.soldeDisponible || 0);
+          if (soldeDispo <= 0) continue;
+          const restantApres = montantRestantReel - montantADeduire;
+          if (restantApres <= 0) break;
+          const montantPrev = Math.min(soldeDispo, restantApres);
+          if (montantPrev <= 0) continue;
+          caution.montantUtilise = (caution.montantUtilise || 0) + montantPrev;
+          caution.soldeDisponible = soldeDispo - montantPrev;
+          if (caution.soldeDisponible <= 0) caution.statut = StatutCaution.EPUISEE;
+          await manager.save(caution);
+          cautionUtilisee = caution;
+          await manager.save(manager.create(MouvementCaution, {
+            cautionId: caution.id, type: TypeMouvementCaution.DEDUCTION,
+            montant: montantPrev, soldeApres: caution.soldeDisponible,
+            factureId: dto.factureId, description: 'Paiement facture ' + facture.numeroFacture,
+            effectueParMembershipId: membershipId,
+          }));
+          paiementsCrees.push(await manager.save(manager.create(Paiement, {
+            factureId: dto.factureId, userId, patientId: facture.patientId,
+            datePaiement: new Date(dto.datePaiement), montant: montantPrev,
+            modePaiement: ModePaiement.ESPECES, encaisseParMembershipId: membershipId,
+            reference: 'CAUTION-' + caution.id, statut: StatutPaiement.VALIDE, currency: dto.currency || 'FC',
+          })));
+          montantADeduire += montantPrev;
+        }
+      }
+
+      // Etape 3 : Paiement direct
       if (dto.ligneFactureId) {
-        const ligne = facture.lignes.find(
-          (item) => item.id === dto.ligneFactureId,
-        );
-        if (!ligne) {
-          throw new BadRequestException(
-            'La ligne de facture sélectionnée n’appartient pas à cette facture',
-          );
-        }
-
-        const montantDejaPayeSurLigne = facture.paiements
-          .filter(
-            (paiement) =>
-              paiement.statut === StatutPaiement.VALIDE &&
-              paiement.ligneFactureId === ligne.id,
-          )
-          .reduce((total, paiement) => total + Number(paiement.montant || 0), 0);
-        const montantRestantLigne = Math.max(
-          0,
-          Number(ligne.montantTTC || 0) - montantDejaPayeSurLigne,
-        );
-
-        if (dto.montant > montantRestantLigne) {
-          throw new BadRequestException(
-            'Le montant du paiement dépasse le restant à payer pour cet examen',
-          );
-        }
+        const ligne = facture.lignes.find((item) => item.id === dto.ligneFactureId);
+        if (!ligne) throw new BadRequestException('La ligne de facture selectionnee n appartient pas a cette facture');
+      }
+      const montantDirectMax = Math.max(0, montantRestantReel - montantADeduire);
+      const montantDirect = Math.min(dto.montant, montantDirectMax);
+      if (montantDirect > 0.01) {
+        paiementsCrees.push(await manager.save(manager.create(Paiement, {
+          ...dto, userId, patientId: facture.patientId,
+          encaisseParMembershipId: membershipId, montant: montantDirect,
+          statut: StatutPaiement.VALIDE,
+        })));
+        montantADeduire += montantDirect;
       }
 
-      const paiement = manager.create(Paiement, {
-        ...dto,
-        userId,
-        patientId: facture.patientId,
-        encaisseParMembershipId: membershipId,
-        statut: StatutPaiement.VALIDE,
-      });
-
-      const savedPaiement = await manager.save(paiement);
-
-      // Recalculer les montants de la facture
-      facture.paiements = await manager.find(Paiement, {
-        where: { factureId: facture.id },
-      });
+      // Recalcul
+      facture.paiements = await manager.find(Paiement, { where: { factureId: facture.id } });
       facture.calculerMontants();
-
-      // Mettre à jour le statut
-      if (facture.montantRestant <= 0) {
-        facture.statut = StatutFacture.PAYEE;
-      } else if (facture.montantPaye > 0) {
-        facture.statut = StatutFacture.PARTIELLE;
-      }
-
+      if (facture.montantRestant <= 0) facture.statut = StatutFacture.PAYEE;
+      else if (facture.montantPaye > 0) facture.statut = StatutFacture.PARTIELLE;
       await manager.save(facture);
 
-      // ✅ Invalider cache après paiement
       await this.invalidateFacturationCache(userId, dto.factureId);
-      await this.cacheManager.set(
-        `examens:cache-version:${userId}`,
-        Date.now(),
-        24 * 60 * 60 * 1000,
-      );
+      await this.cacheManager.set('examens:cache-version:' + userId, Date.now(), 24 * 60 * 60 * 1000);
 
-      return savedPaiement;
+      return { paiement: paiementsCrees, caution: cautionUtilisee, montantRestantApres: Math.max(0, montantRestantReel - montantADeduire) };
     });
   }
 
@@ -2061,6 +2080,28 @@ export class FacturationService {
     await this.cacheManager.set(versionKey, 1, 24 * 60 * 60 * 1000);
     return 1;
   }
+  async getPatientsByAssurance(assuranceId: number, userId: number) {
+    const factures = await this.factureRepo.find({
+      where: { assuranceId, userId },
+      relations: ['patient'],
+    });
+    const patientsMap = new Map<number, any>();
+    for (const f of factures) {
+      if (f.patient && !patientsMap.has(f.patientId)) {
+        patientsMap.set(f.patientId, f.patient);
+      }
+    }
+    return Array.from(patientsMap.values());
+  }
+
+  async getFacturesByAssurance(assuranceId: number, userId: number) {
+    return this.factureRepo.find({
+      where: { assuranceId, userId },
+      relations: ['patient', 'paiements', 'lignes', 'assurance'],
+      order: { dateFacture: 'DESC' },
+    });
+  }
+
 
   private async bumpFacturationCacheVersion(userId: number): Promise<void> {
     const versionKey = `facturation:cache-version:${userId}`;

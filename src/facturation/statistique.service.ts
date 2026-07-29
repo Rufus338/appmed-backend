@@ -7,6 +7,7 @@ import { Repository } from 'typeorm';
 import { Facture, StatutFacture } from './facture.entity';
 import { Paiement, StatutPaiement } from './paiement.entity';
 import { Caution, StatutCaution } from './caution.entity';
+import { Assurance } from './assurance.entity';
 import { CurrencyService } from '../common/currency/currency.service';
 import { CacheKeys } from '../common/cache/cache-keys';
 
@@ -19,6 +20,7 @@ export class StatistiqueService {
     @InjectRepository(Facture) private factureRepo: Repository<Facture>,
     @InjectRepository(Paiement) private paiementRepo: Repository<Paiement>,
     @InjectRepository(Caution) private cautionRepo: Repository<Caution>,
+    @InjectRepository(Assurance) private assuranceRepo: Repository<Assurance>,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
     private readonly currencyService: CurrencyService,
   ) {}
@@ -152,6 +154,50 @@ export class StatistiqueService {
     if (endDate) qb.andWhere('facture.dateFacture <= :endDate', { endDate });
 
     return qb.getRawMany();
+  }
+
+  async getStatsAssurances(userId: number, assuranceId?: number, startDate?: Date, endDate?: Date) {
+    const qb = this.factureRepo.createQueryBuilder('f')
+      .leftJoin('f.assurance', 'a').leftJoin('f.patient', 'p')
+      .select('f.assuranceId', 'assuranceId')
+      .addSelect('a.nom', 'assuranceNom')
+      .addSelect('COUNT(DISTINCT f.id)', 'nbFactures')
+      .addSelect('COUNT(DISTINCT f.patientId)', 'patientsCouverts')
+      .addSelect('COALESCE(SUM(f.montantTTC),0)', 'montantTotalFacture')
+      .addSelect('COALESCE(SUM(f.montantAssurance),0)', 'montantPriseEnCharge')
+      .addSelect('COALESCE(SUM(f.montantPatient),0)', 'montantRestantPatient')
+      .addSelect('COALESCE(SUM(f.montantPaye),0)', 'montantDejaRegle')
+      .addSelect('COALESCE(SUM(f.montantRestant),0)', 'montantRestantARecouvrer')
+      .where('f.userId = :userId', { userId })
+      .andWhere('f.assuranceId IS NOT NULL');
+    if (assuranceId) qb.andWhere('f.assuranceId = :assuranceId', { assuranceId });
+    if (startDate) qb.andWhere('f.dateFacture >= :startDate', { startDate });
+    if (endDate) qb.andWhere('f.dateFacture <= :endDate', { endDate });
+    qb.groupBy('f.assuranceId').addGroupBy('a.nom').orderBy('montantTotalFacture', 'DESC');
+
+    const rows = await qb.getRawMany();
+    const total = rows.reduce((s: any, r: any) => ({
+      nbFactures: s.nbFactures + Number(r.nbFactures || 0),
+      patientsCouverts: s.patientsCouverts + Number(r.patientsCouverts || 0),
+      montantTotalFacture: s.montantTotalFacture + Number(r.montantTotalFacture || 0),
+      montantPriseEnCharge: s.montantPriseEnCharge + Number(r.montantPriseEnCharge || 0),
+      montantRestantPatient: s.montantRestantPatient + Number(r.montantRestantPatient || 0),
+      montantDejaRegle: s.montantDejaRegle + Number(r.montantDejaRegle || 0),
+      montantRestantARecouvrer: s.montantRestantARecouvrer + Number(r.montantRestantARecouvrer || 0),
+    }), { nbFactures: 0, patientsCouverts: 0, montantTotalFacture: 0, montantPriseEnCharge: 0, montantRestantPatient: 0, montantDejaRegle: 0, montantRestantARecouvrer: 0 });
+
+    const stats = rows.map((r: any) => ({
+      assurance: { id: Number(r.assuranceId), nom: r.assuranceNom || `Assurance #${r.assuranceId}` },
+      patientsCouverts: Number(r.patientsCouverts || 0),
+      nbFactures: Number(r.nbFactures || 0),
+      montantTotalFacture: Number(r.montantTotalFacture || 0),
+      montantPriseEnCharge: Number(r.montantPriseEnCharge || 0),
+      montantRestantPatient: Number(r.montantRestantPatient || 0),
+      montantDejaRegle: Number(r.montantDejaRegle || 0),
+      montantRestantARecouvrer: Number(r.montantRestantARecouvrer || 0),
+    }));
+
+    return { stats, total };
   }
 
   private async getCacheVersion(userId: number): Promise<number> {

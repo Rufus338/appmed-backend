@@ -5,6 +5,7 @@ import {
   IsEnum,
   IsOptional,
   IsString,
+  IsBoolean,
   Min,
 } from 'class-validator';
 import { ModePaiement } from '../paiement.entity';
@@ -27,6 +28,22 @@ export class CreatePaiementDto {
 
   @IsEnum(ModePaiement)
   modePaiement!: ModePaiement;
+
+  @IsOptional()
+  @IsBoolean()
+  useCaution?: boolean; // ✅ Utiliser la caution disponible
+
+  @IsOptional()
+  @IsNumber()
+  assuranceId?: number; // ✅ ID de l'assurance à appliquer
+
+  @IsOptional()
+  @IsNumber()
+  montantCaution?: number; // ✅ Montant prélevé sur la caution
+
+  @IsOptional()
+  @IsNumber()
+  montantAssurance?: number; // ✅ Montant couvert par l'assurance
 
   @IsOptional()
   @IsString()

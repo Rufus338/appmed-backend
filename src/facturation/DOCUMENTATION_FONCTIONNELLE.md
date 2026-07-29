@@ -1,12 +1,23 @@
 # Module Finances & Facturation — Documentation fonctionnelle
 
-> Version : 5.2.0  
-> Date : 28 juillet 2026  
+> Version : 5.2.1  
+> Date : 29 juillet 2026  
 > Projet : Mediqora SIH — Niveau Enterprise
 
 ---
 
 ## 0. Journal d'avancement
+
+### v5.2.1 — Restauration module Labo & Imagerie (29 juillet 2026)
+
+| # | Correction | Fichiers impactés |
+|---|-----------|-------------------|
+| 23 | **Labo & Imagerie** : 14 composants restaurés (CatalogueExamens, ExamensEnAttente, LaboDashboard, PrescrireExamenForm, RapportsLabo, ResultatsDisponibles, SaisieResultatsLabo/Imagerie, BonExamenPrintView, BonResultatsComplet, ImagerieFileUpload, PrintExamRow, ResultatParametreRow) | `examens/components/*` |
+| 24 | **useParametresCatalogue** : hook restauré | `examens/hooks/useParametresCatalogue.ts` |
+| 25 | **examTransformations** : utilitaire restauré | `examens/utils/examTransformations.ts` |
+| 26 | **ExamensPage** : interface à 6 onglets restaurée (Dashboard, Prescrire, Catalogue, En attente, Résultats, Rapports) | `examens/ExamensPage.tsx` |
+| 27 | **BonDemandeExamensForm** : intégration catalogue (Autocomplete, prix, code, estDansCatalogue) | `consultations/components/BonDemandeExamensForm.tsx` |
+| 28 | **Exports** : index.ts et components/index.ts mis à jour | `examens/index.ts`, `examens/components/index.ts` |
 
 ### v5.2.0 — Corrections formulaire paiement + fiabilité facturation (28 juillet 2026)
 

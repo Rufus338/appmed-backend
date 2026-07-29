@@ -55,9 +55,13 @@ export class LigneFactureDto {
 }
 
 export class CreateFactureDto {
-  @IsNotEmpty()
+  @IsOptional()
   @IsNumber()
-  patientId!: number;
+  patientId?: number; // ✅ Optionnel pour les prestations externes
+
+  @IsOptional()
+  @IsString()
+  nomClient?: string; // ✅ Nom du client pour prestation externe (sans patient enregistré)
 
   @IsDateString()
   dateFacture!: string;

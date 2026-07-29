@@ -945,4 +945,53 @@ export class FacturationController {
       endDate ? new Date(endDate) : undefined,
     );
   }
+
+  // ========== RAPPORTS ASSURANCES ==========
+
+  @Get('stats/assurances')
+  @RequiredRoles(...BILLING_REPORT_ROLES)
+  @ApiOperation({ summary: 'Rapport financier par assurance' })
+  @ApiQuery({ name: 'assuranceId', required: false, type: Number })
+  @ApiQuery({ name: 'startDate', required: false, type: String })
+  @ApiQuery({ name: 'endDate', required: false, type: String })
+  async getStatsAssurances(
+    @GetMembership() membership: StaffMembership,
+    @Query('assuranceId') assuranceId?: string,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.statistiqueService.getStatsAssurances(
+      userId,
+      assuranceId ? parseInt(assuranceId) : undefined,
+      startDate ? new Date(startDate) : undefined,
+      endDate ? new Date(endDate) : undefined,
+    );
+  }
+
+  // ========== PATIENTS PAR ASSURANCE ==========
+
+  @Get('assurances/:id/patients')
+  @RequiredRoles(...BILLING_READ_ROLES)
+  @ApiOperation({ summary: 'Liste des patients couverts par une assurance' })
+  async getPatientsByAssurance(
+    @Param('id', ParseIntPipe) id: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.facturationService.getPatientsByAssurance(id, userId);
+  }
+
+  // ========== LISTE PATIENTS PAR ASSURANCE (FINANCE) ==========
+
+  @Get('assurances/:id/factures')
+  @RequiredRoles(...BILLING_READ_ROLES)
+  @ApiOperation({ summary: 'Factures liees a une assurance' })
+  async getFacturesByAssurance(
+    @Param('id', ParseIntPipe) id: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.facturationService.getFacturesByAssurance(id, userId);
+  }
 }
