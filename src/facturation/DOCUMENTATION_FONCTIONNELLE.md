@@ -1,6 +1,6 @@
 # Module Finances & Facturation — Documentation fonctionnelle
 
-> Version : 5.7.2  
+> Version : 5.8.4  
 > Date : 30 juillet 2026  
 > Projet : Mediqora SIH — Niveau Enterprise
 
@@ -49,19 +49,22 @@
 
 ### 🔍 Rapport d'audit niveau production
 
-#### 10 workflows vérifiés
-| Workflow | Facture auto | Anti-doublon | Paiement requis | Statut |
-|----------|-------------|--------------|-----------------|--------|
-| Consultation → Facturation | ✅ `genererFactureDepuisConsultation` (auto à la création) | ✅ v5.7.2 | ❌ (BROUILLON) | ✅ |
-| Suivi consultation → Facturation | ✅ idem (auto à la création) | ✅ v5.7.2 | ❌ | ✅ |
-| Hospitalisation → Facturation | ✅ `genererFactureDepuisHospitalisation` | ✅ v5.7.0 | ❌ | ✅ |
-| Journée hospitalisation → Facturation | ✅ `genererFactureJourHospitalisation` | ✅ v5.7.0 | ❌ | ✅ |
-| Suivi hospitalisation → Facturation | ✅ `genererFactureDepuisSuiviHospitalisation` | ✅ v5.7.0 | ❌ | ✅ |
-| Sortie hospitalisation → Facturation | ✅ idem | ✅ v5.7.0 | ❌ | ✅ |
-| Labo/Imagerie → Facturation | ✅ `genererFactureDepuisExamen` | ✅ v5.7.0 | ✅ `assertExamPaidForRealization` | ✅ |
-| Pharmacie → Facturation | ✅ `genererFactureDispensation` | ✅ (existait) | ✅ `dispenser()` ligne par ligne | ✅ |
-| Actes infirmiers → Facturation | ✅ `genererFactureDepuisActeInfirmier` | ✅ v5.7.0 | ❌ | ✅ |
-| Actes chirurgicaux → Facturation | ✅ `genererFactureDepuisActeChirurgical` | ✅ v5.7.0 | ❌ | ✅ |
+#### 13 workflows vérifiés
+| Workflow | Facture auto | Anti-doublon | Paiement requis | Dispensation sélective | Statut |
+|----------|-------------|--------------|-----------------|----------------------|--------|
+| Consultation → Facturation | ✅ `genererFactureDepuisConsultation` (auto à la création) | ✅ v5.7.2 | ❌ (BROUILLON) | ❌ | ✅ |
+| Suivi consultation → Facturation | ✅ idem (auto à la création) | ✅ v5.7.2 | ❌ | ❌ | ✅ |
+| Hospitalisation → Facturation | ✅ `genererFactureDepuisHospitalisation` | ✅ v5.7.0 | ❌ | ❌ | ✅ |
+| Journée hospitalisation → Facturation | ✅ `genererFactureJourHospitalisation` | ✅ v5.7.0 | ❌ | ❌ | ✅ |
+| Suivi hospitalisation → Facturation | ✅ `genererFactureDepuisSuiviHospitalisation` | ✅ v5.7.0 | ❌ | ❌ | ✅ |
+| Sortie hospitalisation → Facturation | ✅ idem | ✅ v5.7.0 | ❌ | ❌ | ✅ |
+| Labo/Imagerie → Facturation | ✅ `genererFactureDepuisExamen` | ✅ v5.7.0 | ✅ `assertExamPaidForRealization` | ❌ | ✅ |
+| **Pharmacie → Facturation** | ✅ **`genererFactureDispensation`** (BROUILLON) | ✅ **v5.8.1** | ✅ **`dispenser()` ligne par ligne** | ✅ **v5.8.3** | ✅ |
+| **Ordonnances → Dispensation → Facturation** | ✅ **auto-dispensation → facture BROUILLON** | ✅ **v5.8.1** | ✅ | ✅ | ✅ |
+| **Actes infirmiers → Facturation** | ✅ **`genererFactureDepuisActeInfirmier`** | ✅ **v5.8.0** | ❌ | ❌ | ✅ |
+| **Clients externes → Dispensation → Facturation** | ✅ **auto-création patient + facture BROUILLON** | ✅ **v5.8.4** | ✅ | ✅ | ✅ |
+| Actes chirurgicaux → Facturation | ✅ `genererFactureDepuisActeChirurgical` | ✅ v5.7.0 | ❌ | ❌ | ✅ |
+| Prescription externe → Facturation | ✅ `QuickDispenseDialog` → facture BROUILLON | ✅ v5.8.4 | ✅ | ✅ | ✅ |
 
 #### Cohérence des montants — Vérifiée ✅
 
@@ -118,6 +121,58 @@
 1. Annulation dispensation/examen ne cascade pas vers la facture (amélioration future)
 2. Les erreurs MUI Grid v6 (`item` prop) sont préexistantes et non liées à cette session
 3. `canExportDocuments` manque dans le hook permissions (préexistant)
+
+### v5.8.4 — Clients externes + Paiement sélectif par ligne (30 juillet 2026)
+
+| # | Changement | Fichier | Niveau |
+|---|-----------|---------|--------|
+| 112 | **Client externe** : `nomClient` + `telephoneClient` sur Dispensation pour les patients sans dossier médical | `dispensation.entity.ts` | 🔴 Évolution |
+| 113 | **Auto-création patient** : si pas de `patientId` mais `nomClient`, un patient minimal (`firstName=nomClient`, `lastName=Externe`) est créé automatiquement pour permettre la facturation | `dispensation.service.ts` | 🔴 Évolution |
+| 114 | **QuickDispense toggle** : bascule Patient interne / Client externe dans le dialogue de dispense rapide | `QuickDispenseDialog.tsx` | 🟢 UX |
+| 115 | **Paiement global ou sélectif** : si caissier paie sans cibler de ligne → toutes lignes éligibles. Si lignes ciblées → seules ces lignes | `pharmacie.service.ts` | 🔴 Évolution |
+| 116 | **Matching par ligneDispensationId** : FK précise `LigneFacture.ligneDispensationId` → matching par ID au lieu de texte | `ligne-facture.entity.ts`, `pharmacie.service.ts` | 🔴 Critique |
+
+### v5.8.3 — Dispensation sélective par médicament payé (30 juillet 2026)
+
+| # | Changement | Fichier | Niveau |
+|---|-----------|---------|--------|
+| 108 | **Statut calculé globalement** : après dispensation, relecture de TOUTES les lignes pour déterminer le statut — reste PARTIELLE tant qu'une ligne impayée existe | `pharmacie.service.ts` | 🔴 BugFix |
+| 109 | **Bouton "Continuer la dispensation"** : visible pour les statuts `PARTIELLE` (en plus de `EN_ATTENTE`) | `DispensationDetails.tsx` | 🟢 UX |
+| 110 | **Checkboxes par médicament** : interface de dispensation avec cases à cocher + quantité à dispenser | `DispensationDetails.tsx` | 🟢 UX |
+
+### v5.8.2 — Ordonnances (libre + statut déplacé dans Pharmacie) (30 juillet 2026)
+
+| # | Changement | Fichier | Niveau |
+|---|-----------|---------|--------|
+| 104 | **Bug ordonnance libre** : `patientId` ajouté sur l'entité `Ordonnance` — le patient est affiché partout (liste, détail, impression) même sans consultation/hospitalisation | `ordonnance.entity.ts`, `ordonnance.service.ts` | 🔴 BugFix |
+| 105 | **Menu retiré** : "Ordonnances" supprimé du sidebar | `Sidebar.tsx` | 🔴 Évolution |
+| 106 | **Onglet Pharmacie** : l'onglet "Ordonnances" de Pharmacie affiche désormais `OrdonnancesPage` complet (liste, recherche, filtres, création) | `PharmaciePage.tsx` | 🟢 UX |
+| 107 | **Statut dispensation** : `statutDispensation` calculé automatiquement (NON_DISPENSEE/PARTIELLEMENT/TOTALEMENT) avec chip coloré dans la liste | `ordonnance.service.ts`, `OrdonnancesPage.tsx` | 🔴 Évolution |
+
+### v5.8.1 — Facturation Pharmacie automatique (30 juillet 2026)
+
+| # | Changement | Fichier | Niveau |
+|---|-----------|---------|--------|
+| 100 | **Facture BROUILLON pharmacie** : `genererFactureDispensation` crée une facture BROUILLON (type PHARMACIE) | `facturation.service.ts` | 🔴 Évolution |
+| 101 | **Idempotence dispensation** : colonne `dispensationId` sur Facture + vérification anti-doublon | `facture.entity.ts`, `facturation.service.ts` | 🔴 Critique |
+| 102 | **Prix via catalogue** : prix résolu via `medicament.prixVente` | `facturation.service.ts` | 🔴 Évolution |
+| 103 | **Injection directe FacturationService** : `DispensationService.create()` appelle `genererFactureDispensation()` directement (élimine la perte d'événement) | `dispensation.service.ts` | 🔴 BugFix |
+
+### v5.8.0 — Refonte Soins infirmiers + Facturation auto (30 juillet 2026)
+
+| # | Changement | Fichier | Niveau |
+|---|-----------|---------|--------|
+| 85 | **CATHETER_DEVICE** : nouveau type d'acte infirmier — pose de cathéters, sondes, drains avec champs spécialisés | `nurse-action.entity.ts` | 🔴 Évolution |
+| 86 | **Contexte d'acte** : `ContexteActe` (CONSULTATION/HOSPITALISATION/LIBRE) + FK consultation/hospitalisation | `nurse-action.entity.ts` | 🔴 Évolution |
+| 87 | **Metadata JSONB** : stockage flexible des données spécifiques à chaque type d'acte (médicament, dose, voie, dispositif...) | `nurse-action.entity.ts` | 🔴 Évolution |
+| 88 | **Formulaire dynamique** : champs qui s'adaptent au type d'acte — Admin médicaments, Cathéter, Plaies, Surveillance... | `NurseActionForm.tsx` | 🟢 UX |
+| 89 | **Facture BROUILLON auto** : `genererFactureDepuisActeInfirmier` crée une facture en BROUILLON | `facturation.service.ts` | 🔴 Évolution |
+| 90 | **Idempotence** : colonne `acteInfirmierId` sur Facture | `facture.entity.ts` | 🔴 Critique |
+| 91 | **Tarif par type d'acte** : résolution par code = typeActe, fallback type=ACTE_INFIRMIER, prix=0 si aucun | `facturation.service.ts` | 🔴 Évolution |
+| 92 | **UserId résolu** : depuis `patient.user.id` (corrige userId=0 qui cassait la facturation) | `nurse-action.service.ts` | 🔴 BugFix |
+| 93 | **Permissions** : SUPER_ADMIN + AIDE_SOIGNANT ajoutés | `nurse-action.service.ts` | 🟡 Permissions |
+| 94 | **Menu sidebar** : SUPER_ADMIN voit "Soins Infirmiers" | `usePermissions.ts` | 🟢 UX |
+| 95 | **Validation DTO** : champs `lieu` et `materielUtilise` ajoutés au DTO (corrige erreur 400 whitelist) | `create-nurse-action.dto.ts` | 🔴 BugFix |
 
 ### v5.6.0 — Paiements partiels, auto-validation dispensation, événement paiement (29 juillet 2026)
 
