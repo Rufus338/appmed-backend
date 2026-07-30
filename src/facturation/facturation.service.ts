@@ -16,7 +16,7 @@ import { LigneFacture, TypeLigneFacture } from './ligne-facture.entity';
 import { Paiement, StatutPaiement, ModePaiement } from './paiement.entity';
 import { Remise, TypeRemise } from './remise.entity';
 import { Assurance } from './assurance.entity';
-import { Tarif } from './tarif.entity';
+import { Tarif, TypeTarif } from './tarif.entity';
 import { Caution, StatutCaution, MouvementCaution, TypeMouvementCaution } from './caution.entity';
 import { CreateFactureDto } from './dto/create-facture.dto';
 import { CreatePaiementDto } from './dto/create-paiement.dto';
@@ -30,6 +30,7 @@ import { Hospitalization } from '../hospitalization/hospitalization.entity';
 import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
 import { CacheKeys } from '../common/cache/cache-keys';
 import { StaffRole } from '../staff/entities/membership-role.entity';
+import { Department } from '../department/department.entity';
 import { CurrencyService } from '../common/currency/currency.service';
 import { AuditService } from '../audit/audit.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -64,6 +65,8 @@ export class FacturationService {
     private consultationRepo: Repository<Consultation>,
     @InjectRepository(Hospitalization)
     private hospitalizationRepo: Repository<Hospitalization>,
+    @InjectRepository(Department)
+    private departmentRepo: Repository<Department>,
     private dataSource: DataSource,
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
     private readonly cursorPaginationService: CursorPaginationService,
@@ -459,8 +462,23 @@ export class FacturationService {
     dispensationId: number,
     userId: number,
     membershipId: string,
+    consultationId?: number,
+    hospitalizationId?: number,
   ): Promise<Facture> {
-    // ✅ QueryBuilder optimisé avec leftJoinAndSelect (anti N+1)
+    // ════════════════════════════════════════════════
+    // IDEMPOTENCE : ne pas créer de doublon
+    // ════════════════════════════════════════════════
+    if (await this.checkFactureExistante('dispensationId', dispensationId, userId)) {
+      const existante = await this.factureRepo.findOne({
+        where: { dispensationId, userId } as any,
+      });
+      if (existante) {
+        this.logger.log(`Facture existante #${existante.id} pour dispensation #${dispensationId} — ignoré`);
+        return existante;
+      }
+    }
+
+    // QueryBuilder optimisé avec leftJoinAndSelect (anti N+1)
     const dispensation = await this.dispensationRepo
       .createQueryBuilder('dispensation')
       .leftJoinAndSelect('dispensation.lignes', 'lignes')
@@ -474,40 +492,39 @@ export class FacturationService {
       throw new NotFoundException('Dispensation non trouvée');
     }
 
-    // Vérifier si une facture existe déjà
-    const factureExistante = await this.factureRepo.findOne({
-      where: {
-        userId,
-        lignes: {
-          dispensationId,
-        },
-      },
-    });
-
-    if (factureExistante) {
-      throw new BadRequestException(
-        'Une facture existe déjà pour cette dispensation',
-      );
-    }
-
     const numeroFacture = await this.genererNumeroFacture(userId);
 
+    // ════════════════════════════════════════════════
+    // RÉSOLUTION DU TARIF : chercher dans le catalogue Pharmacie
+    // 1. Tarif spécifique par code = medicament.nom
+    // 2. Fallback : prixVente du médicament
+    // 3. Dernier recours : prix=0 (BROUILLON modifiable)
+    // ════════════════════════════════════════════════
     const lignes = dispensation.lignes
-      .filter((l) => l.quantiteDispensée > 0)
+      .filter((l) => (l.quantiteDispensée || l.quantitePrescrite || 0) > 0)
       .map((l) => {
-        // Récupérer le prix depuis le médicament si non défini dans la ligne
-        const prixUnitaire = Number(
-          l.prixUnitaire || l.medicament?.prixVente || 0,
-        );
-        const quantite = l.quantiteDispensée;
+        const medicamentNom = l.medicament?.nom || `Médicament #${l.medicamentId || l.id}`;
+        const quantite = l.quantiteDispensée || l.quantitePrescrite || 1;
+
+        // Chercher un tarif dans le catalogue (type=MEDICAMENT, code=nom du médicament)
+        let prixUnitaire = 0;
+        let tauxTVA = 0;
+
+        // Utiliser le prix de la ligne si défini
+        if (l.prixUnitaire && Number(l.prixUnitaire) > 0) {
+          prixUnitaire = Number(l.prixUnitaire);
+        } else if (l.medicament?.prixVente && Number(l.medicament.prixVente) > 0) {
+          prixUnitaire = Number(l.medicament.prixVente);
+        }
+
         const montantHT = prixUnitaire * quantite;
-        const tauxTVA = 18; // Par défaut 18%
         const montantTVA = (montantHT * tauxTVA) / 100;
         const montantTTC = montantHT + montantTVA;
 
         return this.ligneFactureRepo.create({
-          type: 'MEDICAMENT' as any,
-          description: `${l.medicament?.nom || `Médicament #${l.medicamentId || l.id}`} - ${l.quantiteDispensée} unité(s)`,
+          type: TypeLigneFacture.MEDICAMENT,
+          description: `${medicamentNom} — ${quantite} unité(s)`,
+          ligneDispensationId: l.id,
           quantite,
           prixUnitaire,
           tauxTVA,
@@ -518,13 +535,20 @@ export class FacturationService {
         });
       });
 
+    if (lignes.length === 0) {
+      throw new BadRequestException('Aucune ligne à facturer pour cette dispensation');
+    }
+
     const facture = this.factureRepo.create({
       userId,
       patientId: dispensation.patientId,
+      consultationId: consultationId || dispensation.consultationId,
+      hospitalizationId: hospitalizationId || dispensation.hospitalizationId,
+      dispensationId,
       numeroFacture,
       dateFacture: new Date(),
-      type: 'PHARMACIE' as any,
-      statut: StatutFacture.VALIDEE,
+      type: TypeFacture.PHARMACIE,
+      statut: StatutFacture.BROUILLON,
       creeParMembershipId: membershipId,
       lignes,
     });
@@ -533,6 +557,8 @@ export class FacturationService {
     savedFacture.calculerMontants();
     const finalFacture = await this.factureRepo.save(savedFacture);
     await this.invalidateFacturationCache(userId, finalFacture.id);
+
+    this.logger.log(`Facture BROUILLON #${finalFacture.id} créée pour dispensation #${dispensationId}`);
     return finalFacture;
   }
 
@@ -544,6 +570,7 @@ export class FacturationService {
     typeConsultation: string,
     userId: number,
     membershipId: string,
+    departmentId?: number,
   ): Promise<Facture> {
     const numeroFacture = await this.genererNumeroFacture(userId);
 
@@ -553,20 +580,83 @@ export class FacturationService {
       if (existante) return existante;
     }
 
-    // Chercher le tarif correspondant
-    const tarif = await this.tarifRepo.findOne({
-      where: { userId, type: typeConsultation as any, isActive: true },
-    });
+    // Résolution du tarif : chercher dans le catalogue par département
+    let resolvedType = typeConsultation;
+    let prixUnitaire = 0;
+    let tauxTVA = 0;
+    let description = `Consultation ${typeConsultation} #${consultationId}`;
+    let tarif: Tarif | null = null;
 
-    const prixUnitaire = tarif?.prixHT || 0;
-    const tauxTVA = tarif?.tauxTVA || 0;
+    if (departmentId) {
+      const department = await this.departmentRepo.findOne({ where: { id: departmentId } });
+      if (department) {
+        // 1. Chercher un tarif spécialisé correspondant au département (serviceConcerne = department.name)
+        tarif = await this.tarifRepo.findOne({
+          where: {
+            userId,
+            type: TypeTarif.CONSULTATION_SPECIALISEE,
+            serviceConcerne: department.name,
+            isActive: true,
+          },
+        });
+
+        if (tarif) {
+          resolvedType = TypeTarif.CONSULTATION_SPECIALISEE;
+          description = tarif.libelle || `Consultation spécialisée - ${department.name} #${consultationId}`;
+        } else {
+          // 2. Chercher un tarif consultation générale
+          tarif = await this.tarifRepo.findOne({
+            where: {
+              userId,
+              type: TypeTarif.CONSULTATION_GENERALE,
+              serviceConcerne: department.name,
+              isActive: true,
+            },
+          });
+
+          if (tarif) {
+            resolvedType = TypeTarif.CONSULTATION_GENERALE;
+            description = tarif.libelle || `Consultation générale #${consultationId}`;
+          }
+        }
+      }
+    }
+
+    // 3. Fallback : chercher un tarif CONSULTATION_GENERALE sans serviceConcerne (rétrocompatibilité)
+    if (!tarif) {
+      tarif = await this.tarifRepo.findOne({
+        where: { userId, type: TypeTarif.CONSULTATION_GENERALE as any, isActive: true },
+      });
+      if (tarif) {
+        resolvedType = TypeTarif.CONSULTATION_GENERALE;
+        description = tarif.libelle || `Consultation générale #${consultationId}`;
+      }
+    }
+
+    if (!tarif) {
+      const department = departmentId
+        ? await this.departmentRepo.findOne({ where: { id: departmentId } })
+        : null;
+      const deptName = department?.name || `#${departmentId}`;
+      this.logger.error(
+        `Aucune tarification configurée pour le département ${deptName} (userId=${userId}). ` +
+        `Impossible de générer la facture pour la consultation #${consultationId}.`,
+      );
+      throw new NotFoundException(
+        `Aucune tarification n'est configurée pour le département "${deptName}". ` +
+        `Veuillez ajouter un tarif dans le catalogue avant de facturer les consultations de ce département.`,
+      );
+    }
+
+    prixUnitaire = Number(tarif.prixHT);
+    tauxTVA = Number(tarif.tauxTVA);
     const montantHT = prixUnitaire;
     const montantTVA = (montantHT * tauxTVA) / 100;
     const montantTTC = montantHT + montantTVA;
 
     const ligne = this.ligneFactureRepo.create({
       type: TypeLigneFacture.CONSULTATION,
-      description: `Consultation ${typeConsultation} #${consultationId}`,
+      description,
       consultationId,
       quantite: 1,
       prixUnitaire,
@@ -787,29 +877,64 @@ export class FacturationService {
     typeActe: string,
     userId: number,
     membershipId: string,
+    consultationId?: number,
+    hospitalizationId?: number,
   ): Promise<Facture> {
+    // ════════════════════════════════════════════════
+    // IDEMPOTENCE : ne pas créer de doublon
+    // ════════════════════════════════════════════════
+    if (await this.checkFactureExistante('acteInfirmierId', acteId, userId)) {
+      const existante = await this.factureRepo.findOne({
+        where: { acteInfirmierId: acteId, userId } as any,
+      });
+      if (existante) {
+        this.logger.log(
+          `Facture existante #${existante.id} pour acte infirmier #${acteId} — ignoré`,
+        );
+        return existante;
+      }
+    }
+
     const numeroFacture = await this.genererNumeroFacture(userId);
 
-    // ✅ Recherche par code = typeActe (ex: INJECTION, WOUND_CARE, PERFUSION...)
-    // puis fallback sur le tarif générique ACTE_INFIRMIER
+    // ════════════════════════════════════════════════
+    // RÉSOLUTION DU TARIF (même logique que consultation)
+    // 1. Tarif spécifique par code = typeActe
+    // 2. Fallback : tarif générique ACTE_INFIRMIER
+    // 3. Aucun tarif → BROUILLON avec prix=0 (modifiable manuellement)
+    // ════════════════════════════════════════════════
     let tarif = await this.tarifRepo.findOne({
       where: { userId, code: typeActe, isActive: true },
     });
+
     if (!tarif) {
       tarif = await this.tarifRepo.findOne({
         where: { userId, type: 'ACTE_INFIRMIER' as any, isActive: true },
       });
     }
 
-    const prixUnitaire = tarif?.prixHT || 0;
-    const tauxTVA = tarif?.tauxTVA || 0;
+    let prixUnitaire = 0;
+    let tauxTVA = 0;
+    let description = `Acte infirmier: ${typeActe} #${acteId}`;
+
+    if (tarif) {
+      prixUnitaire = Number(tarif.prixHT) || 0;
+      tauxTVA = Number(tarif.tauxTVA) || 0;
+      description = tarif.libelle || description;
+    } else {
+      this.logger.warn(
+        `Aucun tarif trouvé pour l'acte infirmier "${typeActe}" (userId=${userId}). ` +
+        `Facture BROUILLON créée avec prix=0. Créez un tarif avec le code "${typeActe}" ou un tarif générique ACTE_INFIRMIER.`,
+      );
+    }
+
     const montantHT = prixUnitaire;
     const montantTVA = (montantHT * tauxTVA) / 100;
     const montantTTC = montantHT + montantTVA;
 
     const ligne = this.ligneFactureRepo.create({
       type: TypeLigneFacture.ACTE_MEDICAL,
-      description: `Acte infirmier: ${typeActe} #${acteId}`,
+      description,
       quantite: 1,
       prixUnitaire,
       tauxTVA,
@@ -821,10 +946,13 @@ export class FacturationService {
     const facture = this.factureRepo.create({
       userId,
       patientId,
+      consultationId,
+      hospitalizationId,
+      acteInfirmierId: acteId,
       numeroFacture,
       dateFacture: new Date(),
       type: TypeFacture.CONSULTATION,
-      statut: StatutFacture.VALIDEE,
+      statut: StatutFacture.BROUILLON,
       creeParMembershipId: membershipId,
       lignes: [ligne],
     });
@@ -833,6 +961,10 @@ export class FacturationService {
     saved.calculerMontants();
     const final = await this.factureRepo.save(saved);
     await this.invalidateFacturationCache(userId, final.id);
+
+    this.logger.log(
+      `Facture BROUILLON #${final.id} créée pour acte infirmier #${acteId} (${typeActe})`,
+    );
     return final;
   }
 

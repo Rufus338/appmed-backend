@@ -6,6 +6,7 @@ import { OrdonnanceService } from './ordonnance.service';
 import { OrdonnanceController } from './ordonnance.controller';
 import { Consultation } from '../consultation/consultation.entity';
 import { HospitalizationFollowUp } from '../hospitalization/hospitalization-followup.entity';
+import { Hospitalization } from '../hospitalization/hospitalization.entity';
 import { Patient } from '../patient/patient.entity';
 import { User } from '../user/user.entity';
 import { StaffModule } from '../staff/staff.module'; // Fournit StaffGuard et JwtService
@@ -24,6 +25,7 @@ import { LegacyCompatibilityService } from '../staff/services/legacy-compatibili
       Ordonnance,
       Consultation,
       HospitalizationFollowUp,
+      Hospitalization,
       Patient,
       User,
       Identity,

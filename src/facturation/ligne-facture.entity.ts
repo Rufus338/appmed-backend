@@ -12,6 +12,7 @@ import { Consultation } from '../consultation/consultation.entity';
 import { Examen } from '../examens/examens.entity';
 import { ActeChirurgical } from '../acte-chirurgical/acte-chirurgical.entity';
 import { Dispensation } from '../pharmacie/dispensation.entity';
+import { LigneDispensation } from '../pharmacie/ligne-dispensation.entity';
 
 export enum TypeLigneFacture {
   CONSULTATION = 'CONSULTATION',
@@ -76,6 +77,13 @@ export class LigneFacture {
 
   @Column({ name: 'dispensation_id', nullable: true })
   dispensationId?: number;
+
+  @ManyToOne(() => LigneDispensation, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'ligne_dispensation_id' })
+  ligneDispensation?: LigneDispensation;
+
+  @Column({ name: 'ligne_dispensation_id', nullable: true })
+  ligneDispensationId?: number;
 
   // Quantité et prix
   @Column({ type: 'int', default: 1 })

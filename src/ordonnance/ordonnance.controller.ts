@@ -184,9 +184,9 @@ export class OrdonnanceController {
     // ✅ Auto-dispensation : émettre un événement pour que le module Pharmacie
     // crée automatiquement une dispensation à partir de cette ordonnance
     if (createDto.medicaments?.length > 0) {
-      // Résoudre le patientId depuis la consultation ou l'hospitalisation
-      let patientId = 0;
-      if (createDto.consultationId) {
+      // Résoudre le patientId depuis la consultation, patientId direct, ou hospitalisation
+      let patientId = createDto.patientId || 0;
+      if (!patientId && createDto.consultationId) {
         const consultation = await this.ordonnanceService.resolvePatientFromConsultation(
           createDto.consultationId,
           userId,

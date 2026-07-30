@@ -21,6 +21,7 @@ import { SecurityModule } from '../security/security.module';
 import { AuditModule } from '../audit/audit.module';
 import { PaginationModule } from '../common/pagination/pagination.module';
 import { CurrencyModule } from '../common/currency/currency.module';
+import { FacturationModule } from '../facturation/facturation.module';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { SubscriptionModule } from '../subscription/subscription.module';
@@ -107,6 +108,7 @@ import { EmarAdministration } from './emar-administration.entity';
     forwardRef(() => StaffModule),
     forwardRef(() => SecurityModule),
     forwardRef(() => SubscriptionModule),
+    forwardRef(() => FacturationModule),
     AuditModule,
     PaginationModule,
     CurrencyModule,

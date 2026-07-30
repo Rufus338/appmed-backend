@@ -16,6 +16,8 @@ import { Patient } from '../patient/patient.entity';
 import { Consultation } from '../consultation/consultation.entity';
 import { Hospitalization } from '../hospitalization/hospitalization.entity';
 import { ActeChirurgical } from '../acte-chirurgical/acte-chirurgical.entity';
+import { NurseAction } from '../nurse/nurse-action.entity';
+import { Dispensation } from '../pharmacie/dispensation.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { LigneFacture } from './ligne-facture.entity';
 import { Paiement } from './paiement.entity';
@@ -103,6 +105,20 @@ export class Facture {
 
   @Column({ name: 'acteChirurgical_id', nullable: true })
   acteChirurgicalId?: number;
+
+  @ManyToOne(() => NurseAction, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'acte_infirmier_id' })
+  acteInfirmier?: NurseAction;
+
+  @Column({ name: 'acte_infirmier_id', nullable: true })
+  acteInfirmierId?: number;
+
+  @ManyToOne(() => Dispensation, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'dispensation_id' })
+  dispensation?: Dispensation;
+
+  @Column({ name: 'dispensation_id', nullable: true })
+  dispensationId?: number;
 
   // Montants
   @Column({ type: 'decimal', precision: 12, scale: 2, default: 0 })

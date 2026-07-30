@@ -283,8 +283,29 @@ export class ConsultationService {
       savedConsultation as Consultation,
     );
 
-    // ✅ La facturation est déclenchée UNIQUEMENT à la validation (Post-Consultation)
-    // Pas de facturation automatique à la création de la consultation.
+    // ✅ GÉNÉRATION AUTOMATIQUE DE LA FACTURE (BROUILLON) À LA CRÉATION
+    // Émet un événement écouté par FinancesEventListenerService (FacturationModule)
+    // pour éviter la dépendance circulaire ConsultationModule ↔ FacturationModule.
+    // Le tarif est résolu automatiquement à partir du département sélectionné.
+    try {
+      this.eventEmitter?.emit('consultation.facturable', {
+        consultationId: (savedConsultation as any).id,
+        patientId,
+        typeConsultation: 'CONSULTATION_GENERALE',
+        medecinId: creatorMembership.id,
+        userId,
+        membershipId: creatorMembership.id,
+        dateConsultation: new Date(),
+        departmentId: scopedDepartmentId,
+      });
+      this.logger.log(
+        `📤 Événement consultation.facturable émis pour #${(savedConsultation as any).id}`
+      );
+    } catch (billingErr: any) {
+      this.logger.error(
+        `Erreur émission événement facturation consultation #${(savedConsultation as any).id}: ${billingErr.message}`,
+      );
+    }
 
     return response;
   }
@@ -746,7 +767,8 @@ export class ConsultationService {
     });
 
     // ✅ Événement de facturation automatique (Post-Consultation)
-    // La facture est créée UNIQUEMENT quand la consultation est validée
+    // La facture a déjà été créée au statut BROUILLON lors de la création de la consultation.
+    // L'événement est émis au cas où un listener externe aurait besoin de réagir à la validation.
     try {
       this.eventEmitter?.emit('consultation.facturable', {
         consultationId: updatedConsultation.id,
@@ -756,6 +778,7 @@ export class ConsultationService {
         userId,
         membershipId: membership.id,
         dateConsultation: new Date(),
+        departmentId: consultation.departmentId,
       });
     } catch (eventErr: any) {
       this.logger.error(`Erreur emission evenement facturation consultation validée: ${eventErr.message}`);

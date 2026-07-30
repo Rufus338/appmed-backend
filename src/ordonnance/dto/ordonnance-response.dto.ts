@@ -101,4 +101,8 @@ export class OrdonnanceResponseDto {
   @Expose()
   @ApiProperty({ required: false, description: 'Nom de la structure/hôpital' })
   structureName?: string | null;
+
+  @Expose()
+  @ApiProperty({ required: false, enum: ['NON_DISPENSEE', 'PARTIELLEMENT', 'TOTALEMENT'], description: 'Statut de dispensation de cette ordonnance' })
+  statutDispensation?: 'NON_DISPENSEE' | 'PARTIELLEMENT' | 'TOTALEMENT' | null;
 }

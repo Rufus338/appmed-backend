@@ -1,7 +1,7 @@
 # 📋 Documentation RBAC — Mediqora SIH
 
-> Version : 1.0.0  
-> Date : 27 juillet 2026  
+> Version : 1.1.0  
+> Date : 30 juillet 2026  
 > Synchronisé Frontend ↔ Backend
 
 ---

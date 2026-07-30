@@ -11,10 +11,11 @@ import {
 } from 'typeorm';
 import { Patient } from '../patient/patient.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { Consultation } from '../consultation/consultation.entity';
+import { Hospitalization } from '../hospitalization/hospitalization.entity';
 
 export enum NurseActionType {
   CARE = 'CARE', // Soins (toilette, pansements, etc.)
-  INJECTION = 'INJECTION', // Injections
   VITAL_SIGNS = 'VITAL_SIGNS', // Prises de constantes vitales
   MEDICATION_ADMIN = 'MEDICATION_ADMIN', // Administration de médicaments
   OBSERVATION = 'OBSERVATION', // Observations cliniques
@@ -24,7 +25,14 @@ export enum NurseActionType {
   POSITIONING = 'POSITIONING', // Positionnement du patient
   NUTRITION = 'NUTRITION', // Aide à l'alimentation
   MOBILITY = 'MOBILITY', // Aide à la mobilité
+  CATHETER_DEVICE = 'CATHETER_DEVICE', // Pose de cathéters et dispositifs
   OTHER = 'OTHER', // Autres actions
+}
+
+export enum ContexteActe {
+  CONSULTATION = 'CONSULTATION',
+  HOSPITALISATION = 'HOSPITALISATION',
+  LIBRE = 'LIBRE',
 }
 
 export enum NurseActionStatus {
@@ -54,6 +62,9 @@ export enum NurseActionPriority {
 @Index('IDX_NURSE_ACTION_CREATED_AT', ['createdAt'])
 @Index('IDX_NURSE_ACTION_PATIENT_DATE', ['patient', 'dateTime'])
 @Index('IDX_NURSE_ACTION_MEMBERSHIP_DATE', ['staffMembership', 'dateTime'])
+@Index('IDX_NURSE_ACTION_CONTEXTE', ['contexte'])
+@Index('IDX_NURSE_ACTION_CONSULTATION', ['consultation'])
+@Index('IDX_NURSE_ACTION_HOSPITALIZATION', ['hospitalization'])
 @Check(
   'CHK_NURSE_ACTION_DURATION',
   '"dureeMinutes" IS NULL OR "dureeMinutes" > 0',
@@ -145,6 +156,36 @@ export class NurseAction {
 
   @Column({ type: 'uuid', nullable: true, name: 'staff_membership_id_modified' })
   staffMembershipIdModified?: string; // Membership du staff qui a modifié en dernier
+
+  // === Contexte de l'acte (v5.8.0) ===
+  @Column({
+    type: 'varchar',
+    length: 30,
+    enum: ContexteActe,
+    default: ContexteActe.LIBRE,
+  })
+  contexte!: ContexteActe;
+
+  @Column({ type: 'integer', nullable: true, name: 'consultation_id' })
+  consultationId?: number;
+
+  @Column({ type: 'integer', nullable: true, name: 'hospitalization_id' })
+  hospitalizationId?: number;
+
+  @ManyToOne(() => Consultation, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'consultation_id' })
+  consultation?: Consultation;
+
+  @ManyToOne(() => Hospitalization, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'hospitalization_id' })
+  hospitalization?: Hospitalization;
+
+  // === Champs spécialisés (v5.8.0) ===
+  // Stockage flexible pour les données spécifiques à chaque type d'acte
+  // Ex: { medicament: "Paracétamol", dose: "500mg", voie: "ORALE" }
+  //     { dispositif: "CATHETER_PERIPHERIQUE", gauge: "20G", site: "Avant-bras droit" }
+  @Column({ type: 'jsonb', nullable: true })
+  metadata?: Record<string, any>;
 
   @CreateDateColumn()
   createdAt!: Date;

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, Logger, Optional, Inject, forwardRef } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
@@ -8,6 +8,8 @@ import { Stock } from '../stock.entity';
 import { CreateDispensationDto } from '../dto/create-dispensation.dto';
 import { DispenserDto } from '../dto/dispenser.dto';
 import { Ordonnance } from '../../ordonnance/ordonnance.entity';
+import { Patient, PatientStatus } from '../../patient/patient.entity';
+import { FacturationService } from '../../facturation/facturation.service';
 
 @Injectable()
 export class DispensationService {
@@ -20,6 +22,11 @@ export class DispensationService {
     @InjectRepository(Ordonnance) private readonly ordonnanceRepo: Repository<Ordonnance>,
     private readonly dataSource: DataSource,
     private readonly eventEmitter: EventEmitter2,
+    @InjectRepository(Patient)
+    private readonly patientRepo: Repository<Patient>,
+    @Optional()
+    @Inject(forwardRef(() => FacturationService))
+    private readonly facturationService?: FacturationService,
   ) {}
 
   async create(dto: CreateDispensationDto, userId: number, membershipId: string): Promise<Dispensation> {
@@ -42,23 +49,45 @@ export class DispensationService {
       patientId: dto.patientId, ordonnanceId: dto.ordonnanceId, consultationId: dto.consultationId,
       hospitalizationId: dto.hospitalizationId, userId, dateDispensation: new Date(),
       statut: StatutDispensation.EN_ATTENTE, notes: dto.notes, lignes,
+      nomClient: dto.nomClient, telephoneClient: dto.telephoneClient,
     });
     const saved = await this.dispensationRepo.save(d);
 
-    try {
-      this.eventEmitter.emit('dispensation.facturable', {
-        dispensationId: saved.id,
-        patientId: dto.patientId,
-        userId,
-        membershipId,
-        lignes: (saved.lignes || []).map((l) => ({
-          medicamentNom: l.medicament?.nom || `Medicament #${l.medicamentId}`,
-          quantite: l.quantiteDispensée || l.quantitePrescrite,
-          prixUnitaire: Number(l.prixUnitaire || 0),
-        })),
-      });
-    } catch (eventErr: any) {
-      this.logger.error(`Erreur emission evenement facturation dispensation: ${eventErr.message}`);
+    // ✅ Client externe : auto-créer un patient minimal
+    let effectivePatientId = saved.patientId;
+    if (!effectivePatientId && dto.nomClient) {
+      try {
+        const extPatient = new Patient();
+        extPatient.firstName = dto.nomClient;
+        extPatient.lastName = 'Externe';
+        extPatient.dateOfBirth = new Date('1900-01-01');
+        extPatient.phone = dto.telephoneClient;
+        extPatient.user = { id: userId } as any;
+        extPatient.status = PatientStatus.ACTIVE;
+        const savedPatient = await this.patientRepo.save(extPatient);
+        effectivePatientId = savedPatient.id;
+        saved.patientId = effectivePatientId;
+        await this.dispensationRepo.update(saved.id, { patientId: effectivePatientId });
+        this.logger.log(`Patient externe créé #${effectivePatientId} pour ${dto.nomClient}`);
+      } catch (err: any) {
+        this.logger.error(`Erreur création patient externe: ${err.message}`);
+      }
+    }
+
+    // ✅ Facturation automatique
+    if (this.facturationService) {
+      try {
+        await this.facturationService.genererFactureDispensation(
+          saved.id,
+          userId,
+          membershipId,
+          saved.consultationId || dto.consultationId,
+          saved.hospitalizationId || dto.hospitalizationId,
+        );
+        this.logger.log(`Facture générée pour dispensation #${saved.id}`);
+      } catch (billingErr: any) {
+        this.logger.error(`Erreur facturation dispensation #${saved.id}: ${billingErr.message}`);
+      }
     }
 
     return saved;
@@ -66,22 +95,32 @@ export class DispensationService {
 
   async dispenser(id: number, dto: DispenserDto, userId: number, membershipId: string): Promise<Dispensation> {
     return this.dataSource.transaction(async (manager) => {
-      const d = await manager.findOne(Dispensation, { where: { id, userId }, relations: ['lignes', 'lignes.medicament'] });
+      const d = await manager.findOne(Dispensation, { where: { id, userId }, relations: ['lignes', 'lignes.medicament', 'patient'] });
       if (!d) throw new NotFoundException('Dispensation non trouvée');
-      if (d.statut === StatutDispensation.COMPLETE) throw new Error('Déjà dispensée');
+      if (d.statut === StatutDispensation.COMPLETE) throw new BadRequestException('Déjà dispensée');
 
       for (const ligne of d.lignes || []) {
-        ligne.quantiteDispensée = ligne.quantitePrescrite;
+        const qteDto = (dto.lignes || []).find(ld => ld.ligneDispensationId === ligne.id);
+        const qteADispenser = qteDto?.quantiteDispensée || 0;
+        if (qteADispenser <= 0) continue;
+
+        const qteRestante = ligne.quantitePrescrite - (ligne.quantiteDispensée || 0);
+        if (qteADispenser > qteRestante) throw new BadRequestException(`Quantité dépasse le reste pour la ligne #${ligne.id}`);
+
+        ligne.quantiteDispensée = (ligne.quantiteDispensée || 0) + qteADispenser;
+        ligne.quantiteEnAttente = ligne.quantitePrescrite - ligne.quantiteDispensée;
         await manager.save(ligne);
 
         const stock = await manager.findOne(Stock, { where: { medicamentId: ligne.medicamentId, userId } });
-        if (stock) { stock.quantiteDisponible = Math.max(0, stock.quantiteDisponible - ligne.quantiteDispensée); await manager.save(stock); }
+        if (stock) { stock.quantiteDisponible = Math.max(0, stock.quantiteDisponible - qteADispenser); await manager.save(stock); }
       }
 
-      d.statut = StatutDispensation.COMPLETE;
+      const allComplete = (d.lignes || []).every(l => (l.quantiteDispensée || 0) >= l.quantitePrescrite);
+      const anyDone = (d.lignes || []).some(l => (l.quantiteDispensée || 0) > 0);
+      d.statut = allComplete ? StatutDispensation.COMPLETE : anyDone ? StatutDispensation.PARTIELLE : StatutDispensation.EN_ATTENTE;
       d.dispensateurMembershipId = membershipId;
       await manager.save(d);
-      this.logger.log(`Dispensation #${id} complétée`);
+      this.logger.log(`Dispensation #${id} : ${d.statut}`);
       return d;
     });
   }

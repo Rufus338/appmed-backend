@@ -75,6 +75,7 @@ export const ADMIN_ONLY_ROLES = [
  */
 export const ADMINISTRATIVE_ROLES = [
   StaffRole.ADMIN_HOPITAL,
+  StaffRole.SUPER_ADMIN,
   StaffRole.SECRETAIRE,
   StaffRole.RECEPTIONNISTE,
   StaffRole.CAISSIER,
@@ -91,6 +92,7 @@ export const ADMINISTRATIVE_ROLES = [
  */
 export const MEDICAL_DIRECTION_ROLES = [
   StaffRole.ADMIN_HOPITAL,
+  StaffRole.SUPER_ADMIN,
   StaffRole.MEDECIN_DIRECTEUR,
   StaffRole.MEDECIN_CHEF_SERVICE,
 ];
@@ -105,6 +107,7 @@ export const MEDICAL_DIRECTION_ROLES = [
  */
 export const ALL_MEDICAL_ROLES = [
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
   StaffRole.MEDECIN_CHEF_SERVICE,
   StaffRole.MEDECIN_SUPERVISEUR,
   StaffRole.MEDECIN_SIMPLE,
@@ -117,6 +120,7 @@ export const ALL_MEDICAL_ROLES = [
  */
 export const SENIOR_MEDICAL_ROLES = [
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
   StaffRole.MEDECIN_CHEF_SERVICE,
   StaffRole.MEDECIN_SUPERVISEUR,
   StaffRole.MEDECIN_SIMPLE,
@@ -128,6 +132,7 @@ export const SENIOR_MEDICAL_ROLES = [
  */
 export const MEDICAL_SUPERVISORY_ROLES = [
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
   StaffRole.MEDECIN_CHEF_SERVICE,
   StaffRole.MEDECIN_SUPERVISEUR,
 ];
@@ -151,6 +156,7 @@ export const JUNIOR_MEDICAL_ROLES = [
  */
 export const ALL_NURSING_ROLES = [
   StaffRole.INFIRMIER_CHEF,
+  StaffRole.SUPER_ADMIN,
   StaffRole.INFIRMIER_SUPERVISEUR,
   StaffRole.INFIRMIER_SIMPLE,
   StaffRole.INFIRMIER_STAGIAIRE,
@@ -162,6 +168,7 @@ export const ALL_NURSING_ROLES = [
  */
 export const SENIOR_NURSING_ROLES = [
   StaffRole.INFIRMIER_CHEF,
+  StaffRole.SUPER_ADMIN,
   StaffRole.INFIRMIER_SUPERVISEUR,
   StaffRole.INFIRMIER_SIMPLE,
 ];
@@ -172,6 +179,7 @@ export const SENIOR_NURSING_ROLES = [
  */
 export const NURSING_SUPERVISORY_ROLES = [
   StaffRole.INFIRMIER_CHEF,
+  StaffRole.SUPER_ADMIN,
   StaffRole.INFIRMIER_SUPERVISEUR,
 ];
 
@@ -191,12 +199,12 @@ export const JUNIOR_NURSING_ROLES = [
 /**
  * Pharmaciens (gestion des médicaments, dispensation, validation).
  */
-export const PHARMACY_ROLES = [StaffRole.PHARMACIEN];
+export const PHARMACY_ROLES = [StaffRole.PHARMACIEN, StaffRole.SUPER_ADMIN];
 
 /**
  * Laborantins (traitement des échantillons, rapports, validation).
  */
-export const LAB_ROLES = [StaffRole.LABORANTIN];
+export const LAB_ROLES = [StaffRole.LABORANTIN,StaffRole.SUPER_ADMIN];
 
 /**
  * Techniciens de labo (exécution, saisie, sans validation).
@@ -206,7 +214,7 @@ export const LAB_TECH_ROLES = [StaffRole.TECHNICIEN_LABO];
 /**
  * Tout le personnel de laboratoire.
  */
-export const ALL_LAB_ROLES = [StaffRole.LABORANTIN, StaffRole.TECHNICIEN_LABO];
+export const ALL_LAB_ROLES = [StaffRole.LABORANTIN, StaffRole.SUPER_ADMIN, StaffRole.TECHNICIEN_LABO];
 
 /**
  * Pharmaciens + Laborantins.
@@ -214,7 +222,7 @@ export const ALL_LAB_ROLES = [StaffRole.LABORANTIN, StaffRole.TECHNICIEN_LABO];
  */
 export const PHARMACY_AND_LAB_ROLES = [
   StaffRole.PHARMACIEN,
-  StaffRole.LABORANTIN,
+  StaffRole.SUPER_ADMIN,
 ];
 
 // ============================================
@@ -224,7 +232,7 @@ export const PHARMACY_AND_LAB_ROLES = [
 /**
  * Secrétaires (gestion administrative, rendez-vous, données patients).
  */
-export const SECRETARY_ROLES = [StaffRole.SECRETAIRE];
+export const SECRETARY_ROLES = [StaffRole.SECRETAIRE,StaffRole.SUPER_ADMIN,];
 
 // ============================================
 // 📖 LECTURES CLINIQUES (MULTI-RÔLES)
@@ -237,6 +245,7 @@ export const SECRETARY_ROLES = [StaffRole.SECRETAIRE];
  */
 export const CLINICAL_READ_ROLES = [
   // Admin & direction
+  StaffRole.SUPER_ADMIN,
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
 
@@ -277,6 +286,7 @@ export const CLINICAL_READ_ROLES = [
 export const CLINICAL_WRITE_ROLES = [
   // Direction (Médecin uniquement)
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 
   // Médecins seniors
   StaffRole.MEDECIN_CHEF_SERVICE,
@@ -301,6 +311,7 @@ export const CLINICAL_UPDATE_ROLES = [
   // Direction
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 
   // Médecins seniors
   StaffRole.MEDECIN_CHEF_SERVICE,
@@ -324,6 +335,7 @@ export const CLINICAL_UPDATE_ROLES = [
 export const CLINICAL_DELETE_ROLES = [
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 ];
 
 // ============================================
@@ -338,6 +350,7 @@ export const PATIENT_CREATE_ROLES = [
   // Admin & direction
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 
   // Médecins
   StaffRole.MEDECIN_CHEF_SERVICE,
@@ -367,6 +380,7 @@ export const PATIENT_UPDATE_ROLES = [
   // Admin & direction
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 
   // Médecins
   StaffRole.MEDECIN_CHEF_SERVICE,
@@ -389,6 +403,7 @@ export const PATIENT_UPDATE_ROLES = [
 export const PATIENT_DELETE_ROLES = [
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 ];
 
 /**
@@ -399,6 +414,7 @@ export const PATIENT_TRANSFER_ROLES = [
   // Admin & direction
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 
   // Médecins seniors
   StaffRole.MEDECIN_CHEF_SERVICE,
@@ -449,6 +465,7 @@ export const CONSULTATION_DELETE_ROLES = CLINICAL_DELETE_ROLES;
 export const PRESCRIPTION_CREATE_ROLES = [
   // Direction
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 
   // Médecins seniors
   StaffRole.MEDECIN_CHEF_SERVICE,
@@ -493,6 +510,7 @@ export const PRESCRIPTION_DELETE_ROLES = CLINICAL_DELETE_ROLES;
 export const EXAM_CREATE_ROLES = [
   // Direction
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 
   // Médecins
   StaffRole.MEDECIN_CHEF_SERVICE,
@@ -518,6 +536,7 @@ export const EXAM_READ_ROLES = CLINICAL_READ_ROLES;
 export const EXAM_UPDATE_ROLES = [
   // Direction
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 
   // Médecins
   StaffRole.MEDECIN_CHEF_SERVICE,
@@ -552,6 +571,7 @@ export const EXAM_DELETE_ROLES = CLINICAL_DELETE_ROLES;
 export const HOSPITALIZATION_CREATE_ROLES = [
   // Direction
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 
   // Médecins
   StaffRole.MEDECIN_CHEF_SERVICE,
@@ -572,6 +592,7 @@ export const HOSPITALIZATION_READ_ROLES = CLINICAL_READ_ROLES;
 export const HOSPITALIZATION_UPDATE_ROLES = [
   // Direction
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 
   // Médecins
   StaffRole.MEDECIN_CHEF_SERVICE,
@@ -838,6 +859,7 @@ export const BILLING_EXPORT_ROLES = [
 export const SUBSCRIPTION_READ_ROLES = [
   // Admin & direction
   StaffRole.ADMIN_HOPITAL,
+  StaffRole.SUPER_ADMIN,
   StaffRole.MEDECIN_DIRECTEUR,
   // Secrétaires
   StaffRole.SECRETAIRE,
@@ -859,6 +881,7 @@ export const SUBSCRIPTION_MANAGE_ROLES = [StaffRole.ADMIN_HOPITAL];
  */
 export const SCHEDULE_CREATE_ROLES = [
   StaffRole.ADMIN_HOPITAL,
+  StaffRole.SUPER_ADMIN,
   StaffRole.MEDECIN_DIRECTEUR,
   StaffRole.MEDECIN_CHEF_SERVICE,
   StaffRole.INFIRMIER_CHEF,
@@ -872,6 +895,7 @@ export const SCHEDULE_READ_ROLES = [
   // Admin & direction
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 
   // Médecins
   StaffRole.MEDECIN_CHEF_SERVICE,
@@ -893,6 +917,7 @@ export const SCHEDULE_READ_ROLES = [
  */
 export const SCHEDULE_UPDATE_ROLES = [
   StaffRole.ADMIN_HOPITAL,
+  StaffRole.SUPER_ADMIN,
   StaffRole.MEDECIN_DIRECTEUR,
   StaffRole.MEDECIN_CHEF_SERVICE,
   StaffRole.INFIRMIER_CHEF,
@@ -922,6 +947,7 @@ export const QUEUE_MANAGEMENT_ROLES = [
   // Admin & direction
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 
   // Médecins
   StaffRole.MEDECIN_CHEF_SERVICE,
@@ -948,6 +974,7 @@ export const QUEUE_MANAGEMENT_ROLES = [
 export const AUDIT_READ_ROLES = [
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 ];
 
 /**
@@ -957,6 +984,7 @@ export const AUDIT_READ_ROLES = [
 export const OBSERVABILITY_ROLES = [
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 ];
 
 /**
@@ -1169,6 +1197,7 @@ export const DEPARTMENT_READ_ROLES = CLINICAL_READ_ROLES;
  */
 export const ACTE_CHIRURGICAL_CREATE_ROLES = [
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
   StaffRole.MEDECIN_CHEF_SERVICE,
   StaffRole.MEDECIN_SUPERVISEUR,
   StaffRole.MEDECIN_SIMPLE,
@@ -1251,6 +1280,7 @@ export const STAFF_MESSAGING_ROLES = [...CLINICAL_READ_ROLES];
  */
 export const STAFF_MESSAGING_GROUP_CREATOR_ROLES = [
   StaffRole.ADMIN_HOPITAL,
+  StaffRole.SUPER_ADMIN,
   StaffRole.MEDECIN_DIRECTEUR,
   StaffRole.MEDECIN_CHEF_SERVICE,
   StaffRole.MEDECIN_SUPERVISEUR,
@@ -1282,6 +1312,7 @@ export const STAFF_MESSAGING_MODERATOR_ROLES = [
   StaffRole.MEDECIN_SUPERVISEUR,
   StaffRole.INFIRMIER_CHEF,
   StaffRole.INFIRMIER_SUPERVISEUR,
+  StaffRole.SUPER_ADMIN,
 ];
 
 // ============================================
@@ -1292,6 +1323,7 @@ export const IA_ACCESS_ROLES = [
   // Admin & direction
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 
   // Médecins seniors
   StaffRole.MEDECIN_CHEF_SERVICE,
@@ -1314,6 +1346,7 @@ export const DATA_EXPORT_ROLES = [
   // Admin & direction
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 
   // Médecins seniors
   StaffRole.MEDECIN_CHEF_SERVICE,
@@ -1363,6 +1396,7 @@ export const ALL_HOSPITAL_ROLES = [
   ...POLE_ADMINISTRATIF,
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.SUPER_ADMIN,
 ];
 
 // ============================================

@@ -43,6 +43,7 @@ export class FinancesEventListenerService {
         event.typeConsultation,
         event.userId,
         event.membershipId,
+        event.departmentId,
       );
       this.logger.log(`Facture creee pour consultation #${event.consultationId}`);
     } catch (err: any) {
@@ -169,6 +170,8 @@ export class FinancesEventListenerService {
         event.dispensationId,
         event.userId,
         event.membershipId,
+        event.consultationId,
+        event.hospitalizationId,
       );
       this.logger.log(`Facture creee pour dispensation #${event.dispensationId}`);
     } catch (err: any) {
@@ -216,6 +219,8 @@ export class FinancesEventListenerService {
         event.typeActe,
         event.userId,
         event.membershipId,
+        event.consultationId,
+        event.hospitalizationId,
       );
       this.logger.log(`Facture creee pour acte infirmier #${event.acteId}`);
     } catch (err: any) {

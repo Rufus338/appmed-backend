@@ -17,6 +17,7 @@ import { plainToInstance } from 'class-transformer';
 import PDFDocument from 'pdfkit';
 import { Parser as Json2csvParser } from 'json2csv';
 import { Consultation } from '../consultation/consultation.entity';
+import { Hospitalization } from '../hospitalization/hospitalization.entity';
 import { Patient } from '../patient/patient.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
@@ -45,6 +46,8 @@ export class OrdonnanceService {
     private readonly patientRepo: Repository<Patient>,
     @InjectRepository(StaffMembership)
     private readonly membershipRepo: Repository<StaffMembership>,
+    @InjectRepository(Hospitalization)
+    private readonly hospitalizationRepo: Repository<Hospitalization>,
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
     private readonly cursorPaginationService: CursorPaginationService,
     private readonly dashboardCacheService: DashboardCacheService,
@@ -178,7 +181,7 @@ export class OrdonnanceService {
     const mapped = items.map((o: any) =>
       this.attachPatientInfo({
         ...o,
-        origin: o.consultationId ? 'consultation' : 'hospitalisation',
+        origin: o.consultationId ? 'consultation' : o.hospitalizationId ? 'hospitalisation' : 'libre',
       }),
     );
 
@@ -238,6 +241,8 @@ export class OrdonnanceService {
       .leftJoinAndSelect('hp.user', 'huser')
       .leftJoinAndSelect('h.responsibleDoctorMembership', 'hdoc')
       .leftJoinAndSelect('hdoc.identity', 'hdocIdentity')
+      .leftJoinAndSelect('o.patient', 'directPatient')
+      .leftJoinAndSelect('o.dispensations', 'disp')
       .leftJoinAndSelect('o.createdByMembership', 'creatorMembership')
       .leftJoinAndSelect('creatorMembership.identity', 'creatorIdentity')
       .leftJoinAndSelect('creatorMembership.roles', 'creatorRoles')
@@ -273,7 +278,7 @@ export class OrdonnanceService {
       const mapped = result.data.map((o: any) =>
         this.attachPatientInfo({
           ...o,
-          origin: o.consultationId ? 'consultation' : 'hospitalisation',
+          origin: o.consultationId ? 'consultation' : o.hospitalizationId ? 'hospitalisation' : 'libre',
         }),
       );
 
@@ -301,7 +306,7 @@ export class OrdonnanceService {
       const mapped = items.map((o: any) =>
         this.attachPatientInfo({
           ...o,
-          origin: o.consultationId ? 'consultation' : 'hospitalisation',
+          origin: o.consultationId ? 'consultation' : o.hospitalizationId ? 'hospitalisation' : 'libre',
         }),
       );
 
@@ -577,63 +582,58 @@ export class OrdonnanceService {
     membership: StaffMembership,
     userId: number,
   ): Promise<OrdonnanceResponseDto> {
-    // ✅ SÉCURITÉ: Vérifier que la consultation appartient au tenant
-    const { consultationId, ...rest } = createDto as any;
+    const { consultationId, patientId: dtoPatientId, hospitalizationId, ...rest } = createDto as any;
+
+    let resolvedPatientId = dtoPatientId || undefined;
 
     if (consultationId) {
       const consultation = await this.consultationRepo.findOne({
-        where: {
-          id: consultationId,
-          user: { id: userId }, // ✅ Isolation tenant stricte
-        },
-        relations: ['user', 'department'],
+        where: { id: consultationId, user: { id: userId } },
+        relations: ['user', 'department', 'patient'],
       });
+      if (!consultation) throw new NotFoundException('Consultation non trouvée ou accès refusé');
+      assertDepartmentAccess(membership, consultation.departmentId, `la consultation ${consultationId}`);
+      if (!resolvedPatientId && consultation.patient) resolvedPatientId = consultation.patient.id;
+    }
 
-      if (!consultation) {
-        throw new NotFoundException('Consultation non trouvée ou accès refusé');
-      }
-
-      assertDepartmentAccess(
-        membership,
-        consultation.departmentId,
-        `la consultation ${consultationId}`,
-      );
+    // ✅ Résoudre patientId depuis l'hospitalisation si nécessaire
+    if (hospitalizationId && !resolvedPatientId) {
+      const hosp = await this.hospitalizationRepo.findOne({
+        where: { id: hospitalizationId, user: { id: userId } },
+        relations: ['patient'],
+      });
+      if (hosp?.patient) resolvedPatientId = hosp.patient.id;
     }
 
     const ordonnance = this.ordonnanceRepo.create({
       ...rest,
-      consultation: { id: consultationId } as any,
+      consultation: consultationId ? ({ id: consultationId } as any) : undefined,
+      hospitalization: hospitalizationId ? ({ id: hospitalizationId } as any) : undefined,
+      patient: resolvedPatientId ? ({ id: resolvedPatientId } as any) : undefined,
       userId,
-      // ✅ SÉCURITÉ CRÉATEUR-ONLY: Enregistrer le créateur
       createdByMembershipId: membership.id,
     } as any);
-    const saved = (await this.ordonnanceRepo.save(
-      ordonnance,
-    )) as unknown as Ordonnance;
+
+    const saved = (await this.ordonnanceRepo.save(ordonnance)) as unknown as Ordonnance;
     const reloaded = await this.ordonnanceRepo.findOne({
       where: { id: saved.id },
       relations: [
-        'consultation',
-        'consultation.patient',
-        'hospitalization',
-        'hospitalization.patient',
-        'hospitalizationFollowUp',
-        'hospitalizationFollowUp.hospitalization',
-        'hospitalizationFollowUp.hospitalization.patient',
+        'patient',
+        'consultation', 'consultation.patient',
+        'hospitalization', 'hospitalization.patient',
+        'hospitalizationFollowUp', 'hospitalizationFollowUp.hospitalization', 'hospitalizationFollowUp.hospitalization.patient',
       ],
     });
+
+    const origin = consultationId ? 'consultation' : hospitalizationId ? 'hospitalisation' : 'libre';
     const dto = plainToInstance(
       OrdonnanceResponseDto,
-      this.attachPatientInfo({ ...reloaded, origin: 'consultation' }),
-      {
-        excludeExtraneousValues: true,
-      },
+      this.attachPatientInfo({ ...reloaded, origin }),
+      { excludeExtraneousValues: true },
     ) as unknown as OrdonnanceResponseDto | OrdonnanceResponseDto[];
 
-    // ✅ Invalider le cache du dashboard après création
     await this.bumpUserCacheVersion(userId);
     await this.dashboardCacheService.invalidateDashboardCache(userId);
-
     return (Array.isArray(dto) ? dto[0] : dto) as OrdonnanceResponseDto;
   }
 
@@ -911,12 +911,13 @@ export class OrdonnanceService {
   }
 
   private attachPatientInfo(ordonnance: any) {
+    // ✅ v5.8.2 : Vérifier d'abord le patient direct (ordonnances libres)
     const patient =
+      ordonnance?.patient ||
       ordonnance?.consultation?.patient ||
       ordonnance?.hospitalization?.patient ||
       ordonnance?.hospitalisation?.patient ||
-      ordonnance?.hospitalizationFollowUp?.hospitalization?.patient ||
-      ordonnance?.patient;
+      ordonnance?.hospitalizationFollowUp?.hospitalization?.patient;
 
     const patientId = patient?.id ?? ordonnance?.patientId ?? null;
     const patientFirstName = patient?.firstName ?? patient?.prenom ?? null;
@@ -964,6 +965,26 @@ export class OrdonnanceService {
       ordonnance?.hospitalization?.patient?.user?.legalName ||
       null;
 
+    // ✅ v5.8.2 : Calculer le statut de dispensation
+    let statutDispensation: 'NON_DISPENSEE' | 'PARTIELLEMENT' | 'TOTALEMENT' | null = null;
+    const dispensations = ordonnance?.dispensations || [];
+    if (dispensations.length > 0) {
+      const quantitePrescrite = (ordonnance?.medicaments || [])
+        .reduce((sum: number, m: any) => sum + (m.quantite || 1), 0);
+      const quantiteDispensee = dispensations.reduce((sum: number, d: any) => {
+        return sum + (d.lignes || []).reduce((s: number, l: any) => s + (l.quantiteDispensée || 0), 0);
+      }, 0);
+      if (quantiteDispensee >= quantitePrescrite) {
+        statutDispensation = 'TOTALEMENT';
+      } else if (quantiteDispensee > 0) {
+        statutDispensation = 'PARTIELLEMENT';
+      } else {
+        statutDispensation = 'NON_DISPENSEE';
+      }
+    } else {
+      statutDispensation = 'NON_DISPENSEE';
+    }
+
     return {
       ...ordonnance,
       patientId,
@@ -975,6 +996,7 @@ export class OrdonnanceService {
       prescriberMembershipId:
         prescriberMembership?.id || ordonnance?.createdByMembershipId || null,
       structureName,
+      statutDispensation,
     };
   }
 

@@ -53,7 +53,15 @@ export class CreateDispensationDto {
   @IsString()
   notes?: string;
 
-  /** Ordonnance externe (hors système Mediqora) */
+  @IsOptional()
+  @IsString()
+  nomClient?: string;
+
+  @IsOptional()
+  @IsString()
+  telephoneClient?: string;
+
+  /** Ordonnance externe */
   @IsOptional()
   @IsBoolean()
   estOrdonnanceExterne?: boolean;

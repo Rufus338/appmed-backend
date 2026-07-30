@@ -637,14 +637,15 @@ export class PharmacieService {
     userId: number,
     staffMembershipId: string,
   ): Promise<Dispensation> {
-    // ✅ Vérification du paiement AVANT dispensation
     const dispensation = await this.dispensationRepo.findOne({
       where: { id, userId },
       relations: ['lignes', 'lignes.medicament'],
     });
     if (!dispensation) throw new NotFoundException('Dispensation non trouvée');
+    if (dispensation.statut === StatutDispensation.COMPLETE)
+      throw new BadRequestException('Cette dispensation est déjà complète');
 
-    // ✅ Vérification ligne par ligne du paiement
+    // ✅ v5.8.3 : Récupérer la facture et déterminer quelles lignes sont payées
     const lignesFacture = await this.ligneFactureRepo
       .createQueryBuilder('l')
       .leftJoinAndSelect('l.facture', 'f')
@@ -653,64 +654,59 @@ export class PharmacieService {
       .andWhere('f.userId = :userId', { userId })
       .getMany();
 
-    const paiementsValides = lignesFacture.length > 0
-      ? await this.paiementRepo.find({ where: { userId, statut: StatutPaiement.VALIDE } })
-      : [];
+    const facture = lignesFacture.length > 0 ? (lignesFacture[0] as any).facture : null;
+    const montantPayeTotal = facture ? Number((facture as any).montantPaye || 0) : 0;
 
-    // Construire une map { ligneDispensationId → estPaye }
-    const lignesPayeesMap = new Map<number, boolean>();
-    for (const ligneFacture of lignesFacture) {
-      const montantLigne = Number(ligneFacture.montantTTC || 0);
-      if (montantLigne <= 0) continue;
-      const totalPaye = paiementsValides
-        .filter((p) => (p.ligneFactureId && p.ligneFactureId === ligneFacture.id) || !p.ligneFactureId)
-        .reduce((s, p) => s + Number(p.montant || 0), 0);
-      const estPayee = totalPaye >= montantLigne || Number(ligneFacture.facture?.montantRestant || -1) === 0;
+    if (montantPayeTotal <= 0) {
+      throw new BadRequestException(
+        'Aucun paiement enregistré. Veuillez d\'abord régler la facture.',
+      );
+    }
+
+    // ✅ v5.8.3 : Matching par paiement ligne par ligne
+    const paiements = facture ? (facture as any).paiements || [] : [];
+    const paiementsSansLigne = paiements.filter((p: any) => p.statut === 'VALIDE' && !p.ligneFactureId);
+    const paiementsAvecLigne = paiements.filter((p: any) => p.statut === 'VALIDE' && p.ligneFactureId);
+
+    // Si un paiement global a été fait (sans ligne ciblée), toutes les lignes sont éligibles
+    const lignesDispensationPayees = new Set<number>();
+    const paiementGlobal = paiementsSansLigne.length > 0;
+
+    for (const lf of lignesFacture) {
+      let estPayee = paiementGlobal;
+      if (!estPayee) {
+        // Vérifier si un paiement cible spécifiquement cette ligne
+        estPayee = paiementsAvecLigne.some((p: any) => p.ligneFactureId === lf.id);
+      }
       if (estPayee) {
-        // LigneFacture peut ne pas avoir de lien direct vers LigneDispensation
-        // On marque toute la dispensation comme partiellement autorisée
-        lignesPayeesMap.set(-1, true); // flag global : au moins une ligne est payée
+        const ldId = (lf as any).ligneDispensationId;
+        if (ldId != null) lignesDispensationPayees.add(ldId);
       }
     }
 
-    // Vérifier chaque ligne que le pharmacien veut dispenser
-    for (const ligneDto of dto.lignes || []) {
-      const ligneDisp = dispensation.lignes.find((l) => l.id === ligneDto.ligneDispensationId);
-      if (!ligneDisp) continue;
-      
-      // Vérifier le paiement : tant qu'une ligne de la facture est impayée,
-      // on bloque sauf si c'est déjà marqué comme payé
-      const estGlobalePayee = lignesPayeesMap.get(-1) === true;
-      const factureEntierePayee = lignesFacture.every((lf) => {
-        const mL = Number(lf.montantTTC || 0);
-        if (mL <= 0) return true;
-        const tP = paiementsValides
-          .filter((p) => !p.ligneFactureId || p.ligneFactureId === lf.id)
-          .reduce((s, p) => s + Number(p.montant || 0), 0);
-        return tP >= mL;
-      });
-      
-      if (!estGlobalePayee && !factureEntierePayee) {
-        throw new BadRequestException(
-          `Paiement requis pour le medicament concerne. Veuillez d'abord regler la facture.`,
-        );
-      }
+    // Filtrer les lignes du DTO : ne garder que celles qui sont payées
+    const lignesValides = (dto.lignes || []).filter((ligneDto) =>
+      lignesDispensationPayees.has(ligneDto.ligneDispensationId),
+    );
+
+    if (lignesValides.length === 0) {
+      throw new BadRequestException(
+        'Les médicaments sélectionnés ne correspondent à aucune ligne payée de la facture.',
+      );
+    }
+
+    if (lignesValides.length < (dto.lignes || []).length) {
+      this.logger.warn(
+        `Dispensation #${id} : ${dto.lignes.length - lignesValides.length} ligne(s) ignorée(s) — non payée(s)`
+      );
     }
 
     const saved = await this.dataSource.transaction(async (manager) => {
-
-      // Vérifier que la dispensation n'est pas déjà complète
-      if (dispensation.statut === StatutDispensation.COMPLETE) {
-        throw new BadRequestException('Cette dispensation est déjà complète');
-      }
-
-      // Vérifier qu'il y a au moins une ligne à dispenser
-      if (!dto.lignes || dto.lignes.length === 0) {
+      if (!lignesValides || lignesValides.length === 0) {
         throw new BadRequestException('Aucune ligne à dispenser');
       }
 
       let dispensationComplete = true;
-      let dispensationPartielle = false;
       let lignesTraitees = 0;
 
       // Créer une sortie de stock
@@ -724,8 +720,8 @@ export class PharmacieService {
         lignes: [],
       });
 
-      // Traiter chaque ligne
-      for (const ligneDto of dto.lignes) {
+      // Traiter chaque ligne valide (payée)
+      for (const ligneDto of lignesValides) {
         // Valider la quantité
         if (!ligneDto.quantiteDispensée || ligneDto.quantiteDispensée <= 0) {
           throw new BadRequestException(
@@ -814,7 +810,6 @@ export class PharmacieService {
         // Vérifier si la dispensation est complète pour cette ligne
         if (ligne.quantiteDispensée < ligne.quantitePrescrite) {
           dispensationComplete = false;
-          dispensationPartielle = true;
         }
 
         // Récupérer le prix du médicament
@@ -860,10 +855,16 @@ export class PharmacieService {
         await manager.save(sortie);
       }
 
-      // Mettre à jour le statut de la dispensation
-      if (dispensationComplete) {
+      // ✅ Relire toutes les lignes pour le statut global (inclut lignes non payées)
+      const allLignes = await manager.find(LigneDispensation, { where: { dispensationId: id } });
+      const toutComplete = allLignes.every(l => (l.quantiteDispensée || 0) >= (l.quantitePrescrite || 0));
+      const rienDispense = allLignes.every(l => (l.quantiteDispensée || 0) === 0);
+
+      if (toutComplete) {
         dispensation.statut = StatutDispensation.COMPLETE;
-      } else if (dispensationPartielle) {
+      } else if (rienDispense) {
+        dispensation.statut = StatutDispensation.EN_ATTENTE;
+      } else {
         dispensation.statut = StatutDispensation.PARTIELLE;
       }
 
@@ -1459,6 +1460,25 @@ export class PharmacieService {
 
       await this.dispensationRepo.save(dispensation);
       await this.bumpUserCacheVersion(event.userId);
+
+      // ✅ Événement de facturation
+      try {
+        this.eventEmitter.emit('dispensation.facturable', {
+          dispensationId: dispensation.id,
+          patientId: event.patientId,
+          userId: event.userId,
+          membershipId: null, // Pas de membershipId pour l'auto-dispensation
+          consultationId: event.consultationId,
+          hospitalizationId: event.hospitalizationId,
+          lignes: (dispensation.lignes || []).map((l) => ({
+            medicamentNom: `Médicament #${l.medicamentId}`,
+            quantite: l.quantitePrescrite || l.quantiteEnAttente || 1,
+            prixUnitaire: Number(l.prixUnitaire || 0),
+          })),
+        });
+      } catch (eventErr: any) {
+        this.logger.error(`Erreur émission événement facturation auto-dispensation: ${eventErr.message}`);
+      }
 
       this.logger.log(
         `✅ Dispensation auto-créée #${dispensation.id} pour ordonnance #${event.ordonnanceId} (${event.medicaments.length} lignes)`,

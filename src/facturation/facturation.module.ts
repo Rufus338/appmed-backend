@@ -24,8 +24,10 @@ import { ExerciceComptable, PlanComptable, EcritureComptable, TauxChange } from 
 import { PackageMedical, PackageMedicalLigne } from './package-medical.entity';
 import { CompteFinancier } from './compte-financier.entity';
 import { Dispensation } from '../pharmacie/dispensation.entity';
+import { LigneDispensation } from '../pharmacie/ligne-dispensation.entity';
 import { Consultation } from '../consultation/consultation.entity';
 import { Hospitalization } from '../hospitalization/hospitalization.entity';
+import { Department } from '../department/department.entity';
 import { StaffModule } from '../staff/staff.module';
 import { SecurityModule } from '../security/security.module';
 import { AuditModule } from '../audit/audit.module';
@@ -58,8 +60,10 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
       EcritureComptable,
       TauxChange,
       Dispensation,
+      LigneDispensation,
       Consultation,
       Hospitalization,
+      Department,
       Identity,
       StaffMembership,
     ]),

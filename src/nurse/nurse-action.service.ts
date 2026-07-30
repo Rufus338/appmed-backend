@@ -13,6 +13,7 @@ import {
   NurseActionStatus,
   NurseActionType,
   NurseActionPriority,
+  ContexteActe,
 } from './nurse-action.entity';
 import { CreateNurseActionDto } from './dto/create-nurse-action.dto';
 import { UpdateNurseActionDto } from './dto/update-nurse-action.dto';
@@ -51,6 +52,7 @@ export class NurseActionService extends BaseService<NurseAction> {
         id: createDto.patientId,
         user: { publicId: membership.structureId },
       },
+      relations: ['user'],
     });
     if (!patient) {
       throw new NotFoundException(
@@ -63,6 +65,19 @@ export class NurseActionService extends BaseService<NurseAction> {
     if (!this.canCreateAction(membership)) {
       throw new ForbiddenException(
         'Rôle insuffisant pour créer des actions infirmières',
+      );
+    }
+
+    // ✅ v5.8.0 : Validation du contexte
+    const contexte = createDto.contexte ?? ContexteActe.LIBRE;
+    if (contexte === ContexteActe.CONSULTATION && !createDto.consultationId) {
+      throw new BadRequestException(
+        'consultationId est requis quand le contexte est CONSULTATION',
+      );
+    }
+    if (contexte === ContexteActe.HOSPITALISATION && !createDto.hospitalizationId) {
+      throw new BadRequestException(
+        'hospitalizationId est requis quand le contexte est HOSPITALISATION',
       );
     }
 
@@ -102,11 +117,12 @@ export class NurseActionService extends BaseService<NurseAction> {
       this.eventEmitter.emit('acte-infirmier.facturable', {
         acteId: savedAction.id,
         patientId: savedAction.patientId || createDto.patientId,
-        typeActe: savedAction.typeAction,  // ✅ Le vrai type d'acte (INJECTION, WOUND_CARE, etc.)
-        userId: (membership as any).userId || 0,
+        typeActe: savedAction.typeAction,
+        userId: patient.user?.id || 0,
         membershipId: membership.id,
-        consultationId: (savedAction as any).consultationId,
-        hospitalizationId: (savedAction as any).hospitalizationId,
+        contexte: savedAction.contexte || createDto.contexte,
+        consultationId: savedAction.consultationId || createDto.consultationId,
+        hospitalizationId: savedAction.hospitalizationId || createDto.hospitalizationId,
       });
     } catch (eventErr: any) {
       this.logger.error(`Erreur emission evenement facturation acte infirmier: ${eventErr.message}`);
@@ -138,6 +154,7 @@ export class NurseActionService extends BaseService<NurseAction> {
         id: In(patientIds),
         user: { publicId: membership.structureId },
       },
+      relations: ['user'],
     });
     const patientMap = new Map(patients.map((p) => [p.id, p]));
 
@@ -165,14 +182,17 @@ export class NurseActionService extends BaseService<NurseAction> {
     // ✅ Événements de facturation automatique pour chaque acte du batch
     for (const savedAction of savedActions) {
       try {
+        const batchPatient = patientMap.get(savedAction.patientId);
+        const batchUserId = batchPatient?.user?.id || 0;
         this.eventEmitter.emit('acte-infirmier.facturable', {
           acteId: savedAction.id,
           patientId: savedAction.patientId,
           typeActe: savedAction.typeAction,
-          userId: (membership as any).userId || 0,
+          userId: batchUserId,
           membershipId: membership.id,
-          consultationId: (savedAction as any).consultationId,
-          hospitalizationId: (savedAction as any).hospitalizationId,
+          contexte: savedAction.contexte,
+          consultationId: savedAction.consultationId,
+          hospitalizationId: savedAction.hospitalizationId,
         });
       } catch (eventErr: any) {
         this.logger.error(`Erreur emission evenement facturation batch acte #${savedAction.id}: ${eventErr.message}`);
@@ -557,8 +577,8 @@ export class NurseActionService extends BaseService<NurseAction> {
 
     // Logique de détermination automatique de la priorité
     if (
-      dto.typeAction === NurseActionType.INJECTION ||
-      dto.typeAction === NurseActionType.MEDICATION_ADMIN
+      dto.typeAction === NurseActionType.MEDICATION_ADMIN ||
+      dto.typeAction === NurseActionType.CATHETER_DEVICE
     ) {
       return NurseActionPriority.HIGH;
     }
@@ -591,6 +611,7 @@ export class NurseActionService extends BaseService<NurseAction> {
   private canCreateAction(membership: StaffMembership): boolean {
     const roles = Array.isArray(membership.roles) ? membership.roles : [];
     const allowed = new Set<string>([
+      StaffRole.SUPER_ADMIN,
       StaffRole.ADMIN_HOPITAL,
       StaffRole.MEDECIN_DIRECTEUR,
       StaffRole.MEDECIN_CHEF_SERVICE,
@@ -599,6 +620,7 @@ export class NurseActionService extends BaseService<NurseAction> {
       StaffRole.INFIRMIER_CHEF,
       StaffRole.INFIRMIER_SUPERVISEUR,
       StaffRole.INFIRMIER_SIMPLE,
+      StaffRole.AIDE_SOIGNANT,
     ]);
     return roles.some((r) => allowed.has(r.role));
   }

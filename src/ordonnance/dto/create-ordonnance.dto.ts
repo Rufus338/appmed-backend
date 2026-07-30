@@ -14,6 +14,10 @@ export class CreateOrdonnanceDto {
   @IsNumber()
   consultationId?: number;
 
+  @IsOptional()
+  @IsNumber()
+  patientId?: number;
+
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => MedicamentDto)

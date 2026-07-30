@@ -21,6 +21,7 @@ export class ConsultationFacturableEvent {
     public readonly userId: number,
     public readonly membershipId: string,
     public readonly dateConsultation: Date = new Date(),
+    public readonly departmentId?: number,
   ) {}
 }
 
@@ -102,7 +103,9 @@ export class DispensationFacturableEvent {
     public readonly patientId: number,
     public readonly userId: number,
     public readonly membershipId: string,
-    public readonly lignes: Array<{
+    public readonly consultationId?: number,
+    public readonly hospitalizationId?: number,
+    public readonly lignes?: Array<{
       medicamentNom: string;
       quantite: number;
       prixUnitaire: number;
@@ -139,6 +142,7 @@ export class ActeInfirmierFacturableEvent {
     public readonly typeActe: string,
     public readonly userId: number,
     public readonly membershipId: string,
+    public readonly contexte?: string,
     public readonly consultationId?: number,
     public readonly hospitalizationId?: number,
   ) {}

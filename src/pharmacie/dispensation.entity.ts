@@ -97,6 +97,14 @@ export class Dispensation {
   @Column({ type: 'text', nullable: true })
   notes?: string;
 
+  /** Client externe (nom pour les patients sans dossier) */
+  @Column({ name: 'nom_client', type: 'varchar', length: 200, nullable: true })
+  nomClient?: string;
+
+  /** Téléphone du client externe */
+  @Column({ name: 'telephone_client', type: 'varchar', length: 30, nullable: true })
+  telephoneClient?: string;
+
   /** Ordonnance externe (hors système Mediqora) */
   @Column({ name: 'est_ordonnance_externe', type: 'boolean', default: false })
   estOrdonnanceExterne!: boolean;

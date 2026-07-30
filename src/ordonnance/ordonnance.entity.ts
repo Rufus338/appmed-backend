@@ -3,6 +3,7 @@ import {
   PrimaryGeneratedColumn,
   Column,
   ManyToOne,
+  OneToMany,
   CreateDateColumn,
   UpdateDateColumn,
   JoinColumn,
@@ -11,6 +12,7 @@ import {
 import { Consultation } from '../consultation/consultation.entity';
 import { Hospitalization } from '../hospitalization/hospitalization.entity';
 import { HospitalizationFollowUp } from '../hospitalization/hospitalization-followup.entity';
+import { Patient } from '../patient/patient.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { User } from '../user/user.entity';
 
@@ -68,6 +70,13 @@ export class Ordonnance {
   @Column({ name: 'hospitalizationId', nullable: true })
   hospitalizationId?: number;
 
+  @ManyToOne(() => Patient, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'patientId' })
+  patient?: Patient;
+
+  @Column({ name: 'patientId', nullable: true })
+  patientId?: number;
+
   @ManyToOne(
     () => HospitalizationFollowUp,
     (followUp: HospitalizationFollowUp) => followUp.ordonnances,
@@ -120,6 +129,9 @@ export class Ordonnance {
 
   @Column({ type: 'varchar', length: 255, nullable: true })
   sourceExterne?: string;
+
+  @OneToMany('Dispensation', 'ordonnance')
+  dispensations?: any[];
 
   @UpdateDateColumn()
   updatedAt!: Date;

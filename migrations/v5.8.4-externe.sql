@@ -1,0 +1,2 @@
+ALTER TABLE dispensation ADD COLUMN IF NOT EXISTS nom_client VARCHAR(200);
+ALTER TABLE dispensation ADD COLUMN IF NOT EXISTS telephone_client VARCHAR(30);

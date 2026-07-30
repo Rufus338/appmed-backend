@@ -1,12 +1,28 @@
 # Module Finances & Facturation — Documentation fonctionnelle
 
-> Version : 5.7.1  
+> Version : 5.7.2  
 > Date : 30 juillet 2026  
 > Projet : Mediqora SIH — Niveau Enterprise
 
 ---
 
 ## 0. Journal d'avancement
+
+### v5.7.2 — Facturation auto des consultations à la création, tarif par département (30 juillet 2026)
+
+| # | Changement | Fichier | Niveau |
+|---|-----------|---------|--------|
+| 74 | **Facturation auto à la création** : la facture (BROUILLON) est générée automatiquement lors de `POST /consultations`, plus uniquement à la validation | `consultation.service.ts` | 🔴 Évolution |
+| 75 | **Tarif par département** : `genererFactureDepuisConsultation()` résout le tarif via `serviceConcerne = department.name` — `CONSULTATION_SPECIALISEE` d'abord, puis `CONSULTATION_GENERALE` | `facturation.service.ts` | 🔴 Évolution |
+| 76 | **Événement enrichi** : `ConsultationFacturableEvent` inclut désormais `departmentId` pour la résolution du tarif | `finances.events.ts` | 🟡 Évolution |
+| 77 | **Listener mis à jour** : passage du `departmentId` à `genererFactureDepuisConsultation()` | `finances-event-listener.service.ts` | 🟢 Correction |
+| 78 | **Idempotence renforcée** : vérification anti-doublon avant création — retourne la facture existante si déjà présente | `facturation.service.ts` | 🔴 Critique |
+| 79 | **Erreur catalogue manquant** : `NotFoundException` explicite si aucun tarif n'est configuré pour le département + warning dans la réponse | `facturation.service.ts` | 🟡 UX |
+| 80 | **Tests d'intégration** : 7 scénarios (générale, spécialisée, idempotence, update, erreur, fallback, sans département) | `consultation-billing.integration.spec.ts` | 🟢 Tests |
+| 81 | **Fix dépendance circulaire** : remplacé appel direct `FacturationService` par événement `EventEmitter2` (`consultation.facturable`) dans `create()` — évite la circularité `ConsultationModule ↔ FacturationModule` | `consultation.service.ts`, `consultation.module.ts` | 🔴 BugFix |
+| 82 | **RBAC CLINICAL_READ** : `SUPER_ADMIN` ajouté dans les rôles de lecture clinique (backend) — cohérence avec le bypass du guard | `role-groups.ts` (backend) | 🟡 Permissions |
+| 83 | **RBAC BILLING frontend** : `CAISSIER`, `COMPTABLE`, `RECEPTIONNISTE` ajoutés dans `BILLING_CREATE_ROLES` et `BILLING_READ_ROLES` — synchronisation exacte avec le backend | `roleGroups.ts` (frontend) | 🟡 Permissions |
+| 84 | **UX TarifsManager** : dropdown département filtré automatiquement selon le type de tarif (CONSULTATION/BOTH uniquement) + désactivé pour les autres types | `TarifsManager.tsx` | 🟢 UX |
 
 ### v5.7.1 — Comptabilité assurances, corrections cautions, paiements partiels (29 juillet 2026)
 
@@ -36,8 +52,8 @@
 #### 10 workflows vérifiés
 | Workflow | Facture auto | Anti-doublon | Paiement requis | Statut |
 |----------|-------------|--------------|-----------------|--------|
-| Consultation → Facturation | ✅ `genererFactureDepuisConsultation` | ✅ v5.7.0 | ❌ (BROUILLON) | ✅ |
-| Suivi consultation → Facturation | ✅ idem | ✅ v5.7.0 | ❌ | ✅ |
+| Consultation → Facturation | ✅ `genererFactureDepuisConsultation` (auto à la création) | ✅ v5.7.2 | ❌ (BROUILLON) | ✅ |
+| Suivi consultation → Facturation | ✅ idem (auto à la création) | ✅ v5.7.2 | ❌ | ✅ |
 | Hospitalisation → Facturation | ✅ `genererFactureDepuisHospitalisation` | ✅ v5.7.0 | ❌ | ✅ |
 | Journée hospitalisation → Facturation | ✅ `genererFactureJourHospitalisation` | ✅ v5.7.0 | ❌ | ✅ |
 | Suivi hospitalisation → Facturation | ✅ `genererFactureDepuisSuiviHospitalisation` | ✅ v5.7.0 | ❌ | ✅ |
@@ -63,18 +79,29 @@
 | Paiement partiel | Net − Payé > 0 → statut PARTIELLE | ✅ |
 | Paiement multiple | Sum des paiements VALIDES | ✅ |
 
-#### RBAC — 9 rôles vérifiés ✅
+#### RBAC — 19 rôles vérifiés ✅
 
-| Rôle | Créer facture | Lire facture | Valider | Supprimer | Cautions | Rapports | Refund |
-|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| SUPER_ADMIN | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| ADMIN_HOPITAL | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| MEDECIN_DIRECTEUR | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
-| CAISSIER | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ |
-| COMPTABLE | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ |
-| PHARMACIEN | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| RECEPTIONNISTE | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| SECRETAIRE | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Rôle | Créer facture | Lire facture | Valider | Supprimer | Cautions | Rapports | Refund | Consultation (read) |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| SUPER_ADMIN | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| ADMIN_HOPITAL | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| MEDECIN_DIRECTEUR | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ | ✅ |
+| MEDECIN_CHEF_SERVICE | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| MEDECIN_SUPERVISEUR | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| MEDECIN_SIMPLE | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| MEDECIN_STAGIAIRE | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| INFIRMIER_CHEF | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| INFIRMIER_SUPERVISEUR | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| INFIRMIER_SIMPLE | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| INFIRMIER_STAGIAIRE | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| AIDE_SOIGNANT | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| PHARMACIEN | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| LABORANTIN | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| TECHNICIEN_LABO | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| SECRETAIRE | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| RECEPTIONNISTE | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
+| CAISSIER | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ | ✅ |
+| COMPTABLE | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ |
 
 #### Performance — Vérifiée ✅
 
@@ -368,9 +395,31 @@ Aucun autre module metier ne gere directement les paiements.
 
 ---
 
-## 3. Workflows metier
+## 3. Workflows metier — v5.7.2 (mise à jour 30/07/2026)
 
-### 3.1 Creation d'une facture
+### 3.0 Consultation → Facturation automatique (NOUVEAU)
+
+```
+POST /consultations { patientId, medecinMembershipId, departmentId, ... }
+  → [ConsultationService.create()]
+    → Sauvegarde consultation + quota
+    → emit('consultation.facturable', { consultationId, patientId, departmentId, ... })
+    → [FinancesEventListenerService.handleConsultationFacturable()]
+      → [FacturationService.genererFactureDepuisConsultation()]
+        → Verifie idempotence (checkFactureExistante)
+        → Resolution tarif :
+           1. CONSULTATION_SPECIALISEE + serviceConcerne = department.name
+           2. CONSULTATION_GENERALE + serviceConcerne = department.name
+           3. Fallback CONSULTATION_GENERALE (sans serviceConcerne)
+           4. NotFoundException si aucun tarif trouve
+        → Creation facture BROUILLON + ligne facture
+    → Retour consultation creee
+```
+
+**Pourquoi un evenement et pas un appel direct ?**
+Pour eviter la dependance circulaire `ConsultationModule ↔ FacturationModule`. L'evenement est le meme pattern utilise pour les autres modules (hospitalisation, examens, pharmacie, actes chirurgicaux).
+
+### 3.1 Creation d'une facture (manuelle)
 
 ```
 [Module metier] → evenement → [FinancesEventListener] 

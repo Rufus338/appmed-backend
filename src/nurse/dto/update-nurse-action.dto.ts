@@ -33,4 +33,12 @@ export class UpdateNurseActionDto extends PartialType(CreateNurseActionDto) {
   @IsOptional()
   @IsDateString()
   followUpDate?: string;
+
+  @IsOptional()
+  @IsString()
+  lieu?: string;
+
+  @IsOptional()
+  @IsString()
+  materielUtilise?: string;
 }

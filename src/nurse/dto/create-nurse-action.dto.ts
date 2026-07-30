@@ -6,12 +6,13 @@ import {
   IsDateString,
   IsInt,
   IsBoolean,
+  IsObject,
   Min,
   Max,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { NurseActionType, NurseActionStatus, NurseActionPriority } from '../nurse-action.entity';
+import { NurseActionType, NurseActionStatus, NurseActionPriority, ContexteActe } from '../nurse-action.entity';
 
 export class CreateNurseActionDto {
   @ApiProperty({
@@ -114,4 +115,61 @@ export class CreateNurseActionDto {
   @Type(() => Boolean)
   @IsBoolean()
   needsFollowUp?: boolean = false;
+
+  @ApiPropertyOptional({
+    description: 'Lieu où l\'action a été effectuée',
+    example: 'Chambre 12, Box urgences',
+  })
+  @IsOptional()
+  @IsString()
+  lieu?: string;
+
+  @ApiPropertyOptional({
+    description: 'Matériel utilisé pour l\'action',
+    example: 'Sparadrap, compresses stériles',
+  })
+  @IsOptional()
+  @IsString()
+  materielUtilise?: string;
+
+  // === v5.8.0 : Contexte de l'acte ===
+  @ApiPropertyOptional({
+    description: 'Contexte de l\'acte infirmier',
+    enum: ContexteActe,
+    default: ContexteActe.LIBRE,
+  })
+  @IsOptional()
+  @IsEnum(ContexteActe)
+  contexte?: ContexteActe = ContexteActe.LIBRE;
+
+  @ApiPropertyOptional({
+    description: 'ID de la consultation liée (si contexte = CONSULTATION)',
+    example: 42,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  consultationId?: number;
+
+  @ApiPropertyOptional({
+    description: 'ID de l\'hospitalisation liée (si contexte = HOSPITALISATION)',
+    example: 15,
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  hospitalizationId?: number;
+
+  // === v5.8.0 : Métadonnées spécialisées par type d'acte ===
+  @ApiPropertyOptional({
+    description: 'Métadonnées spécifiques au type d\'acte (médicament, dose, voie, dispositif, etc.)',
+    example: {
+      medicament: 'Paracétamol',
+      dose: '500mg',
+      voie: 'ORALE',
+    },
+  })
+  @IsOptional()
+  @IsObject()
+  metadata?: Record<string, any>;
 }
