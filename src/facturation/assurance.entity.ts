@@ -75,6 +75,16 @@ export class Assurance {
   @Column({ type: 'text', nullable: true })
   notes?: string;
 
+  // ✅ Comptabilité financière
+  @Column({ type: 'decimal', precision: 14, scale: 2, default: 0 })
+  montantTotalFacture!: number;
+
+  @Column({ type: 'decimal', precision: 14, scale: 2, default: 0 })
+  montantTotalPaye!: number;
+
+  @Column({ type: 'decimal', precision: 14, scale: 2, default: 0 })
+  montantRestantDu!: number;
+
   @OneToMany(() => Facture, (facture) => facture.assurance)
   factures!: Facture[];
 

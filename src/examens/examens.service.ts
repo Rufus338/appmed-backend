@@ -37,6 +37,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { UpdateExamenResultatsDto } from './dto/update-examen-resultats.dto';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { OnEvent } from '@nestjs/event-emitter';
 import { AuditService } from '../audit/audit.service';
 import { AuditAction, AuditResourceType } from '../audit/audit.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
@@ -59,6 +60,7 @@ import {
 import { CloudflareR2Service } from '../cloudflare-r2/cloudflare-r2.service';
 import { LigneFacture } from '../facturation/ligne-facture.entity';
 import { Paiement, StatutPaiement } from '../facturation/paiement.entity';
+import { PAIEMENT_ENREGISTRE } from '../facturation/events/finances.events';
 import {
   getExamenReferential as buildExamenReferential,
   isExamenNatureAllowedForType,
@@ -2079,21 +2081,41 @@ export class ExamenService {
     });
 
     const estPaye = lignes.some((ligne: LigneFacture) => {
-      // Une facture entièrement réglée libère toutes ses lignes.
-      if (Number(ligne.facture?.montantRestant || 0) <= 0) {
+      // ✅ CORRECTION: Vérifier qu'il y a un montant réel avant de considérer payé
+      const montantLigne = Number(ligne.montantTTC || 0);
+      if (montantLigne <= 0) return false; // Pas de montant = pas payé
+
+      // Une facture entièrement réglée libère toutes ses lignes
+      if (Number(ligne.facture?.montantRestant || 0) <= 0 && Number(ligne.facture?.montantPaye || 0) > 0) {
         return true;
       }
 
       const montantPayeSurLigne = paiements
         .filter((paiement: Paiement) => paiement.ligneFactureId === ligne.id)
         .reduce((total: number, paiement: Paiement) => total + Number(paiement.montant || 0), 0);
-      return montantPayeSurLigne >= Number(ligne.montantTTC || 0);
+      return montantPayeSurLigne >= montantLigne;
     });
 
     if (!estPaye) {
       throw new BadRequestException(
         'Le paiement complet de cet examen est requis avant sa réalisation',
       );
+    }
+  }
+
+  /**
+   * ✅ Écoute l'événement PAIEMENT_ENREGISTRE pour débloquer les examens
+   * Quand un paiement est effectué, les examens liés deviennent réalisables
+   */
+  @OnEvent(PAIEMENT_ENREGISTRE)
+  async handlePaiementEnregistre(event: { factureId: number; userId: number; statutFacture: string; lignesFactureIds: number[] }) {
+    try {
+      this.logger.log(`Evenement recu: paiement.enregistre facture #${event.factureId}, statut=${event.statutFacture}`);
+      // Invalider le cache pour que les statuts de paiement soient recalculés
+      await this.bumpUserCacheVersion(event.userId);
+      this.logger.log(`Cache des examens invalidé après paiement facture #${event.factureId}`);
+    } catch (err: any) {
+      this.logger.error(`Erreur auto-deblocage examens apres paiement: ${err.message}`);
     }
   }
 
@@ -2117,7 +2139,13 @@ export class ExamenService {
     this.logger.log(`getExamPaymentStatuses: ${examenIds.length} examens, ${lignes.length} lignes facture trouvées`);
 
     for (const ligne of lignes) {
-      const facturePayee = (ligne.facture?.statut === 'PAYEE' as any) || Number(ligne.facture?.montantRestant || 0) <= 0;
+      // ✅ CORRECTION: Une facture n'est payée que si son statut est PAYEE
+      // ET qu'elle a un montantNet > 0 (évite les faux positifs avec montant=0)
+      const aUnPaiementReel = (ligne.facture?.paiements || [])
+        .filter((p: Paiement) => p.statut === StatutPaiement.VALIDE)
+        .some((p: Paiement) => Number(p.montant || 0) > 0);
+      const facturePayee = ligne.facture?.statut === 'PAYEE' && aUnPaiementReel;
+
       const montantPayeSurLigne = (ligne.facture?.paiements || [])
         .filter(
           (paiement: Paiement) =>
@@ -2126,7 +2154,9 @@ export class ExamenService {
         )
         .reduce((total: number, paiement: Paiement) => total + Number(paiement.montant || 0), 0);
       const montantTotalLigne = Number(ligne.montantTTC || ligne.montantHT || 0);
-      const lignePayee = montantTotalLigne <= 0 || montantPayeSurLigne >= montantTotalLigne;
+
+      // ✅ CORRECTION: Une ligne à 0 ne peut pas être "payée"
+      const lignePayee = montantTotalLigne > 0 && montantPayeSurLigne >= montantTotalLigne;
 
       this.logger.log(`  Examen #${ligne.examenId}: statut=${ligne.facture?.statut}, reste=${ligne.facture?.montantRestant}, payé ligne=${montantPayeSurLigne}/${montantTotalLigne}, facturePayee=${facturePayee}, lignePayee=${lignePayee}`);
 

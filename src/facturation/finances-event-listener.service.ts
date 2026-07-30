@@ -18,6 +18,8 @@ import {
   DispensationFacturableEvent,
   ACTE_INFIRMIER_FACTURABLE,
   ActeInfirmierFacturableEvent,
+  ACTE_CHIRURGICAL_FACTURABLE,
+  ActeChirurgicalFacturableEvent,
 } from './events/finances.events';
 
 @Injectable()
@@ -219,6 +221,31 @@ export class FinancesEventListenerService {
     } catch (err: any) {
       this.logger.error(
         `Erreur auto-facturation acte infirmier #${event.acteId}: ${err.message}`,
+        err.stack,
+      );
+    }
+  }
+
+  /**
+   * Auto-facturation d'un acte chirurgical
+   */
+  @OnEvent(ACTE_CHIRURGICAL_FACTURABLE)
+  async handleActeChirurgicalFacturable(event: ActeChirurgicalFacturableEvent) {
+    this.logger.log(`Evenement recu: acte-chirurgical.facturable #${event.acteId}`);
+    try {
+      await this.facturationService.genererFactureDepuisActeChirurgical(
+        event.acteId,
+        event.patientId,
+        event.codeIntervention,
+        event.userId,
+        event.membershipId,
+        event.consultationId,
+        event.hospitalizationId,
+      );
+      this.logger.log(`Facture creee pour acte chirurgical #${event.acteId}`);
+    } catch (err: any) {
+      this.logger.error(
+        `Erreur auto-facturation acte chirurgical #${event.acteId}: ${err.message}`,
         err.stack,
       );
     }

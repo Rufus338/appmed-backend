@@ -299,6 +299,7 @@ export const CLINICAL_WRITE_ROLES = [
  */
 export const CLINICAL_UPDATE_ROLES = [
   // Direction
+  StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
 
   // Médecins seniors
@@ -598,6 +599,8 @@ export const HOSPITALIZATION_DELETE_ROLES = CLINICAL_DELETE_ROLES;
  * ✅ Inclut : pharmaciens, infirmiers seniors, admin.
  */
 export const MEDICATION_CREATE_ROLES = [
+  // Super Admin
+  StaffRole.SUPER_ADMIN,
   // Admin
   StaffRole.ADMIN_HOPITAL,
 
@@ -623,6 +626,8 @@ export const MEDICATION_READ_ROLES = CLINICAL_READ_ROLES;
  * ✅ Inclut : pharmaciens, admin, direction.
  */
 export const MEDICATION_UPDATE_ROLES = [
+  // Super Admin
+  StaffRole.SUPER_ADMIN,
   // Admin
   StaffRole.ADMIN_HOPITAL,
 
@@ -644,6 +649,8 @@ export const MEDICATION_DELETE_ROLES = SUPER_ADMIN_ONLY;
  * ✅ Inclut : pharmaciens, secrétaires, admin.
  */
 export const STOCK_MANAGEMENT_ROLES = [
+  // Super Admin
+  StaffRole.SUPER_ADMIN,
   // Admin & direction
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
@@ -664,6 +671,8 @@ export const STOCK_MANAGEMENT_ROLES = [
  * ✅ Inclut : médecins, infirmiers, pharmaciens, admin.
  */
 export const DISPENSATION_CREATE_ROLES = [
+  // Super Admin
+  StaffRole.SUPER_ADMIN,
   // Direction
   StaffRole.MEDECIN_DIRECTEUR,
 
@@ -686,6 +695,8 @@ export const DISPENSATION_CREATE_ROLES = [
  * ✅ Inclut : infirmiers, pharmaciens, admin.
  */
 export const DISPENSATION_DISPENSE_ROLES = [
+  // Super Admin
+  StaffRole.SUPER_ADMIN,
   // Infirmiers
   StaffRole.INFIRMIER_CHEF,
   StaffRole.INFIRMIER_SUPERVISEUR,

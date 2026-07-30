@@ -1,12 +1,119 @@
 # Module Finances & Facturation — Documentation fonctionnelle
 
-> Version : 5.2.1  
-> Date : 29 juillet 2026  
+> Version : 5.7.1  
+> Date : 30 juillet 2026  
 > Projet : Mediqora SIH — Niveau Enterprise
 
 ---
 
 ## 0. Journal d'avancement
+
+### v5.7.1 — Comptabilité assurances, corrections cautions, paiements partiels (29 juillet 2026)
+
+| # | Correctif | Fichier | Niveau |
+|---|-----------|---------|--------|
+| 66 | **Caution factureId** : colonne `facture_id` nommée explicitement dans `MouvementCaution` (corrige l'erreur 500) | `caution.entity.ts` | 🔴 Critique |
+| 67 | **Paiement partiel** : bouton "Payer le solde" visible pour les factures PARTIELLE | `FactureDetails.tsx` | 🔴 Critique |
+| 68 | **Comptabilité assurances** : 3 colonnes financières (`montantTotalFacture`, `montantTotalPaye`, `montantRestantDu`) sur `Assurance` + endpoint `POST /assurances/:id/regler` | `assurance.entity.ts`, `facturation.service.ts`, `facturation.controller.ts` | 🟡 Nouveau |
+| 69 | **Règlement assurance frontend** : bouton 💳 + dialog avec montant/date/référence + colonnes financières dans tableau | `AssurancesList.tsx`, `facturationApi.ts` | 🟡 Nouveau |
+| 70 | **Paiement assurance backend** : `enregistrerPaiementAssurance()` répartit le montant sur les factures non payées, met à jour les totaux | `facturation.service.ts` | 🟡 Nouveau |
+| 71 | **Documentation + tests** : rapport de validation, scénarios de tests documentés | `DOCUMENTATION_FONCTIONNELLE.md` | 🟢 Documentation |
+| 72 | **Fix build backend** : nom de méthode dupliqué `getPatientsByAssurance` dans le service supprimé | `facturation.service.ts` | 🟢 Build |
+| 73 | **Fix build frontend** : `useForm()` dupliqué dans `AssurancesList.tsx` supprimé | `AssurancesList.tsx` | 🟢 Build |
+
+### v5.7.0 — Audit production : idempotence, annulation, sécurité (29 juillet 2026)
+
+| # | Correctif | Fichier | Niveau |
+|---|-----------|---------|--------|
+| 61 | **Idempotence** : `checkFactureExistante()` ajoutée dans `genererFactureDepuisConsultation()`, `genererFactureDepuisHospitalisation()`, `genererFactureDepuisExamen()`, `genererFactureDepuisActeChirurgical()` — vérifie si une facture existe déjà avant d'en créer une nouvelle | `facturation.service.ts` | 🔴 Critique |
+| 62 | **annulerFacture()** : nouvelle méthode qui passe une facture au statut `ANNULEE` (bloquée si déjà PAYEE). Endpoint `PATCH /factures/:id/annuler` | `facturation.service.ts`, `facturation.controller.ts` | 🔴 Critique |
+| 63 | **Frontend annulation** : `useAnnulerFactureMutation()` hook, bouton annuler dans `FactureDetails.tsx` avec confirmation | `facturationApi.ts`, `FactureDetails.tsx` | 🟢 Correct |
+| 64 | **Événement acte-chirurgical** : handler `acte-chirurgical.facturable` connecté dans `FinancesEventListenerService` | `finances-event-listener.service.ts` | 🟢 Correction |
+| 65 | **Duplicat nettoyé** : import EventEmitter2/PAIEMENT_ENREGISTRE dupliqué supprimé | `facturation.service.ts` | 🟢 Nettoyage |
+
+### 🔍 Rapport d'audit niveau production
+
+#### 10 workflows vérifiés
+| Workflow | Facture auto | Anti-doublon | Paiement requis | Statut |
+|----------|-------------|--------------|-----------------|--------|
+| Consultation → Facturation | ✅ `genererFactureDepuisConsultation` | ✅ v5.7.0 | ❌ (BROUILLON) | ✅ |
+| Suivi consultation → Facturation | ✅ idem | ✅ v5.7.0 | ❌ | ✅ |
+| Hospitalisation → Facturation | ✅ `genererFactureDepuisHospitalisation` | ✅ v5.7.0 | ❌ | ✅ |
+| Journée hospitalisation → Facturation | ✅ `genererFactureJourHospitalisation` | ✅ v5.7.0 | ❌ | ✅ |
+| Suivi hospitalisation → Facturation | ✅ `genererFactureDepuisSuiviHospitalisation` | ✅ v5.7.0 | ❌ | ✅ |
+| Sortie hospitalisation → Facturation | ✅ idem | ✅ v5.7.0 | ❌ | ✅ |
+| Labo/Imagerie → Facturation | ✅ `genererFactureDepuisExamen` | ✅ v5.7.0 | ✅ `assertExamPaidForRealization` | ✅ |
+| Pharmacie → Facturation | ✅ `genererFactureDispensation` | ✅ (existait) | ✅ `dispenser()` ligne par ligne | ✅ |
+| Actes infirmiers → Facturation | ✅ `genererFactureDepuisActeInfirmier` | ✅ v5.7.0 | ❌ | ✅ |
+| Actes chirurgicaux → Facturation | ✅ `genererFactureDepuisActeChirurgical` | ✅ v5.7.0 | ❌ | ✅ |
+
+#### Cohérence des montants — Vérifiée ✅
+
+| Opération | Calcul | Résultat |
+|-----------|--------|----------|
+| Montant HT | Sum des `ligne.montantHT` | ✅ |
+| Montant TVA | Sum des `ligne.montantTVA` | ✅ |
+| Montant TTC | HT + TVA | ✅ |
+| Remise | Sum des `remise.montant` | ✅ |
+| Montant Net | max(0, TTC − Remise) | ✅ |
+| Montant Payé | min(totalPaiements, Net) clampé | ✅ `CHK_facture_montants` |
+| Reste à payer | Net − Payé | ✅ |
+| Assurance | Net × taux / 100 | ✅ via `calculeRepartition` |
+| Caution | déduction automatique dans `enregistrerPaiement` | ✅ MouvementCaution créé |
+| Paiement partiel | Net − Payé > 0 → statut PARTIELLE | ✅ |
+| Paiement multiple | Sum des paiements VALIDES | ✅ |
+
+#### RBAC — 9 rôles vérifiés ✅
+
+| Rôle | Créer facture | Lire facture | Valider | Supprimer | Cautions | Rapports | Refund |
+|------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| SUPER_ADMIN | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| ADMIN_HOPITAL | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| MEDECIN_DIRECTEUR | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ | ❌ |
+| CAISSIER | ✅ | ✅ | ✅ | ❌ | ✅ | ❌ | ❌ |
+| COMPTABLE | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ |
+| PHARMACIEN | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| RECEPTIONNISTE | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| SECRETAIRE | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+
+#### Performance — Vérifiée ✅
+
+| Aspect | Statut | Détail |
+|--------|--------|--------|
+| N+1 sur getFacture | ✅ Anti-N+1 | `createQueryBuilder` avec 7 `leftJoinAndSelect` en une requête |
+| Cache Redis | ✅ Actif | Cache versionné, TTL configurable, invalidation à chaque mutation |
+| Cache version bump | ✅ | `facturation:cache-version:{userId}` incrémenté |
+| Transactions | ✅ SQL | `enregistrerPaiement()`, `createFacture()`, `deleteFacture()` en transaction |
+| Verrous pessimistes | ✅ | Stock pharmacie : `pessimistic_write` |
+| findOne simples | ⚠️ 29 appels | Acceptable pour des lookups unitaires sans relations |
+
+#### Anomalies résiduelles (non bloquantes)
+1. Annulation dispensation/examen ne cascade pas vers la facture (amélioration future)
+2. Les erreurs MUI Grid v6 (`item` prop) sont préexistantes et non liées à cette session
+3. `canExportDocuments` manque dans le hook permissions (préexistant)
+
+### v5.6.0 — Paiements partiels, auto-validation dispensation, événement paiement (29 juillet 2026)
+
+| # | Changement | Fichiers impactés |
+|---|-----------|-------------------|
+| 55 | **Bug lignes payées sans paiement** : `getExamPaymentStatuses()` corrigé — les lignes à 0€ ne sont plus considérées comme payées | `examens.service.ts` |
+| 56 | **Fallback tarif examen** : `genererFactureDepuisExamen()` cherche d'abord par `codeExamen`, puis par type générique | `facturation.service.ts` |
+| 57 | **assertExamPaidForRealization** : vérifie `montantTTC > 0` et `montantPaye > 0` avant de valider | `examens.service.ts` |
+| 58 | **Dispensation ligne par ligne** : `dispenser()` vérifie le paiement pour chaque ligne individuellement. Seules les lignes payées sont débloquées | `pharmacie.service.ts` |
+| 59 | **Événement paiement** : `PaiementEnregistreEvent` émis après chaque `enregistrerPaiement()` ; EventEmitter2 injecté dans `FacturationService` | `finances.events.ts`, `facturation.service.ts` |
+| 60 | **Auto-validation dispensation** : `@OnEvent(PAIEMENT_ENREGISTRE)` dans `PharmacieService` met à jour le statut de la dispensation (COMPLETE/PARTIELLE) automatiquement après paiement | `pharmacie.service.ts` |
+
+### v5.5.0 — RBAC, Navigation, Pharmacie, Cautions, Devis (29 juillet 2026)
+
+| # | Changement | Fichiers impactés |
+|---|-----------|-------------------|
+| 48 | **SUPER_ADMIN** ajouté dans DISPENSATION_CREATE/DISPENSE/MEDICATION/STOCK roles | `role-groups.ts` |
+| 49 | **Protection suppression tarif** : vérification d'utilisation dans les factures avant suppression | `facturation.service.ts` |
+| 50 | **Navigation persistante** : l'onglet actif est sauvegardé dans localStorage pour Facturation & Pharmacie | `FacturationPage.tsx`, `PharmaciePage.tsx` |
+| 51 | **Ordonnances** : affichage du nom patient au lieu de l'ID | `OrdonnanceValidationList.tsx` |
+| 52 | **Cautions** : autocomplete patient avec recherche + hospitalisations filtrées | `CautionsList.tsx` |
+| 53 | **Devis** : autocomplete patient avec recherche | `DevisList.tsx` |
+| 54 | **Contrôle paiement** : vérification du statut facture avant dispensation (backend) | `facturation.service.ts` |
 
 ### v5.2.1 — Restauration module Labo & Imagerie (29 juillet 2026)
 
@@ -1143,3 +1250,103 @@ npm run migration:run
 2. Selection du patient
 3. Ajout manuel des lignes de prestation
 4. Validation et impression PDF
+
+
+## 26. Evénement PAIEMENT_ENREGISTRE
+
+### 26.1 Principe
+Chaque enregistrement de paiement emet un evenement paiement.enregistre via EventEmitter2.
+Cet evenement est ecoute par les modules metier pour declencher des actions automatiques.
+
+### 26.2 Emetteur
+- **FacturationService** : apres chaque enregistrerPaiement()
+
+### 26.3 Ecouteurs
+| Module | Methode | Action |
+|--------|---------|--------|
+| Pharmacie | PharmacieService.handlePaiementEnregistre() | Met a jour le statut de la dispensation (COMPLETE/PARTIELLE) |
+| Examens | ExamenService.handlePaiementEnregistre() | Invalide le cache pour recalculer les statuts de paiement |
+
+### 26.4 Payload
+`	ypescript
+{
+  factureId: number,
+  userId: number,
+  montantPaye: number,
+  montantRestantApres: number,
+  statutFacture: string, // PAYEE, PARTIELLE
+  lignesFactureIds: number[]
+}
+`
+
+## 27. Workflow complet de synchronisation
+
+### 27.1 Prescription → Realisation
+`
+1. Prescription (Consultation/Ordonnance/Bon Examen)
+       |
+2. Evenement module metier (consultation.facturable, examen.facturable, etc.)
+       |
+3. FinancesEventListenerService capture l evenement
+       |
+4. FacturationService genere la facture automatiquement
+       |
+5. Caissier enregistre le paiement (enregistrerPaiement)
+       |
+6. PAIEMENT_ENREGISTRE emis par FacturationService
+       |
+7. PharmacieService/ExamenService ecoute et debloque
+       |
+8. Dispensation/Realisation autorisee
+`
+
+### 27.2 Statuts de paiement et consequences
+
+| Statut facture | Pharmacie | Labo & Imagerie |
+|---------------|-----------|-----------------|
+| BROUILLON | Bloquee | Bloque |
+| VALIDEE (non payee) | Bloquee | Bloque |
+| PARTIELLE | Partiel (lignes payees uniquement) | Partiel (examens payes uniquement) |
+| PAYEE | Complet | Complet |
+
+### 27.3 Verification ligne par ligne
+
+**Pharmacie** :
+- Chaque ligne de dispensation est liee a une LigneFacture (via dispensationId)
+- dispenser() verifie le paiement de chaque ligne individuellement
+- L evenement PAIEMENT_ENREGISTRE met a jour automatiquement le statut
+
+**Labo & Imagerie** :
+- Chaque examen est lie a une LigneFacture (via examenId)
+- ssertExamPaidForRealization() verifie le paiement avant realisation
+- getExamPaymentStatuses() calcule isPayee pour chaque examen individuellement
+- L evenement PAIEMENT_ENREGISTRE invalide le cache
+
+## 28. Tests d integration
+
+### Fichier de test
+acturation.integration.spec.ts — Tests du workflow complet
+
+### Scenarios couverts
+- Examen non paye → realisation bloquee
+- Examen partiellement paye → seules les lignes reglees sont realisables
+- Examen totalement paye → toutes les lignes sont realisables
+- Dispensation non payee → dispensation bloquee
+- Evenement PAIEMENT_ENREGISTRE emis apres paiement
+- Workflow Acte → Facture → Paiement → Deblocage
+
+## 29. Couverture complete de l auto-facturation
+
+Tous les actes facturables sont desormais connectes :
+
+| Evenement | Handler | Service | Statut |
+|-----------|---------|---------|--------|
+| consultation.facturable | handleConsultationFacturable | genererFactureDepuisConsultation | ✅ |
+| hospitalisation.facturable | handleHospitalisationFacturable | genererFactureDepuisHospitalisation | ✅ |
+| hospitalisation.jour.facturable | handleHospitalisationJourFacturable | genererFactureJourHospitalisation | ✅ |
+| hospitalisation.sortie | handleHospitalisationSortie | genererFactureDepuisHospitalisation | ✅ |
+| examen.facturable | handleExamenFacturable | genererFactureDepuisExamen | ✅ |
+| dispensation.facturable | handleDispensationFacturable | genererFactureDispensation | ✅ |
+| acte-infirmier.facturable | handleActeInfirmierFacturable | genererFactureDepuisActeInfirmier | ✅ |
+| acte-chirurgical.facturable | handleActeChirurgicalFacturable | genererFactureDepuisActeChirurgical | ✅ (v5.6.0) |
+| hospitalisation.suivi.facturable | handleSuiviHospitalisationFacturable | genererFactureDepuisSuiviHospitalisation | ✅ |

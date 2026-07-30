@@ -190,6 +190,23 @@ export class FacturationController {
     );
   }
 
+  @Patch('factures/:id/annuler')
+  @RequiredRoles(...BILLING_UPDATE_ROLES)
+  @ApiOperation({ summary: "Annuler une facture (sauf si deja payee)" })
+  async annulerFacture(
+    @Param('id', ParseIntPipe) id: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.facturationService.annulerFacture(
+      id,
+      userId,
+      membership.id,
+    );
+  }
+
   // ========== GÉNÉRATION AUTOMATIQUE ==========
 
   @Post('factures/dispensation/:dispensationId')
@@ -993,5 +1010,23 @@ export class FacturationController {
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
     return await this.facturationService.getFacturesByAssurance(id, userId);
+  }
+
+  @Post('assurances/:id/regler')
+  @RequiredRoles(...BILLING_CAUTION_ROLES)
+  @ApiOperation({ summary: 'Enregistrer un reglement d assurance' })
+  async enregistrerPaiementAssurance(
+    @Param('id', ParseIntPipe) id: number,
+    @Body('montant') montant: number,
+    @Body('datePaiement') datePaiement: string,
+    @Body('reference') reference: string,
+    @Body('notes') notes: string,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
+    return await this.facturationService.enregistrerPaiementAssurance(
+      id, montant, datePaiement || new Date().toISOString(),
+      userId, membership.id, reference, notes,
+    );
   }
 }

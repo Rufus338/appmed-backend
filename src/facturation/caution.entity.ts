@@ -14,6 +14,7 @@ import { User } from '../user/user.entity';
 import { Patient } from '../patient/patient.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { CompteFinancier } from './compte-financier.entity';
+import { Facture } from './facture.entity';
 
 export enum StatutCaution {
   ACTIVE = 'ACTIVE',
@@ -155,8 +156,12 @@ export class MouvementCaution {
   @Column({ type: 'text', nullable: true })
   description?: string;
 
-  @Column({ nullable: true })
+  @Column({ name: 'facture_id', nullable: true })
   factureId?: number;
+
+  @ManyToOne(() => Facture, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'facture_id' })
+  facture?: Facture;
 
   @Column({ name: 'effectue_par_membership_id', type: 'uuid', nullable: true })
   effectueParMembershipId?: string;

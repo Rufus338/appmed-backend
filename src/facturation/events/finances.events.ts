@@ -161,3 +161,20 @@ export class ActeChirurgicalFacturableEvent {
     public readonly hospitalizationId?: number,
   ) {}
 }
+
+// ============================================
+// PAIEMENT — Notification aux modules metier
+// ============================================
+
+export const PAIEMENT_ENREGISTRE = 'paiement.enregistre';
+
+export class PaiementEnregistreEvent {
+  constructor(
+    public readonly factureId: number,
+    public readonly userId: number,
+    public readonly montantPaye: number,
+    public readonly montantRestantApres: number,
+    public readonly statutFacture: string,
+    public readonly lignesFactureIds: number[],
+  ) {}
+}

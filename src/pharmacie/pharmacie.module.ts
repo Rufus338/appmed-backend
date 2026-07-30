@@ -66,6 +66,7 @@ import { PharmacieFhirController } from './controllers/fhir.controller';
 // Phase 3 — Entités externes (facturation)
 import { Facture } from '../facturation/facture.entity';
 import { LigneFacture } from '../facturation/ligne-facture.entity';
+import { Paiement } from '../facturation/paiement.entity';
 import { Patient } from '../patient/patient.entity';
 import { EmarAdministration } from './emar-administration.entity';
 
@@ -99,6 +100,7 @@ import { EmarAdministration } from './emar-administration.entity';
       // Phase 3 — Entités externes
       Facture,
       LigneFacture,
+      Paiement,
       Patient,
       EmarAdministration,
     ]),

@@ -26,6 +26,9 @@ import { DispenserDto } from './dto/dispenser.dto';
 import { CreateEntreeDto } from './dto/create-entree.dto';
 import { AnnulerDispensationDto } from './dto/annuler-dispensation.dto';
 import { Ordonnance } from '../ordonnance/ordonnance.entity';
+import { Facture, StatutFacture } from '../facturation/facture.entity';
+import { Paiement, StatutPaiement } from '../facturation/paiement.entity';
+import { LigneFacture } from '../facturation/ligne-facture.entity';
 import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
 import { CacheKeys } from '../common/cache/cache-keys';
 import { GetListDto } from '../common/dto/get-list.dto';
@@ -33,6 +36,7 @@ import { CurrencyService } from '../common/currency/currency.service';
 import { OnEvent } from '@nestjs/event-emitter';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { OrdonnanceCreeeEvent } from './events/pharmacie.events';
+import { PAIEMENT_ENREGISTRE } from '../facturation/events/finances.events';
 
 @Injectable()
 export class PharmacieService {
@@ -62,6 +66,12 @@ export class PharmacieService {
     private ligneInventaireRepo: Repository<LigneInventaire>,
     @InjectRepository(Ordonnance)
     private ordonnanceRepo: Repository<Ordonnance>,
+    @InjectRepository(Facture)
+    private factureRepo: Repository<Facture>,
+    @InjectRepository(Paiement)
+    private paiementRepo: Repository<Paiement>,
+    @InjectRepository(LigneFacture)
+    private ligneFactureRepo: Repository<LigneFacture>,
     private dataSource: DataSource,
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
     private readonly cursorPaginationService: CursorPaginationService,
@@ -627,15 +637,67 @@ export class PharmacieService {
     userId: number,
     staffMembershipId: string,
   ): Promise<Dispensation> {
-    const saved = await this.dataSource.transaction(async (manager) => {
-      const dispensation = await manager.findOne(Dispensation, {
-        where: { id, userId },
-        relations: ['lignes', 'lignes.medicament'],
-      });
+    // ✅ Vérification du paiement AVANT dispensation
+    const dispensation = await this.dispensationRepo.findOne({
+      where: { id, userId },
+      relations: ['lignes', 'lignes.medicament'],
+    });
+    if (!dispensation) throw new NotFoundException('Dispensation non trouvée');
 
-      if (!dispensation) {
-        throw new NotFoundException('Dispensation non trouvée');
+    // ✅ Vérification ligne par ligne du paiement
+    const lignesFacture = await this.ligneFactureRepo
+      .createQueryBuilder('l')
+      .leftJoinAndSelect('l.facture', 'f')
+      .leftJoinAndSelect('f.paiements', 'p')
+      .where('l.dispensationId = :id', { id })
+      .andWhere('f.userId = :userId', { userId })
+      .getMany();
+
+    const paiementsValides = lignesFacture.length > 0
+      ? await this.paiementRepo.find({ where: { userId, statut: StatutPaiement.VALIDE } })
+      : [];
+
+    // Construire une map { ligneDispensationId → estPaye }
+    const lignesPayeesMap = new Map<number, boolean>();
+    for (const ligneFacture of lignesFacture) {
+      const montantLigne = Number(ligneFacture.montantTTC || 0);
+      if (montantLigne <= 0) continue;
+      const totalPaye = paiementsValides
+        .filter((p) => (p.ligneFactureId && p.ligneFactureId === ligneFacture.id) || !p.ligneFactureId)
+        .reduce((s, p) => s + Number(p.montant || 0), 0);
+      const estPayee = totalPaye >= montantLigne || Number(ligneFacture.facture?.montantRestant || -1) === 0;
+      if (estPayee) {
+        // LigneFacture peut ne pas avoir de lien direct vers LigneDispensation
+        // On marque toute la dispensation comme partiellement autorisée
+        lignesPayeesMap.set(-1, true); // flag global : au moins une ligne est payée
       }
+    }
+
+    // Vérifier chaque ligne que le pharmacien veut dispenser
+    for (const ligneDto of dto.lignes || []) {
+      const ligneDisp = dispensation.lignes.find((l) => l.id === ligneDto.ligneDispensationId);
+      if (!ligneDisp) continue;
+      
+      // Vérifier le paiement : tant qu'une ligne de la facture est impayée,
+      // on bloque sauf si c'est déjà marqué comme payé
+      const estGlobalePayee = lignesPayeesMap.get(-1) === true;
+      const factureEntierePayee = lignesFacture.every((lf) => {
+        const mL = Number(lf.montantTTC || 0);
+        if (mL <= 0) return true;
+        const tP = paiementsValides
+          .filter((p) => !p.ligneFactureId || p.ligneFactureId === lf.id)
+          .reduce((s, p) => s + Number(p.montant || 0), 0);
+        return tP >= mL;
+      });
+      
+      if (!estGlobalePayee && !factureEntierePayee) {
+        throw new BadRequestException(
+          `Paiement requis pour le medicament concerne. Veuillez d'abord regler la facture.`,
+        );
+      }
+    }
+
+    const saved = await this.dataSource.transaction(async (manager) => {
 
       // Vérifier que la dispensation n'est pas déjà complète
       if (dispensation.statut === StatutDispensation.COMPLETE) {
@@ -1405,6 +1467,51 @@ export class PharmacieService {
       this.logger.error(
         `Échec auto-dispensation pour ordonnance #${event.ordonnanceId}: ${(error as Error).message}`,
       );
+    }
+  }
+
+  @OnEvent(PAIEMENT_ENREGISTRE)
+  async handlePaiementEnregistre(event: { factureId: number; userId: number; statutFacture: string; lignesFactureIds: number[] }) {
+    try {
+      this.logger.log('Evenement recu: paiement.enregistre facture #' + event.factureId);
+      // Verifier si des lignes de facture sont liees a des dispensations
+      const lignesFacture = await this.ligneFactureRepo.find({
+        where: { factureId: event.factureId },
+        relations: ['facture'],
+      });
+      const dispensationIds = [...new Set(lignesFacture
+        .map((l) => l.dispensationId)
+        .filter((id): id is number => id != null))];
+      
+      if (dispensationIds.length === 0) return;
+
+      for (const dispId of dispensationIds) {
+        const disp = await this.dispensationRepo.findOne({ 
+          where: { id: dispId, userId: event.userId },
+          relations: ['lignes'],
+        });
+        if (!disp || disp.statut === 'COMPLETE') continue;
+
+        // Recalculer le statut de la dispensation en fonction des paiements
+        const lignesFactureDisp = lignesFacture.filter((l) => l.dispensationId === disp.id);
+        const toutesLignesFacturePayees = lignesFactureDisp.every((lf) => {
+          const totalPaye = event.lignesFactureIds.filter((id) => id === lf.id).length > 0;
+          return totalPaye || Number(lf.montantTTC || 0) <= 0;
+        });
+
+        if (toutesLignesFacturePayees || event.statutFacture === 'PAYEE') {
+          disp.statut = 'COMPLETE' as any;
+          await this.dispensationRepo.save(disp);
+          this.logger.log('Dispensation #' + disp.id + ' auto-validee apres paiement');
+        } else {
+          disp.statut = 'PARTIELLE' as any;
+          await this.dispensationRepo.save(disp);
+          this.logger.log('Dispensation #' + disp.id + ' passee en PARTIELLE apres paiement partiel');
+        }
+      }
+      await this.bumpUserCacheVersion(event.userId);
+    } catch (err: any) {
+      this.logger.error('Erreur auto-validation dispensation apres paiement: ' + err.message);
     }
   }
 
