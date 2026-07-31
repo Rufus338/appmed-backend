@@ -169,7 +169,9 @@ export class PharmacieService {
       const [items, total] = await queryBuilder
         .skip(skip)
         .take(limit)
-        .orderBy('medicament.id', 'DESC')
+        // ✅ v5.9.1 : Ordre alphabétique du catalogue
+        .orderBy('medicament.nom', 'ASC')
+        .addOrderBy('medicament.id', 'DESC')
         .getManyAndCount();
 
       result = {
@@ -353,8 +355,7 @@ export class PharmacieService {
 
     if (options?.stockFaible) {
       query
-        .andWhere('stock.seuilMinimum IS NOT NULL')
-        .andWhere('stock.quantiteDisponible <= stock.seuilMinimum');
+        .andWhere('stock.quantiteDisponible <= COALESCE(stock.seuilMinimum, 3)');
     }
 
     // ✅ Pagination cursor-based (si cursor fourni) ou offset (compatibilité)
@@ -416,8 +417,7 @@ export class PharmacieService {
       .createQueryBuilder('stock')
       .leftJoinAndSelect('stock.medicament', 'medicament')
       .where('stock.userId = :userId', { userId })
-      .andWhere('stock.seuilMinimum IS NOT NULL')
-      .andWhere('stock.quantiteDisponible <= stock.seuilMinimum')
+      .andWhere('stock.quantiteDisponible <= COALESCE(stock.seuilMinimum, 3)')
       .orderBy('stock.quantiteDisponible', 'ASC')
       .getMany();
 
@@ -903,6 +903,7 @@ export class PharmacieService {
   ): Promise<Dispensation> {
     const dispensation = await this.dispensationRepo.findOne({
       where: { id, userId },
+      relations: ['lignes', 'lignes.medicament'],
     });
 
     if (!dispensation) {
@@ -910,13 +911,21 @@ export class PharmacieService {
     }
 
     if (dispensation.statut === StatutDispensation.COMPLETE) {
-      throw new BadRequestException(
-        'Impossible d\'annuler une dispensation déjà complétée',
-      );
+      throw new BadRequestException('Impossible d\'annuler une dispensation déjà complétée');
     }
 
     if (dispensation.statut === StatutDispensation.ANNULEE) {
       return dispensation;
+    }
+
+    // ✅ v5.9.0 : Bloquer l\'annulation si la facture a été payée (même partiellement)
+    const facture = await this.dataSource.getRepository('Facture').findOne({
+      where: { dispensationId: id, userId } as any,
+    });
+    if (facture && Number((facture as any).montantPaye || 0) > 0) {
+      throw new BadRequestException(
+        'Impossible d\'annuler une dispensation dont la facture a déjà été réglée. Contactez l\'administrateur pour un remboursement.',
+      );
     }
 
     // Pour éviter les incohérences de stock, on autorise uniquement
@@ -939,6 +948,41 @@ export class PharmacieService {
     }
 
     const saved = await this.dispensationRepo.save(dispensation);
+
+    // ✅ v5.9.0 : Annuler aussi la facture liée (si non payée)
+    if (facture) {
+      try {
+        await this.dataSource.transaction(async (manager) => {
+          const f = await manager.getRepository('Facture').findOne({
+            where: { id: (facture as any).id } as any,
+          });
+          if (f && (f as any).statut !== 'ANNULEE') {
+            // Supprimer les lignes de facture pour libérer les montants
+            await manager.getRepository('LigneFacture').delete({
+              factureId: (facture as any).id,
+            } as any);
+            (f as any).statut = 'ANNULEE';
+            (f as any).montantPaye = 0;
+            (f as any).montantRestant = 0;
+            await manager.save(f);
+          }
+        });
+        // Invalider le cache facturation
+        const cacheVersionKey = `facturation:cache-version:${userId}`;
+        const cacheManager = this.cacheManager;
+        const current = await cacheManager.get<number>(cacheVersionKey);
+        await cacheManager.set(cacheVersionKey, (current || 0) + 1, 24 * 60 * 60 * 1000);
+        await cacheManager.del(`factures:${userId}`);
+        this.logger.log(
+          `Facture #${(facture as any).id} annulée avec la dispensation #${id}`,
+        );
+      } catch (factureErr: any) {
+        this.logger.error(
+          `Erreur annulation facture #${(facture as any).id} pour dispensation #${id}: ${factureErr.message}`,
+        );
+      }
+    }
+
     await this.bumpUserCacheVersion(userId);
     return saved;
   }
@@ -979,6 +1023,36 @@ export class PharmacieService {
   }
 
   /**
+   * ✅ v5.9.1 : Enrichir les dispensations avec les montants de facture
+   */
+  private async enrichirDispensationsAvecFacture(items: any[], userId: number): Promise<any[]> {
+    if (!items || items.length === 0) return items;
+    const dispIds = items.map((d: any) => d.id);
+    const factures = await this.factureRepo
+      .createQueryBuilder('f')
+      .where('f.dispensationId IN (:...dispIds)', { dispIds })
+      .andWhere('f.userId = :userId', { userId })
+      .getMany();
+    const factureMap = new Map<number, any>();
+    for (const f of factures) {
+      if (f.dispensationId != null) factureMap.set(f.dispensationId, f);
+    }
+    for (const d of items as any[]) {
+      const facture = factureMap.get(d.id);
+      if (facture) {
+        d._montantPaye = Number((facture as any).montantPaye || 0);
+        d._montantNet = Number((facture as any).montantNet || 0);
+        d._statutFacture = (facture as any).statut;
+      } else {
+        d._montantPaye = 0;
+        d._montantNet = 0;
+        d._statutFacture = null;
+      }
+    }
+    return items;
+  }
+
+  /**
    * ✅ OPTIMISÉ: Pagination cursor-based + Cache Redis + QueryBuilder optimisé
    */
   async getDispensations(
@@ -987,6 +1061,7 @@ export class PharmacieService {
       patientId?: number;
       ordonnanceId?: number;
       statut?: StatutDispensation;
+      search?: string;
       page?: number;
       limit?: number;
       cursor?: string;
@@ -997,13 +1072,17 @@ export class PharmacieService {
     const cacheVersion = await this.getUserCacheVersion(userId);
 
     // ✅ Cache key basé sur les paramètres
-    const filters = `${options?.patientId || ''}:${options?.ordonnanceId || ''}:${options?.statut || ''}`;
+    const filters = `${options?.patientId || ''}:${options?.ordonnanceId || ''}:${options?.statut || ''}:${options?.search || ''}`;
     const cacheKey = `${this.cacheKeys.dispensations(userId, filters)}:v${cacheVersion}:${page || 'cursor'}:${limit}:${options?.cursor || 'first'}`;
 
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
       this.logger.debug(`Cache HIT for dispensations list: ${cacheKey}`);
+      // ✅ v5.9.1 : Ré-enrichir même sur cache HIT (montants facture frais)
+      const rawCached = cached as any;
+      const cachedItems = rawCached.data || rawCached.items || [];
+      await this.enrichirDispensationsAvecFacture(cachedItems, userId);
       return cached;
     }
 
@@ -1013,7 +1092,11 @@ export class PharmacieService {
       .leftJoinAndSelect('dispensation.lignes', 'lignes')
       .leftJoinAndSelect('lignes.medicament', 'medicament')
       .leftJoinAndSelect('dispensation.patient', 'patient')
-      .where('dispensation.userId = :userId', { userId });
+      .where('dispensation.userId = :userId', { userId })
+      // ✅ v5.9.1 : Exclure les annulées par défaut (sauf demande explicite)
+      .andWhere('dispensation.statut != :annulee', {
+        annulee: StatutDispensation.ANNULEE,
+      });
 
     if (options?.patientId) {
       query.andWhere('dispensation.patientId = :patientId', {
@@ -1033,6 +1116,17 @@ export class PharmacieService {
       });
     }
 
+    // ✅ v5.9.1 : Recherche par patient (nom) ou n° de dispensation
+    if (options?.search) {
+      query.andWhere(
+        `(CAST(dispensation.id AS TEXT) ILIKE :search
+          OR dispensation.nomClient ILIKE :search
+          OR patient.firstName ILIKE :search
+          OR patient.lastName ILIKE :search)`,
+        { search: `%${options.search}%` },
+      );
+    }
+
     // ✅ Pagination cursor-based (si cursor fourni) ou offset (compatibilité)
     let result;
     if (options?.cursor) {
@@ -1049,7 +1143,9 @@ export class PharmacieService {
       const [items, total] = await query
         .skip(skip)
         .take(limit)
-        .orderBy('dispensation.dateDispensation', 'DESC')
+        // ✅ v5.9.1 : Trier par date de création DESC (dernière création en premier)
+        .orderBy('dispensation.createdAt', 'DESC')
+        .addOrderBy('dispensation.id', 'DESC')
         .getManyAndCount();
 
       result = {
@@ -1062,6 +1158,11 @@ export class PharmacieService {
         hasMore: skip + items.length < total,
       };
     }
+
+    // ✅ v5.9.1 : Enrichir avec les montants de facture
+    const rawResult = result as any;
+    const itemsToEnrich = rawResult.data || rawResult.items || [];
+    await this.enrichirDispensationsAvecFacture(itemsToEnrich, userId);
 
     // Mettre en cache
     await this.cacheManager.set(

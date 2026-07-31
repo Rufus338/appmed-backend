@@ -327,6 +327,7 @@ export class PharmacieController {
   @ApiQuery({ name: 'patientId', required: false, type: Number })
   @ApiQuery({ name: 'ordonnanceId', required: false, type: Number })
   @ApiQuery({ name: 'statut', required: false, type: String })
+  @ApiQuery({ name: 'search', required: false, type: String })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'cursor', required: false, type: String })
@@ -335,6 +336,7 @@ export class PharmacieController {
     @Query('patientId') patientId?: number,
     @Query('ordonnanceId') ordonnanceId?: number,
     @Query('statut') statut?: string,
+    @Query('search') search?: string,
     @Query('page') page?: number,
     @Query('limit') limit?: number,
     @Query('cursor') cursor?: string,
@@ -344,6 +346,7 @@ export class PharmacieController {
       patientId: patientId ? Number(patientId) : undefined,
       ordonnanceId: ordonnanceId ? Number(ordonnanceId) : undefined,
       statut: statut as any,
+      search,
       page: page ? Number(page) : undefined,
       limit: limit ? Number(limit) : undefined,
       cursor,
