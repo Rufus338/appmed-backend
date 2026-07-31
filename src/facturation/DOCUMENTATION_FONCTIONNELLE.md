@@ -1,7 +1,7 @@
 # Module Finances & Facturation — Documentation fonctionnelle
 
-> Version : 5.8.4  
-> Date : 30 juillet 2026  
+> Version : 5.9.1  
+> Date : 31 juillet 2026  
 > Projet : Mediqora SIH — Niveau Enterprise
 
 ---
@@ -37,15 +37,29 @@
 | 72 | **Fix build backend** : nom de méthode dupliqué `getPatientsByAssurance` dans le service supprimé | `facturation.service.ts` | 🟢 Build |
 | 73 | **Fix build frontend** : `useForm()` dupliqué dans `AssurancesList.tsx` supprimé | `AssurancesList.tsx` | 🟢 Build |
 
-### v5.7.0 — Audit production : idempotence, annulation, sécurité (29 juillet 2026)
+### v5.9.0 — Workflow Pharmacie : statuts métier, file de travail, rapports (31 juillet 2026)
 
-| # | Correctif | Fichier | Niveau |
+| # | Changement | Fichier | Niveau |
 |---|-----------|---------|--------|
-| 61 | **Idempotence** : `checkFactureExistante()` ajoutée dans `genererFactureDepuisConsultation()`, `genererFactureDepuisHospitalisation()`, `genererFactureDepuisExamen()`, `genererFactureDepuisActeChirurgical()` — vérifie si une facture existe déjà avant d'en créer une nouvelle | `facturation.service.ts` | 🔴 Critique |
-| 62 | **annulerFacture()** : nouvelle méthode qui passe une facture au statut `ANNULEE` (bloquée si déjà PAYEE). Endpoint `PATCH /factures/:id/annuler` | `facturation.service.ts`, `facturation.controller.ts` | 🔴 Critique |
-| 63 | **Frontend annulation** : `useAnnulerFactureMutation()` hook, bouton annuler dans `FactureDetails.tsx` avec confirmation | `facturationApi.ts`, `FactureDetails.tsx` | 🟢 Correct |
-| 64 | **Événement acte-chirurgical** : handler `acte-chirurgical.facturable` connecté dans `FinancesEventListenerService` | `finances-event-listener.service.ts` | 🟢 Correction |
-| 65 | **Duplicat nettoyé** : import EventEmitter2/PAIEMENT_ENREGISTRE dupliqué supprimé | `facturation.service.ts` | 🟢 Nettoyage |
+| 117 | **Statuts métier file de travail** : À payer / Payé–Non dispensé / Payé–Dispensé — le bouton "Valider la dispensation" n'apparaît qu'après paiement | `WorkQueue.tsx` | 🔴 Évolution |
+| 118 | **Enrichissement facture** : chaque dispensation renvoie `_montantPaye`, `_montantNet`, `_statutFacture` (même sur cache HIT) | `pharmacie.service.ts` | 🔴 Évolution |
+| 119 | **Annulation sécurisée** : bloquée si la facture est payée (même partiellement) | `pharmacie.service.ts` | 🔴 Critique |
+| 120 | **Cascade annulation → facture** : la facture liée passe en ANNULEE (lignes supprimées, montants à zéro) quand la dispensation est annulée | `pharmacie.service.ts` | 🔴 Critique |
+| 121 | **Navigation post-ordonnance** : redirection vers l'onglet Ordonnances de Pharmacie (plus `/prescriptions`) | `CreateOrdonnancePage.tsx` | 🟢 UX |
+| 122 | **Onglet Rapports Pharmacie** : CA, coût d'achat, marge brute, taux de marge, top médicaments, période, export CSV | `PharmacieReports.tsx` | 🔴 Nouveau |
+| 123 | **Alertes stock < 3** : `COALESCE(seuilMinimum, 3)` — stock insuffisant signalé automatiquement | `pharmacie.service.ts` | 🔴 Évolution |
+| 124 | **Restriction rapports** : accès SUPER_ADMIN, ADMIN_HOPITAL, MEDECIN_DIRECTEUR, PHARMACIEN uniquement | `PharmacieReports.tsx` | 🟡 Sécurité |
+
+### v5.9.1 — Pharmacie/Facturation : filtres, tri, paiement partiel (31 juillet 2026)
+
+| # | Changement | Fichier | Niveau |
+|---|-----------|---------|--------|
+| 125 | **Statut Partiellement payé** : 4e colonne de la file de travail (payé > 0 mais < net) avec bouton "Dispenser les lignes payées" | `WorkQueue.tsx` | 🔴 Évolution |
+| 126 | **Exclusion ANNULEE** : dispensations et factures annulées masquées par défaut (retour API + frontend) | `pharmacie.service.ts`, `FacturesList.tsx` | 🔴 Évolution |
+| 127 | **Recherche dispensations** : paramètre `search` (patient, nomClient, n° dispensation) | `pharmacie.service.ts`, `pharmacie.controller.ts` | 🔴 Évolution |
+| 128 | **Tri créations** : dispensations par `createdAt DESC`, catalogue par `nom ASC` | `pharmacie.service.ts` | 🟢 UX |
+| 129 | **Filtres facturation** : statut + type + tri date décroissante dans `FacturesList` | `FacturesList.tsx` | 🟢 UX |
+| 130 | **Rapport CA/marge complet** : période 7/30/90/365 jours, top 10 médicaments, export CSV | `PharmacieReports.tsx` | 🔴 Nouveau |
 
 ### 🔍 Rapport d'audit niveau production
 
