@@ -192,6 +192,7 @@ export class FacturationService {
         .skip(skip)
         .take(limit)
         .orderBy('facture.dateFacture', 'DESC')
+        .addOrderBy('facture.createdAt', 'DESC')
         .getManyAndCount();
 
       result = {
@@ -495,71 +496,76 @@ export class FacturationService {
     const numeroFacture = await this.genererNumeroFacture(userId);
 
     // ════════════════════════════════════════════════
-    // RÉSOLUTION DU TARIF : chercher dans le catalogue Pharmacie
-    // 1. Tarif spécifique par code = medicament.nom
-    // 2. Fallback : prixVente du médicament
-    // 3. Dernier recours : prix=0 (BROUILLON modifiable)
+    // Créer les lignes avec les montants correctement calculés
     // ════════════════════════════════════════════════
-    const lignes = dispensation.lignes
-      .filter((l) => (l.quantiteDispensée || l.quantitePrescrite || 0) > 0)
-      .map((l) => {
-        const medicamentNom = l.medicament?.nom || `Médicament #${l.medicamentId || l.id}`;
-        const quantite = l.quantiteDispensée || l.quantitePrescrite || 1;
+    const lignesData: any[] = [];
+    for (const l of dispensation.lignes) {
+      const qte = l.quantiteDispensée || l.quantitePrescrite || 0;
+      if (qte <= 0) continue;
 
-        // Chercher un tarif dans le catalogue (type=MEDICAMENT, code=nom du médicament)
-        let prixUnitaire = 0;
-        let tauxTVA = 0;
+      const medicamentNom = l.medicament?.nom || `Médicament #${l.medicamentId || '?'}`;
+      let prix = 0;
+      if (l.prixUnitaire && Number(l.prixUnitaire) > 0) {
+        prix = Number(l.prixUnitaire);
+      } else if (l.medicament?.prixVente && Number(l.medicament.prixVente) > 0) {
+        prix = Number(l.medicament.prixVente);
+      }
+      const montantHT = Math.round(prix * qte * 100) / 100;
 
-        // Utiliser le prix de la ligne si défini
-        if (l.prixUnitaire && Number(l.prixUnitaire) > 0) {
-          prixUnitaire = Number(l.prixUnitaire);
-        } else if (l.medicament?.prixVente && Number(l.medicament.prixVente) > 0) {
-          prixUnitaire = Number(l.medicament.prixVente);
-        }
-
-        const montantHT = prixUnitaire * quantite;
-        const montantTVA = (montantHT * tauxTVA) / 100;
-        const montantTTC = montantHT + montantTVA;
-
-        return this.ligneFactureRepo.create({
-          type: TypeLigneFacture.MEDICAMENT,
-          description: `${medicamentNom} — ${quantite} unité(s)`,
-          ligneDispensationId: l.id,
-          quantite,
-          prixUnitaire,
-          tauxTVA,
-          montantHT,
-          montantTVA,
-          montantTTC,
-          dispensationId,
-        });
+      lignesData.push({
+        type: TypeLigneFacture.MEDICAMENT,
+        description: `${medicamentNom} — ${qte} unité(s)`,
+        ligneDispensationId: l.id,
+        quantite: qte,
+        prixUnitaire: prix,
+        tauxTVA: 0,
+        montantHT,
+        montantTVA: 0,
+        montantTTC: montantHT,
+        dispensationId,
       });
+    }
 
-    if (lignes.length === 0) {
+    if (lignesData.length === 0) {
       throw new BadRequestException('Aucune ligne à facturer pour cette dispensation');
     }
 
-    const facture = this.factureRepo.create({
-      userId,
-      patientId: dispensation.patientId,
-      consultationId: consultationId || dispensation.consultationId,
-      hospitalizationId: hospitalizationId || dispensation.hospitalizationId,
-      dispensationId,
-      numeroFacture,
-      dateFacture: new Date(),
-      type: TypeFacture.PHARMACIE,
-      statut: StatutFacture.BROUILLON,
-      creeParMembershipId: membershipId,
-      lignes,
+    // Créer facture + lignes en transaction
+    return await this.dataSource.transaction(async (manager) => {
+      const facture = manager.create(Facture, {
+        userId,
+        patientId: dispensation.patientId,
+        consultationId: consultationId || dispensation.consultationId,
+        hospitalizationId: hospitalizationId || dispensation.hospitalizationId,
+        dispensationId,
+        numeroFacture,
+        dateFacture: new Date(),
+        type: TypeFacture.PHARMACIE,
+        statut: StatutFacture.BROUILLON,
+        creeParMembershipId: membershipId,
+      }) as any;
+
+      const savedFacture = await manager.save(facture);
+
+      // Sauvegarder chaque ligne avec factureId déjà défini
+      const totalHT = lignesData.reduce((s, ld) => s + ld.montantHT, 0);
+      for (const ld of lignesData) {
+        await manager.insert(LigneFacture, { ...ld, factureId: savedFacture.id });
+      }
+
+      // Mettre à jour les montants de la facture
+      savedFacture.montantHT = totalHT;
+      savedFacture.montantTTC = totalHT;
+      savedFacture.montantNet = totalHT;
+      savedFacture.montantRestant = totalHT;
+      const finalFacture = await manager.save(savedFacture);
+
+      this.logger.log(`Facture BROUILLON #${finalFacture.id} créée pour dispensation #${dispensationId} (${lignesData.length} lignes, ${totalHT} FC)`);
+      return finalFacture;
+    }).then(async (finalFacture) => {
+      await this.invalidateFacturationCache(userId, finalFacture.id);
+      return finalFacture;
     });
-
-    const savedFacture = await this.factureRepo.save(facture);
-    savedFacture.calculerMontants();
-    const finalFacture = await this.factureRepo.save(savedFacture);
-    await this.invalidateFacturationCache(userId, finalFacture.id);
-
-    this.logger.log(`Facture BROUILLON #${finalFacture.id} créée pour dispensation #${dispensationId}`);
-    return finalFacture;
   }
 
   // ========== AUTO-FACTURATION (Events) ==========
@@ -808,65 +814,98 @@ export class FacturationService {
     prixUnitaire?: number,
     quantite?: number,
   ): Promise<Facture> {
-    const numeroFacture = await this.genererNumeroFacture(userId);
-
-    // Idempotence: ne pas creer de doublon pour cet examen
-    if (await this.checkFactureExistante('lignes', -1, userId)) {
-      // Verifier via la relation ligne
-      const lignes = await this.ligneFactureRepo.count({ where: { examenId, facture: { userId } } as any });
-      if (lignes > 0) {
-        const ligneExistante = await this.ligneFactureRepo.findOne({ where: { examenId } as any, relations: ['facture'] });
-        if (ligneExistante?.facture) return ligneExistante.facture;
-      }
-    }
-    const typeTarif = typeExamen === 'LABO' ? 'EXAMEN_LABO' : 'EXAMEN_IMAGERIE';
-
-    // Chercher le tarif dans le catalogue (code spécifique, puis fallback générique)
-    let tarif = !prixUnitaire ? await this.tarifRepo.findOne({
-      where: { userId, code: codeExamen, isActive: true },
-    }) : null;
-    if (!tarif && !prixUnitaire) {
-      tarif = await this.tarifRepo.findOne({
-        where: { userId, type: typeTarif as any, isActive: true },
-      });
+    // ════════════════════════════════════════════════
+    // IDEMPOTENCE : ne pas créer de doublon pour CE même examen
+    // ════════════════════════════════════════════════
+    const ligneExistante = await this.ligneFactureRepo.findOne({
+      where: { examenId } as any,
+      relations: ['facture'],
+    });
+    if (ligneExistante?.facture && ligneExistante.facture.userId === userId) {
+      this.logger.debug(`Facture existante pour examen #${examenId} — ignoré`);
+      return ligneExistante.facture;
     }
 
-    const prix = prixUnitaire || tarif?.prixHT || 0;
+    // ════════════════════════════════════════════════
+    // VERROU POSTGRESQL : pg_advisory_xact_lock sérialise
+    // les transactions concurrentes. Un seul thread à la fois
+    // par clé (userId + patientId + consultationId).
+    // ════════════════════════════════════════════════
+    const lockKey = consultationId
+      ? Math.abs(`${userId}:cons:${patientId}:${consultationId}`.split('').reduce((s, c) => s + c.charCodeAt(0), 0))
+      : hospitalizationId
+        ? Math.abs(`${userId}:hosp:${patientId}:${hospitalizationId}`.split('').reduce((s, c) => s + c.charCodeAt(0), 0))
+        : Math.abs(`${userId}:libre:${patientId}`.split('').reduce((s, c) => s + c.charCodeAt(0), 0));
+
+    const prix = prixUnitaire && Number(prixUnitaire) > 0 ? Number(prixUnitaire) : 0;
     const qte = quantite || 1;
-    const tva = tarif?.tauxTVA || 0;
-    const montantHT = prix * qte;
-    const montantTVA = (montantHT * tva) / 100;
-    const montantTTC = montantHT + montantTVA;
+    const montantHT = Math.round(prix * qte * 100) / 100;
 
-    const ligne = this.ligneFactureRepo.create({
-      type: typeExamen === 'LABO' ? TypeLigneFacture.EXAMEN_LABO : TypeLigneFacture.EXAMEN_IMAGERIE,
-      description: `Examen ${codeExamen} #${examenId}`,
-      examenId,
-      consultationId,
-      quantite: qte,
-      prixUnitaire: prix,
-      tauxTVA: tva,
-      montantHT,
-      montantTVA,
-      montantTTC,
+    const final = await this.dataSource.transaction(async (manager) => {
+      // Acquérir le verrou PostgreSQL (libéré automatiquement à la fin de la transaction)
+      await manager.query(`SELECT pg_advisory_xact_lock(${lockKey})`);
+
+      // Chercher une facture BROUILLON existante pour ce patient/contexte
+      let existingFacture: Facture | null = null;
+      if (consultationId) {
+        existingFacture = await manager.findOne(Facture, {
+          where: { userId, patientId, consultationId, type: TypeFacture.EXAMEN, statut: StatutFacture.BROUILLON },
+          relations: ['lignes'],
+        } as any);
+      } else if (hospitalizationId) {
+        existingFacture = await manager.findOne(Facture, {
+          where: { userId, patientId, hospitalizationId, type: TypeFacture.EXAMEN, statut: StatutFacture.BROUILLON },
+          relations: ['lignes'],
+        } as any);
+      } else {
+        const candidates = await manager.find(Facture, {
+          where: { userId, patientId, type: TypeFacture.EXAMEN, statut: StatutFacture.BROUILLON },
+          relations: ['lignes'],
+          order: { createdAt: 'DESC' },
+        } as any);
+        existingFacture = candidates[0] || null;
+      }
+
+      if (existingFacture) {
+        // Ajouter une ligne via SQL brut (TypeORM manager.insert mappe mal les colonnes)
+        await manager.query(
+          `INSERT INTO ligne_facture (type, description, quantite, "prixUnitaire", "tauxTVA", "montantHT", "montantTVA", "montantTTC", "facture_id", "examen_id", "consultation_id")
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+          [typeExamen === 'LABO' ? 'EXAMEN_LABO' : 'EXAMEN_IMAGERIE',
+           `Examen ${codeExamen} #${examenId}`, qte, prix, 0, montantHT, 0, montantHT,
+           existingFacture.id, examenId, consultationId]
+        );
+        const lignes = await manager.query(`SELECT SUM("montantHT") as s FROM ligne_facture WHERE facture_id=$1`, [existingFacture.id]);
+        const total = Number(lignes[0]?.s || 0);
+        await manager.query(
+          `UPDATE facture SET "montantHT"=$1, "montantTTC"=$1, "montantNet"=$1, "montantRestant"=$1 - COALESCE("montantPaye",0) - COALESCE("montantRemise",0) WHERE id=$2`,
+          [total, existingFacture.id]
+        );
+        this.logger.log(`Ligne ajoutée à facture #${existingFacture.id} pour examen #${examenId} (total=${total} FC)`);
+        return existingFacture;
+      }
+
+      // Créer une nouvelle facture
+      const numeroFacture = await this.genererNumeroFacture(userId);
+      const ins = await manager.query(
+        `INSERT INTO facture ("user_id", "patient_id", "consultation_id", "hospitalization_id",
+          "numeroFacture", "dateFacture", type, statut, "cree_par_membership_id",
+          "montantHT", "montantTTC", "montantNet", "montantRestant", "createdAt", "updatedAt")
+         VALUES ($1,$2,$3,$4,$5,NOW(),'EXAMEN','BROUILLON',$6,$7,$7,$7,$7,NOW(),NOW())
+         RETURNING id`,
+        [userId, patientId, consultationId, hospitalizationId, numeroFacture, membershipId, montantHT]
+      );
+      const factureId = ins[0].id;
+      await manager.query(
+        `INSERT INTO ligne_facture (type, description, quantite, "prixUnitaire", "tauxTVA", "montantHT", "montantTVA", "montantTTC", "facture_id", "examen_id", "consultation_id")
+         VALUES ($1,$2,$3,$4,0,$5,0,$5,$6,$7,$8)`,
+        [typeExamen === 'LABO' ? 'EXAMEN_LABO' : 'EXAMEN_IMAGERIE',
+         `Examen ${codeExamen} #${examenId}`, qte, prix, montantHT, factureId, examenId, consultationId]
+      );
+      this.logger.log(`Facture BROUILLON #${factureId} créée pour examen #${examenId}`);
+      return { id: factureId } as Facture;
     });
 
-    const facture = this.factureRepo.create({
-      userId,
-      patientId,
-      consultationId,
-      hospitalizationId,
-      numeroFacture,
-      dateFacture: new Date(),
-      type: TypeFacture.EXAMEN,
-      statut: StatutFacture.VALIDEE,
-      creeParMembershipId: membershipId,
-      lignes: [ligne],
-    });
-
-    const saved = await this.factureRepo.save(facture);
-    saved.calculerMontants();
-    const final = await this.factureRepo.save(saved);
     await this.invalidateFacturationCache(userId, final.id);
     return final;
   }

@@ -408,12 +408,28 @@ export class Examen {
   @Column({ name: 'hospitalizationFollowUpId', nullable: true })
   hospitalizationFollowUpId?: number;
 
-  @ManyToOne(() => Patient, { nullable: false })
+  @ManyToOne(() => Patient, { nullable: true, onDelete: 'SET NULL' })
   @JoinColumn({ name: 'patientId' })
-  patient!: Patient;
+  patient?: Patient;
 
-  @Column({ name: 'patientId' })
-  patientId!: number;
+  @Column({ name: 'patientId', nullable: true })
+  patientId?: number;
+
+  /** Client externe (nom pour les patients sans dossier — prescription externe) */
+  @Column({ name: 'nom_client', type: 'varchar', length: 200, nullable: true })
+  nomClient?: string;
+
+  /** Téléphone du client externe */
+  @Column({ name: 'telephone_client', type: 'varchar', length: 30, nullable: true })
+  telephoneClient?: string;
+
+  /** Prescription provenant d'un médecin extérieur à la structure */
+  @Column({ name: 'est_prescription_externe', type: 'boolean', default: false })
+  estPrescriptionExterne!: boolean;
+
+  /** Source de la prescription externe (ex: "Hôpital Central", "Clinique X") */
+  @Column({ name: 'source_externe', type: 'varchar', length: 255, nullable: true })
+  sourceExterne?: string;
 
   @ManyToOne(() => StaffMembership, { nullable: true })
   @JoinColumn({ name: 'prescripteurMembershipId' })
@@ -562,10 +578,10 @@ export class Examen {
   @BeforeInsert()
   @BeforeUpdate()
   validateAssociations() {
-    // Un examen doit être lié à une consultation, une hospitalisation, ou un patient (prescription libre)
-    if (!this.consultationId && !this.hospitalisationId && !this.patientId) {
+    // Un examen doit être lié à une consultation, une hospitalisation, un patient OU un client externe
+    if (!this.consultationId && !this.hospitalisationId && !this.patientId && !this.nomClient) {
       throw new Error(
-        'Un examen doit etre lie a une consultation, une hospitalisation ou un patient',
+        'Un examen doit etre lie a une consultation, une hospitalisation, un patient ou un client externe',
       );
     }
 

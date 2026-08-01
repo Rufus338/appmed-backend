@@ -125,6 +125,13 @@ export class DepartmentSeeder {
         capacity: 100,
       },
       {
+        name: DepartmentName.CONSULTATION_GENERALE,
+        code: 'CONS_GEN',
+        type: DepartmentType.CONSULTATION,
+        description: 'Consultation générale — serviceConcerne lié au tarif CONSULTATION_GENERALE',
+        capacity: 100,
+      },
+      {
         name: DepartmentName.AUTRE,
         code: 'AUTRE',
         type: DepartmentType.BOTH,

@@ -373,10 +373,13 @@ export class StaffMembership {
    * Vérifier si le membership peut accéder au département
    */
   canAccessDepartment(targetDepartmentId: string | number): boolean {
+    // SUPER_ADMIN = accès global inconditionnel
+    if (this.getActiveRoles().some((role) => role.role === 'SUPER_ADMIN')) return true;
+
     // Si pas de département assigné = accès global
     if (!this.departmentId) return true;
 
-    // Sinon, doit correspondre au département assigné (convertir en number pour comparer)
+    // Sinon, doit correspondre au département assigné
     return this.departmentId === Number(targetDepartmentId);
   }
 

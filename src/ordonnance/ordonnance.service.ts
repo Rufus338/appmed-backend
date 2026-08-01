@@ -66,6 +66,19 @@ export class OrdonnanceService {
     return { patientId: consultation.patient.id };
   }
 
+  /** 🔍 Résoudre le patientId à partir d'un suivi d'hospitalisation */
+  async resolvePatientFromFollowUp(
+    followUpId: number,
+    userId: number,
+  ): Promise<{ patientId: number } | null> {
+    const followUp = await this.followUpRepo.findOne({
+      where: { id: followUpId, hospitalization: { patient: { user: { id: userId } } } },
+      relations: ['hospitalization', 'hospitalization.patient'],
+    });
+    if (!followUp?.hospitalization?.patient) return null;
+    return { patientId: followUp.hospitalization.patient.id };
+  }
+
   /** 🧾 Lister les ordonnances d'une consultation */
   async getOrdonnancesByConsultationId(
     consultationId: number,
@@ -634,6 +647,7 @@ export class OrdonnanceService {
 
     await this.bumpUserCacheVersion(userId);
     await this.dashboardCacheService.invalidateDashboardCache(userId);
+
     return (Array.isArray(dto) ? dto[0] : dto) as OrdonnanceResponseDto;
   }
 

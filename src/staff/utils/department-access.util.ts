@@ -3,6 +3,7 @@ import { ObjectLiteral, SelectQueryBuilder } from 'typeorm';
 import {
   MembershipRole,
   RoleScope,
+  StaffRole,
 } from '../entities/membership-role.entity';
 import { StaffMembership } from '../entities/staff-membership.entity';
 
@@ -45,7 +46,7 @@ export function hasGlobalDepartmentAccess(
 
   const activeRoles = getActiveRolesSafe(membership);
   const hasGlobalRole = activeRoles.some(
-    (role) => role.scope === RoleScope.GLOBAL,
+    (role) => role.scope === RoleScope.GLOBAL || role.role === StaffRole.SUPER_ADMIN,
   );
 
   if (hasGlobalRole) {

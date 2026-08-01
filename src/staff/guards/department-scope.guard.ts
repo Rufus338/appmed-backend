@@ -250,6 +250,7 @@ export class DepartmentScopeGuard implements CanActivate {
 
       // Rôles hiérarchiques = accès global
       const hierarchicalRoles = [
+        StaffRole.SUPER_ADMIN,
         StaffRole.ADMIN_HOPITAL,
         StaffRole.MEDECIN_DIRECTEUR,
       ];

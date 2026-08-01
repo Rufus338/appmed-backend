@@ -27,7 +27,7 @@ export class Ordonnance {
   @PrimaryGeneratedColumn()
   id!: number;
 
-  @Column({ type: 'simple-json', nullable: true, default: null }) // Remplacement de "jsonb" par "simple-json"
+  @Column({ type: 'simple-json', nullable: true, default: null })
   medicaments!: {
     nom: string;
     forme: string;
@@ -37,6 +37,8 @@ export class Ordonnance {
     duree?: string;
     voieAdministration?: string;
     indication?: string;
+    medicamentId?: number | null;
+    quantite?: number;
   }[];
 
   @Column({ type: 'text', nullable: true })

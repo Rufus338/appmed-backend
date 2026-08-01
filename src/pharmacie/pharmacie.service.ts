@@ -166,22 +166,41 @@ export class PharmacieService {
     } else {
       // Fallback: pagination offset pour compatibilité
       const skip = (page - 1) * limit;
-      const [items, total] = await queryBuilder
-        .skip(skip)
-        .take(limit)
-        // ✅ v5.9.1 : Ordre alphabétique du catalogue
-        .orderBy('medicament.nom', 'ASC')
-        .addOrderBy('medicament.id', 'DESC')
-        .getManyAndCount();
 
-      result = {
-        data: items,
-        total,
-        page,
-        limit,
-        totalPages: Math.ceil(total / limit),
-        hasMore: skip + items.length < total,
-      };
+      // ✅ OPTIMISATION: Pour les recherches (autocomplete), éviter le COUNT(*) coûteux
+      if (search) {
+        const items = await queryBuilder
+          .skip(skip)
+          .take(limit)
+          .orderBy('medicament.nom', 'ASC')
+          .addOrderBy('medicament.id', 'DESC')
+          .getMany();
+        result = {
+          data: items,
+          items,
+          total: items.length,
+          page,
+          limit,
+          totalPages: 1,
+          hasMore: items.length >= limit,
+        };
+      } else {
+        const [items, total] = await queryBuilder
+          .skip(skip)
+          .take(limit)
+          .orderBy('medicament.nom', 'ASC')
+          .addOrderBy('medicament.id', 'DESC')
+          .getManyAndCount();
+
+        result = {
+          data: items,
+          total,
+          page,
+          limit,
+          totalPages: Math.ceil(total / limit),
+          hasMore: skip + items.length < total,
+        };
+      }
     }
 
     // Mettre en cache
@@ -1023,33 +1042,85 @@ export class PharmacieService {
   }
 
   /**
-   * ✅ v5.9.1 : Enrichir les dispensations avec les montants de facture
+   * ✅ v5.9.1 : Enrichir les dispensations avec les montants de facture + lignes payées
+   * Ajoute `_montantPaye`, `_montantNet`, `_statutFacture` et `_lignesPayees` (ligneDispensationId payés).
    */
-  private async enrichirDispensationsAvecFacture(items: any[], userId: number): Promise<any[]> {
-    if (!items || items.length === 0) return items;
-    const dispIds = items.map((d: any) => d.id);
+  private async enrichirDispensationsAvecFacture(items: any | any[], userId: number): Promise<any[]> {
+    const list = Array.isArray(items) ? items : [items];
+    if (list.length === 0) return Array.isArray(items) ? items : (items as any);
+    const dispIds = list.map((d: any) => d.id);
+
+    // Récupérer les factures + lignes
     const factures = await this.factureRepo
       .createQueryBuilder('f')
+      .leftJoinAndSelect('f.lignes', 'lignes')
       .where('f.dispensationId IN (:...dispIds)', { dispIds })
       .andWhere('f.userId = :userId', { userId })
       .getMany();
+
     const factureMap = new Map<number, any>();
     for (const f of factures) {
       if (f.dispensationId != null) factureMap.set(f.dispensationId, f);
     }
-    for (const d of items as any[]) {
+
+    // Récupérer les paiements VALIDE pour ces factures
+    const factIds = factures.map(f => f.id);
+    const paiements = factIds.length > 0
+      ? await this.paiementRepo
+          .createQueryBuilder('p')
+          .where('p.factureId IN (:...factIds)', { factIds })
+          .andWhere('p.statut = :statut', { statut: 'VALIDE' })
+          .getMany()
+      : [];
+
+    const paiementParLigneFacture = new Map<number, number>();
+    const paiementGlobalParFacture = new Map<number, number>();
+    for (const p of paiements) {
+      const montant = Number(p.montant || 0);
+      if (p.ligneFactureId) {
+        paiementParLigneFacture.set(p.ligneFactureId, (paiementParLigneFacture.get(p.ligneFactureId) || 0) + montant);
+      } else {
+        paiementGlobalParFacture.set(p.factureId, (paiementGlobalParFacture.get(p.factureId) || 0) + montant);
+      }
+    }
+
+    for (const d of list as any[]) {
       const facture = factureMap.get(d.id);
       if (facture) {
         d._montantPaye = Number((facture as any).montantPaye || 0);
         d._montantNet = Number((facture as any).montantNet || 0);
         d._statutFacture = (facture as any).statut;
+
+        // Déterminer quelles ligneDispensationId sont payées
+        const lignesPayees: number[] = [];
+        const paiementGlobal = paiementGlobalParFacture.get(facture.id) || 0;
+        const lignesFacture = (facture as any).lignes || [];
+
+        for (const lf of lignesFacture) {
+          const ldId = (lf as any).ligneDispensationId;
+          if (ldId == null) continue;
+
+          const montantLigne = Number((lf as any).montantTTC || 0);
+          const paiementDirect = paiementParLigneFacture.get(lf.id) || 0;
+          const estPayee = montantLigne > 0 && (
+            paiementDirect >= montantLigne ||  // Paiement ciblé sur cette ligne
+            (paiementGlobal > 0 && Number(facture.montantRestant || 1) <= 0)  // Facture entièrement réglée
+          );
+
+          if (estPayee || (d._montantPaye > 0 && d._montantPaye >= d._montantNet)) {
+            lignesPayees.push(ldId);
+          }
+        }
+        d._lignesPayees = lignesPayees;
       } else {
         d._montantPaye = 0;
         d._montantNet = 0;
         d._statutFacture = null;
+        d._lignesPayees = [];
       }
     }
-    return items;
+
+    return Array.isArray(items) ? list : list[0];
   }
 
   /**
@@ -1182,10 +1253,12 @@ export class PharmacieService {
     const cacheVersion = await this.getUserCacheVersion(userId);
     const cacheKey = `${this.cacheKeys.dispensation(userId, id)}:v${cacheVersion}`;
 
-    // Vérifier le cache
+    // Vérifier le cache (on contourne le cache pour les données de paiement fraîches)
     const cached = await this.cacheManager.get<Dispensation>(cacheKey);
-    if (cached) {
+    if (cached && (cached as any)._montantPaye !== undefined) {
       this.logger.debug(`Cache HIT for dispensation: ${cacheKey}`);
+      // Re-enrichir paiement même si cache HIT
+      await this.enrichirDispensationsAvecFacture([cached] as any[], userId);
       return cached;
     }
 
@@ -1203,6 +1276,9 @@ export class PharmacieService {
     if (!dispensation) {
       throw new NotFoundException('Dispensation non trouvée');
     }
+
+    // ✅ Enrichir avec les infos de paiement (facture + lignes payées)
+    await this.enrichirDispensationsAvecFacture([dispensation] as any[], userId);
 
     // Mettre en cache
     await this.cacheManager.set(
@@ -1521,7 +1597,10 @@ export class PharmacieService {
   async handleOrdonnanceCreee(event: OrdonnanceCreeeEvent) {
     try {
       this.logger.log(
-        `Auto-dispensation déclenchée pour ordonnance #${event.ordonnanceId}, patient #${event.patientId}`,
+        `Auto-dispensation déclenchée pour ordonnance #${event.ordonnanceId}, patient #${event.patientId}, ${event.medicaments.length} médicaments`,
+      );
+      this.logger.log(
+        `Médicaments reçus: ${JSON.stringify(event.medicaments.slice(0, 2))}`,
       );
 
       // Pré-calculer les prix depuis le catalogue

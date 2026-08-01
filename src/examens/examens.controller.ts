@@ -177,6 +177,22 @@ export class ExamensController {
     return result;
   }
 
+  @Get('stats')
+  @RequiredRoles(...EXAM_READ_ROLES)
+  @ApiOperation({ summary: 'Statistiques des examens (CA, top examens, période)' })
+  @ApiQuery({ name: 'startDate', required: false, description: 'Date début (YYYY-MM-DD)' })
+  @ApiQuery({ name: 'endDate', required: false, description: 'Date fin (YYYY-MM-DD)' })
+  async getStats(
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+    @GetMembership() membership?: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership!.structureId,
+    );
+    return this.examenService.getStats(userId, startDate, endDate, membership);
+  }
+
   @Get('export')
   @RequiredRoles(...EXAM_READ_ROLES)
   @ApiOperation({ summary: 'Exporter les examens (CSV ou PDF ou XLSX)' })

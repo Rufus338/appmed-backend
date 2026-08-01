@@ -61,6 +61,8 @@ import { CloudflareR2Service } from '../cloudflare-r2/cloudflare-r2.service';
 import { LigneFacture } from '../facturation/ligne-facture.entity';
 import { Paiement, StatutPaiement } from '../facturation/paiement.entity';
 import { PAIEMENT_ENREGISTRE } from '../facturation/events/finances.events';
+import { CatalogueExamen } from './catalogue-examen.entity';
+import { Patient } from '../patient/patient.entity';
 import {
   getExamenReferential as buildExamenReferential,
   isExamenNatureAllowedForType,
@@ -86,6 +88,10 @@ export class ExamenService {
     private readonly ligneFactureRepo: Repository<LigneFacture>,
     @InjectRepository(Paiement)
     private readonly paiementRepo: Repository<Paiement>,
+    @InjectRepository(CatalogueExamen)
+    private readonly catalogueExamenRepo: Repository<CatalogueExamen>,
+    @InjectRepository(Patient)
+    private readonly patientRepo: Repository<Patient>,
     private readonly examensIntegrationService: ExamensIntegrationService,
     private readonly auditService: AuditService,
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
@@ -117,6 +123,50 @@ export class ExamenService {
         `La nature d'examen ${String(nature)} n'est pas compatible avec le type ${type}.`,
       );
     }
+  }
+
+  /**
+   * Résoudre le code et le prix d'un examen depuis le catalogue.
+   * Cherche d'abord par code exact, puis par type+nature, puis par nature seule.
+   * Retourne null si aucun catalogue ne correspond.
+   */
+  private async resolveCatalogueInfo(
+    userId: number,
+    type: string,
+    nature: string,
+    code?: string,
+  ): Promise<{ code: string; prix: number; nom: string } | null> {
+    // 1. Recherche par code exact si fourni
+    if (code) {
+      const byCode = await this.catalogueExamenRepo.findOne({
+        where: [{ code, userId }, { code, userId: undefined as any }],
+      });
+      if (byCode) {
+        return { code: byCode.code, prix: Number(byCode.prix), nom: byCode.nom };
+      }
+    }
+
+    // 2. Recherche par type + nature
+    const byTypeNature = await this.catalogueExamenRepo.findOne({
+      where: [
+        { type, nature, userId },
+        { type, nature, userId: undefined as any },
+      ],
+    });
+    if (byTypeNature) {
+      return { code: byTypeNature.code, prix: Number(byTypeNature.prix), nom: byTypeNature.nom };
+    }
+
+    // 3. Fallback : recherche par nature seule
+    const byNature = await this.catalogueExamenRepo.findOne({
+      where: [{ nature, userId }, { nature, userId: undefined as any }],
+    });
+    if (byNature) {
+      return { code: byNature.code, prix: Number(byNature.prix), nom: byNature.nom };
+    }
+
+    this.logger.warn(`Aucun catalogue trouvé pour type=${type} nature=${nature}`);
+    return null;
   }
 
   /**
@@ -294,6 +344,32 @@ export class ExamenService {
     await this.bumpUserCacheVersion(userId);
     await this.dashboardCacheService.invalidateDashboardCache(userId);
 
+    // ✅ Émettre l'événement de facturation (comme pour le flux consultation)
+    try {
+      // Résoudre le prix depuis le catalogue
+      let prix = dto.prix;
+      let code = dto.code;
+      if (!prix || !code) {
+        const catalogue = await this.resolveCatalogueInfo(userId, dto.type, dto.nature, dto.code);
+        if (catalogue) { code = code || catalogue.code; prix = prix || catalogue.prix; }
+      }
+
+      this.eventEmitter?.emit('examen.facturable', {
+        examenId: savedExamen.id,
+        patientId: followUp.hospitalization?.patient?.id,
+        codeExamen: code || dto.nature,
+        typeExamen: dto.type === 'IMAGERIE' ? 'IMAGERIE' : 'LABO',
+        userId,
+        membershipId: membership.id,
+        consultationId: undefined,
+        hospitalizationId: followUp.hospitalization?.id,
+        prixUnitaire: prix,
+        quantite: 1,
+      });
+    } catch (eventErr: any) {
+      this.logger.error(`Erreur emission evenement facturation examen follow-up: ${eventErr.message}`);
+    }
+
     return result;
   }
 
@@ -305,8 +381,18 @@ export class ExamenService {
     membership: StaffMembership,
     userId: number,
   ) {
-    if (!dto.consultationId && !dto.patientId) {
-      throw new BadRequestException('consultationId ou patientId est requis');
+    // ✅ Accepter patientId OU nomClient (client externe)
+    if (!dto.consultationId && !dto.patientId && !dto.nomClient) {
+      throw new BadRequestException(
+        'consultationId, patientId ou nomClient est requis',
+      );
+    }
+
+    // ✅ Client externe : ne pas exiger de consultation
+    if (dto.nomClient && dto.consultationId) {
+      throw new BadRequestException(
+        "Un client externe ne peut pas être lié à une consultation interne.",
+      );
     }
 
     this.assertTypeNatureCompatibility(dto.type, dto.nature);
@@ -359,6 +445,25 @@ export class ExamenService {
         );
       }
     }
+    } else if (dto.nomClient) {
+      // Client externe : auto-créer un patient minimal pour la facturation
+      const existant = await this.patientRepo.findOne({
+        where: { firstName: dto.nomClient, lastName: 'Externe', user: { id: userId } },
+      });
+      if (existant) {
+        patientId = existant.id;
+      } else {
+        const nouveau = this.patientRepo.create({
+          firstName: dto.nomClient,
+          lastName: 'Externe',
+          phone: dto.telephoneClient || undefined,
+          dateOfBirth: new Date('1970-01-01'),
+          user: { id: userId },
+        });
+        const saved = await this.patientRepo.save(nouveau);
+        patientId = saved.id;
+        this.logger.log(`Patient externe auto-créé #${patientId} : ${dto.nomClient}`);
+      }
     } else {
       // Flux libre : prescription directe pour un patient
       patientId = dto.patientId!;
@@ -402,6 +507,10 @@ export class ExamenService {
       instructions: dto.instructions,
       prix: dto.prix,
       code: dto.code,
+      nomClient: dto.nomClient,
+      telephoneClient: dto.telephoneClient,
+      estPrescriptionExterne: dto.estPrescriptionExterne ?? false,
+      sourceExterne: dto.sourceExterne,
     };
 
     // Ajouter les données de résultats si disponibles
@@ -429,18 +538,41 @@ export class ExamenService {
       throw new Error("Erreur lors de la sauvegarde de l'examen");
     }
 
-    // Si l'examen a une interprétation IA, créer automatiquement un dossier médical
-    // Evenement de facturation
+    // Résoudre le prix depuis le catalogue des examens
+    let resolvedPrix: number | undefined = dto.prix;
+    let resolvedCode: string | undefined = dto.code;
+    if (!resolvedPrix || !resolvedCode) {
+      const catalogue = await this.resolveCatalogueInfo(
+        userId,
+        dto.type,
+        dto.nature,
+        dto.code,
+      );
+      if (catalogue) {
+        resolvedCode = resolvedCode || catalogue.code;
+        resolvedPrix = resolvedPrix || catalogue.prix;
+        // Mettre à jour l'entité avec les infos résolues
+        if (!savedExamen.code || !savedExamen.prix) {
+          savedExamen.code = resolvedCode;
+          savedExamen.prix = resolvedPrix;
+          await this.examenRepo.save(savedExamen);
+        }
+      }
+    }
+
+    // Emission evenement de facturation (patient interne ou externe)
     try {
       this.eventEmitter?.emit('examen.facturable', {
         examenId: savedExamen.id,
-        patientId: dto.patientId,
-        codeExamen: dto.code || savedExamen.code,
+        patientId: patientId, // ✅ auto-créé pour client externe
+        codeExamen: resolvedCode || savedExamen.code || dto.nature,
         typeExamen: dto.type === 'IMAGERIE' ? 'IMAGERIE' : 'LABO',
         userId,
         membershipId: membership.id,
         consultationId: dto.consultationId,
         hospitalizationId: (dto as any).hospitalisationId,
+        prixUnitaire: resolvedPrix,
+        quantite: 1,
       });
     } catch (eventErr: any) {
       this.logger.error(`Erreur emission evenement facturation examen: ${eventErr.message}`);
@@ -979,6 +1111,42 @@ export class ExamenService {
         message: 'Examen supprimé',
       },
     });
+
+    // ✅ SYNC FACTURATION : supprimer les LigneFacture non payées liées à cet examen
+    try {
+      const lignesFacture = await this.ligneFactureRepo.find({
+        where: { examenId: id } as any,
+        relations: ['facture'],
+      });
+      for (const ligne of lignesFacture) {
+        // Vérifier si la ligne a déjà été payée
+        const paiementLie = await this.paiementRepo.findOne({
+          where: { ligneFactureId: ligne.id } as any,
+        });
+        if (!paiementLie) {
+          // Ligne non payée → supprimer
+          const factureId = ligne.factureId;
+          await this.ligneFactureRepo.remove(ligne);
+          this.logger.log(`LigneFacture #${ligne.id} supprimée (examen #${id} supprimé, non payé)`);
+
+          // Vérifier si la facture n'a plus de lignes → la supprimer aussi
+          const lignesRestantes = await this.ligneFactureRepo.count({
+            where: { factureId } as any,
+          });
+          if (lignesRestantes === 0 && ligne.facture) {
+            await this.ligneFactureRepo.manager.remove(ligne.facture);
+            this.logger.log(`Facture #${factureId} supprimée (plus aucune ligne après suppression examen)`);
+          }
+        } else {
+          this.logger.warn(
+            `LigneFacture #${ligne.id} conservée (examen #${id} supprimé mais déjà payé — trace comptable)`,
+          );
+        }
+      }
+    } catch (syncErr: any) {
+      this.logger.error(`Erreur sync facturation lors de la suppression examen #${id}: ${syncErr.message}`);
+      // Ne pas bloquer la suppression de l'examen pour une erreur de sync
+    }
 
     await this.examenRepo.delete(id);
 
@@ -1698,10 +1866,14 @@ export class ExamenService {
       userId,
       result.data.map((examen) => examen.id),
     );
-    const mappedData = result.data.map((examen: any) => ({
-      ...this.attachPatientInfo(examen),
-      isPayee: paymentStatuses.get(examen.id) ?? false,
-    }));
+    const mappedData = result.data.map((examen: any) => {
+      const ps = paymentStatuses.get(examen.id);
+      return {
+        ...this.attachPatientInfo(examen),
+        isPayee: ps?.isPayee ?? false,
+        statutPaiement: ps?.statutPaiement ?? 'NON_PAYE',
+      };
+    });
 
     const response = {
       ...result,
@@ -1721,6 +1893,101 @@ export class ExamenService {
     return this.examenRepo.find({
       relations: ['consultation', 'consultation.patient'],
     });
+  }
+
+  /**
+   * Statistiques du module Examens : CA, top examens, compteurs par période.
+   * Inspiré de FinancesDashboard mais sans marge bénéficiaire.
+   */
+  async getStats(
+    userId: number,
+    startDate?: string,
+    endDate?: string,
+    membership?: StaffMembership,
+  ) {
+    const debut = startDate ? new Date(startDate) : new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+    const fin = endDate ? new Date(endDate) : new Date();
+    fin.setHours(23, 59, 59, 999);
+
+    // ═══════════════════════════════════════
+    // Compteurs d'examens par statut
+    // ═══════════════════════════════════════
+    const baseQuery = this.examenRepo
+      .createQueryBuilder('examen')
+      .where('examen.userId = :userId', { userId })
+      .andWhere('examen.createdAt BETWEEN :debut AND :fin', { debut, fin });
+
+    const totalExamens = await baseQuery.clone().getCount();
+    const realises = await baseQuery.clone().andWhere('examen.status = :status', { status: ExamenStatus.REALISE }).getCount();
+    const enAttente = await baseQuery.clone().andWhere('examen.status IN (:...statuses)', { statuses: [ExamenStatus.PRESCRIT, ExamenStatus.DEMANDE] }).getCount();
+    const enCours = await baseQuery.clone().andWhere('examen.status = :status', { status: ExamenStatus.EN_COURS }).getCount();
+    const resultats = await baseQuery.clone().andWhere('examen.status IN (:...statuses)', { statuses: [ExamenStatus.RESULTATS_DISPONIBLES, ExamenStatus.VALIDE, ExamenStatus.TERMINE] }).getCount();
+
+    // ═══════════════════════════════════════
+    // Chiffre d'affaires (via LigneFacture)
+    // ═══════════════════════════════════════
+    const caResult = await this.ligneFactureRepo
+      .createQueryBuilder('ligne')
+      .innerJoin('ligne.facture', 'facture')
+      .where('facture.userId = :userId', { userId })
+      .andWhere('ligne.examenId IS NOT NULL')
+      .andWhere('facture.dateFacture BETWEEN :debut AND :fin', { debut, fin })
+      .select('SUM(ligne.montantTTC)', 'total')
+      .addSelect('SUM(facture.montantPaye)', 'encaisse')
+      .getRawOne();
+
+    const chiffreAffaires = Number(caResult?.total || 0);
+    const encaisse = Number(caResult?.encaisse || 0);
+    const impaye = Math.max(0, chiffreAffaires - encaisse);
+
+    // ═══════════════════════════════════════
+    // Top 10 examens les plus demandés
+    // ═══════════════════════════════════════
+    const topExamens = await this.examenRepo
+      .createQueryBuilder('examen')
+      .select('examen.nature', 'nature')
+      .addSelect('examen.type', 'type')
+      .addSelect('COUNT(examen.id)', 'count')
+      .where('examen.userId = :userId', { userId })
+      .andWhere('examen.createdAt BETWEEN :debut AND :fin', { debut, fin })
+      .groupBy('examen.nature')
+      .addGroupBy('examen.type')
+      .orderBy('count', 'DESC')
+      .limit(10)
+      .getRawMany();
+
+    // ═══════════════════════════════════════
+    // Répartition labo vs imagerie
+    // ═══════════════════════════════════════
+    const repartition = await this.examenRepo
+      .createQueryBuilder('examen')
+      .select('examen.type', 'type')
+      .addSelect('COUNT(examen.id)', 'count')
+      .where('examen.userId = :userId', { userId })
+      .andWhere('examen.createdAt BETWEEN :debut AND :fin', { debut, fin })
+      .groupBy('examen.type')
+      .getRawMany();
+
+    const nbLabo = repartition
+      .filter((r: any) => [ExamenType.BIOLOGIE, ExamenType.MICROBIOLOGIE].includes(r.type))
+      .reduce((sum: number, r: any) => sum + Number(r.count), 0);
+    const nbImagerie = repartition
+      .filter((r: any) => r.type === ExamenType.IMAGERIE)
+      .reduce((sum: number, r: any) => sum + Number(r.count), 0);
+
+    return {
+      periode: { debut: debut.toISOString(), fin: fin.toISOString() },
+      chiffreAffaires: Math.round(chiffreAffaires * 100) / 100,
+      encaisse: Math.round(encaisse * 100) / 100,
+      impaye: Math.round(impaye * 100) / 100,
+      compteurs: { total: totalExamens, realises, enAttente, enCours, resultats },
+      repartition: { labo: nbLabo, imagerie: nbImagerie },
+      topExamens: topExamens.map((e: any) => ({
+        nature: e.nature,
+        type: e.type,
+        count: Number(e.count),
+      })),
+    };
   }
 
   /**
@@ -2119,13 +2386,18 @@ export class ExamenService {
     }
   }
 
+  /**
+   * Retourne le statut de paiement détaillé par examen.
+   * PAYE = la ligne est entièrement réglée ou la facture est PAYEE.
+   * PARTIEL = un paiement existe mais ne couvre pas le montant total.
+   * NON_PAYE = aucun paiement.
+   */
   private async getExamPaymentStatuses(
     userId: number,
     examenIds: number[],
-  ): Promise<Map<number, boolean>> {
-    const statuses = new Map<number, boolean>();
-    // Initialiser tous les examens à false
-    for (const id of examenIds) statuses.set(id, false);
+  ): Promise<Map<number, { isPayee: boolean; statutPaiement: 'PAYE' | 'PARTIEL' | 'NON_PAYE' }>> {
+    const statuses = new Map<number, { isPayee: boolean; statutPaiement: 'PAYE' | 'PARTIEL' | 'NON_PAYE' }>();
+    for (const id of examenIds) statuses.set(id, { isPayee: false, statutPaiement: 'NON_PAYE' });
     if (examenIds.length === 0) return statuses;
 
     const lignes = await this.ligneFactureRepo
@@ -2136,11 +2408,7 @@ export class ExamenService {
       .andWhere('facture.userId = :userId', { userId })
       .getMany();
 
-    this.logger.log(`getExamPaymentStatuses: ${examenIds.length} examens, ${lignes.length} lignes facture trouvées`);
-
     for (const ligne of lignes) {
-      // ✅ CORRECTION: Une facture n'est payée que si son statut est PAYEE
-      // ET qu'elle a un montantNet > 0 (évite les faux positifs avec montant=0)
       const aUnPaiementReel = (ligne.facture?.paiements || [])
         .filter((p: Paiement) => p.statut === StatutPaiement.VALIDE)
         .some((p: Paiement) => Number(p.montant || 0) > 0);
@@ -2154,14 +2422,15 @@ export class ExamenService {
         )
         .reduce((total: number, paiement: Paiement) => total + Number(paiement.montant || 0), 0);
       const montantTotalLigne = Number(ligne.montantTTC || ligne.montantHT || 0);
-
-      // ✅ CORRECTION: Une ligne à 0 ne peut pas être "payée"
       const lignePayee = montantTotalLigne > 0 && montantPayeSurLigne >= montantTotalLigne;
-
-      this.logger.log(`  Examen #${ligne.examenId}: statut=${ligne.facture?.statut}, reste=${ligne.facture?.montantRestant}, payé ligne=${montantPayeSurLigne}/${montantTotalLigne}, facturePayee=${facturePayee}, lignePayee=${lignePayee}`);
+      const lignePartielle = montantTotalLigne > 0 && montantPayeSurLigne > 0 && montantPayeSurLigne < montantTotalLigne;
 
       if (facturePayee || lignePayee) {
-        statuses.set(ligne.examenId!, true);
+        statuses.set(ligne.examenId!, { isPayee: true, statutPaiement: 'PAYE' });
+      } else if (lignePartielle) {
+        statuses.set(ligne.examenId!, { isPayee: false, statutPaiement: 'PARTIEL' });
+      } else if (montantTotalLigne > 0 && montantPayeSurLigne === 0) {
+        statuses.set(ligne.examenId!, { isPayee: false, statutPaiement: 'NON_PAYE' });
       }
     }
 
@@ -2189,6 +2458,8 @@ export class ExamenService {
       patientFullName = patient.fullName;
     } else if (patient?.name) {
       patientFullName = patient.name;
+    } else if (examen?.nomClient) {
+      patientFullName = examen.nomClient;
     } else if (patientId) {
       patientFullName = `Patient #${patientId}`;
     }
@@ -2199,6 +2470,10 @@ export class ExamenService {
       patientFirstName,
       patientLastName,
       patientFullName,
+      nomClient: examen?.nomClient ?? null,
+      telephoneClient: examen?.telephoneClient ?? null,
+      estPrescriptionExterne: examen?.estPrescriptionExterne ?? false,
+      sourceExterne: examen?.sourceExterne ?? null,
     };
   }
 

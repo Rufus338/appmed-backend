@@ -187,9 +187,35 @@ export class CreateExamenDto {
 
   @ApiProperty({ example: 3, description: 'ID du patient', required: false })
   @IsOptional()
+  @ValidateIf(o => !o.nomClient)
   @Type(() => Number)
   @IsInt()
   patientId?: number;
+
+  /** Client externe : nom pour les patients sans dossier (prescription externe) */
+  @ApiProperty({ example: 'Jean Dupont', description: 'Nom du client externe (si pas de patient enregistré)', required: false })
+  @IsOptional()
+  @ValidateIf(o => !o.patientId)
+  @IsString()
+  nomClient?: string;
+
+  /** Téléphone du client externe */
+  @ApiProperty({ example: '+243 812 345 678', required: false })
+  @IsOptional()
+  @IsString()
+  telephoneClient?: string;
+
+  /** Prescription provenant d'un médecin extérieur */
+  @ApiProperty({ default: false, required: false })
+  @IsOptional()
+  @IsBoolean()
+  estPrescriptionExterne?: boolean;
+
+  /** Source de la prescription externe */
+  @ApiProperty({ example: 'Hôpital Central', required: false })
+  @IsOptional()
+  @IsString()
+  sourceExterne?: string;
 
   @ApiProperty({ example: 'uuid-here', description: 'ID du membership du médecin prescripteur (UUID)', required: false })
   @IsOptional()

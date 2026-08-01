@@ -27,6 +27,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { CloudflareR2Module } from '../cloudflare-r2/cloudflare-r2.module';
 import { LigneFacture } from '../facturation/ligne-facture.entity';
 import { Paiement } from '../facturation/paiement.entity';
+import { Patient } from '../patient/patient.entity';
 
 @Module({
   imports: [
@@ -42,6 +43,7 @@ import { Paiement } from '../facturation/paiement.entity';
       StaffMembership,
       LigneFacture,
       Paiement,
+      Patient,
     ]),
     CloudflareR2Module,
     DossierMedicalModule,

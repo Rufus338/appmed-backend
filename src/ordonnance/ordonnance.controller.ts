@@ -234,6 +234,27 @@ export class OrdonnanceController {
       membership,
       userId,
     );
+
+    // ✅ Auto-dispensation : émettre l'événement comme pour le flux normal
+    if (createDto.medicaments?.length > 0) {
+      let patientId = createDto.patientId || 0;
+      if (!patientId) {
+        const result = await this.ordonnanceService.resolvePatientFromFollowUp(followUpId, userId);
+        patientId = result?.patientId ?? 0;
+      }
+      this.eventEmitter.emit(
+        'ordonnance.creee',
+        new OrdonnanceCreeeEvent(
+          created.id,
+          patientId,
+          undefined, // pas de consultationId
+          (created as any).hospitalizationId,
+          createDto.medicaments,
+          userId,
+        ),
+      );
+    }
+
     return {
       message: 'Ordonnance créée avec succès pour le suivi',
       data: created,

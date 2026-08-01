@@ -35,6 +35,22 @@ export class ExamensResponseDto {
   @Expose()
   patientFullName?: string | null;
 
+  @ApiProperty({ required: false, description: 'Nom du client externe (si pas de patient)' })
+  @Expose()
+  nomClient?: string | null;
+
+  @ApiProperty({ required: false, description: 'Téléphone du client externe' })
+  @Expose()
+  telephoneClient?: string | null;
+
+  @ApiProperty({ required: false, description: 'Prescription externe' })
+  @Expose()
+  estPrescriptionExterne?: boolean;
+
+  @ApiProperty({ required: false, description: 'Source de la prescription externe' })
+  @Expose()
+  sourceExterne?: string | null;
+
   @ApiProperty({ description: "Origine de l'examen: consultation ou hospitalisation" })
   @Expose()
   origin!: 'consultation' | 'hospitalisation';
@@ -88,7 +104,9 @@ export class ExamensResponseDto {
   @ApiProperty({ required: false, description: 'Indique si l\'examen est entièrement réglé' })
   @Expose()
   isPayee?: boolean;
-
+  @ApiProperty({ required: false, enum: ['PAYE', 'PARTIEL', 'NON_PAYE'], description: 'Statut de paiement détaillé' })
+  @Expose()
+  statutPaiement?: 'PAYE' | 'PARTIEL' | 'NON_PAYE';
   // ========================================
   // SECTION RÉSULTATS
   // ========================================

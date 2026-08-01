@@ -66,7 +66,7 @@ export class ExamensIntegrationService {
     const examensSignificatifs: string[] = [];
 
     return {
-      patientId: examen.patientId,
+      patientId: examen.patientId!,
       typeSource: 'Examen',
       source: `Examen ${examen.type} - ${examen.nature} (ID: ${examen.id})`,
       resume: resumeParts.join('\n\n'),

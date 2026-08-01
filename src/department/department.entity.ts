@@ -17,6 +17,7 @@ export enum DepartmentType {
 }
 
 export enum DepartmentName {
+  CONSULTATION_GENERALE = 'Consultation Générale',
   MEDECINE_INTERNE = 'Médecine Interne',
   PEDIATRIE = 'Pédiatrie',
   GYNECO_OBSTETRIQUE = 'Gynéco-Obstétrique',
