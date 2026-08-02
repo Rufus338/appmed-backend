@@ -167,8 +167,9 @@ export class PharmacieService {
       // Fallback: pagination offset pour compatibilité
       const skip = (page - 1) * limit;
 
-      // ✅ OPTIMISATION: Pour les recherches (autocomplete), éviter le COUNT(*) coûteux
-      if (search) {
+      // ✅ OPTIMISATION: Pour les recherches (autocomplete) et les chargements
+      // complets du catalogue (limit élevé), éviter le COUNT(*) coûteux
+      if (search || limit >= 500) {
         const items = await queryBuilder
           .skip(skip)
           .take(limit)
