@@ -624,8 +624,8 @@ describe('HospitalizationService', () => {
           totalHospitalizations: '15',
           admitted: '5',
           inTreatment: '3',
-          stable: '4',
-          critical: '1',
+          stable: '0',
+          critical: '0',
           pendingDischarge: '2',
           discharged: '10',
           transferred: '0',
@@ -634,7 +634,7 @@ describe('HospitalizationService', () => {
 
       const mockTotalStats = {
         totalHospitalizations: '15',
-        activeHospitalizations: '15',
+        activeHospitalizations: '10',
         dischargedHospitalizations: '10',
       };
 
@@ -660,7 +660,7 @@ describe('HospitalizationService', () => {
         summary: {
           totalDepartments: 1,
           totalHospitalizations: 15,
-          activeHospitalizations: 15,
+          activeHospitalizations: 10, // v6.0: ADMITTED + IN_TREATMENT + PENDING_DISCHARGE
           dischargedHospitalizations: 10,
         },
         byDepartment: [
@@ -672,13 +672,13 @@ describe('HospitalizationService', () => {
             byStatus: {
               admitted: 5,
               inTreatment: 3,
-              stable: 4,
-              critical: 1,
+              stable: 0,
+              critical: 0,
               pendingDischarge: 2,
               discharged: 10,
               transferred: 0,
             },
-            activePatients: 15,
+            activePatients: 10, // 5 + 3 + 2 (v6.0)
           },
         ],
       });

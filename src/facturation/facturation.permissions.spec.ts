@@ -15,6 +15,8 @@ import { AssuranceCalculationService } from './assurance-calculation.service';
 import { PaymentAuthorizationService } from './payment-authorization.service';
 import { DevisService } from './devis.service';
 import { PackageMedicalService } from './package-medical.service';
+import { StatistiqueService } from './statistique.service';
+import { CaisseService } from './caisse.service';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
 import { AccessDecisionService } from '../security/access-decision.service';
 import { BreakGlassService } from '../security/break-glass.service';
@@ -76,6 +78,8 @@ describe('🔐 FacturationController — Tests de permissions', () => {
         { provide: PaymentAuthorizationService, useValue: { authorize: jest.fn() } },
         { provide: DevisService, useValue: { create: jest.fn(), findAll: jest.fn(), findOne: jest.fn(), update: jest.fn(), valider: jest.fn(), refuser: jest.fn(), transformerEnFacture: jest.fn() } },
         { provide: PackageMedicalService, useValue: { create: jest.fn(), findAll: jest.fn(), findOne: jest.fn(), update: jest.fn(), delete: jest.fn(), genererFacture: jest.fn() } },
+        { provide: StatistiqueService, useValue: { getStatistiques: jest.fn(), getStatsMoyensPaiement: jest.fn() } },
+        { provide: CaisseService, useValue: { getCaisse: jest.fn(), ouvrirCaisse: jest.fn(), fermerCaisse: jest.fn(), mouvementCaisse: jest.fn() } },
       ],
     }).compile();
 

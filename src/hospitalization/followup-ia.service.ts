@@ -16,6 +16,15 @@ export interface AnalyseIAContext {
     diagnostic?: string | undefined;
     traitementInitial?: string | undefined;
     status: string;
+    // v6.0: Consultation liée (origine de l'hospitalisation)
+    consultationLiee?: {
+      motif?: string;
+      diagnosticPrincipal?: string;
+      hypotheseDiagnostique?: string;
+      signesVitaux?: any;
+      antecedents?: string;
+      date?: Date;
+    } | undefined;
   };
   previousFollowups: Array<{
     date: Date | undefined;
@@ -23,11 +32,15 @@ export interface AnalyseIAContext {
     traitementActuel?: string | undefined;
     signesVitaux?: any;
     analyseIA?: any;
+    // v6.0: Structure SOAP complète
+    soap?: any;
   }>;
   currentFollowup: {
     observations: string | undefined;
     traitementActuel?: string | undefined;
     signesVitaux?: any;
+    // v6.0: Structure SOAP complète du suivi courant
+    soap?: any;
   };
 }
 
@@ -199,7 +212,11 @@ Réponds UNIQUEMENT au format JSON suivant:
     // 1. Récupérer le suivi à analyser
     const followup = await this.followUpRepo.findOne({
       where: { id: followupId },
-      relations: ['hospitalization', 'hospitalization.patient'],
+      relations: [
+        'hospitalization',
+        'hospitalization.patient',
+        'hospitalization.originConsultation',
+      ],
     });
 
     if (!followup) {
@@ -236,7 +253,8 @@ Réponds UNIQUEMENT au format JSON suivant:
         f.dateTime < followup.dateTime,
     );
 
-    // 3. Construire le contexte complet
+    // 3. Construire le contexte complet (v6.0: SOAP + consultation liée)
+    const originConsultation = hospitalization.originConsultation as any;
     const context: AnalyseIAContext = {
       hospitalizationData: {
         motif: hospitalization.admissionReason,
@@ -245,11 +263,22 @@ Réponds UNIQUEMENT au format JSON suivant:
         diagnostic: hospitalization.medicalNotes,
         traitementInitial: hospitalization.treatmentPlan,
         status: hospitalization.status,
+        consultationLiee: originConsultation
+          ? {
+              motif: originConsultation.motifEtPlaintes,
+              diagnosticPrincipal: originConsultation.diagnosticPrincipal,
+              hypotheseDiagnostique: originConsultation.hypotheseDiagnostique,
+              signesVitaux: originConsultation.signesVitaux,
+              antecedents: originConsultation.antecedents,
+              date: originConsultation.dateTime || originConsultation.createdAt,
+            }
+          : undefined,
       },
       previousFollowups: followupsBeforeCurrent.map((f) => ({
         date: f.dateTime,
         observations: f.notes,
         traitementActuel: f.medicationAdministered || undefined,
+        soap: f.soap,
         signesVitaux: {
           temperature: f.temperature?.toString(),
           tensionArterielle: f.bloodPressure,
@@ -264,6 +293,7 @@ Réponds UNIQUEMENT au format JSON suivant:
       currentFollowup: {
         observations: followup.notes,
         traitementActuel: followup.medicationAdministered || undefined,
+        soap: followup.soap,
         signesVitaux: {
           temperature: followup.temperature?.toString(),
           tensionArterielle: followup.bloodPressure,
@@ -315,7 +345,7 @@ Réponds UNIQUEMENT au format JSON suivant:
     // 1. Récupérer les données de l'hospitalisation d'origine
     const hospitalization = await this.hospitalizationRepo.findOne({
       where: { id: hospitalizationId },
-      relations: ['patient'],
+      relations: ['patient', 'originConsultation'],
     });
 
     if (!hospitalization) {
@@ -332,7 +362,8 @@ Réponds UNIQUEMENT au format JSON suivant:
       relations: ['examens', 'ordonnances'],
     });
 
-    // 3. Construire le contexte complet
+    // 3. Construire le contexte complet (v6.0: SOAP + consultation liée)
+    const originConsultation = hospitalization.originConsultation as any;
     const context: AnalyseIAContext = {
       hospitalizationData: {
         motif: hospitalization.admissionReason,
@@ -341,11 +372,22 @@ Réponds UNIQUEMENT au format JSON suivant:
         diagnostic: hospitalization.medicalNotes,
         traitementInitial: hospitalization.treatmentPlan,
         status: hospitalization.status,
+        consultationLiee: originConsultation
+          ? {
+              motif: originConsultation.motifEtPlaintes,
+              diagnosticPrincipal: originConsultation.diagnosticPrincipal,
+              hypotheseDiagnostique: originConsultation.hypotheseDiagnostique,
+              signesVitaux: originConsultation.signesVitaux,
+              antecedents: originConsultation.antecedents,
+              date: originConsultation.dateTime || originConsultation.createdAt,
+            }
+          : undefined,
       },
       previousFollowups: previousFollowups.map((f) => ({
         date: f.dateTime,
         observations: f.notes,
         traitementActuel: f.medicationAdministered || undefined,
+        soap: f.soap,
         signesVitaux: {
           temperature: f.temperature?.toString(),
           tensionArterielle: f.bloodPressure,
@@ -360,6 +402,7 @@ Réponds UNIQUEMENT au format JSON suivant:
       currentFollowup: {
         observations: currentFollowupData.observations,
         traitementActuel: currentFollowupData.traitementActuel,
+        soap: currentFollowupData.soap,
         signesVitaux: currentFollowupData.signesVitaux,
       },
     };
@@ -442,6 +485,30 @@ Réponds UNIQUEMENT au format JSON suivant:
       prompt += `\n- Traitement initial: ${hospitalizationData.traitementInitial}`;
     }
 
+    // v6.0: Consultation liée (origine de l'hospitalisation)
+    const consultationLiee = hospitalizationData.consultationLiee;
+    if (consultationLiee) {
+      prompt += `\n\nCONSULTATION LIÉE (origine de l'hospitalisation):`;
+      if (consultationLiee.date) {
+        prompt += `\n- Date: ${new Date(consultationLiee.date).toLocaleDateString('fr-FR')}`;
+      }
+      if (consultationLiee.motif) {
+        prompt += `\n- Motif et plaintes: ${consultationLiee.motif}`;
+      }
+      if (consultationLiee.diagnosticPrincipal) {
+        prompt += `\n- Diagnostic principal: ${consultationLiee.diagnosticPrincipal}`;
+      }
+      if (consultationLiee.hypotheseDiagnostique) {
+        prompt += `\n- Hypothèse diagnostique: ${consultationLiee.hypotheseDiagnostique}`;
+      }
+      if (consultationLiee.signesVitaux) {
+        prompt += `\n- Signes vitaux à la consultation: ${JSON.stringify(consultationLiee.signesVitaux)}`;
+      }
+      if (consultationLiee.antecedents) {
+        prompt += `\n- Antécédents: ${consultationLiee.antecedents}`;
+      }
+    }
+
     prompt += `\n\nHISTORIQUE DES SUIVIS (${previousFollowups.length} suivis précédents):`;
 
     if (previousFollowups.length === 0) {
@@ -455,6 +522,48 @@ Réponds UNIQUEMENT au format JSON suivant:
           : 'Date non spécifiée';
         prompt += `\n\nSuivi ${index + 1} (${dateStr}):`;
         prompt += `\n- Observations: ${followup.observations || 'Non renseigné'}`;
+
+        // v6.0: SOAP du suivi précédent
+        if (followup.soap) {
+          const soap = followup.soap;
+          const subj = soap.subjectif;
+          const obj = soap.objectif;
+          const app = soap.appreciation;
+          const prog = soap.programme;
+          if (subj?.plaintePrincipale)
+            prompt += `\n- Plainte principale: ${subj.plaintePrincipale}`;
+          if (subj?.motifActuel) prompt += `\n- Motif actuel: ${subj.motifActuel}`;
+          if (subj?.symptomesRapportes)
+            prompt += `\n- Symptômes rapportés: ${subj.symptomesRapportes}`;
+          if (obj?.etatGeneral) prompt += `\n- État général: ${obj.etatGeneral}`;
+          if (obj?.examenPhysique) {
+            const ep = obj.examenPhysique;
+            const zones = [
+              ['Tête et cou', ep.teteEtCou],
+              ['Thorax', ep.thorax],
+              ['Abdomen', ep.abdomen],
+              ['Membres supérieurs', ep.membresSuperieurs],
+              ['Membres inférieurs', ep.membresInferieurs],
+              ['Neurologique', ep.neurologique],
+              ['Particularités', ep.particularites],
+            ].filter(([, v]) => v);
+            if (zones.length > 0) {
+              prompt += `\n- Examen physique:`;
+              zones.forEach(([label, val]) => {
+                prompt += `\n  * ${label}: ${val}`;
+              });
+            }
+          }
+          if (app?.evolution) prompt += `\n- Évolution appréciée: ${app.evolution}`;
+          if (app?.diagnostics?.length) {
+            prompt += `\n- Diagnostics: ${app.diagnostics.map((d: any) => d.libelle).join(', ')}`;
+          }
+          if (app?.commentaireClinique)
+            prompt += `\n- Commentaire clinique: ${app.commentaireClinique}`;
+          if (prog?.actions?.length) {
+            prompt += `\n- Programme: ${prog.actions.map((a: any) => `${a.type}${a.libelle ? ` (${a.libelle})` : ''}`).join(', ')}`;
+          }
+        }
 
         if (followup.traitementActuel) {
           prompt += `\n- Traitement: ${followup.traitementActuel}`;
@@ -486,6 +595,50 @@ Réponds UNIQUEMENT au format JSON suivant:
 
     prompt += `\n\nSUIVI ACTUEL À ANALYSER:`;
     prompt += `\n- Observations: ${currentFollowup.observations}`;
+
+    // v6.0: SOAP du suivi courant
+    if (currentFollowup.soap) {
+      const soap = currentFollowup.soap;
+      const subj = soap.subjectif;
+      const obj = soap.objectif;
+      const app = soap.appreciation;
+      const prog = soap.programme;
+      prompt += `\n- SOAP actuel:`;
+      if (subj?.resumeCas) prompt += `\n  * Résumé du cas: ${subj.resumeCas}`;
+      if (subj?.plaintePrincipale)
+        prompt += `\n  * Plainte principale: ${subj.plaintePrincipale}`;
+      if (subj?.motifActuel) prompt += `\n  * Motif actuel: ${subj.motifActuel}`;
+      if (subj?.symptomesRapportes)
+        prompt += `\n  * Symptômes rapportés: ${subj.symptomesRapportes}`;
+      if (obj?.etatGeneral) prompt += `\n  * État général: ${obj.etatGeneral}`;
+      if (obj?.examenPhysique) {
+        const ep = obj.examenPhysique;
+        const zones = [
+          ['Tête et cou', ep.teteEtCou],
+          ['Thorax', ep.thorax],
+          ['Abdomen', ep.abdomen],
+          ['Membres supérieurs', ep.membresSuperieurs],
+          ['Membres inférieurs', ep.membresInferieurs],
+          ['Neurologique', ep.neurologique],
+          ['Particularités', ep.particularites],
+        ].filter(([, v]) => v);
+        if (zones.length > 0) {
+          prompt += `\n  * Examen physique:`;
+          zones.forEach(([label, val]) => {
+            prompt += `\n    - ${label}: ${val}`;
+          });
+        }
+      }
+      if (app?.evolution) prompt += `\n  * Évolution: ${app.evolution}`;
+      if (app?.diagnostics?.length) {
+        prompt += `\n  * Diagnostics: ${app.diagnostics.map((d: any) => d.libelle).join(', ')}`;
+      }
+      if (app?.commentaireClinique)
+        prompt += `\n  * Commentaire clinique: ${app.commentaireClinique}`;
+      if (prog?.actions?.length) {
+        prompt += `\n  * Programme: ${prog.actions.map((a: any) => `${a.type}${a.libelle ? ` (${a.libelle})` : ''}`).join(', ')}`;
+      }
+    }
 
     if (currentFollowup.traitementActuel) {
       prompt += `\n- Traitement actuel: ${currentFollowup.traitementActuel}`;
@@ -630,6 +783,17 @@ Fournis des recommandations contextuelles et identifie les alertes pertinentes.`
 
     const currentObs = currentFollowup.observations?.toLowerCase() || '';
 
+    // v6.0: Priorité à l'évolution SOAP (A — Appréciation) si renseignée
+    const currentSoapEvolution = currentFollowup.soap?.appreciation?.evolution;
+    if (currentSoapEvolution === 'DEFAVORABLE') {
+      trend = 'deterioration';
+      concerns.push('Évolution clinique défavorable (SOAP A)');
+    } else if (currentSoapEvolution === 'FAVORABLE') {
+      trend = 'amelioration';
+    } else if (currentSoapEvolution === 'STATIONNAIRE') {
+      trend = 'stable';
+    }
+
     if (negativeKeywords.some((kw) => currentObs.includes(kw))) {
       trend = 'deterioration';
       concerns.push('Signes de détérioration détectés dans les observations');
@@ -757,17 +921,38 @@ Fournis des recommandations contextuelles et identifie les alertes pertinentes.`
 
     let context = `Patient hospitalisé depuis ${daysSinceAdmission} jour(s) pour ${hospitalizationData.motif}.`;
 
+    // v6.0: Consultation liée dans le contexte historique
+    const consultationLiee = hospitalizationData.consultationLiee;
+    if (consultationLiee) {
+      if (consultationLiee.diagnosticPrincipal) {
+        context += `\nDiagnostic posé à la consultation liée: ${consultationLiee.diagnosticPrincipal}.`;
+      }
+      if (consultationLiee.motif) {
+        context += `\nMotif de consultation initiale: ${consultationLiee.motif}.`;
+      }
+      if (consultationLiee.antecedents) {
+        context += `\nAntécédents: ${consultationLiee.antecedents}.`;
+      }
+    }
+
     if (hospitalizationData.diagnostic) {
       context += ` Diagnostic: ${hospitalizationData.diagnostic}.`;
     }
 
     context += ` Nombre de suivis précédents: ${previousFollowups.length}.`;
 
-    // Analyser l'évolution générale
+    // Analyser l'évolution générale (SOAP appreciation + analyseIA précédente)
     if (previousFollowups.length > 0) {
       const evolutionTypes = previousFollowups
         .map((f) => f.analyseIA?.evaluation?.evolution)
         .filter(Boolean);
+
+      // v6.0: Ajouter l'évolution SOAP (A) des suivis précédents
+      previousFollowups.forEach((f) => {
+        const ev = f.soap?.appreciation?.evolution;
+        if (ev === 'FAVORABLE') evolutionTypes.push('AMELIORATION');
+        else if (ev === 'DEFAVORABLE') evolutionTypes.push('DETERIORATION');
+      });
 
       const ameliorationCount = evolutionTypes.filter(
         (e) => e === 'AMELIORATION',

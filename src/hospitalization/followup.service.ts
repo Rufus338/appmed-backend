@@ -94,57 +94,52 @@ export class HospitalizationFollowUpService {
       );
     }
 
-    // Vérifier si le membership est autorisé (médecin ou infirmier)
+    // Vérifier si le membership est autorisé (clinique/admin/super-admin)
+    const isSuperAdmin =
+      typeof (membership as any).hasRole === 'function' &&
+      (membership as any).hasRole(StaffRole.SUPER_ADMIN);
+
     if (
       !membership.hasMedicalRoles() &&
       !membership.hasNursingRoles() &&
-      !membership.hasAdminRoles()
+      !membership.hasAdminRoles() &&
+      !isSuperAdmin
     ) {
       throw new ForbiddenException(
-        'Seuls les médecins, infirmiers et administrateurs peuvent ajouter des suivis',
+        'Seuls les médecins, infirmiers, administrateurs et super administrateurs peuvent ajouter des suivis',
       );
     }
 
-    // Créer le suivi
+    // Créer le suivi (v6.0 — SOAP)
     const followUpData: any = {
       hospitalization,
       staffMembership: { id: membership.id } as StaffMembership,
       staffMembershipId: membership.id,
-      // ✅ SÉCURITÉ CRÉATEUR-ONLY: Enregistrer le créateur
       createdByMembershipId: membership.id,
       dateTime: createFollowUpDto.dateTime || new Date(),
-      type: createFollowUpDto.type || FollowUpType.ROUTINE,
       notes: createFollowUpDto.notes,
       alertDoctor: createFollowUpDto.alertDoctor || false,
     };
 
-    // Ajouter les propriétés optionnelles seulement si elles existent
-    if (createFollowUpDto.temperature !== undefined)
-      followUpData.temperature = createFollowUpDto.temperature;
-    if (createFollowUpDto.bloodPressure !== undefined)
-      followUpData.bloodPressure = createFollowUpDto.bloodPressure;
-    if (createFollowUpDto.heartRate !== undefined)
-      followUpData.heartRate = createFollowUpDto.heartRate;
-    if (createFollowUpDto.respiratoryRate !== undefined)
-      followUpData.respiratoryRate = createFollowUpDto.respiratoryRate;
-    if (createFollowUpDto.oxygenSaturation !== undefined)
-      followUpData.oxygenSaturation = createFollowUpDto.oxygenSaturation;
-    if (createFollowUpDto.glucoseLevel !== undefined)
-      followUpData.glucoseLevel = createFollowUpDto.glucoseLevel;
-    if (createFollowUpDto.painLevel !== undefined)
-      followUpData.painLevel = createFollowUpDto.painLevel;
-    if (createFollowUpDto.medicationAdministered !== undefined)
-      followUpData.medicationAdministered =
-        createFollowUpDto.medicationAdministered;
-    if (createFollowUpDto.medicationNotes !== undefined)
-      followUpData.medicationNotes = createFollowUpDto.medicationNotes;
-    if (createFollowUpDto.careProvided !== undefined)
-      followUpData.careProvided = createFollowUpDto.careProvided;
-    if (createFollowUpDto.careNotes !== undefined)
-      followUpData.careNotes = createFollowUpDto.careNotes;
-    if (createFollowUpDto.patientState !== undefined)
-      followUpData.patientState = createFollowUpDto.patientState;
-    if (createFollowUpDto.alertReason !== undefined)
+    // Priorité au SOAP structuré
+    if (createFollowUpDto.soap) {
+      followUpData.soap = createFollowUpDto.soap;
+    }
+
+    // v6.0: Si notes absent, dériver un résumé depuis le SOAP (rétrocompat affichage)
+    if (!followUpData.notes && followUpData.soap) {
+      const s = followUpData.soap;
+      const parts: string[] = [];
+      if (s.subjectif?.plaintePrincipale) parts.push(`Plainte: ${s.subjectif.plaintePrincipale}`);
+      if (s.subjectif?.motifActuel) parts.push(`Motif: ${s.subjectif.motifActuel}`);
+      if (s.objectif?.etatGeneral) parts.push(`État général: ${s.objectif.etatGeneral}`);
+      if (s.appreciation?.commentaireClinique) parts.push(`Commentaire: ${s.appreciation.commentaireClinique}`);
+      if (s.appreciation?.evolution) parts.push(`Évolution: ${s.appreciation.evolution}`);
+      followUpData.notes = parts.length > 0 ? parts.join(' | ') : 'Suivi SOAP';
+    }
+
+    // Rétrocompatibilité: si signes vitaux legacy fournis, les injecter dans soap.objectif
+    if (createFollowUpDto.soap && createFollowUpDto.alertReason !== undefined)
       followUpData.alertReason = createFollowUpDto.alertReason;
 
     // Ajouter l'analyse IA
@@ -171,6 +166,15 @@ export class HospitalizationFollowUpService {
     this.logger.log(
       `Suivi ${savedFollowUp.id} créé pour l'hospitalisation ${hospitalization.id}`,
     );
+
+    // ✅ v6.0: Transition automatique ADMITTED → IN_TREATMENT au premier suivi
+    if (hospitalization.status === HospitalizationStatus.ADMITTED) {
+      hospitalization.status = HospitalizationStatus.IN_TREATMENT;
+      await this.hospitalizationRepository.save(hospitalization);
+      this.logger.log(
+        `Statut hospitalisation #${hospitalization.id} auto-transitionné: ADMITTED → IN_TREATMENT`,
+      );
+    }
 
     // ✅ Événement de facturation automatique du suivi d'hospitalisation
     try {

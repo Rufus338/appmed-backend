@@ -8,7 +8,7 @@ import {
 } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { HospitalizationStatus, DischargeType } from '../hospitalization.entity';
+import { RoomType } from '../hospitalization.entity';
 
 export class CreateHospitalizationDto {
   @ApiProperty()
@@ -42,17 +42,17 @@ export class CreateHospitalizationDto {
   @IsNotEmpty()
   admissionDate!: Date;
 
-  @ApiProperty({ enum: HospitalizationStatus, default: HospitalizationStatus.ADMITTED })
-  @IsEnum(HospitalizationStatus)
+  @ApiProperty({ enum: RoomType, default: RoomType.STANDARD, description: 'Type de chambre (Standard/VIP/VVIP)' })
+  @IsEnum(RoomType)
   @IsOptional()
-  status?: HospitalizationStatus;
+  roomType?: RoomType;
 
-  @ApiProperty({ example: '204', required: false })
+  @ApiProperty({ example: '101', required: false, description: 'Numéro de chambre' })
   @IsString()
   @IsOptional()
   room?: string;
 
-  @ApiProperty({ example: 'B', required: false })
+  @ApiProperty({ example: '2', required: false, description: 'Numéro du lit' })
   @IsString()
   @IsOptional()
   bed?: string;
@@ -67,19 +67,8 @@ export class CreateHospitalizationDto {
   @IsOptional()
   treatmentPlan?: string;
 
-  @ApiProperty({ enum: DischargeType, required: false })
-  @IsEnum(DischargeType)
-  @IsOptional()
-  dischargeType?: DischargeType;
-
-  @ApiProperty({ type: Date, required: false })
-  @Type(() => Date)
-  @IsDate()
-  @IsOptional()
-  dischargeDate?: Date;
-
-  @ApiProperty({ required: false })
+  @ApiProperty({ required: false, description: 'Détails du transfert (motif + destination)' })
   @IsString()
   @IsOptional()
-  dischargeSummary?: string;
+  transferDetails?: string;
 } 

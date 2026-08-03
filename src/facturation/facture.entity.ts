@@ -120,6 +120,14 @@ export class Facture {
   @Column({ name: 'dispensation_id', nullable: true })
   dispensationId?: number;
 
+  // Suivi d'hospitalisation (idempotence facturation)
+  @Column({ name: 'followup_id', nullable: true })
+  followupId?: number;
+
+  // Ancre de facturation pour idempotence robuste (ADMISSION | JOUR_<n> | SORTIE)
+  @Column({ name: 'billing_anchor', type: 'varchar', length: 50, nullable: true })
+  billingAnchor?: string;
+
   // Montants
   @Column({ type: 'decimal', precision: 12, scale: 2, default: 0 })
   montantHT!: number;

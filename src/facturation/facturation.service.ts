@@ -699,19 +699,36 @@ export class FacturationService {
     membershipId: string,
     isAdmission: boolean,
     forfaitNuit?: boolean,
+    codeChambre?: string,
   ): Promise<Facture> {
     const numeroFacture = await this.genererNumeroFacture(userId);
 
-    // Idempotence: ne pas creer de doublon pour cette admission
-    if (isAdmission && await this.checkFactureExistante('hospitalizationId', hospitalizationId, userId)) {
-      const existante = await this.factureRepo.findOne({ where: { hospitalizationId, userId } as any });
+    // Idempotence v6.0: billingAnchor = 'ADMISSION'
+    if (isAdmission) {
+      const existante = await this.factureRepo.findOne({
+        where: { hospitalizationId, userId, billingAnchor: 'ADMISSION' } as any,
+      });
       if (existante) return existante;
     }
-    const typeTarif = isAdmission ? 'HOSPITALISATION_ADMISSION' : 'HOSPITALISATION';
 
-    const tarif = await this.tarifRepo.findOne({
-      where: { userId, type: typeTarif as any, isActive: true },
-    });
+    // v6.0: Résolution tarif par code chambre (catalogue)
+    // Admission → code ADMISSION_<CHAMBRE> (ex: ADMISSION_VIP) puis fallback type HOSPITALISATION_ADMISSION
+    let tarif = null;
+    if (isAdmission && codeChambre) {
+      const admissionCode = `ADMISSION_${codeChambre.replace('CHAMBRE_', '')}`;
+      tarif = await this.tarifRepo.findOne({
+        where: { userId, code: admissionCode, isActive: true },
+      });
+    } else if (!isAdmission && codeChambre) {
+      tarif = await this.tarifRepo.findOne({
+        where: { userId, code: codeChambre, isActive: true },
+      });
+    }
+    if (!tarif) {
+      tarif = await this.tarifRepo.findOne({
+        where: { userId, type: isAdmission ? 'HOSPITALISATION_ADMISSION' as any : 'HOSPITALISATION' as any, isActive: true },
+      });
+    }
 
     const prixUnitaire = tarif?.prixHT || 0;
     const tauxTVA = tarif?.tauxTVA || 0;
@@ -722,7 +739,6 @@ export class FacturationService {
     const ligne = this.ligneFactureRepo.create({
       type: TypeLigneFacture.HOSPITALISATION,
       description: `Hospitalisation ${typeAdmission} #${hospitalizationId}${forfaitNuit ? ' (avec nuit)' : ''}`,
-      consultationId: undefined,
       quantite: 1,
       prixUnitaire,
       tauxTVA,
@@ -738,8 +754,9 @@ export class FacturationService {
       numeroFacture,
       dateFacture: new Date(),
       type: TypeFacture.HOSPITALISATION,
-      statut: StatutFacture.VALIDEE,
+      statut: StatutFacture.BROUILLON, // ✅ v6.0: aligné avec consultation/pharmacie
       creeParMembershipId: membershipId,
+      billingAnchor: isAdmission ? 'ADMISSION' : 'SORTIE',
       lignes: [ligne],
     });
 
@@ -758,12 +775,35 @@ export class FacturationService {
     userId: number,
     membershipId: string,
   ): Promise<Facture> {
-    const numeroFacture = await this.genererNumeroFacture(userId);
-    const typeTarif = typeChambre === 'VIP' ? 'CHAMBRE_VIP' : 'CHAMBRE_SIMPLE';
+    // ✅ v6.0: Idempotence par billingAnchor 'JOUR_<n>'
+    const billingAnchor = `JOUR_${jourCount}`;
+    const existante = await this.ligneFactureRepo
+      .createQueryBuilder('lf')
+      .leftJoin('lf.facture', 'f')
+      .where('f.hospitalizationId = :hospId', { hospId: hospitalizationId })
+      .andWhere('f.userId = :uid', { uid: userId })
+      .andWhere('f.billingAnchor = :anchor', { anchor: billingAnchor })
+      .getOne();
+    if (existante) {
+      // Mettre à jour la ligne existante au lieu de créer un doublon
+      existante.prixUnitaire = existante.prixUnitaire; // conserver le prix
+      await this.ligneFactureRepo.save(existante);
+      return existante.facture;
+    }
 
-    const tarif = await this.tarifRepo.findOne({
-      where: { userId, type: typeTarif as any, isActive: true },
+    const numeroFacture = await this.genererNumeroFacture(userId);
+    const codeChambre = `CHAMBRE_${typeChambre}`;
+
+    // v6.0: Résolution tarif par code chambre (catalogue)
+    let tarif = await this.tarifRepo.findOne({
+      where: { userId, code: codeChambre, isActive: true },
     });
+    if (!tarif) {
+      const typeTarif = typeChambre === 'VIP' ? 'CHAMBRE_VIP' : typeChambre === 'VVIP' ? 'CHAMBRE_VVIP' : 'CHAMBRE_SIMPLE';
+      tarif = await this.tarifRepo.findOne({
+        where: { userId, type: typeTarif as any, isActive: true },
+      });
+    }
 
     const prixUnitaire = tarif?.prixHT || 0;
     const tauxTVA = tarif?.tauxTVA || 0;
@@ -774,7 +814,6 @@ export class FacturationService {
     const ligne = this.ligneFactureRepo.create({
       type: TypeLigneFacture.HOSPITALISATION,
       description: `Jour ${jourCount} d'hospitalisation #${hospitalizationId} - ${typeChambre}`,
-      consultationId: undefined,
       quantite: 1,
       prixUnitaire,
       tauxTVA,
@@ -787,10 +826,11 @@ export class FacturationService {
       userId,
       patientId,
       hospitalizationId,
+      billingAnchor,
       numeroFacture,
       dateFacture: new Date(),
       type: 'HOSPITALISATION' as any,
-      statut: StatutFacture.VALIDEE,
+      statut: StatutFacture.BROUILLON, // ✅ v6.0: aligné
       creeParMembershipId: membershipId,
       lignes: [ligne],
     });
@@ -813,6 +853,7 @@ export class FacturationService {
     hospitalizationId?: number,
     prixUnitaire?: number,
     quantite?: number,
+    hospitalizationFollowUpId?: number,
   ): Promise<Facture> {
     // ════════════════════════════════════════════════
     // IDEMPOTENCE : ne pas créer de doublon pour CE même examen
@@ -888,12 +929,12 @@ export class FacturationService {
       // Créer une nouvelle facture
       const numeroFacture = await this.genererNumeroFacture(userId);
       const ins = await manager.query(
-        `INSERT INTO facture ("user_id", "patient_id", "consultation_id", "hospitalization_id",
+        `INSERT INTO facture ("user_id", "patient_id", "consultation_id", "hospitalization_id", "followup_id",
           "numeroFacture", "dateFacture", type, statut, "cree_par_membership_id",
           "montantHT", "montantTTC", "montantNet", "montantRestant", "createdAt", "updatedAt")
-         VALUES ($1,$2,$3,$4,$5,NOW(),'EXAMEN','BROUILLON',$6,$7,$7,$7,$7,NOW(),NOW())
+         VALUES ($1,$2,$3,$4,$5,$6,NOW(),'EXAMEN','BROUILLON',$7,$8,$8,$8,$8,NOW(),NOW())
          RETURNING id`,
-        [userId, patientId, consultationId, hospitalizationId, numeroFacture, membershipId, montantHT]
+        [userId, patientId, consultationId, hospitalizationId, hospitalizationFollowUpId, numeroFacture, membershipId, montantHT]
       );
       const factureId = ins[0].id;
       await manager.query(
@@ -1015,10 +1056,14 @@ export class FacturationService {
     userId: number,
     membershipId: string,
   ): Promise<Facture> {
+    // ✅ v6.0: Idempotence par followupId
+    const existante = await this.factureRepo.findOne({
+      where: { userId, followupId } as any,
+    });
+    if (existante) return existante;
+
     const numeroFacture = await this.genererNumeroFacture(userId);
 
-    // ✅ Recherche par code = typeSuivi (ex: ROUTINE, MEDICATION, CARE, VITAL_SIGNS...)
-    // puis fallback sur le tarif générique SUIVI_HOSPITALISATION
     let tarif = await this.tarifRepo.findOne({
       where: { userId, code: typeSuivi, isActive: true },
     });
@@ -1049,10 +1094,11 @@ export class FacturationService {
       userId,
       patientId,
       hospitalizationId,
+      followupId, // ✅ v6.0: idempotence
       numeroFacture,
       dateFacture: new Date(),
       type: TypeFacture.HOSPITALISATION,
-      statut: StatutFacture.VALIDEE,
+      statut: StatutFacture.BROUILLON, // ✅ v6.0: aligné
       creeParMembershipId: membershipId,
       lignes: [ligne],
     });

@@ -295,6 +295,27 @@ export class ExamensController {
     };
   }
 
+  @Get('follow-up/:followUpId')
+  @RequiredRoles(...EXAM_READ_ROLES)
+  @ApiOperation({ summary: "Lister les examens d'un suivi d'hospitalisation" })
+  @ApiParam({ name: 'followUpId', description: "ID du suivi d'hospitalisation" })
+  async getByFollowUp(
+    @Param('followUpId', ParseIntPipe) followUpId: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const examens = await this.examenService.findByFollowUpId(
+      followUpId,
+      userId,
+      membership,
+    );
+    return plainToInstance(ExamensResponseDto, examens, {
+      excludeExtraneousValues: true,
+    });
+  }
+
   @Get('referential')
   @RequiredRoles(...EXAM_READ_ROLES)
   @ApiOperation({

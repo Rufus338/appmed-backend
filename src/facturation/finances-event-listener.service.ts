@@ -69,6 +69,7 @@ export class FinancesEventListenerService {
         event.membershipId,
         true,
         event.forfaitNuit,
+        (event as any).codeChambre,
       );
       this.logger.log(`Facture creee pour hospitalisation #${event.hospitalizationId}`);
     } catch (err: any) {
@@ -149,6 +150,7 @@ export class FinancesEventListenerService {
         event.hospitalizationId,
         event.prixUnitaire,
         event.quantite,
+        event.hospitalizationFollowUpId,
       );
       this.logger.log(`Facture creee pour examen #${event.examenId}`);
     } catch (err: any) {

@@ -115,8 +115,6 @@ export class HospitalizationService {
             status: In([
               HospitalizationStatus.ADMITTED,
               HospitalizationStatus.IN_TREATMENT,
-              HospitalizationStatus.STABLE,
-              HospitalizationStatus.CRITICAL,
               HospitalizationStatus.PENDING_DISCHARGE,
             ]),
           },
@@ -225,8 +223,8 @@ export class HospitalizationService {
         createdByMembershipId: membership.id, // ✅ SÉCURITÉ: Ownership
         admissionReason: createHospitalizationDto.admissionReason,
         admissionDate: createHospitalizationDto.admissionDate || new Date(),
-        status:
-          createHospitalizationDto.status || HospitalizationStatus.ADMITTED,
+        status: HospitalizationStatus.ADMITTED, // ✅ Toujours ADMITTED à la création
+        roomType: createHospitalizationDto.roomType || 'STANDARD',
       };
 
       // Ajouter les propriétés optionnelles seulement si elles existent
@@ -240,6 +238,8 @@ export class HospitalizationService {
       if (createHospitalizationDto.treatmentPlan !== undefined)
         hospitalizationData.treatmentPlan =
           createHospitalizationDto.treatmentPlan;
+      if ((createHospitalizationDto as any).transferDetails !== undefined)
+        hospitalizationData.transferDetails = (createHospitalizationDto as any).transferDetails;
 
       // Ajouter originConsultation seulement si elle existe
       if (originConsultation) {
@@ -300,11 +300,14 @@ export class HospitalizationService {
         doctorMembershipId: responsibleDoctorMembership.id,
       });
 
-      // Evenement de facturation admission
+      // Evenement de facturation admission (v6.0 — enrichi avec roomType)
+      const roomType = savedHospitalization.roomType || 'STANDARD';
       this.eventEmitter.emit('hospitalisation.facturable', {
         hospitalizationId: savedHospitalization.id,
         patientId: patient.id,
-        typeAdmission: (createHospitalizationDto as any).admissionType || 'ADMISSION',
+        typeAdmission: roomType, // v6.0: type de chambre = base du tarif
+        roomType,
+        codeChambre: `CHAMBRE_${roomType}`,
         userId,
         membershipId: membership.id,
         dateAdmission: new Date(),
@@ -508,8 +511,6 @@ export class HospitalizationService {
       where: [
         { ...baseWhere, status: HospitalizationStatus.ADMITTED },
         { ...baseWhere, status: HospitalizationStatus.IN_TREATMENT },
-        { ...baseWhere, status: HospitalizationStatus.STABLE },
-        { ...baseWhere, status: HospitalizationStatus.CRITICAL },
         { ...baseWhere, status: HospitalizationStatus.PENDING_DISCHARGE },
       ],
       relations: [
@@ -701,21 +702,19 @@ export class HospitalizationService {
       `Patient ${hospitalization.patient.id} libéré de l'hospitalisation ${id}`,
     );
 
-    // ✅ Facturation automatique des journées d'hospitalisation
-    // Calcule le nombre de nuits entre l'admission et la sortie
+    // ✅ v6.0: Facturation des journées — utilise roomType (enum)
     const admissionDate = new Date(hospitalization.admissionDate);
     const dischargeDate = new Date(hospitalization.dischargeDate!);
     const msPerDay = 1000 * 60 * 60 * 24;
     const nombreJours = Math.max(1, Math.ceil((dischargeDate.getTime() - admissionDate.getTime()) / msPerDay));
 
-    // Détermine le type de chambre pour le tarif
-    const typeChambre = (hospitalization.room || '').toUpperCase().includes('VIP') ? 'VIP' : 'SIMPLE';
+    const typeChambre = hospitalization.roomType || 'STANDARD';
 
     this.logger.log(
       `Génération des factures journalières: ${nombreJours} jour(s) pour hospitalisation #${id} (chambre ${typeChambre})`,
     );
 
-    // Émet un événement par journée
+    // Émet un événement par journée (idempotent via billingAnchor dans le listener)
     for (let jour = 1; jour <= nombreJours; jour++) {
       this.eventEmitter.emit('hospitalisation.jour.facturable', {
         hospitalizationId: hospitalization.id,
@@ -808,45 +807,18 @@ export class HospitalizationService {
       `📊 Statut actuel: ${hospitalization.status}, dischargeType: ${hospitalization.dischargeType}`,
     );
 
-    // ✅ Vérifier si l'hospitalisation peut être modifiée
-    // Permettre les changements de statut/dischargeType même si l'hospitalisation était dans un état "final"
-    // Mais bloquer les autres modifications si l'hospitalisation est dans un état final
-
-    const isChangingStatus =
-      updateData.status && updateData.status !== hospitalization.status;
-    const isChangingDischargeType =
-      updateData.dischargeType &&
-      updateData.dischargeType !== hospitalization.dischargeType;
-    const isChangingFinalState = isChangingStatus || isChangingDischargeType;
-
-    // Si le statut actuel est TRANSFERRED, bloquer les modifications sauf si on change le statut
+    // ✅ Vérifier si l'hospitalisation peut être modifiée (v6.0 — statut/décharge gérés par actions dédiées)
+    // Bloquer les modifications si l'hospitalisation est dans un état final
     if (
-      hospitalization.status === HospitalizationStatus.TRANSFERRED &&
-      !isChangingFinalState
+      hospitalization.status === HospitalizationStatus.TRANSFERRED ||
+      hospitalization.status === HospitalizationStatus.DISCHARGED
     ) {
       this.logger.warn(
-        `❌ Tentative de modification d'une hospitalisation TRANSFERRED (ID: ${id}) sans changement de statut`,
+        `❌ Tentative de modification d'une hospitalisation ${hospitalization.status} (ID: ${id})`,
       );
       throw new ForbiddenException(
-        'Cette hospitalisation ne peut plus être modifiée car le patient a été transféré',
+        'Cette hospitalisation ne peut plus être modifiée. Utilisez les actions dédiées (transfert, sortie, réouverture).',
       );
-    }
-
-    // Si le statut actuel est DISCHARGED avec dischargeType TRANSFER ou DECEASED, bloquer les modifications sauf si on change le statut/dischargeType
-    if (hospitalization.status === HospitalizationStatus.DISCHARGED) {
-      if (
-        hospitalization.dischargeType === DischargeType.TRANSFER ||
-        hospitalization.dischargeType === DischargeType.DECEASED
-      ) {
-        if (!isChangingFinalState) {
-          this.logger.warn(
-            `❌ Tentative de modification d'une hospitalisation DISCHARGED avec TRANSFER/DECEASED (ID: ${id}) sans changement de statut/dischargeType`,
-          );
-          throw new ForbiddenException(
-            'Cette hospitalisation ne peut plus être modifiée car le patient a été transféré ou est décédé',
-          );
-        }
-      }
     }
 
     this.logger.log(
@@ -856,17 +828,17 @@ export class HospitalizationService {
     // Sauvegarder les anciennes valeurs pour l'audit (avant les modifications)
     const oldValues = {
       status: hospitalization.status,
+      roomType: hospitalization.roomType,
       room: hospitalization.room,
       bed: hospitalization.bed,
       medicalNotes: hospitalization.medicalNotes,
       treatmentPlan: hospitalization.treatmentPlan,
-      dischargeSummary: hospitalization.dischargeSummary,
+      transferDetails: hospitalization.transferDetails,
       departmentId: hospitalization.department?.id,
       responsibleDoctorMembershipId:
         hospitalization.responsibleDoctorMembership?.id,
       admissionReason: hospitalization.admissionReason,
       admissionDate: hospitalization.admissionDate,
-      dischargeType: hospitalization.dischargeType,
       dischargeDate: hospitalization.dischargeDate,
     };
 
@@ -879,27 +851,12 @@ export class HospitalizationService {
       hospitalization.admissionDate = new Date(updateData.admissionDate);
     }
 
-    if (updateData.status !== undefined) {
-      this.logger.log(
-        `📊 Mise à jour du statut: ${hospitalization.status} -> ${updateData.status}`,
-      );
-      hospitalization.status = updateData.status as HospitalizationStatus;
-    } else {
-      this.logger.log(
-        `⚠️ Aucun statut fourni dans updateData. Statut actuel conservé: ${hospitalization.status}`,
-      );
-    }
+    // ✅ Statut n'est PAS modifiable via update() (actions dédiées uniquement)
+    // Les champs de sortie (dischargeType, dischargeDate, dischargeSummary) sont
+    // gérés par les endpoints d'action (discharge, transfer)
 
-    if (updateData.dischargeType !== undefined) {
-      hospitalization.dischargeType = updateData.dischargeType as DischargeType;
-    }
-
-    if (updateData.dischargeDate !== undefined) {
-      if (updateData.dischargeDate) {
-        hospitalization.dischargeDate = new Date(updateData.dischargeDate);
-      } else {
-        delete hospitalization.dischargeDate;
-      }
+    if ((updateData as any).roomType !== undefined) {
+      hospitalization.roomType = (updateData as any).roomType;
     }
 
     if (updateData.room !== undefined) {
@@ -918,8 +875,8 @@ export class HospitalizationService {
       hospitalization.treatmentPlan = updateData.treatmentPlan;
     }
 
-    if (updateData.dischargeSummary !== undefined) {
-      hospitalization.dischargeSummary = updateData.dischargeSummary;
+    if ((updateData as any).transferDetails !== undefined) {
+      hospitalization.transferDetails = (updateData as any).transferDetails;
     }
 
     // Mise à jour du département si fourni
@@ -1020,11 +977,12 @@ export class HospitalizationService {
       oldValues,
       newValues: {
         status: updated.status,
+        roomType: updated.roomType,
         room: updated.room,
         bed: updated.bed,
         medicalNotes: updated.medicalNotes,
         treatmentPlan: updated.treatmentPlan,
-        dischargeSummary: updated.dischargeSummary,
+        transferDetails: updated.transferDetails,
         departmentId: updated.department?.id,
         responsibleDoctorMembershipId: updated.responsibleDoctorMembership?.id,
       },
@@ -1120,8 +1078,8 @@ export class HospitalizationService {
       )
       .setParameter('admitted', HospitalizationStatus.ADMITTED)
       .setParameter('inTreatment', HospitalizationStatus.IN_TREATMENT)
-      .setParameter('stable', HospitalizationStatus.STABLE)
-      .setParameter('critical', HospitalizationStatus.CRITICAL)
+      .setParameter('stable', 'NONEXISTENT_STABLE') // v6.0 rétrocompat: renvoie 0
+      .setParameter('critical', 'NONEXISTENT_CRITICAL') // v6.0 rétrocompat: renvoie 0
       .setParameter('pendingDischarge', HospitalizationStatus.PENDING_DISCHARGE)
       .setParameter('discharged', HospitalizationStatus.DISCHARGED)
       .setParameter('transferred', HospitalizationStatus.TRANSFERRED)
@@ -1152,8 +1110,6 @@ export class HospitalizationService {
       .setParameter('activeStatuses', [
         HospitalizationStatus.ADMITTED,
         HospitalizationStatus.IN_TREATMENT,
-        HospitalizationStatus.STABLE,
-        HospitalizationStatus.CRITICAL,
         HospitalizationStatus.PENDING_DISCHARGE,
       ])
       .setParameter('discharged', HospitalizationStatus.DISCHARGED);
@@ -1198,8 +1154,6 @@ export class HospitalizationService {
         activePatients:
           parseInt(stat.admitted) +
           parseInt(stat.inTreatment) +
-          parseInt(stat.stable) +
-          parseInt(stat.critical) +
           parseInt(stat.pendingDischarge),
       })),
     };
@@ -1212,8 +1166,6 @@ export class HospitalizationService {
     const activeStatuses = [
       HospitalizationStatus.ADMITTED,
       HospitalizationStatus.IN_TREATMENT,
-      HospitalizationStatus.STABLE,
-      HospitalizationStatus.CRITICAL,
       HospitalizationStatus.PENDING_DISCHARGE,
     ];
 
@@ -1247,6 +1199,104 @@ export class HospitalizationService {
         currentPatients: parseInt(stat.currentPatients),
       })),
     };
+  }
+
+  // ─────────────────────────────────────────────
+  // v6.0: Actions de statut dédiées
+  // ─────────────────────────────────────────────
+
+  async setPendingDischarge(id: number, userId: number, membership?: StaffMembership): Promise<Hospitalization> {
+    const h = await this.findOne(id, { id: userId } as User, membership);
+    if (h.status !== HospitalizationStatus.IN_TREATMENT) {
+      throw new BadRequestException('Seule une hospitalisation en traitement peut être mise en attente de sortie');
+    }
+    const oldStatus = h.status;
+    h.status = HospitalizationStatus.PENDING_DISCHARGE;
+    h.pendingDischargeDate = new Date();
+    await this.hospitalizationRepository.save(h);
+    await this.bumpUserCacheVersion(userId);
+    this.logger.log(`Hospitalisation ${id}: ${oldStatus} → PENDING_DISCHARGE`);
+    // Audit + WS
+    this.auditService.logAsync({
+      action: AuditAction.UPDATE,
+      resourceType: AuditResourceType.HOSPITALIZATION,
+      resourceId: h.id,
+      membershipId: membership?.id,
+      userId,
+      endpoint: `/hospitalizations/${id}/pending-discharge`,
+      httpMethod: 'PATCH',
+      oldValues: { status: oldStatus },
+      newValues: { status: h.status, pendingDischargeDate: h.pendingDischargeDate },
+      metadata: { message: 'Patient mis en attente de sortie' },
+    });
+    this.emitHospitalizationUpdate(h, 'pending_discharge');
+    return h;
+  }
+
+  async transferPatient(id: number, userId: number, membership?: StaffMembership, transferDetails?: string): Promise<Hospitalization> {
+    const h = await this.findOne(id, { id: userId } as User, membership);
+    const oldStatus = h.status;
+    h.status = HospitalizationStatus.TRANSFERRED;
+    if (transferDetails) h.transferDetails = transferDetails;
+    await this.hospitalizationRepository.save(h);
+    await this.bumpUserCacheVersion(userId);
+    this.logger.log(`Hospitalisation ${id}: ${oldStatus} → TRANSFERRED`);
+    this.auditService.logAsync({
+      action: AuditAction.UPDATE,
+      resourceType: AuditResourceType.HOSPITALIZATION,
+      resourceId: h.id,
+      membershipId: membership?.id,
+      userId,
+      endpoint: `/hospitalizations/${id}/transfer`,
+      httpMethod: 'PATCH',
+      oldValues: { status: oldStatus },
+      newValues: { status: h.status, transferDetails: h.transferDetails },
+      metadata: { message: 'Patient transféré' },
+    });
+    this.emitHospitalizationUpdate(h, 'transferred');
+    return h;
+  }
+
+  async reopenHospitalization(id: number, userId: number, membership?: StaffMembership): Promise<Hospitalization> {
+    const h = await this.findOne(id, { id: userId } as User, membership);
+    if (h.status !== HospitalizationStatus.DISCHARGED) {
+      throw new BadRequestException('Seule une hospitalisation sortie peut être rouverte');
+    }
+    const oldStatus = h.status;
+    h.status = HospitalizationStatus.IN_TREATMENT;
+    h.dischargeDate = undefined as any;
+    h.dischargeType = undefined as any;
+    h.dischargeSummary = undefined;
+    await this.hospitalizationRepository.save(h);
+    await this.bumpUserCacheVersion(userId);
+    this.logger.log(`Hospitalisation ${id}: ${oldStatus} → IN_TREATMENT (réouverture)`);
+    this.auditService.logAsync({
+      action: AuditAction.UPDATE,
+      resourceType: AuditResourceType.HOSPITALIZATION,
+      resourceId: h.id,
+      membershipId: membership?.id,
+      userId,
+      endpoint: `/hospitalizations/${id}/reopen`,
+      httpMethod: 'PATCH',
+      oldValues: { status: oldStatus, dischargeDate: h.dischargeDate },
+      newValues: { status: h.status },
+      metadata: { message: 'Hospitalisation rouverte' },
+    });
+    this.emitHospitalizationUpdate(h, 'reopened');
+    return h;
+  }
+
+  private emitHospitalizationUpdate(h: Hospitalization, action: string): void {
+    this.eventEmitter.emit('hospitalization.status_updated', {
+      hospitalizationId: h.id,
+      patientId: h.patient?.id,
+      newStatus: h.status,
+    });
+    try {
+      this.gateway.notifyHospitalizationUpdate(h.id, { action });
+      this.gateway.notifyStatsUpdate();
+      this.gateway.notifyDepartmentUpdate(h.department?.id, { action });
+    } catch {}
   }
 
   /**
@@ -1362,8 +1412,8 @@ export class HospitalizationService {
       .leftJoinAndSelect('h.department', 'department')
       .leftJoin('h.user', 'user')
       .where('user.id = :userId', { userId })
-      .andWhere('h.status = :status', {
-        status: HospitalizationStatus.CRITICAL,
+      .andWhere('h.status IN (:...statuses)', {
+        statuses: [HospitalizationStatus.IN_TREATMENT, HospitalizationStatus.PENDING_DISCHARGE],
       })
       .orderBy('h.admissionDate', 'DESC')
       .limit(20);

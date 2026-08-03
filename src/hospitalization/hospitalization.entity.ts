@@ -18,13 +18,17 @@ import { Ordonnance } from '../ordonnance/ordonnance.entity';
 import { HospitalizationFollowUp } from './hospitalization-followup.entity';
 
 export enum HospitalizationStatus {
-  ADMITTED = 'ADMITTED',           // Admis
-  IN_TREATMENT = 'IN_TREATMENT',   // En traitement
-  STABLE = 'STABLE',               // Stable
-  CRITICAL = 'CRITICAL',           // Critique
+  ADMITTED = 'ADMITTED',             // Admission
+  IN_TREATMENT = 'IN_TREATMENT',     // En traitement
   PENDING_DISCHARGE = 'PENDING_DISCHARGE', // En attente de sortie
-  DISCHARGED = 'DISCHARGED',       // Sortie effectuée
-  TRANSFERRED = 'TRANSFERRED',     // Transféré
+  TRANSFERRED = 'TRANSFERRED',       // Transféré
+  DISCHARGED = 'DISCHARGED',         // Sorti
+}
+
+export enum RoomType {
+  STANDARD = 'STANDARD',
+  VIP = 'VIP',
+  VVIP = 'VVIP',
 }
 
 export enum DischargeType {
@@ -88,6 +92,15 @@ export class Hospitalization {
   })
   status!: HospitalizationStatus;
 
+  @Column({
+    type: 'varchar',
+    length: 20,
+    enum: RoomType,
+    default: RoomType.STANDARD,
+    nullable: true,
+  })
+  roomType?: RoomType;
+
   @Column({ type: 'varchar', length: 50, nullable: true })
   room?: string;
 
@@ -102,6 +115,12 @@ export class Hospitalization {
 
   @Column({ type: 'text', nullable: true })
   dischargeSummary?: string;
+
+  @Column({ type: 'text', nullable: true })
+  transferDetails?: string;
+
+  @Column({ type: 'timestamp', nullable: true })
+  pendingDischargeDate?: Date;
 
   @Column({
     type: 'varchar',

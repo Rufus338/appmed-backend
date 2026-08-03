@@ -14,6 +14,7 @@ import { FollowUpIAService } from './followup-ia.service';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
 import { AccessDecisionService } from '../security/access-decision.service';
 import { BreakGlassService } from '../security/break-glass.service';
+import { QuotaService } from '../quota/services/quota.service';
 import {
   FOLLOWUP_CREATE_ROLES,
   FOLLOWUP_READ_ROLES,
@@ -55,11 +56,12 @@ describe('🔐 HospitalizationFollowUpController — Tests de permissions', () =
           },
         },
         { provide: JwtService, useValue: { verifyAsync: jest.fn(), sign: jest.fn() } },
-        { provide: Reflector, useValue: { get: jest.fn() } },
+        { provide: Reflector, useValue: { get: jest.fn(), getAllAndOverride: jest.fn().mockReturnValue(null) } },
         { provide: 'IdentityRepository', useValue: { findOneBy: jest.fn() } },
         { provide: 'StaffMembershipRepository', useValue: { findByIdentityId: jest.fn() } },
         { provide: AccessDecisionService, useValue: { canPerform: jest.fn() } },
         { provide: BreakGlassService, useValue: { canBreakGlass: jest.fn() } },
+        { provide: QuotaService, useValue: { checkQuota: jest.fn(), executeWithQuota: jest.fn() } },
       ],
     }).compile();
 

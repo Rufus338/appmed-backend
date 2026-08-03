@@ -309,14 +309,6 @@ export class DepartmentService {
         'inTreatment',
       )
       .addSelect(
-        'SUM(CASE WHEN h.status = :stable THEN 1 ELSE 0 END)',
-        'stable',
-      )
-      .addSelect(
-        'SUM(CASE WHEN h.status = :critical THEN 1 ELSE 0 END)',
-        'critical',
-      )
-      .addSelect(
         'SUM(CASE WHEN h.status = :pendingDischarge THEN 1 ELSE 0 END)',
         'pendingDischarge',
       )
@@ -332,8 +324,6 @@ export class DepartmentService {
       .setParameters({
         admitted: HospitalizationStatus.ADMITTED,
         inTreatment: HospitalizationStatus.IN_TREATMENT,
-        stable: HospitalizationStatus.STABLE,
-        critical: HospitalizationStatus.CRITICAL,
         pendingDischarge: HospitalizationStatus.PENDING_DISCHARGE,
         discharged: HospitalizationStatus.DISCHARGED,
         transferred: HospitalizationStatus.TRANSFERRED,
@@ -358,8 +348,6 @@ export class DepartmentService {
         activeStatuses: [
           HospitalizationStatus.ADMITTED,
           HospitalizationStatus.IN_TREATMENT,
-          HospitalizationStatus.STABLE,
-          HospitalizationStatus.CRITICAL,
           HospitalizationStatus.PENDING_DISCHARGE,
         ],
         discharged: HospitalizationStatus.DISCHARGED,
@@ -385,8 +373,6 @@ export class DepartmentService {
         totalHospitalizations: stat.totalHospitalizations,
         admitted: stat.admitted,
         inTreatment: stat.inTreatment,
-        stable: stat.stable,
-        critical: stat.critical,
         pendingDischarge: stat.pendingDischarge,
         discharged: stat.discharged,
         transferred: stat.transferred,
@@ -738,8 +724,6 @@ export class DepartmentService {
         activeStatuses: [
           HospitalizationStatus.ADMITTED,
           HospitalizationStatus.IN_TREATMENT,
-          HospitalizationStatus.STABLE,
-          HospitalizationStatus.CRITICAL,
           HospitalizationStatus.PENDING_DISCHARGE,
         ],
       })

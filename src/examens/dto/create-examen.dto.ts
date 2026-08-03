@@ -184,7 +184,11 @@ export class CreateExamenDto {
   @Type(() => Number)
   @IsInt()
   hospitalisationId?: number;
-
+  @ApiProperty({ example: 42, description: 'ID du suivi d\'hospitalisation (optionnel)', required: false })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  hospitalizationFollowUpId?: number;
   @ApiProperty({ example: 3, description: 'ID du patient', required: false })
   @IsOptional()
   @ValidateIf(o => !o.nomClient)

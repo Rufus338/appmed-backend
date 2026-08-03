@@ -52,10 +52,52 @@ export class HospitalizationFollowUp {
   })
   type?: FollowUpType;
 
-  @Column({ type: 'text' })
-  notes!: string;
+  @Column({ type: 'text', nullable: true })
+  notes?: string;
 
-  // Constantes vitales
+  // ========================================
+  // SECTION SOAP (v6.0)
+  // ========================================
+  @Column({ type: 'simple-json', nullable: true })
+  soap?: {
+    subjectif?: {
+      resumeCas?: string;
+      motifActuel?: string;
+      plaintePrincipale?: string;
+      symptomesRapportes?: string;
+    };
+    objectif?: {
+      etatGeneral?: string;
+      signesVitaux?: Record<string, any>;
+      examenPhysique?: {
+        teteEtCou?: string;
+        thorax?: string;
+        abdomen?: string;
+        membresSuperieurs?: string;
+        membresInferieurs?: string;
+        neurologique?: string;
+        particularites?: string;
+      };
+    };
+    appreciation?: {
+      evolution?: 'FAVORABLE' | 'STATIONNAIRE' | 'DEFAVORABLE';
+      diagnostics?: Array<{
+        libelle: string;
+        type: 'PRINCIPAL' | 'ASSOCIE' | 'COMPLICATION';
+      }>;
+      commentaireClinique?: string;
+    };
+    programme?: {
+      actions?: Array<{
+        type: 'EXAMEN_BIOLOGIQUE' | 'IMAGERIE' | 'ORDONNANCE' | 'ACTE_INFIRMIER' | 'INTERVENTION' | 'SORTIE_PREVUE' | 'TRANSFERT' | 'AUTRE';
+        libelle: string;
+        datePrevue?: string | null;
+        statut: 'PLANIFIE' | 'EN_COURS' | 'REALISE' | 'ANNULE';
+      }>;
+    };
+  };
+
+  // Constantes vitales (legacy — conservées en fallback, migrées vers soap.objectif.signesVitaux)
   @Column({ type: 'float', nullable: true })
   temperature?: number;
 

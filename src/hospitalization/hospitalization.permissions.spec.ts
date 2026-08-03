@@ -10,9 +10,11 @@ import { JwtService } from '@nestjs/jwt';
 import { Reflector } from '@nestjs/core';
 import { HospitalizationController } from './hospitalization.controller';
 import { HospitalizationService } from './hospitalization.service';
+import { HospitalizationFollowUpService } from './followup.service';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
 import { AccessDecisionService } from '../security/access-decision.service';
 import { BreakGlassService } from '../security/break-glass.service';
+import { QuotaService } from '../quota/services/quota.service';
 import {
   HOSPITALIZATION_CREATE_ROLES,
   HOSPITALIZATION_READ_ROLES,
@@ -42,6 +44,15 @@ describe('🔐 HospitalizationController — Tests de permissions', () => {
             delete: jest.fn(),
             getPatientsCritiques: jest.fn(),
             getSortiesPrevues: jest.fn(),
+            setPendingDischarge: jest.fn(),
+            transferPatient: jest.fn(),
+            reopenHospitalization: jest.fn(),
+          },
+        },
+        {
+          provide: HospitalizationFollowUpService,
+          useValue: {
+            findAllByHospitalization: jest.fn().mockResolvedValue([]),
           },
         },
         {
@@ -51,11 +62,12 @@ describe('🔐 HospitalizationController — Tests de permissions', () => {
           },
         },
         { provide: JwtService, useValue: { verifyAsync: jest.fn(), sign: jest.fn() } },
-        { provide: Reflector, useValue: { get: jest.fn() } },
+        { provide: Reflector, useValue: { get: jest.fn(), getAllAndOverride: jest.fn().mockReturnValue(null) } },
         { provide: 'IdentityRepository', useValue: { findOneBy: jest.fn() } },
         { provide: 'StaffMembershipRepository', useValue: { findByIdentityId: jest.fn() } },
         { provide: AccessDecisionService, useValue: { canPerform: jest.fn() } },
         { provide: BreakGlassService, useValue: { canBreakGlass: jest.fn() } },
+        { provide: QuotaService, useValue: { checkQuota: jest.fn(), executeWithQuota: jest.fn() } },
       ],
     }).compile();
 
@@ -104,9 +116,11 @@ describe('🔐 HospitalizationController — Tests de permissions', () => {
       expect(HOSPITALIZATION_READ_ROLES).toContain(StaffRole.PHARMACIEN);
     });
 
-    it('suppression très restreinte (directeur/admin)', () => {
+    it('suppression très restreinte (directeur/admin/superadmin)', () => {
       expect(HOSPITALIZATION_DELETE_ROLES).toContain(StaffRole.MEDECIN_DIRECTEUR);
-      expect(HOSPITALIZATION_DELETE_ROLES.length).toBeLessThanOrEqual(2);
+      expect(HOSPITALIZATION_DELETE_ROLES).toContain(StaffRole.SUPER_ADMIN);
+      // ADMIN_HOPITAL + MEDECIN_DIRECTEUR + SUPER_ADMIN = 3 (règle métier v6.0)
+      expect(HOSPITALIZATION_DELETE_ROLES.length).toBeLessThanOrEqual(3);
     });
   });
 

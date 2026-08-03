@@ -370,7 +370,7 @@ export class DashboardService {
         'COUNT(h.id) as totalHospitalizations',
         'COUNT(CASE WHEN h.status IN (:...activeStatuses) THEN 1 END) as activePatients',
         'COUNT(CASE WHEN h.status = :discharged THEN 1 END) as dischargedPatients',
-        'COUNT(CASE WHEN h.status = :critical THEN 1 END) as criticalPatients',
+        'COUNT(CASE WHEN h.status = :transferred THEN 1 END) as criticalPatients',
       ])
       .leftJoin('h.department', 'd')
       .where('h.userId = :userId', { userId })
@@ -386,12 +386,10 @@ export class DashboardService {
       .setParameter('activeStatuses', [
         HospitalizationStatus.ADMITTED,
         HospitalizationStatus.IN_TREATMENT,
-        HospitalizationStatus.STABLE,
-        HospitalizationStatus.CRITICAL,
         HospitalizationStatus.PENDING_DISCHARGE,
       ])
       .setParameter('discharged', HospitalizationStatus.DISCHARGED)
-      .setParameter('critical', HospitalizationStatus.CRITICAL)
+      .setParameter('transferred', HospitalizationStatus.TRANSFERRED)
       .groupBy('d.id, d.name, d.code, d.type')
       .orderBy('activePatients', 'DESC')
       .getRawMany();
@@ -403,7 +401,7 @@ export class DashboardService {
         'COUNT(h.id) as totalHospitalizations',
         'COUNT(CASE WHEN h.status IN (:...activeStatuses) THEN 1 END) as totalActivePatients',
         'COUNT(CASE WHEN h.status = :discharged THEN 1 END) as totalDischargedPatients',
-        'COUNT(CASE WHEN h.status = :critical THEN 1 END) as totalCriticalPatients',
+        'COUNT(CASE WHEN h.status = :transferred THEN 1 END) as totalCriticalPatients',
       ])
       .where('h.userId = :userId', { userId })
       .andWhere(
@@ -418,12 +416,10 @@ export class DashboardService {
       .setParameter('activeStatuses', [
         HospitalizationStatus.ADMITTED,
         HospitalizationStatus.IN_TREATMENT,
-        HospitalizationStatus.STABLE,
-        HospitalizationStatus.CRITICAL,
         HospitalizationStatus.PENDING_DISCHARGE,
       ])
       .setParameter('discharged', HospitalizationStatus.DISCHARGED)
-      .setParameter('critical', HospitalizationStatus.CRITICAL)
+      .setParameter('critical', 'NONEXISTENT_CRITICAL')
       .getRawOne();
 
     const result = {
@@ -440,9 +436,7 @@ export class DashboardService {
         totalDischargedPatients: parseInt(
           globalStats?.totalDischargedPatients || '0',
         ),
-        totalCriticalPatients: parseInt(
-          globalStats?.totalCriticalPatients || '0',
-        ),
+        totalCriticalPatients: 0, // v6.0: CRITICAL statut supprimé, retourne 0
       },
       departments: stats.map((stat) => ({
         departmentId: parseInt(stat.departmentId),

@@ -381,6 +381,17 @@ export class ExamenService {
     membership: StaffMembership,
     userId: number,
   ) {
+    // ✅ Support hospitalizationFollowUpId → résoudre depuis le suivi
+    if (dto.hospitalizationFollowUpId && !dto.consultationId && !dto.patientId && !dto.nomClient) {
+      const followUp = await this.followUpRepo.findOne({
+        where: { id: dto.hospitalizationFollowUpId, hospitalization: { patient: { user: { id: userId } } } },
+        relations: ['hospitalization', 'hospitalization.patient', 'hospitalization.department', 'staffMembership'],
+      });
+      if (!followUp) throw new NotFoundException('Suivi d\'hospitalisation non trouvé ou accès refusé');
+      assertDepartmentAccess(membership, followUp.hospitalization?.department?.id, `le suivi d'hospitalisation ${dto.hospitalizationFollowUpId}`);
+      if (!followUp.hospitalization?.patient?.id) throw new BadRequestException('Le suivi sélectionné n\'est associé à aucun patient.');
+    }
+
     // ✅ Accepter patientId OU nomClient (client externe)
     if (!dto.consultationId && !dto.patientId && !dto.nomClient) {
       throw new BadRequestException(
@@ -492,6 +503,10 @@ export class ExamenService {
     const examenData: any = {
       consultation: consultation ?? undefined,
       consultationId: consultation?.id ?? null,
+      hospitalizationFollowUp: dto.hospitalizationFollowUpId ? ({ id: dto.hospitalizationFollowUpId } as any) : undefined,
+      hospitalizationFollowUpId: dto.hospitalizationFollowUpId ?? null,
+      hospitalization: dto.hospitalisationId ? ({ id: dto.hospitalisationId } as any) : undefined,
+      hospitalisationId: dto.hospitalisationId ?? null,
       patientId: patientId,
       userId: userId, // ✅ SÉCURITÉ: Isolation tenant
       prescripteurMembership: { id: prescripteurMembership.id },
@@ -571,6 +586,7 @@ export class ExamenService {
         membershipId: membership.id,
         consultationId: dto.consultationId,
         hospitalizationId: (dto as any).hospitalisationId,
+        hospitalizationFollowUpId: dto.hospitalizationFollowUpId,
         prixUnitaire: resolvedPrix,
         quantite: 1,
       });
@@ -1742,13 +1758,56 @@ export class ExamenService {
     return this.generateExportFile(examens, format);
   }
 
+  /**
+   * ✅ Lister les examens d'un suivi d'hospitalisation (par followUpId)
+   */
+  async findByFollowUpId(
+    followUpId: number,
+    userId: number,
+    membership?: StaffMembership,
+  ): Promise<Examen[]> {
+    const followUp = await this.followUpRepo.findOne({
+      where: {
+        id: followUpId,
+        hospitalization: { patient: { user: { id: userId } } },
+      },
+      relations: ['hospitalization', 'hospitalization.department'],
+    });
+
+    if (!followUp) {
+      throw new NotFoundException(
+        "Suivi d'hospitalisation non trouvé ou accès refusé",
+      );
+    }
+
+    if (membership) {
+      assertDepartmentAccess(
+        membership,
+        followUp.hospitalization?.department?.id,
+        `le suivi d'hospitalisation ${followUpId}`,
+      );
+    }
+
+    const examens = await this.examenRepo.find({
+      where: { hospitalizationFollowUpId: followUpId },
+      relations: [
+        'hospitalization',
+        'hospitalization.patient',
+        'hospitalizationFollowUp',
+        'prescripteurMembership',
+      ],
+      order: { createdAt: 'DESC' },
+    });
+
+    return examens.map((e) => this.attachPatientInfo(e));
+  }
+
   async exportExamensParSuivi(
     userId: number,
     followUpId: number,
     format: 'csv' | 'pdf' | 'xlsx',
     membership?: StaffMembership,
-  ) {
-    const followUp = await this.followUpRepo.findOne({
+  ) {    const followUp = await this.followUpRepo.findOne({
       where: {
         id: followUpId,
         hospitalization: { patient: { user: { id: userId } } },

@@ -86,6 +86,7 @@ export class ExamenFacturableEvent {
     public readonly membershipId: string,
     public readonly consultationId?: number,
     public readonly hospitalizationId?: number,
+    public readonly hospitalizationFollowUpId?: number,
     public readonly prixUnitaire?: number,
     public readonly quantite?: number,
   ) {}

@@ -572,6 +572,7 @@ export const HOSPITALIZATION_CREATE_ROLES = [
   // Direction
   StaffRole.MEDECIN_DIRECTEUR,
   StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
 
   // Médecins
   StaffRole.MEDECIN_CHEF_SERVICE,
@@ -593,6 +594,7 @@ export const HOSPITALIZATION_UPDATE_ROLES = [
   // Direction
   StaffRole.MEDECIN_DIRECTEUR,
   StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
 
   // Médecins
   StaffRole.MEDECIN_CHEF_SERVICE,

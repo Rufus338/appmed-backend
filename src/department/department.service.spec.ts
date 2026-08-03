@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { DepartmentService } from './department.service';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Department, DepartmentType, DepartmentName } from './department.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { User, UserRole } from '../user/user.entity';
@@ -105,6 +106,7 @@ describe('DepartmentService', () => {
           provide: getRepositoryToken(WaitingQueue),
           useFactory: repoMockFactory,
         },
+        { provide: CACHE_MANAGER, useValue: { get: jest.fn(), set: jest.fn(), del: jest.fn() } },
       ],
     }).compile();
 

@@ -89,8 +89,8 @@ describe('Workflow Facturation ↔ Examens ↔ Pharmacie', () => {
         return { id: ligne.examenId, paye: totalPaye >= Number(ligne.montantTTC) };
       });
       
-      expect(resultats[0].paye).toBe(true);  // Examen 10 : payé
-      expect(resultats[1].paye).toBe(false); // Examen 11 : non payé
+      expect(resultats[0]!.paye).toBe(true);  // Examen 10 : payé
+      expect(resultats[1]!.paye).toBe(false); // Examen 11 : non payé
     });
   });
 

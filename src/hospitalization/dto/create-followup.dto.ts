@@ -5,15 +5,195 @@ import {
   IsNotEmpty,
   IsInt,
   IsDate,
-  IsNumber,
   IsBoolean,
-  Min,
-  Max,
+  IsArray,
+  ValidateNested,
+  IsObject,
 } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { FollowUpType } from '../hospitalization-followup.entity';
 
+// ───────────────────────────────────────────
+// SOAP — Section Subjectif
+// ───────────────────────────────────────────
+export class SubjectifDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  resumeCas?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  motifActuel?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  plaintePrincipale?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  symptomesRapportes?: string;
+}
+
+// ───────────────────────────────────────────
+// SOAP — Section Objectif
+// ───────────────────────────────────────────
+export class ExamenPhysiqueDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  teteEtCou?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  thorax?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  abdomen?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  membresSuperieurs?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  membresInferieurs?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  neurologique?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  particularites?: string;
+}
+
+export class ObjectifDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  etatGeneral?: string;
+
+  @ApiPropertyOptional({ description: 'Signes vitaux structurés (même format que consultation)' })
+  @IsOptional()
+  @IsObject()
+  signesVitaux?: Record<string, any>;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ExamenPhysiqueDto)
+  examenPhysique?: ExamenPhysiqueDto;
+}
+
+// ───────────────────────────────────────────
+// SOAP — Section Appréciation
+// ───────────────────────────────────────────
+export class DiagnosticDto {
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  libelle!: string;
+
+  @ApiProperty({ enum: ['PRINCIPAL', 'ASSOCIE', 'COMPLICATION'] })
+  @IsEnum(['PRINCIPAL', 'ASSOCIE', 'COMPLICATION'])
+  type!: 'PRINCIPAL' | 'ASSOCIE' | 'COMPLICATION';
+}
+
+export class AppreciationDto {
+  @ApiPropertyOptional({ enum: ['FAVORABLE', 'STATIONNAIRE', 'DEFAVORABLE'] })
+  @IsOptional()
+  @IsEnum(['FAVORABLE', 'STATIONNAIRE', 'DEFAVORABLE'])
+  evolution?: 'FAVORABLE' | 'STATIONNAIRE' | 'DEFAVORABLE';
+
+  @ApiPropertyOptional({ type: [DiagnosticDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => DiagnosticDto)
+  diagnostics?: DiagnosticDto[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  commentaireClinique?: string;
+}
+
+// ───────────────────────────────────────────
+// SOAP — Section Programme
+// ───────────────────────────────────────────
+export class ProgrammeActionDto {
+  @ApiProperty({ enum: ['EXAMEN_BIOLOGIQUE', 'IMAGERIE', 'ORDONNANCE', 'ACTE_INFIRMIER', 'INTERVENTION', 'SORTIE_PREVUE', 'TRANSFERT', 'AUTRE'] })
+  @IsEnum(['EXAMEN_BIOLOGIQUE', 'IMAGERIE', 'ORDONNANCE', 'ACTE_INFIRMIER', 'INTERVENTION', 'SORTIE_PREVUE', 'TRANSFERT', 'AUTRE'])
+  type!: 'EXAMEN_BIOLOGIQUE' | 'IMAGERIE' | 'ORDONNANCE' | 'ACTE_INFIRMIER' | 'INTERVENTION' | 'SORTIE_PREVUE' | 'TRANSFERT' | 'AUTRE';
+
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  libelle!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  datePrevue?: string | null;
+
+  @ApiProperty({ enum: ['PLANIFIE', 'EN_COURS', 'REALISE', 'ANNULE'], default: 'PLANIFIE' })
+  @IsEnum(['PLANIFIE', 'EN_COURS', 'REALISE', 'ANNULE'])
+  @IsOptional()
+  statut?: 'PLANIFIE' | 'EN_COURS' | 'REALISE' | 'ANNULE';
+}
+
+export class ProgrammeDto {
+  @ApiPropertyOptional({ type: [ProgrammeActionDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ProgrammeActionDto)
+  actions?: ProgrammeActionDto[];
+}
+
+// ───────────────────────────────────────────
+// SOAP complet
+// ───────────────────────────────────────────
+export class SoapDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => SubjectifDto)
+  subjectif?: SubjectifDto;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ObjectifDto)
+  objectif?: ObjectifDto;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AppreciationDto)
+  appreciation?: AppreciationDto;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ProgrammeDto)
+  programme?: ProgrammeDto;
+}
+
+// ───────────────────────────────────────────
+// CreateFollowUpDto — v6.0 SOAP
+// ───────────────────────────────────────────
 export class CreateFollowUpDto {
   @ApiProperty({ required: false })
   @IsOptional()
@@ -26,154 +206,31 @@ export class CreateFollowUpDto {
   @IsOptional()
   dateTime?: Date;
 
-  @ApiProperty({ enum: FollowUpType, default: FollowUpType.ROUTINE })
-  @IsEnum(FollowUpType)
+  // SECTION SOAP complète (remplace l'ancienne structure plate)
+  @ApiPropertyOptional()
   @IsOptional()
-  type?: FollowUpType;
+  @ValidateNested()
+  @Type(() => SoapDto)
+  soap?: SoapDto;
 
-  @ApiProperty({ example: 'Patient stable, observation continue' })
+  // ── Legacy fields (conservés pour rétrocompatibilité, ignorés si soap est fourni) ──
+  @ApiPropertyOptional({ description: 'DEPRECATED: utiliser soap.subjectif.resumeCas' })
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  notes!: string;
+  notes?: string;
 
-  // Constantes vitales
-  @ApiProperty({ required: false, minimum: 34, maximum: 43 })
-  @IsNumber()
-  @Min(34)
-  @Max(43)
+  @ApiPropertyOptional()
   @IsOptional()
-  temperature?: number;
-
-  @ApiProperty({ example: '120/80', required: false })
-  @IsString()
-  @IsOptional()
-  bloodPressure?: string;
-
-  @ApiProperty({ required: false, minimum: 30, maximum: 220 })
-  @IsInt()
-  @Min(30)
-  @Max(220)
-  @IsOptional()
-  heartRate?: number;
-
-  @ApiProperty({ required: false, minimum: 8, maximum: 40 })
-  @IsInt()
-  @Min(8)
-  @Max(40)
-  @IsOptional()
-  respiratoryRate?: number;
-
-  @ApiProperty({ required: false, minimum: 70, maximum: 100 })
-  @IsNumber()
-  @Min(70)
-  @Max(100)
-  @IsOptional()
-  oxygenSaturation?: number;
-
-  @ApiProperty({ required: false, minimum: 0, maximum: 30 })
-  @IsNumber()
-  @Min(0)
-  @Max(30)
-  @IsOptional()
-  glucoseLevel?: number;
-
-  @ApiProperty({ example: '3/10', required: false })
-  @IsString()
-  @IsOptional()
-  painLevel?: string;
-
-  // Administration de médicaments
-  @ApiProperty({ required: false })
-  @IsString()
-  @IsOptional()
-  medicationAdministered?: string;
-
-  @ApiProperty({ required: false })
-  @IsString()
-  @IsOptional()
-  medicationNotes?: string;
-
-  // Soins prodigués
-  @ApiProperty({ required: false })
-  @IsString()
-  @IsOptional()
-  careProvided?: string;
-
-  @ApiProperty({ required: false })
-  @IsString()
-  @IsOptional()
-  careNotes?: string;
-
-  // État du patient
-  @ApiProperty({ required: false })
-  @IsString()
-  @IsOptional()
-  patientState?: string;
-
-  @ApiProperty({ default: false })
   @IsBoolean()
-  @IsOptional()
   alertDoctor?: boolean;
 
-  @ApiProperty({ required: false })
-  @IsString()
+  @ApiPropertyOptional()
   @IsOptional()
+  @IsString()
   alertReason?: string;
 
-  // ========================================
-  // SECTION ANALYSE IA
-  // ========================================
-  @ApiProperty({ 
-    required: false,
-    description: 'Résultat de l\'analyse IA du suivi',
-    example: {
-      resumeCas: 'Patient stable avec amélioration des paramètres vitaux',
-      evaluation: {
-        gravite: 'MODEREE',
-        urgence: 'BASSE',
-        evolution: 'AMELIORATION'
-      },
-      diagnosticsSuggeres: [
-        {
-          diagnostic: 'Infection urinaire',
-          probabilite: 75,
-          arguments: 'Leucocyturie positive, fièvre modérée'
-        }
-      ],
-      recommandations: [
-        {
-          action: 'Continuer l\'antibiothérapie',
-          priorite: 'HAUTE',
-          delai: 'Immédiat'
-        }
-      ],
-      alertes: ['Surveiller la température'],
-      versionAlgorithme: '1.2.0',
-      dateAnalyse: '2024-01-15T10:30:00Z',
-      scoreConfiance: 85
-    }
-  })
+  @ApiPropertyOptional({ description: 'Analyse IA générée côté backend' })
   @IsOptional()
-  analyseIA?: {
-    resumeCas: string;
-    evaluation: {
-      gravite: 'FAIBLE' | 'MODEREE' | 'ELEVEE' | 'CRITIQUE';
-      urgence: 'BASSE' | 'MOYENNE' | 'HAUTE' | 'CRITIQUE';
-      evolution: 'AMELIORATION' | 'STABILISATION' | 'AGGRAVATION';
-    };
-    diagnosticsSuggeres?: {
-      diagnostic: string;
-      probabilite: number;
-      arguments: string;
-    }[];
-    recommandations?: {
-      action: string;
-      priorite: 'BASSE' | 'MOYENNE' | 'HAUTE' | 'CRITIQUE';
-      delai: string;
-    }[];
-    alertes?: string[];
-    versionAlgorithme: string;
-    dateAnalyse: Date;
-    scoreConfiance: number;
-  };
+  @IsObject()
+  analyseIA?: any;
 } 

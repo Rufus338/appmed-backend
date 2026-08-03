@@ -36,6 +36,7 @@ import { LegacyCompatibilityService } from '../staff/services/legacy-compatibili
 import { Quota } from '../quota/decorators/quota.decorator';
 import { QuotaGuard } from '../quota/guards/quota.guard';
 import { QuotaModuleType } from '../quota/quota.types';
+import { HospitalizationFollowUpService } from './followup.service';
 
 @ApiTags('Hospitalizations')
 @Controller('hospitalizations')
@@ -45,6 +46,7 @@ export class HospitalizationController {
   constructor(
     private readonly hospitalizationService: HospitalizationService,
     private readonly legacyService: LegacyCompatibilityService,
+    private readonly followupService: HospitalizationFollowUpService,
   ) {}
 
   @Get()
@@ -199,5 +201,112 @@ export class HospitalizationController {
       membership.structureId,
     );
     return this.hospitalizationService.delete(id, membership, userId);
+  }
+
+  // ── v6.0: Actions de statut dédiées ──
+
+  @Patch(':id/pending-discharge')
+  @RequiredRoles(...HOSPITALIZATION_UPDATE_ROLES)
+  @ApiOperation({ summary: 'Mettre en attente de sortie' })
+  async setPendingDischarge(
+    @Param('id', ParseIntPipe) id: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const result = await this.hospitalizationService.setPendingDischarge(id, userId, membership);
+    return { message: 'Patient mis en attente de sortie', data: result };
+  }
+
+  @Patch(':id/transfer')
+  @RequiredRoles(...HOSPITALIZATION_UPDATE_ROLES)
+  @ApiOperation({ summary: 'Transférer le patient' })
+  async transferPatient(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { transferDetails?: string },
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const result = await this.hospitalizationService.transferPatient(id, userId, membership, body.transferDetails);
+    return { message: 'Patient transféré', data: result };
+  }
+
+  @Patch(':id/reopen')
+  @RequiredRoles(...HOSPITALIZATION_UPDATE_ROLES)
+  @ApiOperation({ summary: 'Rouvrir une hospitalisation' })
+  async reopenHospitalization(
+    @Param('id', ParseIntPipe) id: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const result = await this.hospitalizationService.reopenHospitalization(id, userId, membership);
+    return { message: 'Hospitalisation rouverte', data: result };
+  }
+
+  // ── v6.0: Contexte clinique d'une hospitalisation ──
+
+  @Get(':id/clinical-context')
+  @RequiredRoles(...HOSPITALIZATION_READ_ROLES)
+  @ApiOperation({ summary: 'Contexte clinique agrégé pour le suivi' })
+  async getClinicalContext(
+    @Param('id', ParseIntPipe) id: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const hosp = await this.hospitalizationService.findOne(
+      id,
+      { id: userId } as any,
+      membership,
+    );
+    const followups = await this.followupService.findAllByHospitalization(
+      id,
+      membership,
+      userId,
+    );
+
+    const originConsultation = hosp.originConsultation;
+    const doctorIdentity = hosp.responsibleDoctorMembership?.identity;
+
+    return {
+      hospitalizationId: hosp.id,
+      patientId: hosp.patient?.id,
+      patientName: `${hosp.patient?.firstName || ''} ${hosp.patient?.lastName || ''}`.trim(),
+      admissionReason: hosp.admissionReason,
+      admissionDate: hosp.admissionDate,
+      status: hosp.status,
+      roomType: hosp.roomType,
+      originConsultation: originConsultation ? {
+        id: originConsultation.id,
+        motif: (originConsultation as any).motifEtPlaintes,
+        diagnosticPrincipal: (originConsultation as any).diagnosticPrincipal,
+        outcome: (originConsultation as any).outcome,
+      } : null,
+      department: hosp.department,
+      responsibleDoctor: doctorIdentity
+        ? `${doctorIdentity.prenom || ''} ${doctorIdentity.nom || ''}`.trim()
+        : null,
+      lastFollowup: followups.length > 0 ? {
+        id: (followups[0] as any).id,
+        dateTime: (followups[0] as any).dateTime,
+        soap: (followups[0] as any).soap,
+        analyseIA: (followups[0] as any).analyseIA,
+      } : null,
+      followupsCount: followups.length,
+      // Les 3 derniers suivis pour le contexte d'évolution
+      recentFollowups: followups.slice(0, 3).map((f: any) => ({
+        id: f.id,
+        dateTime: f.dateTime,
+        evolution: f.soap?.appreciation?.evolution,
+        diagnostics: f.soap?.appreciation?.diagnostics,
+        commentaireClinique: f.soap?.appreciation?.commentaireClinique,
+      })),
+    };
   }
 }

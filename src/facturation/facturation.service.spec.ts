@@ -13,9 +13,11 @@ import { Caution, MouvementCaution } from './caution.entity';
 import { Dispensation } from '../pharmacie/dispensation.entity';
 import { Consultation } from '../consultation/consultation.entity';
 import { Hospitalization } from '../hospitalization/hospitalization.entity';
+import { Department } from '../department/department.entity';
 import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
 import { CurrencyService } from '../common/currency/currency.service';
 import { AuditService } from '../audit/audit.service';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 
 let testModule: TestingModule;
 
@@ -58,7 +60,22 @@ describe('FacturationService', () => {
     createQueryBuilder: jest.fn().mockReturnValue(mockQb()),
   });
 
+  // Manager factice pour les tests utilisant dataSource.transaction(cb)
+  const fakeManager = {
+    query: jest.fn().mockResolvedValue([{ id: 1 }]),
+    findOne: jest.fn().mockResolvedValue(null),
+    find: jest.fn().mockResolvedValue([]),
+    save: jest.fn((e: any) => Promise.resolve(e || { id: 1 })),
+    create: jest.fn((e: any, data: any) => data || e),
+  };
+  // dataSource.transaction exécute le callback avec le manager factice
+  const mockDataSource = {
+    transaction: jest.fn(async (cb: any) => cb(fakeManager)),
+  };
+
   beforeEach(async () => {
+    // ✅ Restaurer le mock transaction par défaut (évite la pollution entre tests)
+    mockDataSource.transaction = jest.fn(async (cb: any) => cb(fakeManager));
     testModule = await Test.createTestingModule({
       providers: [
         FacturationService,
@@ -73,11 +90,13 @@ describe('FacturationService', () => {
         { provide: getRepositoryToken(Dispensation), useValue: mockRepo() },
         { provide: getRepositoryToken(Consultation), useValue: mockRepo() },
         { provide: getRepositoryToken(Hospitalization), useValue: mockRepo() },
-        { provide: DataSource, useValue: { transaction: jest.fn() } },
+        { provide: getRepositoryToken(Department), useValue: mockRepo() },
+        { provide: DataSource, useValue: mockDataSource },
         { provide: CACHE_MANAGER, useValue: { get: jest.fn(), set: jest.fn(), del: jest.fn() } },
         { provide: CursorPaginationService, useValue: { paginate: jest.fn() } },
         { provide: CurrencyService, useValue: { convertToAll: jest.fn().mockResolvedValue({ FC: 0 }) } },
         { provide: AuditService, useValue: { logAsync: jest.fn().mockResolvedValue(undefined) } },
+        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
       ],
     }).compile();
 
@@ -159,45 +178,34 @@ describe('FacturationService', () => {
       expect(tarifRepo.findOne).toHaveBeenCalled();
     });
 
-    it('cree facture meme sans tarif (prix 0)', async () => {
+    it('rejette si aucun tarif configuré (règle v5.7.2+)', async () => {
       tarifRepo.findOne.mockResolvedValue(null);
-      factureRepo.count.mockResolvedValue(0);
-      lineFactureRepo.create.mockReturnValue({});
-      factureRepo.create.mockReturnValue({ id: 2, lignes: [], calculerMontants: jest.fn() });
-      factureRepo.save
-        .mockResolvedValueOnce({ id: 2, lignes: [], calculerMontants: jest.fn() })
-        .mockResolvedValueOnce({ id: 2, type: TypeFacture.CONSULTATION });
-
-      const r = await service.genererFactureDepuisConsultation(2, 1, 'CONSULTATION_SPECIALISEE', 1, 'm-uuid');
-      expect(r).toBeDefined();
+      // L'implémentation actuelle lève NotFoundException si aucun tarif n'est configuré
+      await expect(
+        service.genererFactureDepuisConsultation(2, 1, 'CONSULTATION_SPECIALISEE', 1, 'm-uuid'),
+      ).rejects.toThrow('Aucune tarification');
     });
   });
 
   describe('genererFactureDepuisExamen', () => {
-    it('cree facture LABO avec tarif par code', async () => {
-      tarifRepo.findOne.mockResolvedValue({ prixHT: 300, tauxTVA: 0 });
-      factureRepo.count.mockResolvedValue(0);
-      lineFactureRepo.create.mockReturnValue({});
-      factureRepo.create.mockReturnValue({ id: 1, lignes: [], calculerMontants: jest.fn() });
-      factureRepo.save
-        .mockResolvedValueOnce({ id: 1, lignes: [], calculerMontants: jest.fn() })
-        .mockResolvedValueOnce({ id: 1, type: TypeFacture.EXAMEN });
+    it('cree facture LABO avec prix fourni (catalogue résolu côté examens)', async () => {
+      // v5.9.0+: le prix est résolu dans examens.service (catalogue) puis transmis via prixUnitaire
+      const qb = mockQb();
+      factureRepo.createQueryBuilder.mockReturnValue(qb);
+      lineFactureRepo.findOne.mockResolvedValue(null);
+      fakeManager.findOne.mockResolvedValue(null);
 
-      const r = await service.genererFactureDepuisExamen(1, 1, 'NFS', 'LABO', 1, 'm-uuid');
+      const r = await service.genererFactureDepuisExamen(1, 1, 'NFS', 'LABO', 1, 'm-uuid', undefined, undefined, 300, 1);
       expect(r).toBeDefined();
-      expect(tarifRepo.findOne).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ code: 'NFS' }) }));
     });
 
-    it('cree facture IMAGERIE', async () => {
-      tarifRepo.findOne.mockResolvedValue(null);
-      factureRepo.count.mockResolvedValue(0);
-      lineFactureRepo.create.mockReturnValue({});
-      factureRepo.create.mockReturnValue({ id: 2, lignes: [], calculerMontants: jest.fn() });
-      factureRepo.save
-        .mockResolvedValueOnce({ id: 2, lignes: [], calculerMontants: jest.fn() })
-        .mockResolvedValueOnce({ id: 2, type: TypeFacture.EXAMEN });
+    it('cree facture IMAGERIE avec prix fourni', async () => {
+      const qb = mockQb();
+      factureRepo.createQueryBuilder.mockReturnValue(qb);
+      lineFactureRepo.findOne.mockResolvedValue(null);
+      fakeManager.findOne.mockResolvedValue(null);
 
-      const r = await service.genererFactureDepuisExamen(2, 1, 'RX_THORAX', 'IMAGERIE', 1, 'm-uuid', 1);
+      const r = await service.genererFactureDepuisExamen(2, 1, 'RX_THORAX', 'IMAGERIE', 1, 'm-uuid', 1, undefined, 200, 1);
       expect(r).toBeDefined();
     });
   });
