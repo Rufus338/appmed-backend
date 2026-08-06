@@ -43,10 +43,10 @@ export class SubstitutionMedicament {
   @Column({ name: 'medicament_cible_id' })
   medicamentCibleId!: number;
 
-  @Column({ type: 'varchar', length: 30, default: TypeSubstitution.GENERIQUE })
+  @Column({ type: 'varchar', length: 30, default: TypeSubstitution.GENERIQUE, name: 'type' })
   type!: TypeSubstitution;
 
-  @Column({ type: 'int', default: 1 })
+  @Column({ type: 'int', default: 1, name: 'priorite' })
   priorite!: number;
 
   @ManyToOne(() => User, { nullable: false, onDelete: 'CASCADE' })
@@ -56,6 +56,6 @@ export class SubstitutionMedicament {
   @Column({ name: 'user_id' })
   userId!: number;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
 }

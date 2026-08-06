@@ -38,7 +38,7 @@ export class LotMedicament {
   @PrimaryGeneratedColumn()
   id!: number;
 
-  @Column({ length: 100 })
+  @Column({ length: 100, name: 'numero_lot' })
   numeroLot!: string;
 
   @ManyToOne(() => Medicament, { nullable: false, onDelete: 'RESTRICT' })
@@ -55,28 +55,28 @@ export class LotMedicament {
   @Column({ name: 'depot_id' })
   depotId!: number;
 
-  @Column({ type: 'int' })
+  @Column({ type: 'int', name: 'quantite_initiale' })
   quantiteInitiale!: number;
 
-  @Column({ type: 'int' })
+  @Column({ type: 'int', name: 'quantite_disponible' })
   quantiteDisponible!: number;
 
-  @Column({ type: 'date' })
+  @Column({ type: 'date', name: 'date_peremption' })
   datePeremption!: Date;
 
-  @Column({ type: 'date' })
+  @Column({ type: 'date', name: 'date_reception' })
   dateReception!: Date;
 
-  @Column({ type: 'decimal', precision: 10, scale: 2, nullable: true })
+  @Column({ type: 'decimal', precision: 10, scale: 2, nullable: true, name: 'prix_achat_unitaire' })
   prixAchatUnitaire?: number;
 
-  @Column({ length: 100, nullable: true })
+  @Column({ length: 100, nullable: true, name: 'fournisseur' })
   fournisseur?: string;
 
-  @Column({ type: 'varchar', length: 20, default: StatutLot.ACTIF })
+  @Column({ type: 'varchar', length: 20, default: StatutLot.ACTIF, name: 'statut' })
   statut!: StatutLot;
 
-  @Column({ type: 'text', nullable: true })
+  @Column({ type: 'text', nullable: true, name: 'motif_rappel' })
   motifRappel?: string;
 
   @ManyToOne(() => User, { nullable: false, onDelete: 'CASCADE' })
@@ -86,10 +86,10 @@ export class LotMedicament {
   @Column({ name: 'user_id' })
   userId!: number;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
 
-  @UpdateDateColumn()
+  @UpdateDateColumn({ name: 'updated_at' })
   updatedAt!: Date;
 
   // --- Méthodes métier ---

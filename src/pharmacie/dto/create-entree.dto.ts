@@ -26,6 +26,11 @@ export class LigneEntreeDto {
   prixUnitaire?: number;
 
   @IsOptional()
+  @IsNumber()
+  @Min(0)
+  prixVente?: number;
+
+  @IsOptional()
   @IsString()
   lot?: string;
 

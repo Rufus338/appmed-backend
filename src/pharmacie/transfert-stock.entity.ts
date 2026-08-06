@@ -51,13 +51,13 @@ export class TransfertStock {
   @Column({ name: 'depot_destination_id' })
   depotDestinationId!: number;
 
-  @Column({ type: 'date' })
+  @Column({ type: 'date', name: 'date_transfert' })
   dateTransfert!: Date;
 
-  @Column({ type: 'varchar', length: 20, default: StatutTransfert.BROUILLON })
+  @Column({ type: 'varchar', length: 20, default: StatutTransfert.BROUILLON, name: 'statut' })
   statut!: StatutTransfert;
 
-  @Column({ type: 'text', nullable: true })
+  @Column({ type: 'text', nullable: true, name: 'notes' })
   notes?: string;
 
   @Column({ type: 'uuid', name: 'cree_par_membership_id', nullable: true })
@@ -81,9 +81,9 @@ export class TransfertStock {
   @Column({ name: 'user_id' })
   userId!: number;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
 
-  @UpdateDateColumn()
+  @UpdateDateColumn({ name: 'updated_at' })
   updatedAt!: Date;
 }

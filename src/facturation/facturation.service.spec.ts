@@ -67,6 +67,9 @@ describe('FacturationService', () => {
     find: jest.fn().mockResolvedValue([]),
     save: jest.fn((e: any) => Promise.resolve(e || { id: 1 })),
     create: jest.fn((e: any, data: any) => data || e),
+    insert: jest.fn().mockResolvedValue(undefined),
+    delete: jest.fn().mockResolvedValue(undefined),
+    update: jest.fn().mockResolvedValue(undefined),
   };
   // dataSource.transaction exécute le callback avec le manager factice
   const mockDataSource = {
@@ -276,6 +279,99 @@ describe('FacturationService', () => {
     it('renvoie erreur si assurance introuvable', async () => {
       assuranceRepo.findOne = jest.fn().mockResolvedValue(null);
       await expect(service.updateAssurance(999, {} as any, 1)).rejects.toThrow('non trouvee');
+    });
+  });
+
+  // ========== DISPENSATIONS → FACTURATION ==========
+
+  describe('genererFactureDispensation', () => {
+    const dispensationMock = {
+      id: 100,
+      patientId: 1,
+      userId: 1,
+      consultationId: 5,
+      hospitalizationId: undefined,
+      lignes: [
+        {
+          id: 1001,
+          medicamentId: 50,
+          quantitePrescrite: 2,
+          quantiteDispensée: 2,
+          prixUnitaire: 100,
+          medicament: { id: 50, nom: 'Paracétamol', prixVente: 100 },
+        },
+      ],
+    };
+
+    let dispensationRepo: any;
+
+    beforeEach(() => {
+      dispensationRepo = testModule.get(getRepositoryToken(Dispensation));
+      // QueryBuilder pour charger la dispensation
+      const qb = mockQb({ getOne: jest.fn().mockResolvedValue(dispensationMock) });
+      dispensationRepo.createQueryBuilder = jest.fn().mockReturnValue(qb);
+      // Pas de facture existante → création
+      fakeManager.findOne = jest.fn().mockResolvedValue(null);
+      fakeManager.save = jest.fn((e: any) => Promise.resolve({ ...e, id: 777, numeroFacture: 'FACT-2026-00001' }));
+      fakeManager.insert = jest.fn().mockResolvedValue(undefined);
+      fakeManager.delete = jest.fn().mockResolvedValue(undefined);
+      // Nettoyer les appels accumulés entre tests (fakeManager est partagé)
+      fakeManager.create.mockClear();
+      fakeManager.insert.mockClear();
+      fakeManager.delete.mockClear();
+      fakeManager.save.mockClear();
+      lineFactureRepo.findOne = jest.fn().mockResolvedValue(null);
+      factureRepo.count = jest.fn().mockResolvedValue(0);
+    });
+
+    it('cree une facture BROUILLON type PHARMACIE liée à la dispensation', async () => {
+      const r = await service.genererFactureDispensation(100, 1, 'mem-1', 5);
+      expect(r).toBeDefined();
+      expect(fakeManager.create).toHaveBeenCalledWith(
+        expect.any(Function),
+        expect.objectContaining({
+          dispensationId: 100,
+          type: TypeFacture.PHARMACIE,
+          statut: StatutFacture.BROUILLON,
+          patientId: 1,
+          consultationId: 5,
+        }),
+      );
+    });
+
+    it('calcule les montants depuis le tarif du catalogue (prixVente)', async () => {
+      await service.genererFactureDispensation(100, 1, 'mem-1');
+      // fakeManager.insert est appelé avec la ligne facturée
+      const insertCalls = fakeManager.insert.mock.calls;
+      const ligneInsert = insertCalls.find((c: any[]) => c[0]?.name === 'LigneFacture');
+      expect(ligneInsert).toBeDefined();
+      const ligneData = ligneInsert[1];
+      expect(ligneData.prixUnitaire).toBe(100);
+      expect(ligneData.montantHT).toBe(200); // 100 × 2
+      expect(ligneData.montantTTC).toBe(200);
+      expect(ligneData.dispensationId).toBe(100);
+      expect(ligneData.ligneDispensationId).toBe(1001);
+    });
+
+    it('est idempotente : ne crée pas de deuxième facture si une facture existe', async () => {
+      const existingFacture = { id: 777, dispensationId: 100, userId: 1, statut: StatutFacture.BROUILLON, montantHT: 0 };
+      fakeManager.findOne = jest.fn().mockResolvedValue(existingFacture);
+      fakeManager.save = jest.fn((e: any) => Promise.resolve({ ...e, id: 777 }));
+
+      const r = await service.genererFactureDispensation(100, 1, 'mem-1');
+
+      // Aucune création de nouvelle facture : fakeManager.create ne doit pas être appelé
+      const createCalls = fakeManager.create.mock.calls;
+      const factureCreates = createCalls.filter((c: any[]) => (c[1] as any)?.dispensationId !== undefined && (c[1] as any)?.type === TypeFacture.PHARMACIE);
+      expect(factureCreates).toHaveLength(0);
+      expect(r.id).toBe(777);
+      // Les lignes sont réécrites (upsert)
+      expect(fakeManager.delete).toHaveBeenCalled();
+      expect(fakeManager.insert).toHaveBeenCalled();
+      // Les montants sont recalculés sur la facture existante
+      expect(fakeManager.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 777, montantHT: 200, montantTTC: 200 }),
+      );
     });
   });
 });

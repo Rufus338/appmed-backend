@@ -63,16 +63,16 @@ export class MouvementStockHistorique {
   @Column({ name: 'depot_id' })
   depotId!: number;
 
-  @Column({ type: 'int' })
+  @Column({ type: 'int', name: 'quantite_avant' })
   quantiteAvant!: number;
 
-  @Column({ type: 'int' })
+  @Column({ type: 'int', name: 'quantite_apres' })
   quantiteApres!: number;
 
-  @Column({ type: 'int' })
+  @Column({ type: 'int', name: 'quantite_mouvement' })
   quantiteMouvement!: number;
 
-  @Column({ type: 'text', nullable: true })
+  @Column({ type: 'text', nullable: true, name: 'motif' })
   motif?: string;
 
   @Column({ type: 'uuid', name: 'effectue_par_membership_id', nullable: true })
@@ -82,7 +82,7 @@ export class MouvementStockHistorique {
   @JoinColumn({ name: 'effectue_par_membership_id' })
   effectueParMembership?: StaffMembership;
 
-  @Column({ length: 50, nullable: true })
+  @Column({ length: 50, nullable: true, name: 'adresse_ip' })
   adresseIP?: string;
 
   @ManyToOne(() => User, { nullable: false, onDelete: 'CASCADE' })
@@ -92,6 +92,6 @@ export class MouvementStockHistorique {
   @Column({ name: 'user_id' })
   userId!: number;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
 }

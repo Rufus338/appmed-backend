@@ -31,22 +31,22 @@ export class EmarAdministration {
   @Column({ name: 'dispensation_id' })
   dispensationId!: number;
 
-  @Column({ type: 'timestamp' })
+  @Column({ type: 'timestamp', name: 'date_administration' })
   dateAdministration!: Date;
 
-  @Column({ type: 'varchar', length: 20, default: StatutAdministration.PLANIFIEE })
+  @Column({ type: 'varchar', length: 20, default: StatutAdministration.PLANIFIEE, name: 'statut' })
   statut!: StatutAdministration;
 
-  @Column({ type: 'varchar', length: 20, default: 'PLANIFIEE' })
+  @Column({ type: 'varchar', length: 20, default: 'PLANIFIEE', name: 'statut_administration' })
   statutAdministration!: string;
 
-  @Column({ type: 'int' })
+  @Column({ type: 'int', name: 'quantite_administree' })
   quantiteAdministree!: number;
 
-  @Column({ length: 100, nullable: true })
+  @Column({ length: 100, nullable: true, name: 'voie_administration' })
   voieAdministration?: string;
 
-  @Column({ type: 'text', nullable: true })
+  @Column({ type: 'text', nullable: true, name: 'commentaire' })
   commentaire?: string;
 
   @Column({ type: 'uuid', name: 'administre_par_membership_id', nullable: true })
@@ -63,6 +63,6 @@ export class EmarAdministration {
   @Column({ name: 'user_id' })
   userId!: number;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
 }

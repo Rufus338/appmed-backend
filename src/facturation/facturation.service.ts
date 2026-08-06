@@ -459,6 +459,15 @@ export class FacturationService {
 
   // ========== GÉNÉRATION AUTOMATIQUE ==========
 
+  /**
+   * Génère (ou met à jour) la facture BROUILLON associée à une dispensation.
+   *
+   * ✅ Idempotence : une seule facture par dispensation (clé `dispensationId`).
+   * ✅ Tarif récupéré depuis le catalogue (`medicament.prixVente`) — jamais codé en dur.
+   * ✅ Statut BROUILLON.
+   * ✅ Upsert : si la facture existe déjà, ses lignes et montants sont recalculés
+   *    (quantités réellement dispensées), sans jamais créer de doublon.
+   */
   async genererFactureDispensation(
     dispensationId: number,
     userId: number,
@@ -466,19 +475,6 @@ export class FacturationService {
     consultationId?: number,
     hospitalizationId?: number,
   ): Promise<Facture> {
-    // ════════════════════════════════════════════════
-    // IDEMPOTENCE : ne pas créer de doublon
-    // ════════════════════════════════════════════════
-    if (await this.checkFactureExistante('dispensationId', dispensationId, userId)) {
-      const existante = await this.factureRepo.findOne({
-        where: { dispensationId, userId } as any,
-      });
-      if (existante) {
-        this.logger.log(`Facture existante #${existante.id} pour dispensation #${dispensationId} — ignoré`);
-        return existante;
-      }
-    }
-
     // QueryBuilder optimisé avec leftJoinAndSelect (anti N+1)
     const dispensation = await this.dispensationRepo
       .createQueryBuilder('dispensation')
@@ -493,10 +489,8 @@ export class FacturationService {
       throw new NotFoundException('Dispensation non trouvée');
     }
 
-    const numeroFacture = await this.genererNumeroFacture(userId);
-
     // ════════════════════════════════════════════════
-    // Créer les lignes avec les montants correctement calculés
+    // Calcul des lignes : tarif depuis le catalogue
     // ════════════════════════════════════════════════
     const lignesData: any[] = [];
     for (const l of dispensation.lignes) {
@@ -504,11 +498,13 @@ export class FacturationService {
       if (qte <= 0) continue;
 
       const medicamentNom = l.medicament?.nom || `Médicament #${l.medicamentId || '?'}`;
+      // ✅ Tarif de référence depuis le catalogue (prix de vente du médicament),
+      //    fallback sur le prix copié sur la ligne (rétrocompat).
       let prix = 0;
-      if (l.prixUnitaire && Number(l.prixUnitaire) > 0) {
-        prix = Number(l.prixUnitaire);
-      } else if (l.medicament?.prixVente && Number(l.medicament.prixVente) > 0) {
+      if (l.medicament?.prixVente && Number(l.medicament.prixVente) > 0) {
         prix = Number(l.medicament.prixVente);
+      } else if (l.prixUnitaire && Number(l.prixUnitaire) > 0) {
+        prix = Number(l.prixUnitaire);
       }
       const montantHT = Math.round(prix * qte * 100) / 100;
 
@@ -530,11 +526,57 @@ export class FacturationService {
       throw new BadRequestException('Aucune ligne à facturer pour cette dispensation');
     }
 
-    // Créer facture + lignes en transaction
+    const totalHT = lignesData.reduce((s, ld) => s + ld.montantHT, 0);
+
     return await this.dataSource.transaction(async (manager) => {
+      // ════════════════════════════════════════════════
+      // IDEMPOTENCE : chercher la facture existante
+      // ════════════════════════════════════════════════
+      const factureExistante = await manager.findOne(Facture, {
+        where: { dispensationId, userId } as any,
+      });
+
+      if (factureExistante) {
+        // ✅ Upsert : remplacer les lignes et recalculer les totaux.
+        //    ⚠️ NE JAMAIS écraser les montants payés ni recréer le montantRestant
+        //    sans tenir compte des paiements déjà enregistrés.
+        await manager.delete(LigneFacture, { factureId: factureExistante.id });
+
+        for (const ld of lignesData) {
+          await manager.insert(LigneFacture, { ...ld, factureId: factureExistante.id });
+        }
+
+        factureExistante.consultationId = consultationId || dispensation.consultationId || factureExistante.consultationId;
+        factureExistante.hospitalizationId = hospitalizationId || dispensation.hospitalizationId || factureExistante.hospitalizationId;
+        factureExistante.patientId = dispensation.patientId ?? factureExistante.patientId;
+        factureExistante.nomClient = dispensation.nomClient ?? factureExistante.nomClient;
+        factureExistante.montantHT = totalHT;
+        factureExistante.montantTTC = totalHT;
+        factureExistante.montantNet = totalHT;
+
+        // ✅ Conserver le montant déjà payé et recalculer le RESTANT.
+        //    (Le paiement n'efface jamais le montant payé ; le restant est recalculé.)
+        const payeExistant = Number(factureExistante.montantPaye || 0);
+        factureExistante.montantPaye = Math.min(payeExistant, totalHT);
+        factureExistante.montantRestant = Math.max(0, totalHT - factureExistante.montantPaye);
+        if (factureExistante.montantRestant <= 0) factureExistante.statut = StatutFacture.PAYEE;
+        else if (factureExistante.montantPaye > 0) factureExistante.statut = StatutFacture.PARTIELLE;
+        else factureExistante.statut = factureExistante.statut || StatutFacture.BROUILLON;
+
+        const finalFacture = await manager.save(factureExistante);
+        this.logger.log(`Facture #${finalFacture.id} MISE À JOUR pour dispensation #${dispensationId} (${lignesData.length} lignes, ${totalHT} FC, payé ${factureExistante.montantPaye})`);
+        return finalFacture;
+      }
+
+      // ════════════════════════════════════════════════
+      // Création (première fois)
+      // ════════════════════════════════════════════════
+      const numeroFacture = await this.genererNumeroFacture(userId);
+
       const facture = manager.create(Facture, {
         userId,
         patientId: dispensation.patientId,
+        nomClient: dispensation.nomClient,
         consultationId: consultationId || dispensation.consultationId,
         hospitalizationId: hospitalizationId || dispensation.hospitalizationId,
         dispensationId,
@@ -548,7 +590,6 @@ export class FacturationService {
       const savedFacture = await manager.save(facture);
 
       // Sauvegarder chaque ligne avec factureId déjà défini
-      const totalHT = lignesData.reduce((s, ld) => s + ld.montantHT, 0);
       for (const ld of lignesData) {
         await manager.insert(LigneFacture, { ...ld, factureId: savedFacture.id });
       }
@@ -2537,7 +2578,7 @@ export class FacturationService {
     });
     const patientsMap = new Map<number, any>();
     for (const f of factures) {
-      if (f.patient && !patientsMap.has(f.patientId)) {
+      if (f.patient && f.patientId != null && !patientsMap.has(f.patientId)) {
         patientsMap.set(f.patientId, f.patient);
       }
     }

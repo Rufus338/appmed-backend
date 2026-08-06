@@ -5,6 +5,8 @@ import {
   ForbiddenException,
   Inject,
   Logger,
+  forwardRef,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, In } from 'typeorm';
@@ -20,6 +22,8 @@ import { SortieStock, StatutSortie, TypeSortie } from './sortie-stock.entity';
 import { LigneSortie } from './ligne-sortie.entity';
 import { Inventaire, StatutInventaire } from './inventaire.entity';
 import { LigneInventaire } from './ligne-inventaire.entity';
+import { LotMedicament, StatutLot } from './lot-medicament.entity';
+import { DepotService } from './services/depot.service';
 import { CreateMedicamentDto } from './dto/create-medicament.dto';
 import { CreateDispensationDto } from './dto/create-dispensation.dto';
 import { DispenserDto } from './dto/dispenser.dto';
@@ -29,6 +33,7 @@ import { Ordonnance } from '../ordonnance/ordonnance.entity';
 import { Facture, StatutFacture } from '../facturation/facture.entity';
 import { Paiement, StatutPaiement } from '../facturation/paiement.entity';
 import { LigneFacture } from '../facturation/ligne-facture.entity';
+import { FacturationService } from '../facturation/facturation.service';
 import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
 import { CacheKeys } from '../common/cache/cache-keys';
 import { GetListDto } from '../common/dto/get-list.dto';
@@ -72,11 +77,17 @@ export class PharmacieService {
     private paiementRepo: Repository<Paiement>,
     @InjectRepository(LigneFacture)
     private ligneFactureRepo: Repository<LigneFacture>,
+    @InjectRepository(LotMedicament)
+    private lotRepo: Repository<LotMedicament>,
     private dataSource: DataSource,
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
     private readonly cursorPaginationService: CursorPaginationService,
     private readonly currencyService: CurrencyService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly depotService: DepotService,
+    @Optional()
+    @Inject(forwardRef(() => FacturationService))
+    private readonly facturationService?: FacturationService,
   ) {}
 
   // ========== MÉDICAMENTS ==========
@@ -88,7 +99,7 @@ export class PharmacieService {
     dto: CreateMedicamentDto,
     userId: number,
   ): Promise<Medicament> {
-    const { seuilMinimum, ...medicamentData } = dto;
+    const { seuilMinimum, quantiteInitiale, numeroLot, datePeremption, fournisseur, ...medicamentData } = dto;
     const medicament = this.medicamentRepo.create({
       ...medicamentData,
       userId,
@@ -96,21 +107,35 @@ export class PharmacieService {
     const saved = await this.medicamentRepo.save(medicament);
 
     // ✅ Créer le stock initial avec seuil minimum si fourni
+    const stock = this.stockRepo.create({
+      medicamentId: saved.id,
+      userId,
+      quantiteDisponible: quantiteInitiale ?? 0,
+      quantiteReservee: 0,
+      quantiteEnCommande: 0,
+    });
     if (seuilMinimum !== undefined) {
-      let stock = await this.stockRepo.findOne({
-        where: { medicamentId: saved.id, userId },
-      });
-      if (!stock) {
-        stock = this.stockRepo.create({
-          medicamentId: saved.id,
-          userId,
-          quantiteDisponible: 0,
-          quantiteReservee: 0,
-          quantiteEnCommande: 0,
-        });
-      }
       stock.seuilMinimum = seuilMinimum;
-      await this.stockRepo.save(stock);
+    }
+    await this.stockRepo.save(stock);
+
+    // ✅ Créer un LotMedicament initial si lot/péremption fournis
+    if (numeroLot || datePeremption) {
+      const depot = await this.depotService.getDepotParDefaut(userId);
+      const lot = this.lotRepo.create({
+        numeroLot: numeroLot || `INIT-${Date.now()}`,
+        medicamentId: saved.id,
+        depotId: depot.id,
+        userId,
+        quantiteInitiale: quantiteInitiale ?? 0,
+        quantiteDisponible: quantiteInitiale ?? 0,
+        datePeremption: datePeremption ? new Date(datePeremption) : new Date('2099-12-31'),
+        dateReception: new Date(),
+        prixAchatUnitaire: dto.prixAchat,
+        fournisseur: fournisseur || dto.laboratoire,
+        statut: StatutLot.ACTIF,
+      });
+      await this.lotRepo.save(lot);
     }
 
     // ✅ Invalider cache après création (version bump)
@@ -504,7 +529,8 @@ export class PharmacieService {
         );
       }
 
-      // Mettre à jour les stocks
+      // Mettre à jour les stocks et créer les lots
+      const depotDefaut = await this.depotService.getDepotParDefaut(userId);
       for (const ligne of entree.lignes) {
         let stock = await manager.findOne(Stock, {
           where: {
@@ -535,6 +561,63 @@ export class PharmacieService {
         }
 
         await manager.save(stock);
+
+        // ✅ Créer un LotMedicament pour traçabilité
+        //    Le lot conserve SON prix d'achat historique (prixAchatUnitaire)
+        //    qui ne sera JAMAIS modifié par les réceptions ultérieures.
+        if (ligne.lot || ligne.datePeremption) {
+          const lot = manager.create(LotMedicament, {
+            numeroLot: ligne.lot || `LOT-${Date.now()}-${ligne.medicamentId}`,
+            medicamentId: ligne.medicamentId,
+            depotId: depotDefaut.id,
+            userId,
+            quantiteInitiale: ligne.quantite,
+            quantiteDisponible: ligne.quantite,
+            datePeremption: ligne.datePeremption ? new Date(ligne.datePeremption) : new Date('2099-12-31'),
+            dateReception: new Date(),
+            prixAchatUnitaire: ligne.prixUnitaire,
+            fournisseur: entree.fournisseur,
+            statut: StatutLot.ACTIF,
+          });
+          await manager.save(lot);
+        }
+
+        // ✅ Mettre à jour les PRIX DE RÉFÉRENCE du catalogue uniquement.
+        //    - medicament.prixAchat  → nouveau prix d'achat de référence
+        //    - medicament.prixVente  → nouveau prix de vente par défaut (si renseigné)
+        //    Les anciens lots (prixAchatUnitaire), les anciennes factures et les
+        //    anciens mouvements ne sont JAMAIS modifiés (traçabilité des coûts).
+        if (ligne.prixUnitaire && Number(ligne.prixUnitaire) > 0) {
+          const medicament = await manager.findOne(Medicament, {
+            where: { id: ligne.medicamentId, userId },
+          });
+          if (medicament) {
+            // Mettre à jour le prix d'achat de référence si différent
+            const nouveauPrixAchat = Number(ligne.prixUnitaire);
+            if (!medicament.prixAchat || Number(medicament.prixAchat) !== nouveauPrixAchat) {
+              medicament.prixAchat = nouveauPrixAchat;
+              await manager.save(medicament);
+              this.logger.log(
+                `Prix d'achat de référence mis à jour pour ${medicament.nom}: ${nouveauPrixAchat} FC`,
+              );
+            }
+          }
+        }
+
+        // ✅ Prix de vente sur la ligne d'entrée (optionnel)
+        const prixVenteLigne = (ligne as any).prixVente;
+        if (prixVenteLigne && Number(prixVenteLigne) > 0) {
+          const medicament = await manager.findOne(Medicament, {
+            where: { id: ligne.medicamentId, userId },
+          });
+          if (medicament) {
+            medicament.prixVente = Number(prixVenteLigne);
+            await manager.save(medicament);
+            this.logger.log(
+              `Prix de vente par défaut mis à jour pour ${medicament.nom}: ${prixVenteLigne} FC`,
+            );
+          }
+        }
       }
 
       entree.statut = StatutEntree.VALIDEE;
@@ -588,6 +671,15 @@ export class PharmacieService {
         throw new NotFoundException('Ordonnance non trouvée');
       }
 
+      // ✅ Récupérer automatiquement le patient depuis l'ordonnance
+      //    (via consultation ou hospitalisation) si non fourni dans le DTO.
+      if (!dto.patientId) {
+        dto.patientId =
+          ordonnance.consultation?.patient?.id ||
+          ordonnance.hospitalization?.patient?.id ||
+          dto.patientId;
+      }
+
       // Convertir les médicaments de l'ordonnance en lignes de dispensation
       const medicaments = ordonnance.medicaments || [];
       lignes = medicaments.map((med: any) =>
@@ -615,9 +707,33 @@ export class PharmacieService {
     }
 
     // Pré-calculer les prix depuis le catalogue
+    // ⚠️ RÉTROCOMPATIBILITÉ : si un médicament n'a pas d'ID (anciennes ordonnances
+    //    chiffrées sans medicamentId), on résout par correspondance de nom.
     const allMedicamentIds = lignes.map((l) => l.medicamentId).filter((id: any) => id != null && id > 0);
-    if (allMedicamentIds.length > 0) {
-      const medicaments = await this.medicamentRepo.findBy({ id: In(allMedicamentIds as number[]) });
+    const sansId = lignes.filter((l) => !l.medicamentId || (l.medicamentId as any) <= 0);
+    if (sansId.length > 0) {
+      const noms = sansId.map((l: any) => l.nomMedicament || (l as any).nom).filter(Boolean);
+      if (noms.length > 0) {
+        const resolved = await this.medicamentRepo
+          .createQueryBuilder('m')
+          .where('m.userId = :uid', { uid: userId })
+          .andWhere('LOWER(m.nom) IN (:...noms)', { noms: noms.map((n: string) => n.toLowerCase()) })
+          .getMany();
+        const nomToId = new Map(resolved.filter(m => m.nom).map((m) => [m.nom!.toLowerCase(), m.id]));
+        lignes = lignes.map((l) => {
+          const nm = (l as any).nomMedicament || (l as any).nom;
+          if ((!l.medicamentId || (l.medicamentId as any) <= 0) && nm) {
+            l.medicamentId = nomToId.get(String(nm).toLowerCase()) ?? l.medicamentId;
+          }
+          return l;
+        });
+      }
+    }
+
+    // (recalculer les IDs après résolution)
+    const finalIds = lignes.map((l) => l.medicamentId).filter((id: any) => id != null && id > 0);
+    if (finalIds.length > 0) {
+      const medicaments = await this.medicamentRepo.findBy({ id: In(finalIds as number[]) });
       const prixMap = new Map(medicaments.map((m) => [m.id, m.prixVente]));
       lignes = lignes.map((l) => {
         const prix = l.medicamentId ? prixMap.get(l.medicamentId) : undefined;
@@ -638,6 +754,8 @@ export class PharmacieService {
       dateDispensation: new Date(),
       statut: StatutDispensation.EN_ATTENTE,
       notes: dto.notes,
+      nomClient: dto.nomClient,
+      telephoneClient: dto.telephoneClient,
       estOrdonnanceExterne: dto.estOrdonnanceExterne ?? false,
       sourceExterne: dto.sourceExterne,
       lignes,
@@ -647,6 +765,23 @@ export class PharmacieService {
 
     // ✅ Invalider cache après création (version bump)
     await this.bumpUserCacheVersion(userId);
+
+    // ✅ Facturation automatique : générer une facture BROUILLON
+    //    (patient interne OU client externe — la facture gère patientId null via nomClient)
+    if (this.facturationService) {
+      try {
+        const facture = await this.facturationService.genererFactureDispensation(
+          saved.id,
+          userId,
+          staffMembershipId,
+          saved.consultationId || dto.consultationId,
+          saved.hospitalizationId || dto.hospitalizationId,
+        );
+        this.logger.log(`Facture BROUILLON #${facture.id} générée pour dispensation #${saved.id}`);
+      } catch (err: any) {
+        this.logger.error(`Erreur facturation dispensation #${saved.id}: ${err.message}`);
+      }
+    }
 
     return saved;
   }
@@ -672,6 +807,8 @@ export class PharmacieService {
       .leftJoinAndSelect('f.paiements', 'p')
       .where('l.dispensationId = :id', { id })
       .andWhere('f.userId = :userId', { userId })
+      // ✅ v6.1.2 : ordre stable pour la répartition FIFO du paiement global
+      .orderBy('l.id', 'ASC')
       .getMany();
 
     const facture = lignesFacture.length > 0 ? (lignesFacture[0] as any).facture : null;
@@ -683,22 +820,46 @@ export class PharmacieService {
       );
     }
 
-    // ✅ v5.8.3 : Matching par paiement ligne par ligne
+    // ✅ v6.1.2 : Répartir le paiement GLOBAL partiel sur les lignes (FIFO),
+    //    comme le fait l'UI. Un paiement sans ligne ciblée couvre les premières
+    //    lignes (dans l'ordre) jusqu'à concurrence du montant payé.
     const paiements = facture ? (facture as any).paiements || [] : [];
     const paiementsSansLigne = paiements.filter((p: any) => p.statut === 'VALIDE' && !p.ligneFactureId);
     const paiementsAvecLigne = paiements.filter((p: any) => p.statut === 'VALIDE' && p.ligneFactureId);
 
-    // Si un paiement global a été fait (sans ligne ciblée), toutes les lignes sont éligibles
+    // Montant par ligne de facture (paiements ciblés)
+    const paiementParLigneFacture = new Map<number, number>();
+    for (const p of paiementsAvecLigne) {
+      paiementParLigneFacture.set(p.ligneFactureId, (paiementParLigneFacture.get(p.ligneFactureId) || 0) + Number(p.montant || 0));
+    }
+    // Montant global restant à répartir (paiements sans ligne ciblée)
+    let restePaiementGlobal = paiementsSansLigne.reduce((s: number, p: any) => s + Number(p.montant || 0), 0);
+
     const lignesDispensationPayees = new Set<number>();
-    const paiementGlobal = paiementsSansLigne.length > 0;
 
     for (const lf of lignesFacture) {
-      let estPayee = paiementGlobal;
-      if (!estPayee) {
-        // Vérifier si un paiement cible spécifiquement cette ligne
-        estPayee = paiementsAvecLigne.some((p: any) => p.ligneFactureId === lf.id);
+      const ldId = (lf as any).ligneDispensationId;
+      if (ldId == null) continue;
+
+      const montantLigne = Number((lf as any).montantTTC || 0);
+      if (montantLigne <= 0) continue;
+
+      // Montant couvert : paiement ciblé sur cette ligne + part du paiement global (FIFO)
+      let montantCouvert = paiementParLigneFacture.get(lf.id) || 0;
+      if (restePaiementGlobal > 0) {
+        const aPrendre = Math.min(restePaiementGlobal, Math.max(0, montantLigne - montantCouvert));
+        montantCouvert += aPrendre;
+        restePaiementGlobal -= aPrendre;
       }
-      if (estPayee) {
+
+      if (montantCouvert >= montantLigne) {
+        lignesDispensationPayees.add(ldId);
+      }
+    }
+
+    // Cas particulier : facture entièrement réglée → toutes les lignes éligibles
+    if (montantPayeTotal > 0 && Number(facture.montantNet || 0) > 0 && montantPayeTotal >= Number(facture.montantNet || 0)) {
+      for (const lf of lignesFacture) {
         const ldId = (lf as any).ligneDispensationId;
         if (ldId != null) lignesDispensationPayees.add(ldId);
       }
@@ -895,21 +1056,22 @@ export class PharmacieService {
     // ✅ Invalider cache après modification
     await this.bumpUserCacheVersion(userId);
 
-    // ✅ Événement de facturation automatique (identique au mécanisme Labo)
+    // ⚠️ La facture a déjà été générée à la création de la dispensation (creerDispensation).
+    //    Ici on met simplement à jour les quantités dispensées sur les lignes de facture
+    //    existantes (idempotence garantie par checkFactureExistante dans FacturationService).
     try {
-      this.eventEmitter.emit('dispensation.facturable', {
-        dispensationId: saved.id,
-        patientId: saved.patientId,
-        userId,
-        membershipId: staffMembershipId,
-        lignes: (saved.lignes || []).map((l) => ({
-          medicamentNom: (l as any).medicament?.nom || `Medicament #${l.medicamentId}`,
-          quantite: l.quantiteDispensée || l.quantitePrescrite,
-          prixUnitaire: Number(l.prixUnitaire || 0),
-        })),
-      });
-    } catch (eventErr: any) {
-      this.logger.error(`Erreur emission evenement facturation dispensation: ${eventErr.message}`);
+      if (this.facturationService) {
+        const facture = await this.facturationService.genererFactureDispensation(
+          saved.id,
+          userId,
+          staffMembershipId,
+          saved.consultationId,
+          saved.hospitalizationId,
+        );
+        this.logger.log(`Facture #${facture.id} synchronisée après dispensation #${saved.id} (montants recalculés)`);
+      }
+    } catch (factureErr: any) {
+      this.logger.error(`Erreur mise à jour facture dispensation #${saved.id}: ${factureErr.message}`);
     }
 
     return saved;
@@ -1057,6 +1219,8 @@ export class PharmacieService {
       .leftJoinAndSelect('f.lignes', 'lignes')
       .where('f.dispensationId IN (:...dispIds)', { dispIds })
       .andWhere('f.userId = :userId', { userId })
+      // ✅ v6.1.2 : ordre stable des lignes pour la répartition FIFO
+      .orderBy('lignes.id', 'ASC')
       .getMany();
 
     const factureMap = new Map<number, any>();
@@ -1097,22 +1261,42 @@ export class PharmacieService {
         const paiementGlobal = paiementGlobalParFacture.get(facture.id) || 0;
         const lignesFacture = (facture as any).lignes || [];
 
+        // ✅ v6.1.2 : Répartir le paiement GLOBAL partiel sur les lignes (FIFO).
+        //    Quand un paiement sans ligne ciblée couvre une partie de la facture,
+        //    les premières lignes (dans l'ordre) sont considérées payées jusqu'à
+        //    concurrence du montant payé. Permet de dispenser les médicaments payés.
+        let restePaiementGlobal = paiementGlobal;
+
         for (const lf of lignesFacture) {
           const ldId = (lf as any).ligneDispensationId;
           if (ldId == null) continue;
 
           const montantLigne = Number((lf as any).montantTTC || 0);
-          const paiementDirect = paiementParLigneFacture.get(lf.id) || 0;
-          const estPayee = montantLigne > 0 && (
-            paiementDirect >= montantLigne ||  // Paiement ciblé sur cette ligne
-            (paiementGlobal > 0 && Number(facture.montantRestant || 1) <= 0)  // Facture entièrement réglée
-          );
+          if (montantLigne <= 0) continue;
 
-          if (estPayee || (d._montantPaye > 0 && d._montantPaye >= d._montantNet)) {
+          const paiementDirect = paiementParLigneFacture.get(lf.id) || 0;
+          let montantCouvert = paiementDirect;
+
+          // Compléter avec le paiement global restant (FIFO)
+          if (restePaiementGlobal > 0) {
+            const aPrendre = Math.min(restePaiementGlobal, Math.max(0, montantLigne - montantCouvert));
+            montantCouvert += aPrendre;
+            restePaiementGlobal -= aPrendre;
+          }
+
+          const estPayee = montantCouvert >= montantLigne;
+
+          if (estPayee) {
             lignesPayees.push(ldId);
           }
         }
-        d._lignesPayees = lignesPayees;
+
+        // Cas particulier : facture entièrement réglée → toutes les lignes payées
+        if (d._montantPaye > 0 && d._montantPaye >= d._montantNet) {
+          lignesPayees.push(...lignesFacture.map((lf: any) => lf.ligneDispensationId).filter((x: any) => x != null));
+        }
+
+        d._lignesPayees = [...new Set(lignesPayees)];
       } else {
         d._montantPaye = 0;
         d._montantNet = 0;
@@ -1601,33 +1785,67 @@ export class PharmacieService {
         `Auto-dispensation déclenchée pour ordonnance #${event.ordonnanceId}, patient #${event.patientId}, ${event.medicaments.length} médicaments`,
       );
       this.logger.log(
-        `Médicaments reçus: ${JSON.stringify(event.medicaments.slice(0, 2))}`,
+        `Médicaments reçus (IDs): ${JSON.stringify(event.medicaments.slice(0, 3).map((m: any) => ({ nom: m.nom, medicamentId: m.medicamentId, quantite: m.quantite })))}`,
       );
+
+      // ✅ Valider : patientId doit être > 0
+      const effectivePatientId = event.patientId ?? 0;
+      if (effectivePatientId <= 0) {
+        this.logger.warn(`Auto-dispensation ignorée : patientId=${effectivePatientId} invalide pour ordonnance #${event.ordonnanceId}`);
+        return;
+      }
 
       // Pré-calculer les prix depuis le catalogue
       const medicamentIds = event.medicaments
         .map((m: any) => m.medicamentId)
         .filter((id: any) => id != null && id > 0);
-      const medicaments = medicamentIds.length > 0
+
+      // ✅ Fallback: résoudre par nom les médicaments sans ID
+      const missingIds = event.medicaments.filter((m: any) => !m.medicamentId || m.medicamentId <= 0);
+      let resolvedByName: Medicament[] = [];
+      if (missingIds.length > 0) {
+        const noms = missingIds.map((m: any) => m.nom).filter(Boolean);
+        if (noms.length > 0) {
+          resolvedByName = await this.medicamentRepo
+            .createQueryBuilder('m')
+            .where('m.userId = :uid', { uid: event.userId })
+            .andWhere('LOWER(m.nom) IN (:...noms)', { noms: noms.map((n: string) => n.toLowerCase()) })
+            .getMany();
+        }
+      }
+
+      const byId = medicamentIds.length > 0
         ? await this.medicamentRepo.findBy({ id: In(medicamentIds as number[]) })
         : [];
-      const prixMap = new Map(medicaments.map((m) => [m.id, m.prixVente]));
+
+      const allMedicaments = [...byId, ...resolvedByName];
+      const prixMap = new Map(allMedicaments.map((m) => [m.id, m.prixVente]));
+      const nomMap = new Map(allMedicaments.filter(m => m.nom).map((m) => [m.nom!.toLowerCase(), m.id]));
 
       // Créer une dispensation EN_ATTENTE avec prix estimés
       const dispensation = this.dispensationRepo.create({
-        patientId: event.patientId || undefined,
+        patientId: effectivePatientId,
         ordonnanceId: event.ordonnanceId,
-        consultationId: event.consultationId || undefined,
-        hospitalizationId: event.hospitalizationId || undefined,
+        consultationId: event.consultationId ?? undefined,
+        hospitalizationId: event.hospitalizationId ?? undefined,
         userId: event.userId,
         dateDispensation: new Date(),
         statut: StatutDispensation.EN_ATTENTE,
         estOrdonnanceExterne: false,
         lignes: event.medicaments.map((med: any) => {
-          const prixUnitaire = prixMap.get(med.medicamentId) || undefined;
+          // Résoudre medicamentId: ID direct ou fallback par nom
+          // ⚠️ RÉTROCOMPATIBILITÉ TEMPORAIRE — le Frontend doit toujours envoyer
+          //    le medicamentId. Ce fallback par nom pourra être supprimé une fois
+          //    le Frontend entièrement migré.
+          let resolvedId: number | null = med.medicamentId ?? null;
+          if (!resolvedId && med.nom) {
+            resolvedId = nomMap.get(String(med.nom).toLowerCase()) ?? null;
+          }
+
+          const prixUnitaire = resolvedId ? prixMap.get(resolvedId) || undefined : undefined;
           const qte = med.quantite || 1;
           return this.ligneDispensationRepo.create({
-            medicamentId: med.medicamentId || null,
+            medicamentId: resolvedId ?? undefined,
             quantitePrescrite: qte,
             posologie: med.frequence,
             duree: med.duree,
@@ -1642,27 +1860,26 @@ export class PharmacieService {
       await this.dispensationRepo.save(dispensation);
       await this.bumpUserCacheVersion(event.userId);
 
-      // ✅ Événement de facturation
-      try {
-        this.eventEmitter.emit('dispensation.facturable', {
-          dispensationId: dispensation.id,
-          patientId: event.patientId,
-          userId: event.userId,
-          membershipId: null, // Pas de membershipId pour l'auto-dispensation
-          consultationId: event.consultationId,
-          hospitalizationId: event.hospitalizationId,
-          lignes: (dispensation.lignes || []).map((l) => ({
-            medicamentNom: `Médicament #${l.medicamentId}`,
-            quantite: l.quantitePrescrite || l.quantiteEnAttente || 1,
-            prixUnitaire: Number(l.prixUnitaire || 0),
-          })),
-        });
-      } catch (eventErr: any) {
-        this.logger.error(`Erreur émission événement facturation auto-dispensation: ${eventErr.message}`);
+      // ✅ Facturation automatique : appeler directement FacturationService
+      if (this.facturationService) {
+        try {
+          const facture = await this.facturationService.genererFactureDispensation(
+            dispensation.id,
+            event.userId,
+            '', // pas de membershipId pour l'auto-dispensation
+            event.consultationId,
+            event.hospitalizationId,
+          );
+          this.logger.log(`Facture BROUILLON #${facture.id} générée pour auto-dispensation #${dispensation.id}`);
+        } catch (factureErr: any) {
+          this.logger.error(`Erreur facturation auto-dispensation #${dispensation.id}: ${factureErr.message}`);
+        }
+      } else {
+        this.logger.warn(`FacturationService non disponible, facture non générée pour dispensation #${dispensation.id}`);
       }
 
       this.logger.log(
-        `✅ Dispensation auto-créée #${dispensation.id} pour ordonnance #${event.ordonnanceId} (${event.medicaments.length} lignes)`,
+        `✅ Dispensation auto-créée #${dispensation.id} pour ordonnance #${event.ordonnanceId} (${event.medicaments.length} lignes, patient #${effectivePatientId})`,
       );
     } catch (error) {
       this.logger.error(
@@ -1675,44 +1892,33 @@ export class PharmacieService {
   async handlePaiementEnregistre(event: { factureId: number; userId: number; statutFacture: string; lignesFactureIds: number[] }) {
     try {
       this.logger.log('Evenement recu: paiement.enregistre facture #' + event.factureId);
-      // Verifier si des lignes de facture sont liees a des dispensations
+
+      // ⚠️ IMPORTANT : le paiement ne change PAS le statut de dispensation.
+      //    Une dispensation n'est « dispensée » (COMPLETE/PARTIELLE) qu'après
+      //    l'action physique du pharmacien via `dispenser()`.
+      //    Le statut métier (Payé / Payé–Non dispensé / Payé–Dispensé) est
+      //    calculé côté frontend (WorkQueue) à partir du paiement (montantPaye)
+      //    et du statut de dispensation.
+      //    Avant : ce handler forçait COMPLETE au paiement → affichait
+      //    « Dispensé » alors que le médicament n'avait pas été délivré.
+
+      // Vérifier si des lignes de facture sont liées à des dispensations (log seul)
       const lignesFacture = await this.ligneFactureRepo.find({
         where: { factureId: event.factureId },
-        relations: ['facture'],
       });
       const dispensationIds = [...new Set(lignesFacture
         .map((l) => l.dispensationId)
         .filter((id): id is number => id != null))];
-      
+
       if (dispensationIds.length === 0) return;
+      this.logger.log(
+        `Paiement #${event.factureId} lié à ${dispensationIds.length} dispensation(s) — statut inchangé (dispensation manuelle requise)`,
+      );
 
-      for (const dispId of dispensationIds) {
-        const disp = await this.dispensationRepo.findOne({ 
-          where: { id: dispId, userId: event.userId },
-          relations: ['lignes'],
-        });
-        if (!disp || disp.statut === 'COMPLETE') continue;
-
-        // Recalculer le statut de la dispensation en fonction des paiements
-        const lignesFactureDisp = lignesFacture.filter((l) => l.dispensationId === disp.id);
-        const toutesLignesFacturePayees = lignesFactureDisp.every((lf) => {
-          const totalPaye = event.lignesFactureIds.filter((id) => id === lf.id).length > 0;
-          return totalPaye || Number(lf.montantTTC || 0) <= 0;
-        });
-
-        if (toutesLignesFacturePayees || event.statutFacture === 'PAYEE') {
-          disp.statut = 'COMPLETE' as any;
-          await this.dispensationRepo.save(disp);
-          this.logger.log('Dispensation #' + disp.id + ' auto-validee apres paiement');
-        } else {
-          disp.statut = 'PARTIELLE' as any;
-          await this.dispensationRepo.save(disp);
-          this.logger.log('Dispensation #' + disp.id + ' passee en PARTIELLE apres paiement partiel');
-        }
-      }
+      // Rafraîchir le cache pour refléter les montants payés (statut métier frontend)
       await this.bumpUserCacheVersion(event.userId);
     } catch (err: any) {
-      this.logger.error('Erreur auto-validation dispensation apres paiement: ' + err.message);
+      this.logger.error('Erreur handler paiement dispensation: ' + err.message);
     }
   }
 

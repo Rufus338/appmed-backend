@@ -93,5 +93,23 @@ export class CreateMedicamentDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  // --- Stock initial (facultatif) ---
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  quantiteInitiale?: number;
+
+  @IsOptional()
+  @IsString()
+  numeroLot?: string;
+
+  @IsOptional()
+  @IsString()
+  datePeremption?: string;
+
+  @IsOptional()
+  @IsString()
+  fournisseur?: string;
 }
 

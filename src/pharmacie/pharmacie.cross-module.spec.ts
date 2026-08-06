@@ -41,10 +41,16 @@ import { User } from '../user/user.entity';
 import { Patient } from '../patient/patient.entity';
 import { StaffMembership, MembershipStatus } from '../staff/entities/staff-membership.entity';
 import { Identity } from '../auth/entities/identity.entity';
+import { AuthAccount } from '../auth/entities/auth-account.entity';
+import { ProfessionalCredential } from '../auth/entities/professional-credential.entity';
 import { StaffRole } from '../staff/entities/membership-role.entity';
+import { MembershipRole } from '../staff/entities/membership-role.entity';
+import { CareTeam } from '../staff/entities/care-team.entity';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ConfigModule } from '@nestjs/config';
+import { CacheModule } from '@nestjs/cache-manager';
+import { EventEmitterModule } from '@nestjs/event-emitter';
 
 describe('🔗 Pharmacie — Intégration cross-modules', () => {
   let app: INestApplication;
@@ -77,6 +83,8 @@ describe('🔗 Pharmacie — Intégration cross-modules', () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({ isGlobal: true }),
+        CacheModule.register({ isGlobal: true }),
+        EventEmitterModule.forRoot(),
         TypeOrmModule.forRoot({
           type: 'sqlite',
           database: ':memory:',
@@ -84,7 +92,8 @@ describe('🔗 Pharmacie — Intégration cross-modules', () => {
             Medicament, Stock, Dispensation, LigneDispensation,
             LotMedicament, Depot, TransfertStock, AlerteStock,
             SubstitutionMedicament, Ordonnance, LigneOrdonnance,
-            User, Patient, StaffMembership, Identity,
+            User, Patient, StaffMembership, Identity, AuthAccount,
+            ProfessionalCredential, MembershipRole, CareTeam,
           ],
           synchronize: true,
           dropSchema: true,
@@ -335,6 +344,94 @@ describe('🔗 Pharmacie — Intégration cross-modules', () => {
       const alerteRepo = app.get(getRepositoryToken(AlerteStock));
       const alertes = await alerteRepo.find({ where: { userId: USER_ID, type: TypeAlerte.STOCK_FAIBLE } });
       expect(alertes.length).toBeGreaterThan(0);
+    });
+
+    it('devrait générer une alerte de péremption proche avec les détails du lot', async () => {
+      const alerteService = app.get(AlertePharmacieService);
+      const depotService = app.get(DepotService);
+      const alerteRepo = app.get(getRepositoryToken(AlerteStock));
+
+      const depot = await depotService.createDepot({ nom: 'Dépôt Péremption', code: 'PER' }, USER_ID);
+
+      const medicament = await medicamentRepo.save(
+        medicamentRepo.create({
+          nom: 'Test Péremption', dci: 'Test', forme: 'comprimé', userId: USER_ID,
+        }),
+      );
+
+      // Lot périssant dans 15 jours → alerte ≤ 30j
+      const dans15Jours = new Date();
+      dans15Jours.setDate(dans15Jours.getDate() + 15);
+
+      await lotRepo.save(
+        lotRepo.create({
+          numeroLot: 'LOT-PER-30',
+          medicamentId: medicament.id,
+          depotId: depot.id,
+          userId: USER_ID,
+          quantiteInitiale: 10,
+          quantiteDisponible: 10,
+          datePeremption: dans15Jours,
+          dateReception: new Date(),
+          statut: StatutLot.ACTIF,
+        }),
+      );
+
+      await alerteService.verifierPeremptions(USER_ID);
+
+      const alertes = await alerteRepo.find({
+        where: { userId: USER_ID, type: TypeAlerte.PEREMPTION_PROCHAIN },
+        relations: ['medicament', 'depot'],
+      });
+
+      const alerteLot = alertes.find((a: AlerteStock) => a.message.includes('LOT-PER-30'));
+      expect(alerteLot).toBeDefined();
+      expect(alerteLot!.message).toContain('Test Péremption');
+      expect(alerteLot!.message).toContain('LOT-PER-30');
+      expect(alerteLot!.message).toContain('10 restant');
+      expect(alerteLot!.message).toContain('Dépôt Péremption');
+      expect(alerteLot!.message).toContain('j restants');
+    });
+
+    it('devrait marquer un lot expiré comme PERIME et générer une alerte', async () => {
+      const alerteService = app.get(AlertePharmacieService);
+      const alerteRepo = app.get(getRepositoryToken(AlerteStock));
+
+      const medicament = await medicamentRepo.save(
+        medicamentRepo.create({
+          nom: 'Test Expiré', dci: 'Test', forme: 'comprimé', userId: USER_ID,
+        }),
+      );
+
+      // Lot déjà expiré (hier)
+      const hier = new Date();
+      hier.setDate(hier.getDate() - 1);
+
+      const lotExpire = await lotRepo.save(
+        lotRepo.create({
+          numeroLot: 'LOT-EXPIRE',
+          medicamentId: medicament.id,
+          userId: USER_ID,
+          quantiteInitiale: 5,
+          quantiteDisponible: 5,
+          datePeremption: hier,
+          dateReception: new Date(),
+          statut: StatutLot.ACTIF,
+        }),
+      );
+
+      await alerteService.verifierPeremptions(USER_ID);
+
+      // Le lot doit être passé à PERIME
+      const lotRelu = await lotRepo.findOne({ where: { id: lotExpire.id } });
+      expect(lotRelu!.statut).toBe(StatutLot.PERIME);
+
+      const alertes = await alerteRepo.find({
+        where: { userId: USER_ID, type: TypeAlerte.PEREMPTION_PROCHAIN },
+      });
+      const alerteExpire = alertes.find((a: AlerteStock) => a.message.includes('LOT-EXPIRE'));
+      expect(alerteExpire).toBeDefined();
+      expect(alerteExpire!.message).toContain('EXPIRÉ');
     });
   });
 

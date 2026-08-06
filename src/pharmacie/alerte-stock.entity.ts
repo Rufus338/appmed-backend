@@ -33,7 +33,7 @@ export class AlerteStock {
   @PrimaryGeneratedColumn()
   id!: number;
 
-  @Column({ type: 'varchar', length: 30 })
+  @Column({ type: 'varchar', length: 30, name: 'type' })
   type!: TypeAlerte;
 
   @ManyToOne(() => Medicament, { nullable: false, onDelete: 'CASCADE' })
@@ -50,10 +50,10 @@ export class AlerteStock {
   @Column({ name: 'depot_id', nullable: true })
   depotId?: number;
 
-  @Column({ type: 'text' })
+  @Column({ type: 'text', name: 'message' })
   message!: string;
 
-  @Column({ type: 'boolean', default: false })
+  @Column({ type: 'boolean', default: false, name: 'acquittee' })
   acquittee!: boolean;
 
   @Column({ type: 'uuid', name: 'acquittee_par_membership_id', nullable: true })
@@ -63,7 +63,7 @@ export class AlerteStock {
   @JoinColumn({ name: 'acquittee_par_membership_id' })
   acquitteeParMembership?: StaffMembership;
 
-  @Column({ type: 'timestamp', nullable: true })
+  @Column({ type: 'timestamp', nullable: true, name: 'acquittee_a' })
   acquitteeA?: Date;
 
   @ManyToOne(() => User, { nullable: false, onDelete: 'CASCADE' })
@@ -73,6 +73,6 @@ export class AlerteStock {
   @Column({ name: 'user_id' })
   userId!: number;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
 }

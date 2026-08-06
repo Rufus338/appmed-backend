@@ -27,16 +27,16 @@ export class Depot {
   @PrimaryGeneratedColumn()
   id!: number;
 
-  @Column({ length: 100 })
+  @Column({ length: 100, name: 'nom' })
   nom!: string;
 
-  @Column({ length: 50 })
+  @Column({ length: 50, name: 'code' })
   code!: string;
 
-  @Column({ length: 200, nullable: true })
+  @Column({ length: 200, nullable: true, name: 'emplacement' })
   emplacement?: string;
 
-  @Column({ type: 'boolean', default: true })
+  @Column({ type: 'boolean', default: true, name: 'is_active' })
   isActive!: boolean;
 
   @ManyToOne(() => User, { nullable: false, onDelete: 'CASCADE' })
@@ -46,9 +46,9 @@ export class Depot {
   @Column({ name: 'user_id' })
   userId!: number;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
 
-  @UpdateDateColumn()
+  @UpdateDateColumn({ name: 'updated_at' })
   updatedAt!: Date;
 }

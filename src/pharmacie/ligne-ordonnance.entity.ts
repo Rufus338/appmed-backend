@@ -48,37 +48,37 @@ export class LigneOrdonnance {
   @Column({ name: 'medicament_id', nullable: true })
   medicamentId?: number;
 
-  @Column({ length: 200, nullable: true })
+  @Column({ length: 200, nullable: true, name: 'nom_medicament' })
   nomMedicament?: string;
 
-  @Column({ length: 100, nullable: true })
+  @Column({ length: 100, nullable: true, name: 'dosage' })
   dosage?: string;
 
-  @Column({ length: 100, nullable: true })
+  @Column({ length: 100, nullable: true, name: 'frequence' })
   frequence?: string;
 
-  @Column({ length: 100, nullable: true })
+  @Column({ length: 100, nullable: true, name: 'duree' })
   duree?: string;
 
-  @Column({ length: 50, nullable: true })
+  @Column({ length: 50, nullable: true, name: 'voie_administration' })
   voieAdministration?: string;
 
-  @Column({ type: 'int' })
+  @Column({ type: 'int', name: 'quantite_prescrite' })
   quantitePrescrite!: number;
 
-  @Column({ type: 'int', default: 0 })
+  @Column({ type: 'int', default: 0, name: 'quantite_delivree' })
   quantiteDelivree!: number;
 
-  @Column({ type: 'varchar', length: 30, default: StatutLigneOrdonnance.EN_ATTENTE })
+  @Column({ type: 'varchar', length: 30, default: StatutLigneOrdonnance.EN_ATTENTE, name: 'statut' })
   statut!: StatutLigneOrdonnance;
 
-  @Column({ type: 'text', nullable: true })
+  @Column({ type: 'text', nullable: true, name: 'commentaire_validation' })
   commentaireValidation?: string;
 
-  @CreateDateColumn()
+  @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
 
-  @UpdateDateColumn()
+  @UpdateDateColumn({ name: 'updated_at' })
   updatedAt!: Date;
 
   // --- Méthodes métier ---

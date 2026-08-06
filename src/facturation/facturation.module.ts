@@ -1,5 +1,6 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { CacheModule } from '@nestjs/cache-manager';
 import { FacturationController } from './facturation.controller';
 import { FacturationService } from './facturation.service';
 import { FactureService } from './facture.service';
@@ -72,6 +73,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     AuditModule,
     PaginationModule,
     CurrencyModule,
+    CacheModule.register(),
   ],
   controllers: [FacturationController],
   providers: [
