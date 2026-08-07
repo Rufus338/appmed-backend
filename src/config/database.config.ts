@@ -33,12 +33,23 @@ export default registerAs('database', () => {
   const isProduction = process.env.NODE_ENV === 'production';
 
   const computeConnectionTimeout = (usesNeon: boolean) => {
+    const isProd =
+      process.env.NODE_ENV === 'production' ||
+      Boolean(process.env.K_SERVICE || process.env.K_REVISION);
     const envOverride = process.env.DATABASE_CONNECTION_TIMEOUT_MS;
+    // ⚠️ CRITIQUE Cloud Run : en production on impose UN MINIMUM de 60s,
+    // même si DATABASE_CONNECTION_TIMEOUT_MS est défini à une valeur plus
+    // courte (ex: 15000). Un cold start Neon + handshake TLS + CPU throttling
+    // au démarrage dépasse souvent 15s → TypeORM timeout → mode dégradé → 503.
+    if (isProd) {
+      const override = envOverride ? parseInteger(envOverride, 60000) : 60000;
+      return Math.max(override, 60000);
+    }
     if (envOverride) {
       return parseInteger(envOverride, 5000);
     }
     // For Cloud Run, give it a longer timeout to survive cold starts and network routing
-    return 60000;
+    return usesNeon ? 60000 : 5000;
   };
 
   if (hasExplicitDatabaseConfig) {

@@ -134,6 +134,7 @@ deploy() {
     --concurrency=80 \
     --timeout=120 \
     --cpu-boost \
+    --no-cpu-throttling \
     --set-env-vars="NODE_ENV=production,DEPLOY_TIMESTAMP=$(date +%s)" \
     --quiet || {
     err "Deploy GREEN failed — BLUE ${current_revision} reste actif."

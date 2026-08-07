@@ -327,9 +327,19 @@ try {
         // Cloud Run / production : timeout par défaut 30s pour les cold starts et handshakes SSL
         const isCloudRun = !!(process.env.K_SERVICE || process.env.K_REVISION);
         const isProduction = configService.get('NODE_ENV') === 'production' || isCloudRun;
-        const connectionTimeoutMs = dbConfig?.connectionTimeoutMs || (isProduction ? 60000 : 5000);
-        const retryAttempts = dbConfig?.retryAttempts || (isProduction ? 5 : 3);
-        const retryDelayMs = dbConfig?.retryDelayMs || (isProduction ? 5000 : 3000);
+        // ⚠️ CRITIQUE Cloud Run : on impose un MINIMUM de 60s pour survivre au
+        // cold start Neon + CPU throttling au démarrage (sinon TypeORM timeout → 503).
+        const connectionTimeoutMs = isProduction
+          ? Math.max(dbConfig?.connectionTimeoutMs || 60000, 60000)
+          : (dbConfig?.connectionTimeoutMs || 5000);
+        // En prod, on augmente les tentatives : le cold start Neon peut prendre
+        // 30-45s, il faut laisser TypeORM réessayer suffisamment longtemps.
+        const retryAttempts = isProduction
+          ? Math.max(dbConfig?.retryAttempts || 5, 10)
+          : (dbConfig?.retryAttempts || 3);
+        const retryDelayMs = isProduction
+          ? Math.max(dbConfig?.retryDelayMs || 5000, 5000)
+          : (dbConfig?.retryDelayMs || 3000);
 
         const typeOrmOptions: any = {
           type: 'postgres',

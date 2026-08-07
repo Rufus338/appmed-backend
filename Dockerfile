@@ -72,5 +72,8 @@ ENV LOG_LEVEL=info
 # PORT est injecté par Cloud Run (8080). Fallback 3000 dans main.ts pour le dev local.
 # EXPOSE non spécifié pour éviter conflit avec le health check Cloud Run.
 
-# Start application — run DB connectivity diagnostic first, then NestJS
-CMD ["sh", "-c", "node scripts/db-startup-diag.js && node dist/src/main.js"]
+# Start application — run DB connectivity diagnostic first (non-blocking), then NestJS
+# ⚠️ Utilisation de `;` au lieu de `&&` : si le diagnostic échoue (cold start Neon
+#    > 15s, DNS lent), le conteneur ne doit PAS mourir avant le boot NestJS.
+#    main.ts contient déjà sa propre préchauffe Neon non-bloquante + retry TypeORM.
+CMD ["sh", "-c", "node scripts/db-startup-diag.js; node dist/src/main.js"]

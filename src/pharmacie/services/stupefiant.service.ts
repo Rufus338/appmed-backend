@@ -25,9 +25,12 @@ export class StupefiantService {
    * Vérifie si un médicament est un stupéfiant ou psychotrope.
    */
   async estStupefiant(medicamentId: number): Promise<boolean> {
+    // ⚠️ FIX : l'entité mappe la propriété `stupéfiant` vers la colonne DB `stupfiant`
+    // (sans accent). Un `select` explicite avec `stupéfiant` faisait générer
+    // "column medicament.stupéfiant does not exist" par TypeORM. On charge l'entité
+    // complète (rare, appel de validation) puis on lit les propriétés.
     const medicament = await this.medicamentRepo.findOne({
       where: { id: medicamentId },
-      select: ['stupéfiant', 'psychotrope'],
     });
     return medicament?.stupéfiant === true || medicament?.psychotrope === true;
   }
