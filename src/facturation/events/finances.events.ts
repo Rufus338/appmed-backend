@@ -164,6 +164,9 @@ export class ActeChirurgicalFacturableEvent {
     public readonly membershipId: string,
     public readonly consultationId?: number,
     public readonly hospitalizationId?: number,
+    public readonly prixCatalogue?: number,
+    public readonly categorie?: string,
+    public readonly statut?: string,
   ) {}
 }
 

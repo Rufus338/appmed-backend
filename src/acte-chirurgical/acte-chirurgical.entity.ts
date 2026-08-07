@@ -10,6 +10,19 @@ import { Patient } from '../patient/patient.entity';
 import { User } from '../user/user.entity'; // Structure (hôpital)
 import { Consultation } from '../consultation/consultation.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { CategorieActe } from './catalogue-acte.entity';
+
+/**
+ * Statut d'un acte médico-chirurgical (cycle du bloc opératoire).
+ * PROGRAMME → PREPARATION → REALISE → TERMINE (avec ANNULE en cas d'abandon).
+ */
+export enum StatutActe {
+  PROGRAMME = 'PROGRAMME',
+  PREPARATION = 'PREPARATION',
+  REALISE = 'REALISE',
+  TERMINE = 'TERMINE',
+  ANNULE = 'ANNULE',
+}
 
 @Entity()
 export class ActeChirurgical {
@@ -35,7 +48,93 @@ export class ActeChirurgical {
   })
   consultation?: Consultation;
 
-  // �� Date et heure de l'opération
+  // ============ NOUVEAU : CYCLE & CATALOGUE ============
+
+  /** Famille médicale : CHIRURGIE, OBSTETRIQUE, GYNECOLOGIE, NEONATOLOGIE, MECANIQUE, AUTRE */
+  @Column({ type: 'varchar', length: 50, default: CategorieActe.CHIRURGIE })
+  categorie!: CategorieActe;
+
+  /** Statut du cycle : PROGRAMME → PREPARATION → REALISE → TERMINE / ANNULE */
+  @Column({ type: 'varchar', length: 50, default: StatutActe.PROGRAMME })
+  statut!: StatutActe;
+
+  /** Code de l'acte dans le catalogue (ex: CESARIENNE) — source du prix */
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  codeActe?: string;
+
+  /** Nom de l'acte tel que choisi dans le catalogue (ex: "Césarienne") */
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  nomActe?: string;
+
+  /** Salle de bloc opératoire */
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  salleBloc?: string;
+
+  /** Préparation requise (bilan pré-op, jeûne...) */
+  @Column({ type: 'text', nullable: true })
+  preparation?: string;
+
+  // ============ OBSTÉTRIQUE / NÉONATOLOGIE ============
+
+  /** Apgar à 1 minute */
+  @Column({ type: 'int', nullable: true })
+  apgar1?: number;
+
+  /** Apgar à 5 minutes */
+  @Column({ type: 'int', nullable: true })
+  apgar5?: number;
+
+  /** Apgar à 10 minutes */
+  @Column({ type: 'int', nullable: true })
+  apgar10?: number;
+
+  /** Mode d'accouchement (AVB, césarienne, ventouse, forceps) */
+  @Column({ type: 'varchar', length: 50, nullable: true })
+  modeAccouchement?: string;
+
+  /** Délivrance : complète / artificielle / révision utérine */
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  delivrance?: string;
+
+  /** Poids de naissance (g) */
+  @Column({ type: 'decimal', precision: 10, scale: 2, nullable: true })
+  poidsNaissance?: number;
+
+  /** Taille de naissance (cm) */
+  @Column({ type: 'decimal', precision: 10, scale: 2, nullable: true })
+  tailleNaissance?: number;
+
+  /** Périmètre crânien (cm) */
+  @Column({ type: 'decimal', precision: 10, scale: 2, nullable: true })
+  perimetreCranien?: number;
+
+  /** Sexe du nouveau-né */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  sexeNouveauNe?: string;
+
+  /** Lieu de naissance (bloc, salle d'accouchement, domicile...) */
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  lieuNaissance?: string;
+
+  /** Heure de naissance */
+  @Column({ type: 'timestamp', nullable: true })
+  heureNaissance?: Date;
+
+  /** Accoucheur / sage-femme ayant réalisé l'accouchement */
+  @Column({ type: 'varchar', length: 255, nullable: true })
+  accoucheur?: string;
+
+  /** Actes réellement posés en salle (texte libre enrichi) */
+  @Column({ type: 'text', nullable: true })
+  actesPosesSalle?: string;
+
+  /** Suites post-opératoires / surveillance */
+  @Column({ type: 'text', nullable: true })
+  suitesPostOp?: string;
+
+  // ============ CHAMPS EXISTANTS (protocole) ============
+
+  // 📅 Date et heure de l'opération
   @Column({ type: 'timestamp' })
   dateOperation!: Date;
 
@@ -147,3 +246,4 @@ export class ActeChirurgical {
   @UpdateDateColumn()
   updatedAt!: Date;
 }
+

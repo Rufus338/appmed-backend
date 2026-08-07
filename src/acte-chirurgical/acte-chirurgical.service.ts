@@ -10,8 +10,11 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository, MoreThanOrEqual } from 'typeorm';
 import { SubscriptionLimitsService } from '../subscription/subscription-limits.service';
 import { ActeChirurgical } from './acte-chirurgical.entity';
+import { StatutActe } from './acte-chirurgical.entity';
 import { CreateActeChirurgicalDto } from './dto/create-acte-chirurgical.dto';
 import { UpdateActeChirurgicalDto } from './dto/update-acte-chirurgical.dto';
+import { CatalogueActeService } from './catalogue-acte.service';
+import { CategorieActe } from './catalogue-acte.entity';
 import { Patient } from '../patient/patient.entity';
 import { Consultation } from '../consultation/consultation.entity';
 import { DossierMedical } from '../dossier-medical/dossier-medical.entity';
@@ -53,6 +56,7 @@ export class ActeChirurgicalService {
     private readonly cursorPaginationService: CursorPaginationService,
     private readonly subscriptionLimitsService: SubscriptionLimitsService,
     private readonly eventEmitter: EventEmitter2,
+    private readonly catalogueActeService: CatalogueActeService,
   ) {}
 
   private formatStaffName(membership: StaffMembership): string {
@@ -236,6 +240,32 @@ export class ActeChirurgicalService {
     acte.typeAnesthesie = createDto.typeAnesthesie;
     acte.scoreAsa = createDto.scoreAsa;
 
+    // ============ NOUVEAU : CYCLE & CATALOGUE ============
+    acte.codeActe = createDto.codeActe;
+    acte.nomActe = createDto.nomActe;
+    acte.categorie = createDto.categorie ?? CategorieActe.CHIRURGIE;
+    acte.statut = createDto.statut ?? StatutActe.PROGRAMME;
+    acte.salleBloc = createDto.salleBloc;
+    acte.preparation = createDto.preparation;
+
+    // ============ OBSTÉTRIQUE / NÉONATOLOGIE ============
+    acte.apgar1 = createDto.apgar1;
+    acte.apgar5 = createDto.apgar5;
+    acte.apgar10 = createDto.apgar10;
+    acte.modeAccouchement = createDto.modeAccouchement;
+    acte.delivrance = createDto.delivrance;
+    acte.poidsNaissance = createDto.poidsNaissance;
+    acte.tailleNaissance = createDto.tailleNaissance;
+    acte.perimetreCranien = createDto.perimetreCranien;
+    acte.sexeNouveauNe = createDto.sexeNouveauNe;
+    acte.lieuNaissance = createDto.lieuNaissance;
+    acte.heureNaissance = createDto.heureNaissance
+      ? new Date(createDto.heureNaissance)
+      : undefined;
+    acte.accoucheur = createDto.accoucheur;
+    acte.actesPosesSalle = createDto.actesPosesSalle;
+    acte.suitesPostOp = createDto.suitesPostOp;
+
     if (createDto.heureDebut) {
       acte.heureDebut = new Date(createDto.heureDebut);
     }
@@ -280,15 +310,36 @@ export class ActeChirurgicalService {
 
     // Evenement de facturation
     try {
+      const codeActe =
+        (saved as any).codeActe || saved.typeIntervention || '';
+      // ✅ Résolution du prix depuis le catalogue (source unique du tarif)
+      let prixCatalogue: number | undefined;
+      let catalogue = await this.catalogueActeService.resoudreActe(
+        codeActe,
+        userId,
+      );
+      if (!catalogue && (saved as any).categorie) {
+        catalogue = await this.catalogueActeService.resoudreParCategorie(
+          (saved as any).categorie,
+          userId,
+        );
+      }
+      prixCatalogue = catalogue ? Number(catalogue.prix) || 0 : undefined;
+
       this.eventEmitter.emit('acte-chirurgical.facturable', {
         acteId: saved.id,
         patientId: (saved as any).patient?.id || (saved as any).patientId,
-        codeIntervention: saved.typeIntervention,
+        codeIntervention: codeActe,
+        prixCatalogue,
+        categorie: (saved as any).categorie,
+        statut: (saved as any).statut,
         userId,
         membershipId: membership.id,
         consultationId: (saved as any).consultation?.id || (saved as any).consultationId,
       });
-      this.logger.log(`Evenement facturation emis pour acte #${saved.id}`);
+      this.logger.log(
+        `Evenement facturation emis pour acte #${saved.id} (code=${codeActe}, prix=${prixCatalogue ?? 'non trouvé'})`,
+      );
     } catch (eventErr: any) {
       this.logger.error(`Erreur emission evenement facturation: ${eventErr.message}`);
     }
@@ -675,6 +726,73 @@ export class ActeChirurgicalService {
     if (dto.remarques !== undefined) {
       updatePayload.remarques =
         dto.remarques === '' ? acte.remarques : dto.remarques;
+    }
+
+    // ============ NOUVEAU : CYCLE & CATALOGUE ============
+    if (dto.categorie !== undefined) {
+      updatePayload.categorie = dto.categorie;
+    }
+    if (dto.statut !== undefined) {
+      updatePayload.statut = dto.statut;
+    }
+    if (dto.codeActe !== undefined) {
+      updatePayload.codeActe = dto.codeActe === '' ? acte.codeActe : dto.codeActe;
+    }
+    if (dto.nomActe !== undefined) {
+      updatePayload.nomActe = dto.nomActe === '' ? acte.nomActe : dto.nomActe;
+    }
+    if (dto.salleBloc !== undefined) {
+      updatePayload.salleBloc = dto.salleBloc === '' ? acte.salleBloc : dto.salleBloc;
+    }
+    if (dto.preparation !== undefined) {
+      updatePayload.preparation =
+        dto.preparation === '' ? acte.preparation : dto.preparation;
+    }
+
+    // ============ OBSTÉTRIQUE / NÉONATOLOGIE ============
+    if (dto.apgar1 !== undefined) updatePayload.apgar1 = dto.apgar1;
+    if (dto.apgar5 !== undefined) updatePayload.apgar5 = dto.apgar5;
+    if (dto.apgar10 !== undefined) updatePayload.apgar10 = dto.apgar10;
+    if (dto.modeAccouchement !== undefined) {
+      updatePayload.modeAccouchement =
+        dto.modeAccouchement === ''
+          ? acte.modeAccouchement
+          : dto.modeAccouchement;
+    }
+    if (dto.delivrance !== undefined) {
+      updatePayload.delivrance =
+        dto.delivrance === '' ? acte.delivrance : dto.delivrance;
+    }
+    if (dto.poidsNaissance !== undefined)
+      updatePayload.poidsNaissance = dto.poidsNaissance;
+    if (dto.tailleNaissance !== undefined)
+      updatePayload.tailleNaissance = dto.tailleNaissance;
+    if (dto.perimetreCranien !== undefined)
+      updatePayload.perimetreCranien = dto.perimetreCranien;
+    if (dto.sexeNouveauNe !== undefined) {
+      updatePayload.sexeNouveauNe =
+        dto.sexeNouveauNe === '' ? acte.sexeNouveauNe : dto.sexeNouveauNe;
+    }
+    if (dto.lieuNaissance !== undefined) {
+      updatePayload.lieuNaissance =
+        dto.lieuNaissance === '' ? acte.lieuNaissance : dto.lieuNaissance;
+    }
+    if (dto.heureNaissance !== undefined) {
+      updatePayload.heureNaissance = dto.heureNaissance
+        ? new Date(dto.heureNaissance)
+        : undefined;
+    }
+    if (dto.accoucheur !== undefined) {
+      updatePayload.accoucheur =
+        dto.accoucheur === '' ? acte.accoucheur : dto.accoucheur;
+    }
+    if (dto.actesPosesSalle !== undefined) {
+      updatePayload.actesPosesSalle =
+        dto.actesPosesSalle === '' ? acte.actesPosesSalle : dto.actesPosesSalle;
+    }
+    if (dto.suitesPostOp !== undefined) {
+      updatePayload.suitesPostOp =
+        dto.suitesPostOp === '' ? acte.suitesPostOp : dto.suitesPostOp;
     }
 
     const previous = JSON.parse(JSON.stringify(acte));

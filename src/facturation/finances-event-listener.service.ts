@@ -248,6 +248,9 @@ export class FinancesEventListenerService {
         event.membershipId,
         event.consultationId,
         event.hospitalizationId,
+        event.prixCatalogue,
+        event.categorie,
+        event.statut,
       );
       this.logger.log(`Facture creee pour acte chirurgical #${event.acteId}`);
     } catch (err: any) {

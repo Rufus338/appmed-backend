@@ -1159,6 +1159,9 @@ export class FacturationService {
     membershipId: string,
     consultationId?: number,
     hospitalizationId?: number,
+    prixCatalogue?: number,
+    categorie?: string,
+    statut?: string,
   ): Promise<Facture> {
     const numeroFacture = await this.genererNumeroFacture(userId);
 
@@ -1168,24 +1171,37 @@ export class FacturationService {
       if (existante) return existante;
     }
 
-    let tarif = await this.tarifRepo.findOne({
-      where: { userId, code: codeIntervention, isActive: true },
-    });
-    if (!tarif) {
-      tarif = await this.tarifRepo.findOne({
-        where: { userId, type: 'ACTE_CHIRURGICAL' as any, isActive: true },
+    // ✅ v6.2: Le prix vient du CATALOGUE des actes (source unique), puis tarif manuel en fallback
+    let prix = prixCatalogue !== undefined && prixCatalogue !== null ? Number(prixCatalogue) : 0;
+    let libelleActe = `Intervention ${codeIntervention} #${acteId}`;
+    let tva = 0;
+
+    if (prix <= 0) {
+      let tarif = await this.tarifRepo.findOne({
+        where: { userId, code: codeIntervention, isActive: true },
       });
+      if (!tarif) {
+        tarif = await this.tarifRepo.findOne({
+          where: { userId, type: (categorie as any) === 'OBSTETRIQUE' ? 'ACCOUCHEMENT' : 'ACTE_CHIRURGICAL' as any, isActive: true },
+        });
+      }
+      if (!tarif) {
+        tarif = await this.tarifRepo.findOne({
+          where: { userId, type: 'ACTE_CHIRURGICAL' as any, isActive: true },
+        });
+      }
+      prix = tarif?.prixHT || 0;
+      tva = tarif?.tauxTVA || 0;
+      if (tarif?.libelle) libelleActe = `Intervention ${tarif.libelle} #${acteId}`;
     }
 
-    const prix = tarif?.prixHT || 0;
-    const tva = tarif?.tauxTVA || 0;
     const montantHT = prix;
     const montantTVA = (montantHT * tva) / 100;
     const montantTTC = montantHT + montantTVA;
 
     const ligne = this.ligneFactureRepo.create({
       type: TypeLigneFacture.ACTE_CHIRURGICAL,
-      description: `Intervention ${codeIntervention} #${acteId}`,
+      description: libelleActe,
       acteChirurgicalId: acteId,
       consultationId,
       quantite: 1,
@@ -1204,7 +1220,7 @@ export class FacturationService {
       numeroFacture,
       dateFacture: new Date(),
       type: TypeFacture.ACTE_CHIRURGICAL,
-      statut: StatutFacture.VALIDEE,
+      statut: StatutFacture.BROUILLON, // ✅ v6.2: BROUILLON dès la programmation (aligné sur les autres modules)
       creeParMembershipId: membershipId,
       lignes: [ligne],
     });

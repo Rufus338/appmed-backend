@@ -13,6 +13,8 @@ import { AuditService } from '../audit/audit.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
 import { SubscriptionLimitsService } from '../subscription/subscription-limits.service';
+import { CatalogueActeService } from './catalogue-acte.service';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 
 describe('ActeChirurgicalService', () => {
   let service: ActeChirurgicalService;
@@ -140,6 +142,22 @@ describe('ActeChirurgicalService', () => {
             checkLimit: jest.fn().mockResolvedValue(true),
             checkSurgeryLimit: jest.fn().mockResolvedValue(undefined),
             incrementUsage: jest.fn(),
+          },
+        },
+        {
+          provide: CatalogueActeService,
+          useValue: {
+            resoudreActe: jest.fn().mockResolvedValue(null),
+            resoudreParCategorie: jest.fn().mockResolvedValue(null),
+            findAll: jest.fn().mockResolvedValue([]),
+            seedCatalogue: jest.fn().mockResolvedValue(undefined),
+          },
+        },
+        {
+          provide: EventEmitter2,
+          useValue: {
+            emit: jest.fn(),
+            emitAsync: jest.fn(),
           },
         },
       ],

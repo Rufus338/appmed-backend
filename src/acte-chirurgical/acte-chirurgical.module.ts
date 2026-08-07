@@ -5,6 +5,9 @@ import { ConfigService } from '@nestjs/config';
 import { ActeChirurgical } from './acte-chirurgical.entity';
 import { ActeChirurgicalController } from './acte-chirurgical.controller';
 import { ActeChirurgicalService } from './acte-chirurgical.service';
+import { CatalogueActe } from './catalogue-acte.entity';
+import { CatalogueActeService } from './catalogue-acte.service';
+import { CatalogueActeController } from './catalogue-acte.controller';
 import { Patient } from '../patient/patient.entity';
 import { Consultation } from '../consultation/consultation.entity';
 import { DossierMedical } from '../dossier-medical/dossier-medical.entity';
@@ -21,6 +24,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
   imports: [
     TypeOrmModule.forFeature([
       ActeChirurgical,
+      CatalogueActe,
       Patient,
       Consultation,
       DossierMedical, // entités nécessaires
@@ -51,8 +55,8 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     PaginationModule, // ✅ Pagination cursor-based
     SubscriptionModule, // ✅ Vérification limites abonnement
   ],
-  controllers: [ActeChirurgicalController],
-  providers: [ActeChirurgicalService],
-  exports: [ActeChirurgicalService],
+  controllers: [ActeChirurgicalController, CatalogueActeController],
+  providers: [ActeChirurgicalService, CatalogueActeService],
+  exports: [ActeChirurgicalService, CatalogueActeService],
 })
 export class ActeChirurgicalModule {}
