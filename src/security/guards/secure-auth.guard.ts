@@ -353,9 +353,12 @@ export class SecureAuthGuard implements CanActivate {
       clientInfo.deviceFingerprint || payload.deviceFingerprint;
     const effectiveSessionId = clientInfo.sessionId || payload.sessionId;
 
-    // Vérifier device fingerprint (seulement si présent dans le token ET dans la requête)
+    // Vérifier device fingerprint (le facteur de sécurité PRINCIPAL du poste)
+    // ⚠️ Strict : un poste/navigateur différent = rejet.
+    let deviceMatch = true;
     if (payload.deviceFingerprint && clientInfo.deviceFingerprint) {
-      if (payload.deviceFingerprint !== clientInfo.deviceFingerprint) {
+      deviceMatch = payload.deviceFingerprint === clientInfo.deviceFingerprint;
+      if (!deviceMatch) {
         this.logger.warn(
           `[SecureAuthGuard] Device fingerprint mismatch - Token: ${payload.deviceFingerprint?.substring(0, 8)}..., Request: ${clientInfo.deviceFingerprint?.substring(0, 8)}...`,
         );
@@ -365,13 +368,17 @@ export class SecureAuthGuard implements CanActivate {
       }
     }
 
-    // Vérifier session ID (seulement si présent dans le token ET dans la requête)
-    if (payload.sessionId && clientInfo.sessionId) {
+    // Vérifier session ID — ⚠️ TOLÉRANCE ONGLET ROUVERT :
+    // Le sessionId vit dans sessionStorage (par onglet). Quand l'utilisateur
+    // ferme/rouvre l'onglet, sessionStorage est vidé → nouveau sessionId.
+    // Si le deviceFingerprint correspond (même navigateur), ce changement est
+    // NORMAL et ne doit pas casser la session : on le signale à l'audit mais
+    // on accepte. On ne rejette que si le fingerprint device ne correspond pas.
+    if (payload.sessionId && clientInfo.sessionId && deviceMatch) {
       if (payload.sessionId !== clientInfo.sessionId) {
         this.logger.warn(
-          `[SecureAuthGuard] Session ID mismatch - Token: ${payload.sessionId?.substring(0, 8)}..., Request: ${clientInfo.sessionId?.substring(0, 8)}...`,
+          `[SecureAuthGuard] Session ID changé (onglet rouvert) - Token: ${payload.sessionId?.substring(0, 8)}..., Request: ${clientInfo.sessionId?.substring(0, 8)}... — accepté (device fingerprint OK)`,
         );
-        throw new UnauthorizedException('Token binding invalide: session ID');
       }
     }
 

@@ -698,7 +698,13 @@ export class AuthSecureService {
         timestamp: clientInfo.timestamp || new Date(),
       };
 
-      if (!this.validateTokenBinding(payload, effectiveClientInfo)) {
+      // ⚠️ RÈGLE DE SESSION (production) :
+      // Le refreshToken reste signé (donc sûr). Si le deviceFingerprint
+      // correspond (même poste/navigateur), un changement de sessionId est
+      // NORMAL (onglet fermé/rouvert → sessionStorage vidé) et ne doit pas
+      // bloquer la restauration. On tolère donc le mismatch de sessionId
+      // au refresh et on régénère avec le nouveau sessionId.
+      if (!this.validateTokenBinding(payload, effectiveClientInfo, true)) {
         this.logger.error(`[REFRESH] Token binding mismatch pour sub=${payload.sub}. Fingerprint Req=${clientInfo.deviceFingerprint?.substring(0,8)} vs Token=${payload.deviceFingerprint?.substring(0,8)}`);
         // Note: On pourrait être encore plus tolérant ici si nécessaire
         throw new UnauthorizedException('Validation de session échouée (changement de terminal)');
@@ -1142,7 +1148,11 @@ export class AuthSecureService {
     };
   }
 
-  private validateTokenBinding(payload: any, clientInfo: ClientInfo): boolean {
+  private validateTokenBinding(
+    payload: any,
+    clientInfo: ClientInfo,
+    tolerateSessionIdMismatch = false,
+  ): boolean {
     // ✅ Token binding plus flexible : si les headers ne sont pas présents,
     // utiliser les valeurs du token (pour compatibilité avec anciens tokens)
 
@@ -1157,7 +1167,13 @@ export class AuthSecureService {
     }
 
     // Vérifier session ID (seulement si présent dans le token ET dans la requête)
-    if (payload.sessionId && clientInfo.sessionId) {
+    // ⚠️ Au refresh, un changement de sessionId est normal (onglet fermé/rouvert
+    // → sessionStorage vidé). On le tolère tant que le fingerprint device matche.
+    if (
+      payload.sessionId &&
+      clientInfo.sessionId &&
+      !tolerateSessionIdMismatch
+    ) {
       if (payload.sessionId !== clientInfo.sessionId) {
         this.logger.warn(
           `[AuthSecureService] Session ID mismatch - Token: ${payload.sessionId?.substring(0, 8)}..., Request: ${clientInfo.sessionId?.substring(0, 8)}...`,
