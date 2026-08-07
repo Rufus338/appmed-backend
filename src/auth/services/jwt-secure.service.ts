@@ -59,7 +59,7 @@ export class JwtSecureService {
       strictIpValidation: this.configService.get<boolean>('JWT_STRICT_IP_VALIDATION', false), // Désactivé pour hôpitaux
       geolocationTracking: this.configService.get<boolean>('JWT_GEOLOCATION_TRACKING', false),
       autoRevokeOnAnomaly: this.configService.get<boolean>('JWT_AUTO_REVOKE_ON_ANOMALY', false),
-      minConfidenceThreshold: this.configService.get<number>('JWT_MIN_CONFIDENCE_THRESHOLD', 80),
+      minConfidenceThreshold: this.configService.get<number>('JWT_MIN_CONFIDENCE_THRESHOLD', 60),
       autoTokenRotation: this.configService.get<boolean>('JWT_AUTO_TOKEN_ROTATION', true),
       maxInactivityDuration: this.configService.get<number>('JWT_MAX_INACTIVITY_DURATION', 28800), // 8h
     };
@@ -500,7 +500,15 @@ export class JwtSecureService {
 
     // Déterminer l'action recommandée
     let recommendedAction: 'ALLOW' | 'CHALLENGE_MFA' | 'DENY' | 'AUDIT_ALERT' = 'ALLOW';
-    
+
+    // ⚠️ RÈGLE DE TOLÉRANCE PROXY (production) :
+    // Quand device + user-agent matchent (le vrai facteur de sécurité du
+    // poste), un changement d'IP derrière reverse-proxy/load-balancer ne
+    // doit JAMAIS faire rejeter la requête.
+    if (deviceMatch && userAgentMatch && !ipMatch) {
+      confidenceLevel = Math.max(confidenceLevel, 70);
+    }
+
     if (confidenceLevel < 50) {
       recommendedAction = 'DENY';
     } else if (confidenceLevel < 70) {
@@ -580,9 +588,13 @@ export class JwtSecureService {
 
   /**
    * Hash sécurisé de l'empreinte device
+   * ⚠️ L'IP est volontairement EXCLUE du hash : elle change derrière les
+   * reverse proxies / load balancers (Cloud Run, Cloudflare, Nginx...).
+   * L'IP reste analysée séparément de façon heuristique et non bloquante
+   * via `validateTokenBinding` (voir `validateTokenBinding`).
    */
   private hashDeviceFingerprint(clientInfo: ClientInfo): string {
-    const combined = `${clientInfo.deviceFingerprint}:${clientInfo.userAgent}:${this.getIPSubnet(clientInfo.ipAddress)}`;
+    const combined = `${clientInfo.deviceFingerprint}:${clientInfo.userAgent}`;
     return crypto.createHash('sha256').update(combined).digest('hex');
   }
 

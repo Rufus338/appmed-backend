@@ -179,6 +179,18 @@ export class TokenBindingService {
       // Assurer que le niveau de confiance reste dans [0, 100]
       confidenceLevel = Math.max(0, Math.min(100, confidenceLevel));
 
+      // ⚠️ RÈGLE DE TOLÉRANCE PROXY (production) :
+      // Quand device + user-agent matchent (le vrai facteur de sécurité du
+      // poste), un changement d'IP derrière reverse-proxy/load-balancer ne
+      // doit JAMAIS faire rejeter la requête. On ramène la confiance à un
+      // niveau acceptable si seul l'IP a divergé.
+      if (deviceMatch && userAgentMatch && !ipMatch) {
+        confidenceLevel = Math.max(confidenceLevel, 80);
+        this.logger.debug(
+          'Token binding: device+UA OK, IP changée (proxy) — confiance maintenue à 80',
+        );
+      }
+
       // Déterminer l'action recommandée
       const recommendedAction = this.determineRecommendedAction(confidenceLevel, anomalies);
 
@@ -518,9 +530,13 @@ export class TokenBindingService {
 
   /**
    * Hash device fingerprint
+   * ⚠️ L'IP est volontairement EXCLUE du hash : elle change derrière les
+   * reverse proxies / load balancers (Cloud Run, Cloudflare, Nginx...).
+   * L'IP reste analysée séparément de façon heuristique et non bloquante
+   * via `analyzeIPChange` (voir `validateTokenBinding`).
    */
   private hashDeviceFingerprint(clientInfo: ClientInfo): string {
-    const combined = `${clientInfo.deviceFingerprint}:${clientInfo.userAgent}:${this.getIPSubnet(clientInfo.ipAddress)}`;
+    const combined = `${clientInfo.deviceFingerprint}:${clientInfo.userAgent}`;
     return crypto.createHash('sha256').update(combined).digest('hex');
   }
 
