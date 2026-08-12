@@ -15,6 +15,8 @@ import { CursorPaginationService } from '../common/pagination/cursor-pagination.
 import { SubscriptionLimitsService } from '../subscription/subscription-limits.service';
 import { CatalogueActeService } from './catalogue-acte.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { FacturationService } from '../facturation/facturation.service';
+import type { Cache } from 'cache-manager';
 
 describe('ActeChirurgicalService', () => {
   let service: ActeChirurgicalService;
@@ -158,6 +160,19 @@ describe('ActeChirurgicalService', () => {
           useValue: {
             emit: jest.fn(),
             emitAsync: jest.fn(),
+          },
+        },
+        {
+          provide: FacturationService,
+          useValue: {
+            // ✅ Par défaut : acte payé → réalisation autorisée (les tests
+            // existants de validerActe/update supposent ce comportement).
+            getStatutFacturationActe: jest.fn().mockResolvedValue({
+              facture: { id: 1 },
+              paye: true,
+              statut: 'PAYEE',
+            }),
+            getStatutsFacturationActes: jest.fn().mockResolvedValue({}),
           },
         },
       ],
@@ -321,6 +336,58 @@ describe('ActeChirurgicalService', () => {
 
       expect(result.data).toEqual(actes);
       expect(result.total).toEqual(total);
+    });
+
+    it("devrait enrichir les actes avec le statut de facturation (batch)", async () => {
+      const actes = [{ id: 1 }, { id: 2 }] as any[];
+      const total = 2;
+      const getManyAndCount = jest.fn().mockResolvedValue([actes, total]);
+      const createQueryBuilder: any = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        orderBy: jest.fn().mockReturnThis(),
+        skip: jest.fn().mockReturnThis(),
+        take: jest.fn().mockReturnThis(),
+        getManyAndCount,
+      };
+      jest
+        .spyOn(acteRepo, 'createQueryBuilder')
+        .mockReturnValue(createQueryBuilder);
+
+      const facturationService = testingModule.get<FacturationService>(
+        FacturationService,
+      );
+      jest
+        .mocked(facturationService.getStatutsFacturationActes)
+        .mockResolvedValue({
+          1: { factureId: 10, paye: true, statut: 'PAYEE' },
+          2: { factureId: 11, paye: false, statut: 'NON_PAYEE' },
+        });
+
+      const result = await service.findAll(
+        mockStaff,
+        undefined,
+        undefined,
+        undefined,
+        1,
+        10,
+      );
+
+      expect(result.data[0].statutFacturation).toEqual({
+        factureId: 10,
+        paye: true,
+        statut: 'PAYEE',
+      });
+      expect(result.data[1].statutFacturation).toEqual({
+        factureId: 11,
+        paye: false,
+        statut: 'NON_PAYEE',
+      });
+      expect(facturationService.getStatutsFacturationActes).toHaveBeenCalledWith(
+        [1, 2],
+        mockUser.id,
+      );
     });
   });
 
@@ -516,6 +583,174 @@ describe('ActeChirurgicalService', () => {
       await expect(
         service.validerActe(1, mockMembership, mockUser.id),
       ).rejects.toThrow('Acte non trouvé');
+    });
+  });
+
+  // ============ WORKFLOW : VÉRIFICATION DU PAIEMENT ============
+
+  describe('Workflow paiement (réalisation bloquée si non payé)', () => {
+    const buildActe = (overrides: any = {}) => ({
+      id: 1,
+      statut: 'PROGRAMME',
+      patient: { id: 1 },
+      user: mockUser,
+      createdByMembershipId: mockMembership.id,
+      ...overrides,
+    });
+
+    beforeEach(() => {
+      // Réinitialiser le mock de FacturationService pour chaque test
+      const facturationService = testingModule.get<FacturationService>(
+        FacturationService,
+      );
+      jest.mocked(facturationService.getStatutFacturationActe).mockReset();
+    });
+
+    it("Scénario 2 — ne doit PAS passer en PREPARATION si la facture n'est pas payée", async () => {
+      const facturationService = testingModule.get<FacturationService>(
+        FacturationService,
+      );
+      jest.mocked(facturationService.getStatutFacturationActe).mockResolvedValue({
+        facture: { id: 10 } as any,
+        paye: false,
+        statut: 'NON_PAYEE',
+      } as any);
+
+      const acte = buildActe();
+      jest.spyOn(service, 'findOne').mockResolvedValue(acte as any);
+
+      await expect(
+        service.update(1, { statut: 'PREPARATION' } as any, mockMembership, mockUser.id),
+      ).rejects.toThrow('paiement de l\'acte est requis');
+    });
+
+    it("Scénario 3 — doit permettre de passer en PREPARATION si la facture est payée", async () => {
+      const facturationService = testingModule.get<FacturationService>(
+        FacturationService,
+      );
+      jest.mocked(facturationService.getStatutFacturationActe).mockResolvedValue({
+        facture: { id: 10 } as any,
+        paye: true,
+        statut: 'PAYEE',
+      } as any);
+
+      const acte = buildActe({ statut: 'PROGRAMME' });
+      jest.spyOn(service, 'findOne').mockResolvedValue(acte as any);
+      jest.spyOn(acteRepo, 'save').mockResolvedValue({
+        ...acte,
+        statut: 'PREPARATION',
+      } as any);
+
+      const result = await service.update(
+        1,
+        { statut: 'PREPARATION' } as any,
+        mockMembership,
+        mockUser.id,
+      );
+      expect(result.statut).toEqual('PREPARATION');
+    });
+
+    it("Scénario 2 — ne doit PAS valider l'acte si la facture n'est pas payée", async () => {
+      const facturationService = testingModule.get<FacturationService>(
+        FacturationService,
+      );
+      jest.mocked(facturationService.getStatutFacturationActe).mockResolvedValue({
+        facture: { id: 10 } as any,
+        paye: false,
+        statut: 'PARTIELLE',
+      } as any);
+
+      jest.spyOn(acteRepo, 'findOne').mockResolvedValue(buildActe() as any);
+
+      await expect(
+        service.validerActe(1, mockMembership, mockUser.id),
+      ).rejects.toThrow('paiement complet de l\'acte est requis');
+    });
+
+    it("Scénario 2 — ne doit PAS passer en REALISE si la facture n'est pas payée", async () => {
+      const facturationService = testingModule.get<FacturationService>(
+        FacturationService,
+      );
+      jest.mocked(facturationService.getStatutFacturationActe).mockResolvedValue({
+        facture: { id: 10 } as any,
+        paye: false,
+        statut: 'NON_PAYEE',
+      } as any);
+
+      const acte = buildActe({ statut: 'PREPARATION' });
+      jest.spyOn(service, 'findOne').mockResolvedValue(acte as any);
+
+      await expect(
+        service.update(1, { statut: 'REALISE' } as any, mockMembership, mockUser.id),
+      ).rejects.toThrow('paiement de l\'acte est requis');
+    });
+
+    it("Scénario 1 — doit permettre la mise à jour de la programmation sans facture (EN_ATTENTE)", async () => {
+      const facturationService = testingModule.get<FacturationService>(
+        FacturationService,
+      );
+      jest.mocked(facturationService.getStatutFacturationActe).mockResolvedValue({
+        facture: null,
+        paye: false,
+        statut: 'EN_ATTENTE',
+      });
+
+      const acte = buildActe({ statut: 'PROGRAMME' });
+      jest.spyOn(service, 'findOne').mockResolvedValue(acte as any);
+      jest.spyOn(acteRepo, 'save').mockResolvedValue({
+        ...acte,
+        salleBloc: 'Salle 3',
+      } as any);
+
+      const result = await service.update(
+        1,
+        { salleBloc: 'Salle 3' } as any,
+        mockMembership,
+        mockUser.id,
+      );
+      expect(result.salleBloc).toEqual('Salle 3');
+    });
+
+    it("Scénario 5 — doit refuser la modification par un non-créateur", async () => {
+      const autreMembership: StaffMembership = {
+        id: 'autre-membership',
+        structureId: 'structure-1',
+        hasAdminRoles: jest.fn().mockReturnValue(false),
+      } as any;
+
+      const acte = buildActe({ createdByMembershipId: 'creator-1' });
+      jest.spyOn(service, 'findOne').mockResolvedValue(acte as any);
+
+      await expect(
+        service.update(1, { salleBloc: 'X' } as any, autreMembership, mockUser.id),
+      ).rejects.toThrow('Seul le membership ayant créé le protocole peut le modifier.');
+    });
+
+    it("doit invalider le cache des actes après un paiement (PAIEMENT_ENREGISTRE)", async () => {
+      const cacheManager = testingModule.get<Cache>(CACHE_MANAGER);
+      const getSpy = jest
+        .spyOn(cacheManager, 'get')
+        .mockResolvedValue(1);
+      const setSpy = jest
+        .spyOn(cacheManager, 'set')
+        .mockResolvedValue(undefined);
+
+      await service.handlePaiementEnregistre({
+        factureId: 10,
+        userId: mockUser.id,
+        montantPaye: 5000,
+        montantRestantApres: 0,
+        statutFacture: 'PAYEE',
+        lignesFactureIds: [1],
+      } as any);
+
+      // La version du cache doit être bumpée (1 → 2) pour invalider les actes en cache
+      expect(getSpy).toHaveBeenCalled();
+      expect(setSpy).toHaveBeenCalledWith(
+        'actes:cache-version:' + mockUser.id,
+        2,
+        24 * 60 * 60 * 1000,
+      );
     });
   });
 });

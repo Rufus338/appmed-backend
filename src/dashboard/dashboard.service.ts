@@ -419,7 +419,7 @@ export class DashboardService {
         HospitalizationStatus.PENDING_DISCHARGE,
       ])
       .setParameter('discharged', HospitalizationStatus.DISCHARGED)
-      .setParameter('critical', 'NONEXISTENT_CRITICAL')
+      .setParameter('transferred', HospitalizationStatus.TRANSFERRED)
       .getRawOne();
 
     const result = {

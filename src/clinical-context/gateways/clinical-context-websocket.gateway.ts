@@ -29,7 +29,8 @@ import { RedisCacheService } from '../../cache/redis-cache.service';
  * - Client receives: socket.on('context_updated', (event) => { cache.invalidate() })
  */
 @WebSocketGateway({
-  namespace: '/ws/clinical-context',
+  namespace: 'ws/clinical-context',
+  path: '/api/socket.io', // ✅ CRITIQUE: même chemin que les autres gateways (préfixe /api)
   cors: {
     origin: process.env.FRONTEND_URL || 'http://localhost:3000',
     credentials: true,

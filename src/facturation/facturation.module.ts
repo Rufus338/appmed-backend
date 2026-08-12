@@ -1,6 +1,7 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { CacheModule } from '@nestjs/cache-manager';
+import { EventEmitterModule } from '@nestjs/event-emitter';
 import { FacturationController } from './facturation.controller';
 import { FacturationService } from './facturation.service';
 import { FactureService } from './facture.service';
@@ -74,6 +75,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     PaginationModule,
     CurrencyModule,
     CacheModule.register(),
+    EventEmitterModule, // ✅ Écoute des événements de facturation (acte-chirurgical.facturable, etc.)
   ],
   controllers: [FacturationController],
   providers: [

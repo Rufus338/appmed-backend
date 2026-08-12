@@ -11,11 +11,11 @@ import { Repository, DataSource, Between } from 'typeorm';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import PDFDocument from 'pdfkit';
-import { Facture, StatutFacture, TypeFacture } from './facture.entity';
+import { Facture, StatutFacture, TypeFacture, SourceRevenu } from './facture.entity';
 import { LigneFacture, TypeLigneFacture } from './ligne-facture.entity';
 import { Paiement, StatutPaiement, ModePaiement } from './paiement.entity';
 import { Remise, TypeRemise } from './remise.entity';
-import { Assurance } from './assurance.entity';
+import { Assurance, PriseEnCharge, TypeAssurance } from './assurance.entity';
 import { Tarif, TypeTarif } from './tarif.entity';
 import { Caution, StatutCaution, MouvementCaution, TypeMouvementCaution } from './caution.entity';
 import { CreateFactureDto } from './dto/create-facture.dto';
@@ -53,6 +53,8 @@ export class FacturationService {
     private remiseRepo: Repository<Remise>,
     @InjectRepository(Assurance)
     private assuranceRepo: Repository<Assurance>,
+    @InjectRepository(PriseEnCharge)
+    private priseEnChargeRepo: Repository<PriseEnCharge>,
     @InjectRepository(Tarif)
     private tarifRepo: Repository<Tarif>,
     @InjectRepository(Caution)
@@ -105,12 +107,28 @@ export class FacturationService {
         creeParMembershipId: membershipId,
         numeroFacture,
         statut: StatutFacture.BROUILLON,
+        // ✅ Attribution AUTOMATIQUE de la source de revenu depuis les types de lignes
+        //    (jamais saisie manuellement) — les workflows dédiés la définissent déjà.
+        sourceRevenu: this.infererSourceRevenuDesLignes(lignes),
         lignes,
       } as any);
+
+      // ✅ Répartition assurance/patient calculée dès la création si une assurance est liée
+      if (facture.assuranceId) {
+        const assurance = await manager.findOne(Assurance, { where: { id: facture.assuranceId, userId } });
+        if (assurance && assurance.isActive) {
+          facture.assurance = assurance;
+        }
+      }
 
       const savedFacture = await manager.save(facture);
       savedFacture.calculerMontants();
       const finalFacture = await manager.save(savedFacture);
+
+      // ✅ Mettre à jour le grand livre de l'assurance (créances)
+      if (finalFacture.assuranceId) {
+        await this.recalculerAssuranceLedger(manager, finalFacture.assuranceId, userId);
+      }
 
     // ✅ AUDIT EXPLICIT: Création de facture
     this.auditService
@@ -136,6 +154,99 @@ export class FacturationService {
 
       return finalFacture;
     });
+  }
+
+  /**
+   * ✅ Attribution AUTOMATIQUE de la source de revenu (activité de soins)
+   * pour les factures créées manuellement, à partir des types de lignes.
+   *
+   * Une facture de laboratoire doit apparaître dans le CA Laboratoire même si
+   * le patient appartient à un département de médecine interne : la source de
+   * revenu suit la RÉALITÉ de la facturation, pas le département administratif.
+   */
+  private infererSourceRevenuDesLignes(lignes: Array<{ type: TypeLigneFacture }>): SourceRevenu {
+    if (!lignes || lignes.length === 0) return SourceRevenu.AUTRE;
+
+    // Ordre de priorité si plusieurs types coexistent (facture MIXTE)
+    if (lignes.some((l) => l.type === TypeLigneFacture.ACTE_CHIRURGICAL)) {
+      return SourceRevenu.ACTES_CHIRURGICAUX;
+    }
+    if (lignes.some((l) => l.type === TypeLigneFacture.HOSPITALISATION)) {
+      return SourceRevenu.HOSPITALISATION;
+    }
+    if (lignes.some((l) => l.type === TypeLigneFacture.EXAMEN_LABO)) {
+      return SourceRevenu.LABORATOIRE;
+    }
+    if (lignes.some((l) => l.type === TypeLigneFacture.EXAMEN_IMAGERIE)) {
+      return SourceRevenu.IMAGERIE;
+    }
+    if (lignes.some((l) => l.type === TypeLigneFacture.MEDICAMENT || l.type === TypeLigneFacture.CONSOMMABLE)) {
+      return SourceRevenu.PHARMACIE;
+    }
+    if (lignes.some((l) => l.type === TypeLigneFacture.CONSULTATION)) {
+      return SourceRevenu.CONSULTATION;
+    }
+    // EXAMEN générique, ACTE_MEDICAL, MATERIEL, AUTRE → non attribuable de façon fiable
+    return SourceRevenu.AUTRE;
+  }
+
+  /**
+   * ✅ Résolution automatique de la prise en charge assurance pour un patient.
+   *
+   * Objectif (besoin métier) : lorsqu'un patient possède une assurance/mutuelle
+   * active, le système doit pouvoir déterminer DÈS la génération de la facture :
+   *   - montant total
+   *   - % de prise en charge
+   *   - part assurance (créance)
+   *   - part patient
+   * et ce AVANT même que l'assurance ait payé.
+   *
+   * ⚠️ La part assurance est une CRÉANCE (facture.montantAssurance), jamais un
+   *    encaissement. Elle ne devient un paiement que lors du règlement réel de
+   *    l'assureur (enregistrerPaiementAssurance).
+   *
+   * Tenant isolation stricte : la PEC est cherchée avec `userId` (structure).
+   * Aucun accès cross-tenant possible.
+   */
+  private async appliquerPriseEnChargeAutomatique(
+    facture: Facture,
+    userId: number,
+  ): Promise<Facture> {
+    if (!facture.patientId) return facture; // client externe → pas de PEC patient
+
+    try {
+      const pec = await this.priseEnChargeRepo.findOne({
+        where: {
+          patientId: facture.patientId,
+          userId,
+          isActive: true,
+        },
+        relations: ['assurance'],
+        order: { createdAt: 'DESC' },
+      });
+
+      // PEC active mais non encore valable (dateDebut future) → ignorer
+      if (!pec || !pec.assurance || !pec.assurance.isActive) return facture;
+      if (pec.dateDebut && new Date(pec.dateDebut) > new Date()) return facture;
+      if (pec.dateFin && new Date(pec.dateFin) < new Date()) return facture;
+
+      facture.assuranceId = pec.assuranceId;
+      facture.assurance = pec.assurance;
+      facture.calculerMontants();
+
+      // Créance : mettre à jour le grand livre de l'assurance (montantAssurance)
+      await this.recalculerAssuranceLedger(this.factureRepo.manager, pec.assuranceId, userId);
+
+      this.logger.log(
+        `Prise en charge auto appliquée : facture #${facture.id} → assurance #${pec.assuranceId} ` +
+        `(${pec.assurance.nom}, ${pec.assurance.tauxPriseEnCharge}%) — part assurance ${facture.montantAssurance} FC / part patient ${facture.montantPatient} FC`,
+      );
+    } catch (err: any) {
+      // Non bloquant : si la résolution échoue, la facture reste payable en totalité
+      this.logger.warn(`Prise en charge auto ignorée pour patient #${facture.patientId}: ${err.message}`);
+    }
+
+    return facture;
   }
 
   /**
@@ -537,13 +648,51 @@ export class FacturationService {
       });
 
       if (factureExistante) {
-        // ✅ Upsert : remplacer les lignes et recalculer les totaux.
-        //    ⚠️ NE JAMAIS écraser les montants payés ni recréer le montantRestant
-        //    sans tenir compte des paiements déjà enregistrés.
-        await manager.delete(LigneFacture, { factureId: factureExistante.id });
+        // ✅ UPSERT SÉCURISÉ : conserver les IDs de lignes existantes (ligneDispensationId),
+        //    sinon les paiements partiels (ligneFactureId) deviennent obsolètes après re-facturation.
+        const lignesExistantes = await manager.find(LigneFacture, {
+          where: { factureId: factureExistante.id } as any,
+        });
+        const lignesParLigneDisp = new Map<number, LigneFacture>();
+        for (const lf of lignesExistantes) {
+          if (lf.ligneDispensationId != null) lignesParLigneDisp.set(lf.ligneDispensationId, lf);
+        }
+
+        // Montant déjà payé (on le conserve strictement)
+        const payeExistant = Math.min(Number(factureExistante.montantPaye || 0), totalHT);
+        const ligneDispIdsActuels = new Set(lignesData.map((ld) => ld.ligneDispensationId));
 
         for (const ld of lignesData) {
-          await manager.insert(LigneFacture, { ...ld, factureId: factureExistante.id });
+          const lfExistante = ld.ligneDispensationId != null
+            ? lignesParLigneDisp.get(ld.ligneDispensationId)
+            : undefined;
+          if (lfExistante) {
+            // Mise à jour en place (l'ID de la ligne est PRESERVÉ → paiements partiels valides)
+            await manager.update(LigneFacture, lfExistante.id, {
+              type: ld.type,
+              description: ld.description,
+              quantite: ld.quantite,
+              prixUnitaire: ld.prixUnitaire,
+              tauxTVA: ld.tauxTVA,
+              montantHT: ld.montantHT,
+              montantTVA: ld.montantTVA,
+              montantTTC: ld.montantTTC,
+              dispensationId,
+            });
+          } else {
+            await manager.insert(LigneFacture, { ...ld, factureId: factureExistante.id });
+          }
+        }
+
+        // Supprimer uniquement les lignes devenues obsolètes (médicaments retirés)
+        // ET qui n'ont aucun paiement rattaché (sinon on perdrait la traçabilité).
+        for (const lf of lignesExistantes) {
+          const encorePresente = lf.ligneDispensationId != null && ligneDispIdsActuels.has(lf.ligneDispensationId);
+          if (encorePresente) continue;
+          const nbPaiements = await manager.count(Paiement, { where: { ligneFactureId: lf.id } as any });
+          if (nbPaiements === 0) {
+            await manager.delete(LigneFacture, lf.id);
+          }
         }
 
         factureExistante.consultationId = consultationId || dispensation.consultationId || factureExistante.consultationId;
@@ -554,12 +703,37 @@ export class FacturationService {
         factureExistante.montantTTC = totalHT;
         factureExistante.montantNet = totalHT;
 
-        // ✅ Conserver le montant déjà payé et recalculer le RESTANT.
-        //    (Le paiement n'efface jamais le montant payé ; le restant est recalculé.)
-        const payeExistant = Number(factureExistante.montantPaye || 0);
-        factureExistante.montantPaye = Math.min(payeExistant, totalHT);
+        // ✅ Recalculer le reste à payer à partir des paiements réels (source de vérité).
+        //    - Les paiements ciblés (ligneFactureId) s'appliquent aux lignes conservées.
+        //    - Les paiements globaux (sans ligne) s'appliquent en FIFO sur les lignes restantes.
+        const paiementsFacture = await manager.find(Paiement, { where: { factureId: factureExistante.id, statut: StatutPaiement.VALIDE } as any });
+        const lignesAFacturer = await manager.find(LigneFacture, {
+          where: { factureId: factureExistante.id } as any,
+          order: { id: 'ASC' },
+        });
+        const payeParLigne = new Map<number, number>();
+        let restePaiementGlobal = 0;
+        for (const p of paiementsFacture) {
+          if (p.ligneFactureId != null) {
+            payeParLigne.set(p.ligneFactureId, (payeParLigne.get(p.ligneFactureId) || 0) + Number(p.montant || 0));
+          } else {
+            restePaiementGlobal += Number(p.montant || 0);
+          }
+        }
+        let totalPayeRecalcule = 0;
+        for (const lf of lignesAFacturer) {
+          const montantLigne = Number(lf.montantTTC || 0);
+          let couvert = payeParLigne.get(lf.id) || 0;
+          if (restePaiementGlobal > 0 && montantLigne > 0) {
+            const aPrendre = Math.min(restePaiementGlobal, Math.max(0, montantLigne - couvert));
+            couvert += aPrendre;
+            restePaiementGlobal -= aPrendre;
+          }
+          totalPayeRecalcule += Math.min(couvert, montantLigne);
+        }
+        factureExistante.montantPaye = Math.min(totalPayeRecalcule, totalHT);
         factureExistante.montantRestant = Math.max(0, totalHT - factureExistante.montantPaye);
-        if (factureExistante.montantRestant <= 0) factureExistante.statut = StatutFacture.PAYEE;
+        if (factureExistante.montantRestant <= 0 && totalHT > 0) factureExistante.statut = StatutFacture.PAYEE;
         else if (factureExistante.montantPaye > 0) factureExistante.statut = StatutFacture.PARTIELLE;
         else factureExistante.statut = factureExistante.statut || StatutFacture.BROUILLON;
 
@@ -583,6 +757,7 @@ export class FacturationService {
         numeroFacture,
         dateFacture: new Date(),
         type: TypeFacture.PHARMACIE,
+        sourceRevenu: SourceRevenu.PHARMACIE,
         statut: StatutFacture.BROUILLON,
         creeParMembershipId: membershipId,
       }) as any;
@@ -604,6 +779,13 @@ export class FacturationService {
       this.logger.log(`Facture BROUILLON #${finalFacture.id} créée pour dispensation #${dispensationId} (${lignesData.length} lignes, ${totalHT} FC)`);
       return finalFacture;
     }).then(async (finalFacture) => {
+      // ✅ Prise en charge assurance auto (créance, pas encaissement) — hors transaction
+      const avecPec = await this.appliquerPriseEnChargeAutomatique(finalFacture, userId);
+      if (avecPec.assuranceId != null) {
+        const saved = await this.factureRepo.save(avecPec);
+        await this.invalidateFacturationCache(userId, saved.id);
+        return saved;
+      }
       await this.invalidateFacturationCache(userId, finalFacture.id);
       return finalFacture;
     });
@@ -720,12 +902,15 @@ export class FacturationService {
       numeroFacture,
       dateFacture: new Date(),
       type: TypeFacture.CONSULTATION,
+      sourceRevenu: SourceRevenu.CONSULTATION,
       statut: StatutFacture.BROUILLON,  // ✅ Modifiable par le caissier avant validation (spécialité, etc.)
       creeParMembershipId: membershipId,
       lignes: [ligne],
     });
 
     const saved = await this.factureRepo.save(facture);
+    // ✅ Prise en charge assurance auto (créance, pas encaissement)
+    await this.appliquerPriseEnChargeAutomatique(saved, userId);
     saved.calculerMontants();
     const final = await this.factureRepo.save(saved);
     await this.invalidateFacturationCache(userId, final.id);
@@ -795,6 +980,7 @@ export class FacturationService {
       numeroFacture,
       dateFacture: new Date(),
       type: TypeFacture.HOSPITALISATION,
+      sourceRevenu: SourceRevenu.HOSPITALISATION,
       statut: StatutFacture.BROUILLON, // ✅ v6.0: aligné avec consultation/pharmacie
       creeParMembershipId: membershipId,
       billingAnchor: isAdmission ? 'ADMISSION' : 'SORTIE',
@@ -871,12 +1057,15 @@ export class FacturationService {
       numeroFacture,
       dateFacture: new Date(),
       type: 'HOSPITALISATION' as any,
+      sourceRevenu: SourceRevenu.HOSPITALISATION,
       statut: StatutFacture.BROUILLON, // ✅ v6.0: aligné
       creeParMembershipId: membershipId,
       lignes: [ligne],
     });
 
     const saved = await this.factureRepo.save(facture);
+    // ✅ Prise en charge assurance auto (créance, pas encaissement)
+    await this.appliquerPriseEnChargeAutomatique(saved, userId);
     saved.calculerMontants();
     const final = await this.factureRepo.save(saved);
     await this.invalidateFacturationCache(userId, final.id);
@@ -969,13 +1158,15 @@ export class FacturationService {
 
       // Créer une nouvelle facture
       const numeroFacture = await this.genererNumeroFacture(userId);
+      // ✅ Source de revenu : Laboratoire ou Imagerie selon le type d'examen
+      const sourceRevenu = typeExamen === 'LABO' ? 'LABORATOIRE' : 'IMAGERIE';
       const ins = await manager.query(
         `INSERT INTO facture ("user_id", "patient_id", "consultation_id", "hospitalization_id", "followup_id",
-          "numeroFacture", "dateFacture", type, statut, "cree_par_membership_id",
+          "numeroFacture", "dateFacture", type, statut, "cree_par_membership_id", "source_revenu",
           "montantHT", "montantTTC", "montantNet", "montantRestant", "createdAt", "updatedAt")
-         VALUES ($1,$2,$3,$4,$5,$6,NOW(),'EXAMEN','BROUILLON',$7,$8,$8,$8,$8,NOW(),NOW())
+         VALUES ($1,$2,$3,$4,$5,$6,NOW(),'EXAMEN','BROUILLON',$7,$8,$9,$9,$9,$9,NOW(),NOW())
          RETURNING id`,
-        [userId, patientId, consultationId, hospitalizationId, hospitalizationFollowUpId, numeroFacture, membershipId, montantHT]
+        [userId, patientId, consultationId, hospitalizationId, hospitalizationFollowUpId, numeroFacture, membershipId, sourceRevenu, montantHT]
       );
       const factureId = ins[0].id;
       await manager.query(
@@ -987,6 +1178,20 @@ export class FacturationService {
       this.logger.log(`Facture BROUILLON #${factureId} créée pour examen #${examenId}`);
       return { id: factureId } as Facture;
     });
+
+    // ✅ Prise en charge assurance auto (créance, pas encaissement) — hors transaction
+    if (final.id) {
+      const factureComplete = await this.factureRepo.findOne({
+        where: { id: final.id, userId },
+        relations: ['assurance'],
+      });
+      if (factureComplete) {
+        const avecPec = await this.appliquerPriseEnChargeAutomatique(factureComplete, userId);
+        if (avecPec.assuranceId != null) {
+          await this.factureRepo.save(avecPec);
+        }
+      }
+    }
 
     await this.invalidateFacturationCache(userId, final.id);
     return final;
@@ -1073,12 +1278,16 @@ export class FacturationService {
       numeroFacture,
       dateFacture: new Date(),
       type: TypeFacture.CONSULTATION,
+      // ✅ Source de revenu : acte infirmier → SOINS_INFIRMIERS (séparé de la consultation)
+      sourceRevenu: SourceRevenu.SOINS_INFIRMIERS,
       statut: StatutFacture.BROUILLON,
       creeParMembershipId: membershipId,
       lignes: [ligne],
     });
 
     const saved = await this.factureRepo.save(facture);
+    // ✅ Prise en charge assurance auto (créance, pas encaissement)
+    await this.appliquerPriseEnChargeAutomatique(saved, userId);
     saved.calculerMontants();
     const final = await this.factureRepo.save(saved);
     await this.invalidateFacturationCache(userId, final.id);
@@ -1139,12 +1348,15 @@ export class FacturationService {
       numeroFacture,
       dateFacture: new Date(),
       type: TypeFacture.HOSPITALISATION,
+      sourceRevenu: SourceRevenu.HOSPITALISATION,
       statut: StatutFacture.BROUILLON, // ✅ v6.0: aligné
       creeParMembershipId: membershipId,
       lignes: [ligne],
     });
 
     const saved = await this.factureRepo.save(facture);
+    // ✅ Prise en charge assurance auto (créance, pas encaissement)
+    await this.appliquerPriseEnChargeAutomatique(saved, userId);
     saved.calculerMontants();
     const final = await this.factureRepo.save(saved);
     await this.invalidateFacturationCache(userId, final.id);
@@ -1220,16 +1432,155 @@ export class FacturationService {
       numeroFacture,
       dateFacture: new Date(),
       type: TypeFacture.ACTE_CHIRURGICAL,
+      sourceRevenu: SourceRevenu.ACTES_CHIRURGICAUX,
       statut: StatutFacture.BROUILLON, // ✅ v6.2: BROUILLON dès la programmation (aligné sur les autres modules)
       creeParMembershipId: membershipId,
       lignes: [ligne],
     });
 
     const saved = await this.factureRepo.save(facture);
+    // ✅ Prise en charge assurance auto (créance, pas encaissement)
+    await this.appliquerPriseEnChargeAutomatique(saved, userId);
     saved.calculerMontants();
     const final = await this.factureRepo.save(saved);
     await this.invalidateFacturationCache(userId, final.id);
     return final;
+  }
+
+  // ========== STATUT FACTURATION ACTE ==========
+
+  /**
+   * Retourne l'état de facturation d'un acte chirurgical (facture liée + paiement).
+   *
+   * Utilisé par le workflow des actes pour bloquer la réalisation (préparation,
+   * intervention, post-op) tant que la facture n'est pas réglée.
+   *
+   * Retourne :
+   * - `facture` : la facture liée (ou null si absente)
+   * - `paye` : true si la facture est intégralement réglée
+   * - `statut` : statut de facturation lisible (PAYEE / PARTIELLE / NON_PAYEE / EN_ATTENTE)
+   */
+  async getStatutFacturationActe(
+    acteId: number,
+    userId: number,
+  ): Promise<{
+    facture: Facture | null;
+    paye: boolean;
+    statut: 'PAYEE' | 'PARTIELLE' | 'NON_PAYEE' | 'EN_ATTENTE';
+  }> {
+    // ✅ Cherche la facture liée à l'acte via le champ facture.acteChirurgicalId
+    // OU via une ligne de facture (ligne.acteChirurgicalId) — certains anciens
+    // enregistrements n'ont le lien que sur la ligne.
+    const facture = await this.factureRepo
+      .createQueryBuilder('facture')
+      .leftJoinAndSelect('facture.paiements', 'paiements')
+      .leftJoinAndSelect('facture.remises', 'remises')
+      .leftJoinAndSelect('facture.assurance', 'assurance')
+      .leftJoinAndSelect('facture.lignes', 'lignes')
+      .where('facture.acteChirurgicalId = :acteId', { acteId })
+      .orWhere('lignes.acteChirurgicalId = :acteId', { acteId })
+      .andWhere('facture.userId = :userId', { userId })
+      .orderBy('facture.id', 'DESC')
+      .getOne();
+
+    if (!facture) {
+      return { facture: null, paye: false, statut: 'EN_ATTENTE' };
+    }
+
+    // ✅ Le paiement est évalué sur les montants réels (recalculés) :
+    // - PAYEE : restant <= 0 (ou statut PAYEE)
+    // - PARTIELLE : montantPaye > 0 mais restant > 0
+    // - NON_PAYEE : aucun paiement
+    const montantPaye = Number(facture.montantPaye || 0);
+    const montantRestant = Number(facture.montantRestant || 0);
+
+    if (
+      facture.statut === StatutFacture.PAYEE ||
+      (montantRestant <= 0 && montantPaye > 0)
+    ) {
+      return { facture, paye: true, statut: 'PAYEE' };
+    }
+
+    if (montantPaye > 0 && montantRestant > 0) {
+      return { facture, paye: false, statut: 'PARTIELLE' };
+    }
+
+    return { facture, paye: false, statut: 'NON_PAYEE' };
+  }
+
+  /**
+   * Retourne l'état de facturation de plusieurs actes en UNE seule requête
+   * (évite le N+1 sur les listes d'actes).
+   */
+  async getStatutsFacturationActes(
+    acteIds: number[],
+    userId: number,
+  ): Promise<
+    Record<
+      number,
+      {
+        factureId: number | null;
+        paye: boolean;
+        statut: 'PAYEE' | 'PARTIELLE' | 'NON_PAYEE' | 'EN_ATTENTE';
+      }
+    >
+  > {
+    const resultat: Record<
+      number,
+      {
+        factureId: number | null;
+        paye: boolean;
+        statut: 'PAYEE' | 'PARTIELLE' | 'NON_PAYEE' | 'EN_ATTENTE';
+      }
+    > = {};
+
+    if (!acteIds.length) {
+      return resultat;
+    }
+
+    const factures = await this.factureRepo
+      .createQueryBuilder('facture')
+      .leftJoinAndSelect('facture.lignes', 'lignes')
+      .select([
+        'facture.id',
+        'facture.acteChirurgicalId',
+        'facture.statut',
+        'facture.montantPaye',
+        'facture.montantRestant',
+        'lignes.acteChirurgicalId',
+      ])
+      .where('facture.acteChirurgicalId IN (:...acteIds)', { acteIds })
+      .orWhere('lignes.acteChirurgicalId IN (:...acteIds)', { acteIds })
+      .andWhere('facture.userId = :userId', { userId })
+      .getMany();
+
+    for (const facture of factures) {
+      // ✅ Déterminer l'acteId : via le champ facture OU via une ligne
+      const acteId =
+        facture.acteChirurgicalId ??
+        facture.lignes?.find((l: LigneFacture) => l.acteChirurgicalId)?.acteChirurgicalId;
+      if (!acteId) continue;
+      const montantPaye = Number(facture.montantPaye || 0);
+      const montantRestant = Number(facture.montantRestant || 0);
+      let statut: 'PAYEE' | 'PARTIELLE' | 'NON_PAYEE' | 'EN_ATTENTE';
+      let paye = false;
+
+      if (
+        facture.statut === StatutFacture.PAYEE ||
+        (montantRestant <= 0 && montantPaye > 0)
+      ) {
+        statut = 'PAYEE';
+        paye = true;
+      } else if (montantPaye > 0 && montantRestant > 0) {
+        statut = 'PARTIELLE';
+      } else {
+        statut = 'NON_PAYEE';
+      }
+
+      resultat[acteId] = { factureId: facture.id, paye, statut };
+    }
+
+    return resultat;
   }
 
   // ========== PAIEMENTS ==========
@@ -1238,6 +1589,11 @@ export class FacturationService {
    * Enregistre un paiement avec support combine :
    * Paiement direct, deduction de caution (useCaution), prise en charge assurance
    * Combinaison : assurance -> caution -> direct
+   *
+   * ✅ Modèle comptable : la part ASSURANCE non encore réglée par l'assureur est une
+   *    CRÉANCE (facture.montantAssurance + assurance.montantRestantDu), PAS un encaissement.
+   *    Un Paiement ModePaiement.ASSURANCE n'est créé que lors du règlement réel de l'assureur
+   *    (voir enregistrerPaiementAssurance).
    */
   async enregistrerPaiement(
     dto: CreatePaiementDto,
@@ -1255,89 +1611,148 @@ export class FacturationService {
       }
 
       const montantRestantReel = Math.max(0, facture.montantRestant);
-      let montantADeduire = 0;
+      let montantADeduire = 0; // part déjà couverte (assurance créance + caution + direct)
       let cautionUtilisee: Caution | null = null;
       const paiementsCrees: Paiement[] = [];
+      let assuranceLiee: Assurance | null = null;
 
-      // Etape 1 : Prise en charge assurance
+      // ════════════════════════════════════════════════════════════════
+      // Etape 1 : Prise en charge assurance — enregistre la CRÉANCE.
+      //    La facture est liée à l'assurance ; la part assurance reste due
+      //    (à recouvrer) et n'est PAS comptée comme encaissée.
+      // ════════════════════════════════════════════════════════════════
       if (dto.assuranceId || dto.montantAssurance) {
         const assuranceId = dto.assuranceId || facture.assuranceId;
         if (assuranceId) {
           const assurance = await manager.findOne(Assurance, { where: { id: assuranceId, userId } });
           if (assurance && assurance.isActive) {
             const taux = Number(assurance.tauxPriseEnCharge) || 0;
-            const restantDispo = montantRestantReel - montantADeduire;
+            const restantDispo = Math.max(0, montantRestantReel - montantADeduire);
             const montantCalc = dto.montantAssurance
-              ? Math.min(dto.montantAssurance, restantDispo)
+              ? Math.min(Math.max(0, dto.montantAssurance), restantDispo)
               : Math.round((restantDispo * taux) / 100);
             if (montantCalc > 0) {
-              paiementsCrees.push(await manager.save(manager.create(Paiement, {
-                factureId: dto.factureId, userId, patientId: facture.patientId,
-                datePaiement: new Date(dto.datePaiement), montant: montantCalc,
-                modePaiement: ModePaiement.ASSURANCE, encaisseParMembershipId: membershipId,
-                reference: 'ASSUR-' + assuranceId, statut: StatutPaiement.VALIDE, currency: dto.currency || 'FC',
-              })));
+              // Lier la facture à l'assurance → calcul de la répartition (montantAssurance/montantPatient)
+              facture.assuranceId = assuranceId;
+              facture.assurance = assurance;
               montantADeduire += montantCalc;
+              assuranceLiee = assurance;
+              this.logger.log(
+                `Prise en charge assurance #${assuranceId} sur facture #${facture.id}: créance ${montantCalc} FC (taux ${taux}%)`,
+              );
             }
           }
         }
       }
 
-      // Etape 2 : Deduction caution
+      // ════════════════════════════════════════════════════════════════
+      // Etape 2 : Déduction caution (moyen de paiement réel — mode CAUTION)
+      //    ✅ Solde jamais négatif (min(soldeDispo, restant))
+      //    ✅ Traçabilité complète via MouvementCaution (facture, solde avant/après, utilisateur)
+      // ════════════════════════════════════════════════════════════════
       if (dto.useCaution) {
         const cautionsActives = await manager.find(Caution, {
           where: { patientId: facture.patientId, userId, statut: StatutCaution.ACTIVE },
+          order: { createdAt: 'ASC' },
         });
         for (const caution of cautionsActives) {
           const soldeDispo = Number(caution.soldeDisponible || 0);
           if (soldeDispo <= 0) continue;
-          const restantApres = montantRestantReel - montantADeduire;
+          const restantApres = Math.max(0, montantRestantReel - montantADeduire);
           if (restantApres <= 0) break;
-          const montantPrev = Math.min(soldeDispo, restantApres);
+          // Cap explicite si fourni (montantCaution), sinon le reste à payer
+          const capCaution = dto.montantCaution && dto.montantCaution > 0
+            ? Math.max(0, Math.min(dto.montantCaution, montantRestantReel - montantADeduire))
+            : restantApres;
+          const montantPrev = Math.min(soldeDispo, capCaution);
           if (montantPrev <= 0) continue;
+
+          // Jamais de solde négatif
+          const soldeApres = Math.max(0, soldeDispo - montantPrev);
           caution.montantUtilise = (caution.montantUtilise || 0) + montantPrev;
-          caution.soldeDisponible = soldeDispo - montantPrev;
-          if (caution.soldeDisponible <= 0) caution.statut = StatutCaution.EPUISEE;
+          caution.soldeDisponible = soldeApres;
+          if (soldeApres <= 0) caution.statut = StatutCaution.EPUISEE;
+          else caution.calculerSolde();
           await manager.save(caution);
           cautionUtilisee = caution;
+
+          // Traçabilité : mouvement de caution (solde avant/après, facture, utilisateur)
           await manager.save(manager.create(MouvementCaution, {
-            cautionId: caution.id, type: TypeMouvementCaution.DEDUCTION_ACTE,
-            montant: montantPrev, soldeApres: caution.soldeDisponible,
-            factureId: dto.factureId, description: 'Paiement facture ' + facture.numeroFacture,
+            cautionId: caution.id,
+            type: TypeMouvementCaution.DEDUCTION_ACTE,
+            montant: montantPrev,
+            soldeAvant: soldeDispo,
+            soldeApres,
+            factureId: dto.factureId,
+            description: `Paiement facture ${facture.numeroFacture} (${montantPrev} FC)`,
             effectueParMembershipId: membershipId,
           }));
+
+          // Paiement réel mode CAUTION
           paiementsCrees.push(await manager.save(manager.create(Paiement, {
             factureId: dto.factureId, userId, patientId: facture.patientId,
             datePaiement: new Date(dto.datePaiement), montant: montantPrev,
-            modePaiement: ModePaiement.ESPECES, encaisseParMembershipId: membershipId,
+            modePaiement: ModePaiement.CAUTION, encaisseParMembershipId: membershipId,
             reference: 'CAUTION-' + caution.id, statut: StatutPaiement.VALIDE, currency: dto.currency || 'FC',
           })));
           montantADeduire += montantPrev;
         }
       }
 
-      // Etape 3 : Paiement direct
+      // ════════════════════════════════════════════════════════════════
+      // Etape 3 : Paiement direct patient
+      //    ⚠️ Une ligne entièrement payée ne peut PAS être re-sélectionnée :
+      //    le montant max par ligne = max(0, montantTTC ligne − déjà payé ligne).
+      // ════════════════════════════════════════════════════════════════
       if (dto.ligneFactureId) {
         const ligne = facture.lignes.find((item) => item.id === dto.ligneFactureId);
         if (!ligne) throw new BadRequestException('La ligne de facture selectionnee n appartient pas a cette facture');
+        // Montant restant sur CETTE ligne (paiements ciblés déjà enregistrés)
+        const dejaPayeLigne = (facture.paiements || [])
+          .filter((p) => p.statut === StatutPaiement.VALIDE && p.ligneFactureId === ligne.id)
+          .reduce((s, p) => s + Number(p.montant || 0), 0);
+        const restantLigne = Math.max(0, Number(ligne.montantTTC || 0) - dejaPayeLigne);
+        if (restantLigne <= 0) {
+          throw new BadRequestException('Cette ligne de facture est deja entierement reglee');
+        }
       }
+
       const montantDirectMax = Math.max(0, montantRestantReel - montantADeduire);
       const montantDirect = Math.min(dto.montant, montantDirectMax);
       if (montantDirect > 0.01) {
         paiementsCrees.push(await manager.save(manager.create(Paiement, {
-          ...dto, userId, patientId: facture.patientId,
-          encaisseParMembershipId: membershipId, montant: montantDirect,
+          ...dto,
+          userId,
+          patientId: facture.patientId,
+          encaisseParMembershipId: membershipId,
+          montant: montantDirect,
+          ligneFactureId: dto.ligneFactureId,
           statut: StatutPaiement.VALIDE,
+          currency: dto.currency || 'FC',
+          montantEnFC: dto.montantEnFC,
         })));
         montantADeduire += montantDirect;
       }
 
-      // Recalcul
-      facture.paiements = await manager.find(Paiement, { where: { factureId: facture.id } });
+      // ════════════════════════════════════════════════════════════════
+      // Recalcul — les montants de la facture sont recalculés depuis les
+      // paiements VALIDE réels (le montantPaye ne contient PAS la créance assurance)
+      // ════════════════════════════════════════════════════════════════
+      facture.paiements = await manager.find(Paiement, {
+        where: { factureId: facture.id, statut: StatutPaiement.VALIDE } as any,
+      });
       facture.calculerMontants();
+
+      // Statut : PAYEE si plus rien à payer, PARTIELLE si la part patient est réglée
+      // mais qu'une créance assurance (ou un solde) demeure, sinon BROUILLON.
       if (facture.montantRestant <= 0) facture.statut = StatutFacture.PAYEE;
-      else if (facture.montantPaye > 0) facture.statut = StatutFacture.PARTIELLE;
+      else if (facture.montantPaye > 0 || facture.assuranceId) facture.statut = StatutFacture.PARTIELLE;
       await manager.save(facture);
+
+      // Mettre à jour le grand livre de l'assurance (créances réelles)
+      if (assuranceLiee) {
+        await this.recalculerAssuranceLedger(manager, assuranceLiee.id, userId);
+      }
 
       await this.invalidateFacturationCache(userId, dto.factureId);
       await this.cacheManager.set('examens:cache-version:' + userId, Date.now(), 24 * 60 * 60 * 1000);
@@ -1346,18 +1761,63 @@ export class FacturationService {
       try {
         this.eventEmitter.emit(PAIEMENT_ENREGISTRE, {
           factureId: dto.factureId,
-          userId: userId,
+          userId,
           montantPaye: montantADeduire,
           montantRestantApres: Math.max(0, montantRestantReel - montantADeduire),
           statutFacture: facture.statut,
-          lignesFactureIds: paiementsCrees.map(p => p.factureId).filter((v,i,a) => a.indexOf(v) === i),
+          lignesFactureIds: [...new Set(paiementsCrees.map((p) => p.ligneFactureId).filter((id): id is number => id != null))],
         });
       } catch (eventErr: any) {
         this.logger.error('Erreur emission evenement paiement: ' + eventErr.message);
       }
 
-      return { paiement: paiementsCrees, caution: cautionUtilisee, montantRestantApres: Math.max(0, montantRestantReel - montantADeduire) };
+      return {
+        paiement: paiementsCrees,
+        caution: cautionUtilisee,
+        montantRestantApres: Math.max(0, montantRestantReel - montantADeduire),
+      };
     });
+  }
+
+  /**
+   * Recalcule le grand livre comptable d'une assurance :
+   *   montantTotalFacture  = Σ montantAssurance des factures liées (créances)
+   *   montantTotalPaye     = Σ paiements ASSURANCE réellement reçus (encaissés)
+   *   montantRestantDu     = montantTotalFacture − montantTotalPaye (jamais négatif)
+   */
+  private async recalculerAssuranceLedger(
+    manager: any,
+    assuranceId: number,
+    userId: number,
+  ): Promise<void> {
+    const assurance = await manager.findOne(Assurance, { where: { id: assuranceId, userId } });
+    if (!assurance) return;
+
+    const factures = await manager.find(Facture, {
+      where: { assuranceId, userId } as any,
+    }) as Array<Facture>;
+    const montantTotalFacture = factures.reduce(
+      (s: number, f: Facture) => s + Number(f.montantAssurance || 0),
+      0,
+    );
+
+    let montantTotalPaye = 0;
+    if (factures.length > 0) {
+      const ids: number[] = factures.map((f: Facture) => f.id);
+      const raw = await manager
+        .createQueryBuilder(Paiement, 'p')
+        .select('COALESCE(SUM(p.montant), 0)', 'total')
+        .where('p.factureId IN (:...ids)', { ids })
+        .andWhere('p.modePaiement = :mode', { mode: ModePaiement.ASSURANCE })
+        .andWhere('p.statut = :statut', { statut: StatutPaiement.VALIDE })
+        .getRawOne();
+      montantTotalPaye = Number(raw?.total || 0);
+    }
+
+    assurance.montantTotalFacture = Math.round(montantTotalFacture * 100) / 100;
+    assurance.montantTotalPaye = Math.round(montantTotalPaye * 100) / 100;
+    assurance.montantRestantDu = Math.max(0, Math.round((montantTotalFacture - montantTotalPaye) * 100) / 100);
+    await manager.save(assurance);
   }
 
   /**
@@ -2308,6 +2768,7 @@ export class FacturationService {
         cautionId: saved.id,
         type: TypeMouvementCaution.ENCAISSEMENT,
         montant: dto.montant,
+        soldeAvant: 0,
         soldeApres: dto.montant,
         description: `Encaissement de ${dto.montant} FC - ${dto.motif || 'Caution hospitalisation'}`,
         effectueParMembershipId: membershipId,
@@ -2373,8 +2834,13 @@ export class FacturationService {
       .createQueryBuilder('caution')
       .leftJoinAndSelect('caution.patient', 'patient')
       .leftJoinAndSelect('caution.mouvements', 'mouvements')
+      .leftJoinAndSelect('mouvements.facture', 'mouvementFacture')
+      .leftJoinAndSelect('mouvements.effectueParMembership', 'effectueParMembership')
+      .leftJoinAndSelect('effectueParMembership.identity', 'effectueParIdentity')
       .leftJoinAndSelect('caution.encaisseParMembership', 'encaissePar')
       .leftJoinAndSelect('caution.rembourseParMembership', 'remboursePar')
+      .leftJoinAndSelect('encaissePar.identity', 'encaisseParIdentity')
+      .leftJoinAndSelect('remboursePar.identity', 'rembourseParIdentity')
       .where('caution.id = :id', { id })
       .andWhere('caution.userId = :userId', { userId })
       .getOne();
@@ -2411,6 +2877,7 @@ export class FacturationService {
         );
       }
 
+      const soldeAvant = Number(caution.soldeDisponible || 0);
       caution.montantUtilise = Number(caution.montantUtilise) + dto.montant;
       caution.calculerSolde();
 
@@ -2418,6 +2885,7 @@ export class FacturationService {
         cautionId: id,
         type: TypeMouvementCaution.DEDUCTION_ACTE,
         montant: dto.montant,
+        soldeAvant,
         soldeApres: caution.soldeDisponible,
         description: dto.description || `Deduction de ${dto.montant} FC`,
         factureId: dto.factureId,
@@ -2456,6 +2924,7 @@ export class FacturationService {
         );
       }
 
+      const soldeAvant = Number(caution.soldeDisponible || 0);
       caution.montantRembourse = Number(caution.montantRembourse) + dto.montant;
       caution.dateRemboursement = new Date();
       caution.rembourseParMembershipId = membershipId;
@@ -2465,6 +2934,7 @@ export class FacturationService {
         cautionId: id,
         type: TypeMouvementCaution.REMBOURSEMENT,
         montant: dto.montant,
+        soldeAvant,
         soldeApres: caution.soldeDisponible,
         description: dto.motif || `Remboursement de ${dto.montant} FC`,
         effectueParMembershipId: membershipId,
@@ -2525,6 +2995,16 @@ export class FacturationService {
     return 1;
   }
   
+  /**
+   * Enregistre un paiement (règlement) d'un assureur vers l'hôpital.
+   *
+   * ✅ Transactionnel + idempotent.
+   * ✅ Ne peut PAS dépasser la CRÉANCE de l'assurance (facture.montantAssurance),
+   *    jamais la part patient.
+   * ✅ Chaque règlement crée un Paiement ModePaiement.ASSURANCE (encaissement réel
+   *    → chiffre d'affaires), met à jour les factures (statut, montantPaye,
+   *    montantRestant) et le grand livre de l'assurance.
+   */
   async enregistrerPaiementAssurance(
     assuranceId: number,
     montant: number,
@@ -2533,58 +3013,98 @@ export class FacturationService {
     membershipId: string,
     reference?: string,
     notes?: string,
-  ): Promise<{ assurance: Assurance; montantRestant: number }> {
-    const assurance = await this.assuranceRepo.findOne({ where: { id: assuranceId, userId } });
-    if (!assurance) throw new NotFoundException('Assurance non trouvee');
-
+  ): Promise<{ assurance: Assurance; montantRestant: number; affecte: number }> {
     if (montant <= 0) throw new BadRequestException('Le montant doit etre positif');
 
-    // Trouver les factures de cette assurance non payees
-    const factures = await this.factureRepo.find({
-      where: { assuranceId, userId },
-      order: { dateFacture: 'ASC' },
-    });
+    return await this.dataSource.transaction(async (manager) => {
+      const assurance = await manager.findOne(Assurance, { where: { id: assuranceId, userId } });
+      if (!assurance) throw new NotFoundException('Assurance non trouvee');
 
-    let resteAaffecter = montant;
-    const montantPayeInitial = Number(assurance.montantTotalPaye || 0);
-
-    for (const facture of factures) {
-      if (resteAaffecter <= 0) break;
-      const restantFacture = Math.max(0, Number(facture.montantRestant || 0));
-      if (restantFacture <= 0) continue;
-      const montantPourCetteFacture = Math.min(resteAaffecter, restantFacture);
-      if (montantPourCetteFacture <= 0) continue;
-
-      // Creer un paiement pour cette facture
-      const paiement = this.paiementRepo.create({
-        factureId: facture.id,
-        userId,
-        patientId: facture.patientId,
-        datePaiement: new Date(datePaiement),
-        montant: montantPourCetteFacture,
-        modePaiement: ModePaiement.ASSURANCE,
-        reference: reference || 'REG-ASSUR-' + assuranceId + '-' + Date.now(),
-        notes: notes || 'Reglement assurance ' + assurance.nom,
-        encaisseParMembershipId: membershipId,
-        statut: StatutPaiement.VALIDE,
-        currency: 'FC',
+      const factures = await manager.find(Facture, {
+        where: { assuranceId, userId } as any,
+        relations: ['paiements', 'assurance'],
+        order: { dateFacture: 'ASC' },
       });
-      await this.paiementRepo.save(paiement);
-      resteAaffecter -= montantPourCetteFacture;
-    }
 
-    // Mettre a jour les totaux de l assurance
-    const totalPaye = montantPayeInitial + (montant - resteAaffecter);
-    assurance.montantTotalPaye = totalPaye;
-    assurance.montantRestantDu = Math.max(0, Number(assurance.montantTotalFacture || 0) - totalPaye);
-    await this.assuranceRepo.save(assurance);
+      let resteAaffecter = montant;
+      let affecte = 0;
 
-    await this.invalidateFacturationCache(userId);
+      for (const facture of factures) {
+        if (resteAaffecter <= 0) break;
 
-    return {
-      assurance,
-      montantRestant: assurance.montantRestantDu,
-    };
+        // CRÉANCE restante de l'assurance sur CETTE facture :
+        //   = montantAssurance − paiements ASSURANCE déjà reçus
+        //   (jamais la part patient)
+        const dejaPayeAssureur = (facture.paiements || [])
+          .filter((p) => p.statut === StatutPaiement.VALIDE && p.modePaiement === ModePaiement.ASSURANCE)
+          .reduce((s, p) => s + Number(p.montant || 0), 0);
+        const taux = Number(facture.assurance?.tauxPriseEnCharge || assurance.tauxPriseEnCharge || 0);
+        const creanceFacture = Number(facture.montantAssurance || 0) > 0
+          ? Number(facture.montantAssurance)
+          : Math.round((Number(facture.montantNet || 0) * taux) / 100);
+        const creanceRestante = Math.max(0, creanceFacture - dejaPayeAssureur);
+        if (creanceRestante <= 0) continue;
+
+        const montantPourCetteFacture = Math.min(resteAaffecter, creanceRestante);
+        if (montantPourCetteFacture <= 0) continue;
+
+        await manager.save(manager.create(Paiement, {
+          factureId: facture.id,
+          userId,
+          patientId: facture.patientId,
+          datePaiement: new Date(datePaiement),
+          montant: montantPourCetteFacture,
+          modePaiement: ModePaiement.ASSURANCE,
+          reference: reference || 'REG-ASSUR-' + assuranceId + '-' + Date.now(),
+          notes: notes || 'Reglement assurance ' + assurance.nom,
+          encaisseParMembershipId: membershipId,
+          statut: StatutPaiement.VALIDE,
+          currency: 'FC',
+        }));
+
+        // Recalculer la facture (montantPaye, montantRestant, statut)
+        facture.paiements = await manager.find(Paiement, {
+          where: { factureId: facture.id, statut: StatutPaiement.VALIDE } as any,
+        });
+        facture.calculerMontants();
+        if (facture.montantRestant <= 0) facture.statut = StatutFacture.PAYEE;
+        else if (facture.montantPaye > 0) facture.statut = StatutFacture.PARTIELLE;
+        await manager.save(facture);
+
+        resteAaffecter -= montantPourCetteFacture;
+        affecte += montantPourCetteFacture;
+
+        // Débloquer les modules connectés (pharmacie, examens)
+        try {
+          this.eventEmitter.emit(PAIEMENT_ENREGISTRE, {
+            factureId: facture.id,
+            userId,
+            montantPaye: montantPourCetteFacture,
+            montantRestantApres: Math.max(0, facture.montantRestant),
+            statutFacture: facture.statut,
+            lignesFactureIds: [],
+          });
+        } catch (eventErr: any) {
+          this.logger.error('Erreur emission evenement paiement assurance: ' + eventErr.message);
+        }
+      }
+
+      // Grand livre de l'assurance recalculé depuis les faits
+      await this.recalculerAssuranceLedger(manager, assuranceId, userId);
+      const miseAJour = await manager.findOne(Assurance, { where: { id: assuranceId, userId } });
+
+      await this.invalidateFacturationCache(userId);
+
+      this.logger.log(
+        `Règlement assurance #${assuranceId}: ${affecte} FC affectés sur ${montant} FC reçus (créance restante ${miseAJour?.montantRestantDu || 0})`,
+      );
+
+      return {
+        assurance: miseAJour as Assurance,
+        montantRestant: Number(miseAJour?.montantRestantDu || 0),
+        affecte,
+      };
+    });
   }
 
   async getPatientsByAssurance(assuranceId: number, userId: number) {

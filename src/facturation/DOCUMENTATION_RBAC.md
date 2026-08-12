@@ -212,3 +212,4 @@ Sidebar           → Menu filtré par rôle
 4. **Backend toujours protégé** — Même si le bouton est masqué, la route API DOIT vérifier les rôles.
 5. **Un seul rôle actif par membership** — On remplace, on n'empile pas.
 6. **Groupes centralisés** — Jamais de rôle en dur dans les controllers, utiliser les constantes `*_ROLES`.
+sk-a6eb60ae84ed49ae822e2497ddc536c0

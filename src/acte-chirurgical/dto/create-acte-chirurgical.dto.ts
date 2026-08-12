@@ -108,33 +108,39 @@ export class CreateActeChirurgicalDto {
   @IsDateString()
   dateOperation!: string;
 
-  @IsNotEmpty()
+  // ✅ Champs d'INTERVENTION : optionnels à la PROGRAMMATION (remplis à l'étape
+  // Intervention). Le frontend les envoie vides à la programmation.
+  @IsOptional()
   @IsString()
-  indication!: string;
+  indication?: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  diagnosticPreOp!: string;
+  diagnosticPreOp?: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  typeIntervention!: string;
+  typeIntervention?: string;
 
-  @IsNotEmpty()
+  // ✅ Champs d'INTERVENTION : optionnels à la PROGRAMMATION (remplis à l'étape
+  // Intervention / Post-op). Frontend peut envoyer "" au moment de la programmation.
+  @IsOptional()
   @IsString()
-  deroulement!: string;
+  deroulement?: string;
 
-  @IsNotEmpty()
+  // ✅ Champs de résultats post-opératoires : optionnels à la PROGRAMMATION
+  // (remplis après réalisation de l'acte). Frontend peut envoyer "".
+  @IsOptional()
   @IsString()
-  constats!: string;
+  constats?: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  actesPoses!: string;
+  actesPoses?: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  surveillancePostOp!: string;
+  surveillancePostOp?: string;
 
   @ArrayNotEmpty()
   @IsArray()

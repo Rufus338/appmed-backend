@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Inject,
   Logger,
+  forwardRef,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository, MoreThanOrEqual } from 'typeorm';
@@ -27,6 +28,12 @@ import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
+import { FacturationService } from '../facturation/facturation.service';
+import {
+  PAIEMENT_ENREGISTRE,
+  PaiementEnregistreEvent,
+} from '../facturation/events/finances.events';
+import { OnEvent } from '@nestjs/event-emitter';
 
 @Injectable()
 export class ActeChirurgicalService {
@@ -57,6 +64,10 @@ export class ActeChirurgicalService {
     private readonly subscriptionLimitsService: SubscriptionLimitsService,
     private readonly eventEmitter: EventEmitter2,
     private readonly catalogueActeService: CatalogueActeService,
+    // ✅ Vérification du paiement avant réalisation (injection optionnelle pour éviter
+    // un échec au bootstrap si FacturationModule n'est pas disponible)
+    @Inject(forwardRef(() => FacturationService))
+    private readonly facturationService?: FacturationService,
   ) {}
 
   private formatStaffName(membership: StaffMembership): string {
@@ -64,6 +75,29 @@ export class ActeChirurgicalService {
     return (
       membership.identity?.email || `Membership #${membership.id ?? 'unknown'}`
     );
+  }
+
+  /**
+   * ✅ Invalide le cache des actes quand un paiement est enregistré sur une
+   * facture liée à un acte chirurgical. Sans cela, l'UI continuerait d'afficher
+   * l'ancien statut (non payé) et bloquerait la réalisation pendant la durée
+   * du TTL (60s liste / 300s détail).
+   */
+  @OnEvent(PAIEMENT_ENREGISTRE)
+  async handlePaiementEnregistre(event: PaiementEnregistreEvent): Promise<void> {
+    try {
+      if (!event?.userId) return;
+      // Bumper la version du cache des actes pour cette structure → régénération
+      // au prochain findAll/findOne avec le statut de facturation à jour.
+      await this.bumpUserCacheVersion(event.userId);
+      this.logger.log(
+        `✅ Cache des actes invalidé après paiement (userId=${event.userId}, factureId=${event.factureId}, statut=${event.statutFacture})`,
+      );
+    } catch (err: any) {
+      this.logger.warn(
+        `Erreur invalidation cache actes après paiement: ${err.message}`,
+      );
+    }
   }
 
   /**
@@ -222,13 +256,13 @@ export class ActeChirurgicalService {
     // ✅ SÉCURITÉ CRÉATEUR-ONLY: Enregistrer le créateur
     acte.createdByMembershipId = membership.id;
     acte.dateOperation = new Date(createDto.dateOperation);
-    acte.constats = createDto.constats;
-    acte.typeIntervention = createDto.typeIntervention;
-    acte.deroulement = createDto.deroulement;
-    acte.indication = createDto.indication;
-    acte.diagnosticPreOp = createDto.diagnosticPreOp;
-    acte.actesPoses = createDto.actesPoses;
-    acte.surveillancePostOp = createDto.surveillancePostOp;
+    acte.constats = createDto.constats ?? '';
+    acte.typeIntervention = createDto.typeIntervention ?? '';
+    acte.deroulement = createDto.deroulement ?? '';
+    acte.indication = createDto.indication ?? '';
+    acte.diagnosticPreOp = createDto.diagnosticPreOp ?? '';
+    acte.actesPoses = createDto.actesPoses ?? '';
+    acte.surveillancePostOp = createDto.surveillancePostOp ?? '';
     acte.chirurgienPrincipal = this.formatStaffName(chirurgienMembership);
     acte.chirurgienMembership = chirurgienMembership;
     acte.chirurgienMembershipId = chirurgienMembership.id;
@@ -373,8 +407,16 @@ export class ActeChirurgicalService {
     const cacheKey = `actes:v${cacheVersion}:${structureId}:${cursor || page || 'first'}:${limit}:${patientId || ''}:${startDate || ''}:${endDate || ''}`;
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
-      this.logger.debug(`Cache HIT for actes list: ${cacheKey}`);
-      return cached;
+      // ✅ S'assurer que les données en cache sont enrichies du statut de
+      // facturation (anciens caches sans ce champ → régénérer).
+      const premierActe = cached?.data?.[0];
+      if (premierActe && premierActe.statutFacturation !== undefined) {
+        this.logger.debug(`Cache HIT for actes list: ${cacheKey}`);
+        return cached;
+      }
+      this.logger.debug(
+        `Cache HIT obsolète (sans statutFacturation) — régénération: ${cacheKey}`,
+      );
     }
 
     // ✅ OPTIMISATION SQL: QueryBuilder optimisé avec leftJoinAndSelect
@@ -412,6 +454,9 @@ export class ActeChirurgicalService {
         data: result.data,
       };
 
+      // ✅ Enrichir les actes avec le statut de facturation (batch, anti N+1)
+      await this.enrichirStatutsFacturation(response.data, structureId);
+
       // ✅ Mettre en cache (TTL: 60s)
       await this.cacheManager.set(cacheKey, response, 60 * 1000);
       return response;
@@ -430,9 +475,43 @@ export class ActeChirurgicalService {
         totalPages: Math.ceil(total / limit),
       };
 
+      // ✅ Enrichir les actes avec le statut de facturation (batch, anti N+1)
+      await this.enrichirStatutsFacturation(response.data, structureId);
+
       // ✅ Mettre en cache (TTL: 60s)
       await this.cacheManager.set(cacheKey, response, 60 * 1000);
       return response;
+    }
+  }
+
+  /**
+   * Enrichit une liste d'actes avec leur statut de facturation (batch).
+   */
+  private async enrichirStatutsFacturation(
+    actes: ActeChirurgical[],
+    userId: number,
+  ): Promise<void> {
+    if (!actes || !actes.length || !this.facturationService) {
+      return;
+    }
+    try {
+      const ids = actes.map((a) => a.id);
+      const statuts = await this.facturationService.getStatutsFacturationActes(
+        ids,
+        userId,
+      );
+      for (const acte of actes) {
+        (acte as any).statutFacturation =
+          statuts[acte.id] ?? {
+            factureId: null,
+            paye: false,
+            statut: 'EN_ATTENTE',
+          };
+      }
+    } catch (err: any) {
+      this.logger.warn(
+        `Impossible d'enrichir les statuts de facturation: ${err.message}`,
+      );
     }
   }
 
@@ -454,8 +533,15 @@ export class ActeChirurgicalService {
     const cacheKey = `acte:v${cacheVersion}:${id}:${structureId}`;
     const cached = await this.cacheManager.get<any>(cacheKey);
     if (cached) {
-      this.logger.debug(`Cache HIT for acte: ${cacheKey}`);
-      return cached;
+      // ✅ S'assurer que les données en cache sont enrichies du statut de
+      // facturation (anciens caches sans ce champ → régénérer).
+      if (cached.statutFacturation !== undefined) {
+        this.logger.debug(`Cache HIT for acte: ${cacheKey}`);
+        return cached;
+      }
+      this.logger.debug(
+        `Cache HIT obsolète (sans statutFacturation) — régénération: ${cacheKey}`,
+      );
     }
 
     // ✅ OPTIMISATION SQL: QueryBuilder optimisé
@@ -475,10 +561,117 @@ export class ActeChirurgicalService {
       );
     }
 
+    // ✅ Enrichir avec le statut de facturation (facture + paiement)
+    // pour permettre à l'UI d'afficher clairement si l'acte est réalisable.
+    try {
+      const statutFacturation = await this.getStatutFacturationActe(
+        acte,
+        structureId,
+      );
+      (acte as any).statutFacturation = statutFacturation;
+    } catch (err: any) {
+      (acte as any).statutFacturation = {
+        factureId: null,
+        paye: false,
+        statut: 'EN_ATTENTE',
+      };
+    }
+
     // ✅ Mettre en cache (TTL: 300s = 5 minutes)
     await this.cacheManager.set(cacheKey, acte, 300 * 1000);
 
     return acte;
+  }
+
+  /**
+   * Retourne l'état de facturation d'un acte (facture liée + statut de paiement).
+   * Sans FacturationService, renvoie un état neutre (EN_ATTENTE).
+   */
+  private async getStatutFacturationActe(
+    acte: ActeChirurgical,
+    userId: number,
+  ): Promise<{
+    factureId: number | null;
+    paye: boolean;
+    statut: 'PAYEE' | 'PARTIELLE' | 'NON_PAYEE' | 'EN_ATTENTE';
+  }> {
+    if (!this.facturationService) {
+      return { factureId: null, paye: false, statut: 'EN_ATTENTE' };
+    }
+    try {
+      const resultat = await this.facturationService.getStatutFacturationActe(
+        acte.id,
+        userId,
+      );
+      return {
+        factureId: resultat.facture ? resultat.facture.id : null,
+        paye: resultat.paye,
+        statut: resultat.statut,
+      };
+    } catch (err: any) {
+      this.logger.warn(
+        `Impossible de vérifier la facturation de l'acte #${acte.id}: ${err.message}`,
+      );
+      return { factureId: null, paye: false, statut: 'EN_ATTENTE' };
+    }
+  }
+
+  /**
+   * Vérifie que l'acte peut progresser vers une étape de RÉALISATION
+   * (préparation, intervention, post-opératoire).
+   *
+   * ⚠️ RÈGLE : la facturation de l'acte doit être réglée avant de pouvoir
+   * réaliser l'acte. Cette vérification est côté BACKEND (non contournable
+   * en appelant directement l'API).
+   *
+   * Les étapes de programmation restent autorisées tant que la facture
+   * n'existe pas encore (EN_ATTENTE) — la facture est générée à la programmation.
+   */
+  private async verifierPaiementPourRealisation(
+    acte: ActeChirurgical,
+    userId: number,
+    nouveauStatut?: StatutActe,
+  ): Promise<void> {
+    // Les statuts de programmation / finalisation ne nécessitent PAS de paiement.
+    const statutsRealisation: StatutActe[] = [
+      StatutActe.PREPARATION,
+      StatutActe.REALISE,
+      StatutActe.TERMINE,
+    ];
+
+    // Seulement si le changement de statut (ou le statut actuel) concerne la réalisation
+    const viseRealisation =
+      nouveauStatut !== undefined &&
+      statutsRealisation.includes(nouveauStatut as StatutActe);
+    const dejaEnRealisation = statutsRealisation.includes(
+      acte.statut as StatutActe,
+    );
+
+    if (!viseRealisation && !dejaEnRealisation) {
+      return;
+    }
+
+    if (!this.facturationService) {
+      // Mode dégradé : on autorise (la facturation n'est pas disponible)
+      this.logger.warn(
+        `⚠️ FacturationService indisponible — vérification de paiement ignorée pour l'acte #${acte.id}`,
+      );
+      return;
+    }
+
+    const etat = await this.getStatutFacturationActe(acte, userId);
+
+    if (etat.statut === 'EN_ATTENTE' && !viseRealisation) {
+      return;
+    }
+
+    if (!etat.paye) {
+      const message =
+        etat.statut === 'PARTIELLE'
+          ? 'Facturation partiellement réglée — le paiement complet de l\'acte est requis avant de poursuivre.'
+          : 'Facturation non réglée — le paiement de l\'acte est requis avant de poursuivre.';
+      throw new ForbiddenException(message);
+    }
   }
 
   async update(
@@ -503,6 +696,13 @@ export class ActeChirurgicalService {
       throw new ForbiddenException(
         'Seul le membership ayant créé le protocole peut le modifier.',
       );
+    }
+
+    // ✅ VÉRIFICATION PAIEMENT : bloquer le passage vers la RÉALISATION
+    // (préparation / intervention / post-op) si la facturation n'est pas réglée.
+    // Côté BACKEND — non contournable par un appel API direct.
+    if (dto.statut !== undefined) {
+      await this.verifierPaiementPourRealisation(acte, userId, dto.statut);
     }
 
     if (dto.patientId && dto.patientId !== acte.patient?.id) {
@@ -916,6 +1116,10 @@ export class ActeChirurgicalService {
     });
 
     if (!acte) throw new NotFoundException('Acte non trouvé');
+
+    // ✅ VÉRIFICATION PAIEMENT : la validation finale de l'acte (injection dans
+    // le dossier médical) n'est possible que si la facturation est réglée.
+    await this.verifierPaiementPourRealisation(acte, userId, StatutActe.TERMINE);
 
     acte.valide = true;
     acte.injecteDansDossier = true;

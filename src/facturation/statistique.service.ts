@@ -4,12 +4,28 @@ import { Inject } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { Repository } from 'typeorm';
-import { Facture, StatutFacture } from './facture.entity';
-import { Paiement, StatutPaiement } from './paiement.entity';
+import { Facture, StatutFacture, SourceRevenu } from './facture.entity';
+import { Paiement, StatutPaiement, ModePaiement } from './paiement.entity';
 import { Caution, StatutCaution } from './caution.entity';
 import { Assurance } from './assurance.entity';
 import { CurrencyService } from '../common/currency/currency.service';
 import { CacheKeys } from '../common/cache/cache-keys';
+
+/**
+ * Libellés d'affichage des sources de revenu (activités de soins).
+ * Une seule source de vérité côté backend, réutilisée par les agrégats.
+ */
+export const SOURCE_REVENU_LABELS: Record<string, string> = {
+  [SourceRevenu.CONSULTATION]: 'Consultation',
+  [SourceRevenu.PHARMACIE]: 'Pharmacie',
+  [SourceRevenu.LABORATOIRE]: 'Laboratoire',
+  [SourceRevenu.IMAGERIE]: 'Imagerie',
+  [SourceRevenu.HOSPITALISATION]: 'Hospitalisation',
+  [SourceRevenu.SOINS_INFIRMIERS]: 'Soins infirmiers',
+  [SourceRevenu.ACTES_CHIRURGICAUX]: 'Actes chirurgicaux',
+  [SourceRevenu.URGENCES]: 'Urgences',
+  [SourceRevenu.AUTRE]: 'Autres',
+};
 
 @Injectable()
 export class StatistiqueService {
@@ -135,9 +151,19 @@ export class StatistiqueService {
       .leftJoin('facture.consultation', 'consultation')
       .leftJoin('facture.creeParMembership', 'membership')
       .leftJoin('membership.identity', 'identity')
+      .leftJoin('membership.roles', 'mr')
       .select('facture.creeParMembershipId', 'membershipId')
-      .addSelect('COALESCE(identity.firstName, \'Inconnu\')', 'prenom')
-      .addSelect('COALESCE(identity.lastName, \'\')', 'nom')
+      .addSelect('COALESCE(identity.prenom, \'Inconnu\')', 'prenom')
+      .addSelect('COALESCE(identity.nom, \'\')', 'nom')
+      .addSelect('COALESCE(identity.postnom, \'\')', 'postnom')
+      // ✅ Rôle / type d'activité du professionnel (agrégé : un membership peut
+      // avoir plusieurs rôles) — pour un classement nuancé (pas purement financier).
+      // NOTE : `role` est un enum PostgreSQL → cast `::text` obligatoire pour STRING_AGG.
+      // Noms de colonnes SQL réels (valid_from / valid_to) car SQL brut.
+      .addSelect(
+        `COALESCE(STRING_AGG(DISTINCT mr.role::text, ', ') FILTER (WHERE mr.valid_from <= NOW() AND (mr.valid_to IS NULL OR mr.valid_to > NOW())), '')`,
+        'roles',
+      )
       .addSelect('COUNT(DISTINCT facture.id)', 'nbFactures')
       .addSelect('COALESCE(SUM(facture.montantNet), 0)', 'montantFacture')
       .addSelect('COALESCE(SUM(facture.montantPaye), 0)', 'montantEncaisse')
@@ -146,9 +172,10 @@ export class StatistiqueService {
       .where('facture.userId = :userId', { userId })
       .andWhere('facture.creeParMembershipId IS NOT NULL')
       .groupBy('facture.creeParMembershipId')
-      .addGroupBy('identity.firstName')
-      .addGroupBy('identity.lastName')
-      .orderBy('montantFacture', 'DESC');
+      .addGroupBy('identity.prenom')
+      .addGroupBy('identity.nom')
+      .addGroupBy('identity.postnom')
+      .orderBy('"montantFacture"', 'DESC');
 
     if (startDate) qb.andWhere('facture.dateFacture >= :startDate', { startDate });
     if (endDate) qb.andWhere('facture.dateFacture <= :endDate', { endDate });
@@ -164,16 +191,19 @@ export class StatistiqueService {
       .addSelect('COUNT(DISTINCT f.id)', 'nbFactures')
       .addSelect('COUNT(DISTINCT f.patientId)', 'patientsCouverts')
       .addSelect('COALESCE(SUM(f.montantTTC),0)', 'montantTotalFacture')
+      // CRÉANCE : la part assurée non encore réglée par l'assureur
       .addSelect('COALESCE(SUM(f.montantAssurance),0)', 'montantPriseEnCharge')
       .addSelect('COALESCE(SUM(f.montantPatient),0)', 'montantRestantPatient')
-      .addSelect('COALESCE(SUM(f.montantPaye),0)', 'montantDejaRegle')
-      .addSelect('COALESCE(SUM(f.montantRestant),0)', 'montantRestantARecouvrer')
+      // Encaissé réellement par l'assureur : Σ paiements mode ASSURANCE VALIDE
+      .addSelect(`COALESCE(SUM((SELECT COALESCE(SUM(p.montant),0) FROM paiement p
+        WHERE p.facture_id = f.id AND p."modePaiement" = :modeAssurance AND p.statut = :statutValide)),0)`, 'montantDejaRegle')
       .where('f.userId = :userId', { userId })
       .andWhere('f.assuranceId IS NOT NULL');
     if (assuranceId) qb.andWhere('f.assuranceId = :assuranceId', { assuranceId });
     if (startDate) qb.andWhere('f.dateFacture >= :startDate', { startDate });
     if (endDate) qb.andWhere('f.dateFacture <= :endDate', { endDate });
-    qb.groupBy('f.assuranceId').addGroupBy('a.nom').orderBy('montantTotalFacture', 'DESC');
+    qb.groupBy('f.assuranceId').addGroupBy('a.nom').orderBy('"montantTotalFacture"', 'DESC');
+    qb.setParameters({ modeAssurance: 'ASSURANCE', statutValide: 'VALIDE' });
 
     const rows = await qb.getRawMany();
     const total = rows.reduce((s: any, r: any) => ({
@@ -186,18 +216,376 @@ export class StatistiqueService {
       montantRestantARecouvrer: s.montantRestantARecouvrer + Number(r.montantRestantARecouvrer || 0),
     }), { nbFactures: 0, patientsCouverts: 0, montantTotalFacture: 0, montantPriseEnCharge: 0, montantRestantPatient: 0, montantDejaRegle: 0, montantRestantARecouvrer: 0 });
 
-    const stats = rows.map((r: any) => ({
-      assurance: { id: Number(r.assuranceId), nom: r.assuranceNom || `Assurance #${r.assuranceId}` },
-      patientsCouverts: Number(r.patientsCouverts || 0),
-      nbFactures: Number(r.nbFactures || 0),
-      montantTotalFacture: Number(r.montantTotalFacture || 0),
-      montantPriseEnCharge: Number(r.montantPriseEnCharge || 0),
-      montantRestantPatient: Number(r.montantRestantPatient || 0),
-      montantDejaRegle: Number(r.montantDejaRegle || 0),
-      montantRestantARecouvrer: Number(r.montantRestantARecouvrer || 0),
-    }));
+    const stats = rows.map((r: any) => {
+      const montantPriseEnCharge = Number(r.montantPriseEnCharge || 0);
+      const montantDejaRegle = Number(r.montantDejaRegle || 0);
+      return {
+        assurance: { id: Number(r.assuranceId), nom: r.assuranceNom || `Assurance #${r.assuranceId}` },
+        patientsCouverts: Number(r.patientsCouverts || 0),
+        nbFactures: Number(r.nbFactures || 0),
+        montantTotalFacture: Number(r.montantTotalFacture || 0),
+        montantPriseEnCharge,
+        montantRestantPatient: Number(r.montantRestantPatient || 0),
+        montantDejaRegle,
+        // Solde = créance totale − montant réellement réglé par l'assureur
+        montantRestantARecouvrer: Math.max(0, montantPriseEnCharge - montantDejaRegle),
+      };
+    });
+
+    // Recalculer le total sur les soldes réels
+    total.montantRestantARecouvrer = stats.reduce((s, st) => s + st.montantRestantARecouvrer, 0);
 
     return { stats, total };
+  }
+
+  // ============================================================
+  // CHIFFRE D'AFFAIRES PAR ACTIVITÉ (source de revenu)
+  // ============================================================
+
+  /**
+   * CA facturé / encaissé / créances par activité (source de revenu).
+   *
+   * - CA FACTURÉ  : somme des montants nets des factures de la période
+   *                 (dateFacture), rattachées à leur source de revenu.
+   * - CA ENCAISSÉ : somme des paiements VALIDES réellement reçus dans la
+   *                 période (datePaiement), rattachés à la source de revenu
+   *                 de leur facture. Les paiements partiels comptent
+   *                 uniquement pour le montant réellement encaissé.
+   * - CRÉANCES    : solde restant (montantRestant) des factures de la période.
+   * - Contribution : part de chaque activité dans le CA facturé total.
+   *
+   * Attribution AUTOMATIQUE : chaque facture porte `source_revenu`, définie à la
+   * génération par le workflow (consultation, pharmacie, laboratoire, imagerie,
+   * hospitalisation, soins infirmiers, actes chirurgicaux…). Aucune saisie manuelle.
+   * Tenant Isolation : toutes les requêtes sont filtrées par `userId` (structure).
+   */
+  async getStatsParActivite(userId: number, startDate?: Date, endDate?: Date) {
+    const cacheVer = await this.getCacheVersion(userId);
+    const ck = `${this.cacheKeys.statsFacturation(userId, startDate?.toISOString(), endDate?.toISOString())}:by-activite:v${cacheVer}`;
+    const cached = await this.cache.get<any>(ck);
+    if (cached) return cached;
+
+    // ── Factures par activité (CA facturé + créances) ─────────────────────
+    const factureQb = this.factureRepo
+      .createQueryBuilder('f')
+      .select('COALESCE(f.sourceRevenu, :defautSource)', 'activite')
+      .addSelect('COALESCE(SUM(f.montantNet), 0)', 'caFacture')
+      .addSelect('COALESCE(SUM(f.montantRestant), 0)', 'creances')
+      .addSelect('COALESCE(SUM(f.montantAssurance), 0)', 'montantAssurance')
+      .addSelect('COALESCE(SUM(f.montantPatient), 0)', 'montantPatient')
+      .addSelect('COUNT(*)', 'nbFactures')
+      .where('f.userId = :userId', { userId })
+      .andWhere('f.statut <> :annulee', { annulee: StatutFacture.ANNULEE })
+      .setParameter('defautSource', SourceRevenu.AUTRE)
+      .groupBy('f.sourceRevenu');
+    if (startDate) factureQb.andWhere('f.dateFacture >= :startDate', { startDate });
+    if (endDate) factureQb.andWhere('f.dateFacture <= :endDate', { endDate });
+    const factureRows = await factureQb.getRawMany();
+
+    // ── Paiements par activité + mode (CA encaissé + financement) ─────────
+    const paiementQb = this.paiementRepo
+      .createQueryBuilder('p')
+      .innerJoin('p.facture', 'f')
+      .select('COALESCE(f.sourceRevenu, :defautSource)', 'activite')
+      .addSelect('p.modePaiement', 'mode')
+      .addSelect('COALESCE(SUM(p.montant), 0)', 'montant')
+      .where('f.userId = :userId', { userId })
+      .andWhere('p.statut = :valide', { valide: StatutPaiement.VALIDE })
+      .setParameter('defautSource', SourceRevenu.AUTRE)
+      .groupBy('f.sourceRevenu')
+      .addGroupBy('p.modePaiement');
+    if (startDate) paiementQb.andWhere('p.datePaiement >= :startDate', { startDate });
+    if (endDate) paiementQb.andWhere('p.datePaiement <= :endDate', { endDate });
+    const paiementRows = await paiementQb.getRawMany();
+
+    const result = this.agregerStatsParActivite(factureRows, paiementRows, {
+      startDate: startDate || null,
+      endDate: endDate || null,
+    });
+
+    await this.cache.set(ck, result, this.cacheKeys.TTL.STATS * 1000);
+    return result;
+  }
+
+  /**
+   * CA facturé / encaissé / créances PAR DÉPARTEMENT.
+   *
+   * Les factures sont rattachées à un département via :
+   *   - facture.consultation.department (consultations)
+   *   - facture.hospitalization.department (hospitalisations)
+   * Les factures sans département (pharmacie, labo, imagerie, actes…) sont
+   * regroupées sous « Sans département ».
+   *
+   * Tenant Isolation : toutes les requêtes sont filtrées par `userId` (structure).
+   */
+  async getStatsParDepartement(userId: number, startDate?: Date, endDate?: Date) {
+    const cacheVer = await this.getCacheVersion(userId);
+    const ck = `${this.cacheKeys.statsFacturation(userId, startDate?.toISOString(), endDate?.toISOString())}:by-departement:v${cacheVer}`;
+    const cached = await this.cache.get<any>(ck);
+    if (cached) return cached;
+
+    // ── CA facturé + créances par département ─────────────────────────────
+    const factureQb = this.factureRepo
+      .createQueryBuilder('f')
+      .leftJoin('f.consultation', 'c')
+      .leftJoin('c.department', 'cd')
+      .leftJoin('f.hospitalization', 'h')
+      .leftJoin('h.department', 'hd')
+      .select('COALESCE(cd.name, hd.name)', 'departement')
+      .addSelect('COALESCE(cd.id, hd.id)', 'departmentId')
+      .addSelect('COALESCE(SUM(f.montantNet), 0)', 'caFacture')
+      .addSelect('COALESCE(SUM(f.montantRestant), 0)', 'creances')
+      .addSelect('COALESCE(SUM(f.montantAssurance), 0)', 'montantAssurance')
+      .addSelect('COUNT(*)', 'nbFactures')
+      .where('f.userId = :userId', { userId })
+      .andWhere('f.statut <> :annulee', { annulee: StatutFacture.ANNULEE })
+      .groupBy('cd.name')
+      .addGroupBy('cd.id')
+      .addGroupBy('hd.name')
+      .addGroupBy('hd.id');
+    if (startDate) factureQb.andWhere('f.dateFacture >= :startDate', { startDate });
+    if (endDate) factureQb.andWhere('f.dateFacture <= :endDate', { endDate });
+    const factureRows = await factureQb.getRawMany();
+
+    // ── CA encaissé par département (paiements VALIDES) ───────────────────
+    const paiementQb = this.paiementRepo
+      .createQueryBuilder('p')
+      .innerJoin('p.facture', 'f')
+      .leftJoin('f.consultation', 'c')
+      .leftJoin('c.department', 'cd')
+      .leftJoin('f.hospitalization', 'h')
+      .leftJoin('h.department', 'hd')
+      .select('COALESCE(cd.name, hd.name)', 'departement')
+      .addSelect('COALESCE(SUM(p.montant), 0)', 'montant')
+      .where('f.userId = :userId', { userId })
+      .andWhere('p.statut = :valide', { valide: StatutPaiement.VALIDE })
+      .groupBy('cd.name')
+      .addGroupBy('hd.name');
+    if (startDate) paiementQb.andWhere('p.datePaiement >= :startDate', { startDate });
+    if (endDate) paiementQb.andWhere('p.datePaiement <= :endDate', { endDate });
+    const paiementRows = await paiementQb.getRawMany();
+
+    // ── Agrégation (fusion factures + paiements) ──────────────────────────
+    const map = new Map<string, any>();
+    const getOrCreate = (dep: string) => {
+      let e = map.get(dep);
+      if (!e) {
+        e = { departement: dep, nbFactures: 0, caFacture: 0, caEncaisse: 0, creances: 0, creanceAssurance: 0, contribution: 0 };
+        map.set(dep, e);
+      }
+      return e;
+    };
+
+    for (const row of factureRows || []) {
+      const dep = row.departement || 'Sans département';
+      const e = getOrCreate(dep);
+      e.caFacture += Number(row.caFacture || 0);
+      e.creances += Number(row.creances || 0);
+      e.creanceAssurance += Number(row.montantAssurance || 0);
+      e.nbFactures += Number(row.nbFactures || 0);
+    }
+    for (const row of paiementRows || []) {
+      const dep = row.departement || 'Sans département';
+      const e = getOrCreate(dep);
+      e.caEncaisse += Number(row.montant || 0);
+    }
+
+    const total = { caFacture: 0, caEncaisse: 0, creances: 0, nbFactures: 0 };
+    for (const e of map.values()) {
+      total.caFacture += e.caFacture;
+      total.caEncaisse += e.caEncaisse;
+      total.creances += e.creances;
+      total.nbFactures += e.nbFactures;
+    }
+
+    const parDepartement = Array.from(map.values())
+      .map((e) => {
+        e.contribution = total.caFacture > 0 ? (e.caFacture / total.caFacture) * 100 : 0;
+        e.solde = e.caFacture - e.caEncaisse;
+        return e;
+      })
+      .sort((a, b) => b.caFacture - a.caFacture);
+
+    const result = {
+      periode: { startDate: startDate || null, endDate: endDate || null },
+      total,
+      parDepartement,
+    };
+
+    await this.cache.set(ck, result, this.cacheKeys.TTL.STATS * 1000);
+    return result;
+  }
+
+  /**
+   * Agrège les lignes brutes (factures + paiements) en statistiques par activité.
+   * Fonction pure (aucune requête) → facile à tester unitairement.
+   */
+  agregerStatsParActivite(
+    factureRows: any[],
+    paiementRows: any[],
+    periode: { startDate?: Date | null; endDate?: Date | null },
+  ) {
+    const map = new Map<string, any>();
+
+    const getOrCreate = (activite: string) => {
+      let entry = map.get(activite);
+      if (!entry) {
+        entry = {
+          activite,
+          libelle: SOURCE_REVENU_LABELS[activite] || activite,
+          nbFactures: 0,
+          caFacture: 0,
+          caEncaisse: 0,
+          creances: 0,
+          solde: 0,
+          contribution: 0,
+          tauxRecouvrement: 0,
+          financement: {
+            patient: 0, // encaissé patient (espèces, chèque, virement, mobile…)
+            caution: 0, // encaissé via caution
+            assurance: 0, // encaissé réellement réglé par l'assureur
+            creanceAssurance: 0, // part assurée facturée non encore réglée
+            partPatientFacture: 0, // part patient facturée (contractuelle)
+          },
+        };
+        map.set(activite, entry);
+      }
+      return entry;
+    };
+
+    // Factures
+    for (const row of factureRows || []) {
+      const activite = row.activite || SourceRevenu.AUTRE;
+      const entry = getOrCreate(activite);
+      entry.caFacture += Number(row.caFacture || 0);
+      entry.creances += Number(row.creances || 0);
+      entry.financement.partPatientFacture += Number(row.montantPatient || 0);
+      entry.financement.creanceAssurance += Number(row.montantAssurance || 0);
+      entry.nbFactures += Number(row.nbFactures || 0);
+    }
+
+    // Paiements (paiements partiels → uniquement le montant réellement encaissé)
+    for (const row of paiementRows || []) {
+      const activite = row.activite || SourceRevenu.AUTRE;
+      const entry = getOrCreate(activite);
+      const montant = Number(row.montant || 0);
+      entry.caEncaisse += montant;
+      const mode = String(row.mode || '');
+      if (mode === ModePaiement.ASSURANCE) {
+        entry.financement.assurance += montant;
+      } else if (mode === ModePaiement.CAUTION) {
+        entry.financement.caution += montant;
+      } else {
+        entry.financement.patient += montant;
+      }
+    }
+
+    // Créance assurance = part assurée facturée − règlements assureur reçus
+    for (const entry of map.values()) {
+      entry.financement.creanceAssurance = Math.max(
+        0,
+        entry.financement.creanceAssurance - entry.financement.assurance,
+      );
+    }
+
+    const total = { caFacture: 0, caEncaisse: 0, creances: 0, solde: 0, nbFactures: 0 };
+    for (const entry of map.values()) {
+      total.caFacture += entry.caFacture;
+      total.caEncaisse += entry.caEncaisse;
+      total.creances += entry.creances;
+      total.nbFactures += entry.nbFactures;
+    }
+    total.solde = total.caFacture - total.caEncaisse;
+
+    const parActivite = Array.from(map.values())
+      .map((entry) => {
+        entry.contribution =
+          total.caFacture > 0 ? (entry.caFacture / total.caFacture) * 100 : 0;
+        entry.tauxRecouvrement =
+          entry.caFacture > 0 ? (entry.caEncaisse / entry.caFacture) * 100 : 0;
+        entry.solde = entry.caFacture - entry.caEncaisse;
+        return entry;
+      })
+      .sort((a, b) => b.caFacture - a.caFacture);
+
+    return {
+      periode: {
+        startDate: periode.startDate || null,
+        endDate: periode.endDate || null,
+      },
+      total,
+      parActivite,
+    };
+  }
+
+  /**
+   * Évolution mensuelle du CA facturé / encaissé par activité.
+   * Retourne une série temporelle (mois) pivotée par activité.
+   */
+  async getEvolutionParActivite(userId: number, startDate?: Date, endDate?: Date) {
+    // ── CA facturé mensuel par activité ────────────────────────────────────
+    const factureQb = this.factureRepo
+      .createQueryBuilder('f')
+      .select(`TO_CHAR(f.dateFacture, 'YYYY-MM')`, 'mois')
+      .addSelect('COALESCE(f.sourceRevenu, :defautSource)', 'activite')
+      .addSelect('COALESCE(SUM(f.montantNet), 0)', 'caFacture')
+      .where('f.userId = :userId', { userId })
+      .andWhere('f.statut <> :annulee', { annulee: StatutFacture.ANNULEE })
+      .setParameter('defautSource', SourceRevenu.AUTRE)
+      .groupBy('mois')
+      .addGroupBy('f.sourceRevenu')
+      .orderBy('mois', 'ASC');
+    if (startDate) factureQb.andWhere('f.dateFacture >= :startDate', { startDate });
+    if (endDate) factureQb.andWhere('f.dateFacture <= :endDate', { endDate });
+    const factureRows = await factureQb.getRawMany();
+
+    // ── CA encaissé mensuel par activité ───────────────────────────────────
+    const paiementQb = this.paiementRepo
+      .createQueryBuilder('p')
+      .innerJoin('p.facture', 'f')
+      .select(`TO_CHAR(p.datePaiement, 'YYYY-MM')`, 'mois')
+      .addSelect('COALESCE(f.sourceRevenu, :defautSource)', 'activite')
+      .addSelect('COALESCE(SUM(p.montant), 0)', 'caEncaisse')
+      .where('f.userId = :userId', { userId })
+      .andWhere('p.statut = :valide', { valide: StatutPaiement.VALIDE })
+      .setParameter('defautSource', SourceRevenu.AUTRE)
+      .groupBy('mois')
+      .addGroupBy('f.sourceRevenu')
+      .orderBy('mois', 'ASC');
+    if (startDate) paiementQb.andWhere('p.datePaiement >= :startDate', { startDate });
+    if (endDate) paiementQb.andWhere('p.datePaiement <= :endDate', { endDate });
+    const paiementRows = await paiementQb.getRawMany();
+
+    // Pivot : { mois: { activite: { caFacture, caEncaisse } } }
+    const parMois = new Map<string, any>();
+    for (const row of factureRows || []) {
+      const mois = row.mois;
+      if (!parMois.has(mois)) parMois.set(mois, {});
+      const bucket = parMois.get(mois);
+      const activite = row.activite || SourceRevenu.AUTRE;
+      bucket[activite] = bucket[activite] || { activite, libelle: SOURCE_REVENU_LABELS[activite] || activite, caFacture: 0, caEncaisse: 0 };
+      bucket[activite].caFacture += Number(row.caFacture || 0);
+    }
+    for (const row of paiementRows || []) {
+      const mois = row.mois;
+      if (!parMois.has(mois)) parMois.set(mois, {});
+      const bucket = parMois.get(mois);
+      const activite = row.activite || SourceRevenu.AUTRE;
+      bucket[activite] = bucket[activite] || { activite, libelle: SOURCE_REVENU_LABELS[activite] || activite, caFacture: 0, caEncaisse: 0 };
+      bucket[activite].caEncaisse += Number(row.caEncaisse || 0);
+    }
+
+    const evolution = Array.from(parMois.entries())
+      .map(([mois, bucket]) => ({
+        mois,
+        parActivite: Object.values(bucket).sort((a: any, b: any) => b.caFacture - a.caFacture),
+      }))
+      .sort((a, b) => (a.mois < b.mois ? -1 : 1));
+
+    return {
+      periode: { startDate: startDate || null, endDate: endDate || null },
+      evolution,
+    };
   }
 
   private async getCacheVersion(userId: number): Promise<number> {

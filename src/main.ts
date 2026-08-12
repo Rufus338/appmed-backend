@@ -711,6 +711,36 @@ async function bootstrap() {
       // (application will continue to run with Nest default logger)
     }
 
+    // ─────────────────────────────────────────────────────────
+    // ✅ FIX (2026-08-12) : Socket.IO + early-binding
+    // En mode `useEarlyBinding`, le serveur HTTP est créé manuellement AVANT
+    // NestFactory (health check actif). `app.init()` ne monte alors jamais
+    // Socket.IO sur ce serveur → 404 sur `/api/socket.io`.
+    // On fournit un IoAdapter qui force l'utilisation de `httpServer` existant
+    // AVANT `app.init()`, afin que les gateways créent leurs serveurs Socket.IO
+    // avec `new Server(httpServer, { path: '/api/socket.io' })`.
+    // ─────────────────────────────────────────────────────────
+    if (useEarlyBinding && httpServer) {
+      try {
+        const { IoAdapter } = await import('@nestjs/platform-socket.io');
+        const httpServerRef = httpServer;
+        class FixedHttpServerIoAdapter extends IoAdapter {
+          override createIOServer(port: any, options?: any): any {
+            // Toujours attacher au serveur HTTP existant (path géré par les gateways)
+            const opts = { ...(options || {}), cors: options?.cors ?? true };
+            return new (require('socket.io').Server)(httpServerRef as any, opts);
+          }
+        }
+        app.useWebSocketAdapter(new FixedHttpServerIoAdapter(app as any));
+        console.log(`✅ Socket.IO adapter bound to existing HTTP server (early-binding)`);
+      } catch (socketCfgErr: any) {
+        console.error(
+          '[BOOTSTRAP] ⚠️ Socket.IO adapter setup failed (non bloquant):',
+          socketCfgErr instanceof Error ? socketCfgErr.message : socketCfgErr,
+        );
+      }
+    }
+
     // Finish configuration and initialize app logic
     let initWarnTimeout: NodeJS.Timeout | undefined;
     try {
@@ -730,6 +760,7 @@ async function bootstrap() {
         initWarnTimeout = undefined;
       }
       appReady = true;
+
       if (shouldLog('log')) {
         console.log(`✅ Application NestJS fully initialized on 0.0.0.0:${port}`);
         console.log(`📚 Documentation API: http://0.0.0.0:${port}/api/docs`);

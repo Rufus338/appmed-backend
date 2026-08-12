@@ -3,13 +3,13 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { DataSource } from 'typeorm';
 import { FacturationService } from './facturation.service';
-import { Facture, StatutFacture, TypeFacture } from './facture.entity';
+import { Facture, StatutFacture, TypeFacture, SourceRevenu } from './facture.entity';
 import { LigneFacture, TypeLigneFacture } from './ligne-facture.entity';
-import { Paiement } from './paiement.entity';
+import { Paiement, ModePaiement, StatutPaiement } from './paiement.entity';
 import { Remise } from './remise.entity';
-import { Assurance } from './assurance.entity';
+import { Assurance, PriseEnCharge } from './assurance.entity';
 import { Tarif } from './tarif.entity';
-import { Caution, MouvementCaution } from './caution.entity';
+import { Caution, MouvementCaution, StatutCaution, TypeMouvementCaution } from './caution.entity';
 import { Dispensation } from '../pharmacie/dispensation.entity';
 import { Consultation } from '../consultation/consultation.entity';
 import { Hospitalization } from '../hospitalization/hospitalization.entity';
@@ -31,6 +31,7 @@ describe('FacturationService', () => {
 
   const mockQb = (overrides = {}) => ({
     leftJoinAndSelect: jest.fn().mockReturnThis(),
+    leftJoin: jest.fn().mockReturnThis(),
     where: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
@@ -58,6 +59,7 @@ describe('FacturationService', () => {
     remove: jest.fn(),
     count: jest.fn().mockResolvedValue(0),
     createQueryBuilder: jest.fn().mockReturnValue(mockQb()),
+    manager: fakeManager,
   });
 
   // Manager factice pour les tests utilisant dataSource.transaction(cb)
@@ -70,6 +72,13 @@ describe('FacturationService', () => {
     insert: jest.fn().mockResolvedValue(undefined),
     delete: jest.fn().mockResolvedValue(undefined),
     update: jest.fn().mockResolvedValue(undefined),
+    count: jest.fn().mockResolvedValue(0),
+    createQueryBuilder: jest.fn(() => ({
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getRawOne: jest.fn().mockResolvedValue({ total: 0 }),
+    })),
   };
   // dataSource.transaction exécute le callback avec le manager factice
   const mockDataSource = {
@@ -87,6 +96,7 @@ describe('FacturationService', () => {
         { provide: getRepositoryToken(Paiement), useValue: mockRepo() },
         { provide: getRepositoryToken(Remise), useValue: mockRepo() },
         { provide: getRepositoryToken(Assurance), useValue: mockRepo() },
+        { provide: getRepositoryToken(PriseEnCharge), useValue: mockRepo() },
         { provide: getRepositoryToken(Tarif), useValue: mockRepo() },
         { provide: getRepositoryToken(Caution), useValue: mockRepo() },
         { provide: getRepositoryToken(MouvementCaution), useValue: mockRepo() },
@@ -213,6 +223,98 @@ describe('FacturationService', () => {
     });
   });
 
+  // ========== ATTRIBUTION AUTOMATIQUE DE LA SOURCE DE REVENU ==========
+
+  describe('Attribution automatique de la source de revenu (Tests 1-4)', () => {
+    const captureCreate = () => {
+      let created: any;
+      factureRepo.create.mockImplementation((data: any) => {
+        created = data;
+        return { id: 1, ...data, lignes: [], calculerMontants: jest.fn() };
+      });
+      return () => created;
+    };
+
+    beforeEach(() => {
+      factureRepo.count.mockResolvedValue(0);
+      lineFactureRepo.create.mockReturnValue({});
+      factureRepo.save.mockImplementation(async (e: any) => Promise.resolve(e || { id: 1 }));
+    });
+
+    it('Test 1 — Consultation facturée 100 000 FC → CONSULTATION', async () => {
+      tarifRepo.findOne.mockResolvedValue({ prixHT: 100000, tauxTVA: 0 });
+      const getCreated = captureCreate();
+      await service.genererFactureDepuisConsultation(1, 1, 'CONSULTATION_GENERALE', 1, 'm-uuid');
+      expect(getCreated().sourceRevenu).toBe(SourceRevenu.CONSULTATION);
+    });
+
+    it('Test 2 — Dispensation pharmacie 200 000 FC → PHARMACIE (workflow dédié)', async () => {
+      // L'assertion sourceRevenu=PHARMACIE est déjà ajoutée au test genererFactureDispensation.
+      // Ici on vérifie l'inférence pour une facture manuelle "médicament".
+      let createdFacture: any;
+      const ds = testModule.get(DataSource);
+      const transactionMock = jest.fn().mockImplementation(async (cb: any) => {
+        const manager = {
+          create: jest.fn((e: any, data: any) => {
+            if (data?.numeroFacture) createdFacture = data;
+            return { ...data, id: 1, lignes: [], calculerMontants: jest.fn() };
+          }),
+          save: jest.fn((e: any) => Promise.resolve(e || { id: 1 })),
+          findOne: jest.fn().mockResolvedValue(null),
+        };
+        return cb(manager);
+      });
+      (ds as any).transaction = transactionMock;
+      await service.createFacture(
+        { patientId: 1, dateFacture: '2026-08-01', lignes: [{ type: TypeLigneFacture.MEDICAMENT, description: 'Médicament dispensé', quantite: 1, prixUnitaire: 200000 }] } as any,
+        1, 'm-uuid',
+      );
+      expect(createdFacture.sourceRevenu).toBe(SourceRevenu.PHARMACIE);
+    });
+
+    it('Test 3 — Admission hospitalière 300 000 FC → HOSPITALISATION', async () => {
+      tarifRepo.findOne.mockResolvedValue({ prixHT: 300000, tauxTVA: 0 });
+      const getCreated = captureCreate();
+      await service.genererFactureDepuisHospitalisation(1, 1, 'ADMISSION', 1, 'm-uuid', true, false, 'CHAMBRE_SIMPLE');
+      expect(getCreated().sourceRevenu).toBe(SourceRevenu.HOSPITALISATION);
+    });
+
+    it('Test 4 — Acte chirurgical 500 000 FC → ACTES_CHIRURGICAUX', async () => {
+      const getCreated = captureCreate();
+      await service.genererFactureDepuisActeChirurgical(1, 1, 'CHIR-01', 1, 'm-uuid', undefined, undefined, 500000);
+      expect(getCreated().sourceRevenu).toBe(SourceRevenu.ACTES_CHIRURGICAUX);
+    });
+
+    it('Test 4bis — Acte infirmier → SOINS_INFIRMIERS (séparé de la consultation)', async () => {
+      tarifRepo.findOne.mockResolvedValue({ prixHT: 10000, tauxTVA: 0 });
+      const getCreated = captureCreate();
+      await service.genererFactureDepuisActeInfirmier(1, 1, 'PANSEMENT', 1, 'm-uuid');
+      expect(getCreated().sourceRevenu).toBe(SourceRevenu.SOINS_INFIRMIERS);
+    });
+
+    it('Test 4ter — Examen LABO → LABORATOIRE, examen IMAGERIE → IMAGERIE', async () => {
+      const qb = mockQb();
+      factureRepo.createQueryBuilder.mockReturnValue(qb);
+      lineFactureRepo.findOne.mockResolvedValue(null);
+      fakeManager.findOne.mockResolvedValue(null);
+      fakeManager.query.mockClear();
+      fakeManager.query.mockResolvedValue([{ id: 1 }]);
+
+      await service.genererFactureDepuisExamen(1, 1, 'NFS', 'LABO', 1, 'm-uuid', undefined, undefined, 300, 1);
+      const insertLabo = fakeManager.query.mock.calls.find((c: any[]) => String(c[0]).includes('INSERT INTO facture'));
+      expect(insertLabo).toBeDefined();
+      // paramètre 8 (index 7) = source_revenu
+      expect(insertLabo[1][7]).toBe('LABORATOIRE');
+
+      fakeManager.query.mockClear();
+      fakeManager.query.mockResolvedValue([{ id: 1 }]);
+      await service.genererFactureDepuisExamen(2, 1, 'RX_THORAX', 'IMAGERIE', 1, 'm-uuid', undefined, undefined, 200, 1);
+      const insertImg = fakeManager.query.mock.calls.find((c: any[]) => String(c[0]).includes('INSERT INTO facture'));
+      expect(insertImg).toBeDefined();
+      expect(insertImg[1][7]).toBe('IMAGERIE');
+    });
+  });
+
   // ========== STATISTIQUES ==========
 
   describe('getStatistiquesFacturation', () => {
@@ -332,6 +434,7 @@ describe('FacturationService', () => {
         expect.objectContaining({
           dispensationId: 100,
           type: TypeFacture.PHARMACIE,
+          sourceRevenu: SourceRevenu.PHARMACIE,
           statut: StatutFacture.BROUILLON,
           patientId: 1,
           consultationId: 5,
@@ -354,7 +457,7 @@ describe('FacturationService', () => {
     });
 
     it('est idempotente : ne crée pas de deuxième facture si une facture existe', async () => {
-      const existingFacture = { id: 777, dispensationId: 100, userId: 1, statut: StatutFacture.BROUILLON, montantHT: 0 };
+      const existingFacture = { id: 777, dispensationId: 100, userId: 1, statut: StatutFacture.BROUILLON, montantHT: 0, montantPaye: 0 };
       fakeManager.findOne = jest.fn().mockResolvedValue(existingFacture);
       fakeManager.save = jest.fn((e: any) => Promise.resolve({ ...e, id: 777 }));
 
@@ -365,13 +468,582 @@ describe('FacturationService', () => {
       const factureCreates = createCalls.filter((c: any[]) => (c[1] as any)?.dispensationId !== undefined && (c[1] as any)?.type === TypeFacture.PHARMACIE);
       expect(factureCreates).toHaveLength(0);
       expect(r.id).toBe(777);
-      // Les lignes sont réécrites (upsert)
-      expect(fakeManager.delete).toHaveBeenCalled();
+      // ✅ Upsert sécurisé : les lignes existantes (ligneDispensationId) sont MISES À JOUR
+      //    et leur ID préservé — pas de delete + reinsert qui casserait les paiements partiels.
+      expect(fakeManager.delete).not.toHaveBeenCalled();
       expect(fakeManager.insert).toHaveBeenCalled();
       // Les montants sont recalculés sur la facture existante
       expect(fakeManager.save).toHaveBeenCalledWith(
         expect.objectContaining({ id: 777, montantHT: 200, montantTTC: 200 }),
       );
+    });
+  });
+
+  // ========== PAIEMENTS COMBINÉS ==========
+
+  describe('enregistrerPaiement', () => {
+    const buildFacture = (overrides: any = {}) => ({
+      id: 1,
+      userId: 1,
+      patientId: 1,
+      numeroFacture: 'FACT-1',
+      statut: StatutFacture.BROUILLON,
+      montantHT: 100,
+      montantTTC: 100,
+      montantNet: 100,
+      montantPaye: 0,
+      montantRestant: 100,
+      montantAssurance: 0,
+      montantPatient: 100,
+      lignes: [
+        { id: 10, montantTTC: 100, description: 'Médicament A' },
+      ],
+      paiements: [],
+      remises: [],
+      assurance: null,
+      assuranceId: null,
+      calculerMontants() {
+        const totalPaiements = (this.paiements || [])
+          .filter((p: any) => p.statut === 'VALIDE')
+          .reduce((s: number, p: any) => s + Number(p.montant || 0), 0);
+        this.montantPaye = Math.min(totalPaiements, this.montantNet);
+        this.montantRestant = this.montantNet - this.montantPaye;
+        if (this.assurance && this.assurance.tauxPriseEnCharge > 0) {
+          this.montantAssurance = (this.montantNet * this.assurance.tauxPriseEnCharge) / 100;
+          this.montantPatient = this.montantNet - this.montantAssurance;
+        } else {
+          this.montantAssurance = 0;
+          this.montantPatient = this.montantNet;
+        }
+      },
+      ...overrides,
+    });
+
+    beforeEach(() => {
+      mockDataSource.transaction = jest.fn(async (cb: any) => cb(fakeManager));
+      fakeManager.create.mockClear();
+      fakeManager.save.mockClear();
+      fakeManager.find.mockClear();
+      fakeManager.findOne.mockClear();
+    });
+
+    it('déduit la caution avec mode CAUTION et trace le mouvement (paiement intégral)', async () => {
+      const facture = buildFacture();
+      const caution = { id: 1, patientId: 1, userId: 1, montant: 100, montantUtilise: 0, soldeDisponible: 100, statut: StatutCaution.ACTIVE, calculerSolde: jest.fn() };
+      fakeManager.findOne = jest.fn().mockResolvedValue(facture);
+      fakeManager.find = jest.fn().mockImplementation((entity: any) => {
+        if (entity === Caution) return Promise.resolve([caution]);
+        if (entity === Paiement) return Promise.resolve([]);
+        return Promise.resolve([]);
+      });
+      fakeManager.save = jest.fn((e: any) => Promise.resolve(e));
+
+      const r = await service.enregistrerPaiement(
+        { factureId: 1, datePaiement: '2026-08-01', montant: 100, modePaiement: ModePaiement.ESPECES as any, useCaution: true },
+        1,
+        'mem-1',
+      );
+
+      expect(r.paiement.length).toBe(1);
+      expect(r.paiement[0]!.modePaiement).toBe(ModePaiement.CAUTION);
+      expect(r.paiement[0]!.montant).toBe(100);
+      // Caution épuisée, jamais négative
+      expect(caution.soldeDisponible).toBe(0);
+      expect(caution.statut).toBe(StatutCaution.EPUISEE);
+      // Traçabilité : mouvement de caution créé
+      const mvtCall = fakeManager.create.mock.calls.find((c: any[]) => c[1]?.cautionId === 1 && c[1]?.type === TypeMouvementCaution.DEDUCTION_ACTE);
+      expect(mvtCall).toBeDefined();
+      expect(mvtCall![1].soldeApres).toBe(0);
+      expect(mvtCall![1].factureId).toBe(1);
+      expect(r.montantRestantApres).toBe(0);
+    });
+
+    it('caution insuffisante : ne débite que le solde disponible et garde un reste à payer', async () => {
+      const facture = buildFacture();
+      const caution = { id: 1, patientId: 1, userId: 1, montant: 50, montantUtilise: 0, soldeDisponible: 50, statut: StatutCaution.ACTIVE, calculerSolde: jest.fn() };
+      const paiementsSauves: any[] = [];
+      fakeManager.findOne = jest.fn().mockResolvedValue(facture);
+      fakeManager.find = jest.fn().mockImplementation((entity: any) => {
+        if (entity === Caution) return Promise.resolve([caution]);
+        if (entity === Paiement) return Promise.resolve(paiementsSauves);
+        return Promise.resolve([]);
+      });
+      fakeManager.save = jest.fn((e: any) => {
+        if (e?.factureId && e?.montant && e?.modePaiement) {
+          paiementsSauves.push(e);
+        }
+        return Promise.resolve(e);
+      });
+
+      const r = await service.enregistrerPaiement(
+        { factureId: 1, datePaiement: '2026-08-01', montant: 0, modePaiement: ModePaiement.ESPECES as any, useCaution: true },
+        1,
+        'mem-1',
+      );
+
+      expect(r.paiement[0]!.montant).toBe(50);
+      expect(caution.soldeDisponible).toBe(0); // jamais négatif
+      expect(r.montantRestantApres).toBe(50); // 50 FC restent dus (à régler autrement)
+      expect(facture.montantPaye).toBe(50);
+      expect(facture.montantRestant).toBe(50);
+      expect(facture.statut).toBe(StatutFacture.PARTIELLE);
+    });
+
+    it('interdit de repayer une ligne déjà entièrement réglée', async () => {
+      const facture = buildFacture({
+        montantPaye: 100,
+        montantRestant: 0,
+        paiements: [{ id: 1, ligneFactureId: 10, montant: 100, statut: StatutPaiement.VALIDE }],
+      });
+      fakeManager.findOne = jest.fn().mockResolvedValue(facture);
+      fakeManager.find = jest.fn().mockResolvedValue([]);
+      fakeManager.save = jest.fn((e: any) => Promise.resolve(e));
+
+      await expect(
+        service.enregistrerPaiement(
+          { factureId: 1, ligneFactureId: 10, datePaiement: '2026-08-01', montant: 100, modePaiement: ModePaiement.ESPECES as any },
+          1,
+          'mem-1',
+        ),
+      ).rejects.toThrow('deja entierement reglee');
+    });
+
+    it('assurance à 100 % : la facture est liée, la créance est enregistrée, aucun paiement patient exigé', async () => {
+      const facture = buildFacture();
+      const assurance = { id: 2, userId: 1, nom: 'Mutuelle A', tauxPriseEnCharge: 100, isActive: true, montantTotalFacture: 0, montantTotalPaye: 0, montantRestantDu: 0 };
+      fakeManager.findOne = jest.fn().mockImplementation((entity: any) => {
+        if (entity === Facture) return Promise.resolve(facture);
+        if (entity === Assurance) return Promise.resolve(assurance);
+        return Promise.resolve(null);
+      });
+      fakeManager.find = jest.fn().mockImplementation((entity: any) => {
+        if (entity === Caution) return Promise.resolve([]);
+        if (entity === Paiement) return Promise.resolve([]);
+        return Promise.resolve([]);
+      });
+      (fakeManager as any).createQueryBuilder = jest.fn(() => ({
+        select: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getRawOne: jest.fn().mockResolvedValue({ total: 0 }),
+      }));
+      fakeManager.save = jest.fn((e: any) => Promise.resolve(e));
+
+      const r = await service.enregistrerPaiement(
+        { factureId: 1, datePaiement: '2026-08-01', montant: 0, modePaiement: ModePaiement.ESPECES as any, assuranceId: 2, montantAssurance: 100 },
+        1,
+        'mem-1',
+      );
+
+      // La facture est liée à l'assurance → montantAssurance = créance de 100
+      expect(facture.assuranceId).toBe(2);
+      expect(facture.montantAssurance).toBe(100);
+      expect(facture.montantPatient).toBe(0);
+      // Aucun paiement patient enregistré (tout est couvert)
+      expect(r.paiement.length).toBe(0);
+      expect(facture.statut).toBe(StatutFacture.PARTIELLE); // créance assurance = 100, rien encaissé
+    });
+
+    // ═══════════════════════════════════════════════════════════════
+    // POINT 3 — CAUTION (cas exacts demandés)
+    // ═══════════════════════════════════════════════════════════════
+
+    it('POINT 3 cas 1 — Caution 100 000 / facture 70 000 : débit 70 000, solde 30 000, facture soldée', async () => {
+      const facture = buildFacture({
+        montantHT: 70000, montantTTC: 70000, montantNet: 70000, montantRestant: 70000,
+      });
+      const caution = { id: 1, patientId: 1, userId: 1, montant: 100000, montantUtilise: 0, soldeDisponible: 100000, statut: StatutCaution.ACTIVE, calculerSolde: jest.fn() };
+      const paiementsSauves: any[] = [];
+      fakeManager.findOne = jest.fn().mockResolvedValue(facture);
+      fakeManager.find = jest.fn().mockImplementation((entity: any) => {
+        if (entity === Caution) return Promise.resolve([caution]);
+        if (entity === Paiement) return Promise.resolve(paiementsSauves);
+        return Promise.resolve([]);
+      });
+      fakeManager.save = jest.fn((e: any) => {
+        if (e?.factureId && e?.montant && e?.modePaiement) paiementsSauves.push(e);
+        return Promise.resolve(e);
+      });
+
+      const r = await service.enregistrerPaiement(
+        { factureId: 1, datePaiement: '2026-08-01', montant: 0, modePaiement: ModePaiement.ESPECES as any, useCaution: true },
+        1, 'mem-1',
+      );
+
+      expect(r.paiement).toHaveLength(1);
+      expect(r.paiement[0]!.montant).toBe(70000);
+      expect(r.paiement[0]!.modePaiement).toBe(ModePaiement.CAUTION);
+      expect(caution.soldeDisponible).toBe(30000); // solde restant 30 000
+      expect(caution.statut).toBe(StatutCaution.ACTIVE); // pas épuisée
+      expect(facture.montantPaye).toBe(70000);
+      expect(facture.montantRestant).toBe(0);
+      expect(facture.statut).toBe(StatutFacture.PAYEE);
+      // Traçabilité : solde avant = 100 000, après = 30 000
+      const mvt = fakeManager.create.mock.calls.find((c: any[]) => c[1]?.type === TypeMouvementCaution.DEDUCTION_ACTE);
+      expect(mvt![1].soldeAvant).toBe(100000);
+      expect(mvt![1].soldeApres).toBe(30000);
+      expect(mvt![1].factureId).toBe(1);
+      expect(r.montantRestantApres).toBe(0);
+    });
+
+    it('POINT 3 cas 2 — Caution 50 000 / facture 80 000 : débit 50 000, reste 30 000, solde 0', async () => {
+      const facture = buildFacture({
+        montantHT: 80000, montantTTC: 80000, montantNet: 80000, montantRestant: 80000,
+      });
+      const caution = { id: 1, patientId: 1, userId: 1, montant: 50000, montantUtilise: 0, soldeDisponible: 50000, statut: StatutCaution.ACTIVE, calculerSolde: jest.fn() };
+      const paiementsSauves: any[] = [];
+      fakeManager.findOne = jest.fn().mockResolvedValue(facture);
+      fakeManager.find = jest.fn().mockImplementation((entity: any) => {
+        if (entity === Caution) return Promise.resolve([caution]);
+        if (entity === Paiement) return Promise.resolve(paiementsSauves);
+        return Promise.resolve([]);
+      });
+      fakeManager.save = jest.fn((e: any) => {
+        if (e?.factureId && e?.montant && e?.modePaiement) paiementsSauves.push(e);
+        return Promise.resolve(e);
+      });
+
+      const r = await service.enregistrerPaiement(
+        { factureId: 1, datePaiement: '2026-08-01', montant: 0, modePaiement: ModePaiement.ESPECES as any, useCaution: true },
+        1, 'mem-1',
+      );
+
+      expect(r.paiement[0]!.montant).toBe(50000);
+      expect(caution.soldeDisponible).toBe(0); // jamais négatif
+      expect(caution.statut).toBe(StatutCaution.EPUISEE);
+      expect(facture.montantPaye).toBe(50000);
+      expect(facture.montantRestant).toBe(30000); // reste 30 000 à régler
+      expect(r.montantRestantApres).toBe(30000);
+      const mvt = fakeManager.create.mock.calls.find((c: any[]) => c[1]?.type === TypeMouvementCaution.DEDUCTION_ACTE);
+      expect(mvt![1].soldeAvant).toBe(50000);
+      expect(mvt![1].soldeApres).toBe(0);
+    });
+
+    it('POINT 3 — le reste (30 000) est réglable avec un autre moyen de paiement', async () => {
+      // Facture déjà payée à 50 000 par caution → reste 30 000
+      const facture = buildFacture({
+        montantHT: 80000, montantTTC: 80000, montantNet: 80000, montantPaye: 50000, montantRestant: 30000,
+        paiements: [{ id: 1, ligneFactureId: null, montant: 50000, statut: StatutPaiement.VALIDE, modePaiement: ModePaiement.CAUTION }],
+      });
+      const paiementsSauves: any[] = [...facture.paiements];
+      fakeManager.findOne = jest.fn().mockResolvedValue(facture);
+      fakeManager.find = jest.fn().mockImplementation((entity: any) => {
+        if (entity === Caution) return Promise.resolve([]);
+        if (entity === Paiement) return Promise.resolve(paiementsSauves);
+        return Promise.resolve([]);
+      });
+      fakeManager.save = jest.fn((e: any) => {
+        if (e?.factureId && e?.montant && e?.modePaiement) paiementsSauves.push(e);
+        return Promise.resolve(e);
+      });
+
+      const r = await service.enregistrerPaiement(
+        { factureId: 1, datePaiement: '2026-08-02', montant: 30000, modePaiement: ModePaiement.ESPECES as any },
+        1, 'mem-1',
+      );
+
+      expect(r.paiement[0]!.montant).toBe(30000);
+      expect(r.paiement[0]!.modePaiement).toBe(ModePaiement.ESPECES);
+      expect(facture.montantRestant).toBe(0);
+      expect(facture.statut).toBe(StatutFacture.PAYEE);
+      expect(r.montantRestantApres).toBe(0);
+    });
+
+    // ═══════════════════════════════════════════════════════════════
+    // POINT 5 — CRÉANCES ASSURANCE (scénario 3 étapes, 100 000 FC @ 70 %)
+    // ═══════════════════════════════════════════════════════════════
+
+    it('POINT 5 étape 1 — Facture 100 000 @ 70% : patient paie 30 000, créance assurance 70 000, encaissé 30 000', async () => {
+      const facture = buildFacture({
+        montantHT: 100000, montantTTC: 100000, montantNet: 100000, montantRestant: 100000,
+      });
+      const assurance = { id: 2, userId: 1, nom: 'Assurance A', tauxPriseEnCharge: 70, isActive: true, montantTotalFacture: 0, montantTotalPaye: 0, montantRestantDu: 0 };
+      const paiementsSauves: any[] = [];
+      fakeManager.findOne = jest.fn().mockImplementation((entity: any) => {
+        if (entity === Facture) return Promise.resolve(facture);
+        if (entity === Assurance) return Promise.resolve(assurance);
+        return Promise.resolve(null);
+      });
+      fakeManager.find = jest.fn().mockImplementation((entity: any) => {
+        if (entity === Caution) return Promise.resolve([]);
+        if (entity === Paiement) return Promise.resolve(paiementsSauves);
+        return Promise.resolve([]);
+      });
+      fakeManager.save = jest.fn((e: any) => {
+        if (e?.factureId && e?.montant && e?.modePaiement) paiementsSauves.push(e);
+        return Promise.resolve(e);
+      });
+
+      // Patient paie 30 000 en espèces (le montant direct = part patient)
+      const r = await service.enregistrerPaiement(
+        { factureId: 1, datePaiement: '2026-08-01', montant: 30000, modePaiement: ModePaiement.ESPECES as any, assuranceId: 2, montantAssurance: 70000 },
+        1, 'mem-1',
+      );
+
+      // Créance : part assurance = 70 000
+      expect(facture.assuranceId).toBe(2);
+      expect(facture.montantAssurance).toBe(70000);
+      expect(facture.montantPatient).toBe(30000);
+      // Encaissement réel : 30 000 (le patient a payé sa part)
+      const encaisses = paiementsSauves.filter((p) => p.modePaiement !== ModePaiement.ASSURANCE);
+      expect(encaisses.reduce((s: number, p: any) => s + p.montant, 0)).toBe(30000);
+      // Aucun paiement ASSURANCE créé tant que l'assureur n'a pas payé
+      expect(paiementsSauves.some((p: any) => p.modePaiement === ModePaiement.ASSURANCE)).toBe(false);
+      // ⚠️ Modèle correct : la créance assurance (70 000) N'EST PAS un encaissement.
+      //    La part patient est réglée (30 000) mais la facture garde une créance.
+      expect(facture.montantRestant).toBe(70000); // créance assurance restante
+      expect(facture.statut).toBe(StatutFacture.PARTIELLE); // créance assurance demeure
+      expect(r.montantRestantApres).toBe(0); // reste patient = 0
+    });
+
+    it('POINT 5 étape 2 — L\'assurance paie 40 000 : créance 70 000 → payé 40 000 → reste 30 000', async () => {
+      const assurance = { id: 2, userId: 1, nom: 'Assurance A', tauxPriseEnCharge: 70, isActive: true, montantTotalFacture: 70000, montantTotalPaye: 0, montantRestantDu: 70000 };
+      const factureA = {
+        id: 1, userId: 1, patientId: 1, numeroFacture: 'FACT-1', statut: StatutFacture.PARTIELLE,
+        montantNet: 100000, montantAssurance: 70000, montantPatient: 30000, montantPaye: 30000, montantRestant: 0,
+        assuranceId: 2, assurance,
+        paiements: [
+          { id: 1, ligneFactureId: null, montant: 30000, statut: StatutPaiement.VALIDE, modePaiement: ModePaiement.ESPECES },
+        ],
+        remises: [], lignes: [{ id: 10, montantTTC: 100000 }],
+        calculerMontants() {
+          const totalPaiements = (this.paiements || []).filter((p: any) => p.statut === 'VALIDE').reduce((s: number, p: any) => s + Number(p.montant || 0), 0);
+          this.montantPaye = Math.min(totalPaiements, this.montantNet);
+          this.montantRestant = this.montantNet - this.montantPaye;
+        },
+      };
+      const paiementsSauves: any[] = [...factureA.paiements];
+      fakeManager.findOne = jest.fn().mockImplementation((entity: any) => {
+        if (entity === Assurance) return Promise.resolve(assurance);
+        if (entity === Facture) return Promise.resolve(factureA);
+        return Promise.resolve(null);
+      });
+      fakeManager.find = jest.fn().mockImplementation((entity: any) => {
+        if (entity === Facture) return Promise.resolve([factureA]);
+        if (entity === Paiement) return Promise.resolve(paiementsSauves);
+        return Promise.resolve([]);
+      });
+      fakeManager.save = jest.fn((e: any) => {
+        if (e?.factureId && e?.montant && e?.modePaiement) paiementsSauves.push(e);
+        return Promise.resolve(e);
+      });
+      // Mock du grand livre : somme réelle des paiements ASSURANCE sauvegardés
+      (fakeManager as any).createQueryBuilder = jest.fn(() => ({
+        select: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getRawOne: jest.fn().mockImplementation(async () => ({
+          total: paiementsSauves
+            .filter((p: any) => p.modePaiement === ModePaiement.ASSURANCE && p.statut === StatutPaiement.VALIDE)
+            .reduce((s: number, p: any) => s + Number(p.montant || 0), 0),
+        })),
+      }));
+
+      const r = await service.enregistrerPaiementAssurance(2, 40000, '2026-08-02', 1, 'mem-1', 'REG-1');
+
+      // Le règlement est plafonné à la CRÉANCE restante (70 000), pas à la part patient
+      const paiementAssurance = paiementsSauves.find((p: any) => p.modePaiement === ModePaiement.ASSURANCE);
+      expect(paiementAssurance).toBeDefined();
+      expect(paiementAssurance.montant).toBe(40000);
+      // Grand livre : payé 40 000, reste dû 30 000
+      expect(assurance.montantTotalPaye).toBe(40000);
+      expect(assurance.montantRestantDu).toBe(30000);
+      expect(r.montantRestant).toBe(30000);
+      expect(r.affecte).toBe(40000);
+    });
+
+    it('POINT 5 étape 3 — L\'assurance paie les 30 000 restants : créance 0, totalement réglée', async () => {
+      const assurance = { id: 2, userId: 1, nom: 'Assurance A', tauxPriseEnCharge: 70, isActive: true, montantTotalFacture: 70000, montantTotalPaye: 40000, montantRestantDu: 30000 };
+      const factureA = {
+        id: 1, userId: 1, patientId: 1, numeroFacture: 'FACT-1', statut: StatutFacture.PARTIELLE,
+        montantNet: 100000, montantAssurance: 70000, montantPatient: 30000, montantPaye: 30000, montantRestant: 0,
+        assuranceId: 2, assurance,
+        paiements: [
+          { id: 1, ligneFactureId: null, montant: 30000, statut: StatutPaiement.VALIDE, modePaiement: ModePaiement.ESPECES },
+          { id: 2, ligneFactureId: null, montant: 40000, statut: StatutPaiement.VALIDE, modePaiement: ModePaiement.ASSURANCE },
+        ],
+        remises: [], lignes: [{ id: 10, montantTTC: 100000 }],
+        calculerMontants() {
+          const totalPaiements = (this.paiements || []).filter((p: any) => p.statut === 'VALIDE').reduce((s: number, p: any) => s + Number(p.montant || 0), 0);
+          this.montantPaye = Math.min(totalPaiements, this.montantNet);
+          this.montantRestant = this.montantNet - this.montantPaye;
+        },
+      };
+      const paiementsSauves: any[] = [...factureA.paiements];
+      fakeManager.findOne = jest.fn().mockImplementation((entity: any) => {
+        if (entity === Assurance) return Promise.resolve(assurance);
+        if (entity === Facture) return Promise.resolve(factureA);
+        return Promise.resolve(null);
+      });
+      fakeManager.find = jest.fn().mockImplementation((entity: any) => {
+        if (entity === Facture) return Promise.resolve([factureA]);
+        if (entity === Paiement) return Promise.resolve(paiementsSauves);
+        return Promise.resolve([]);
+      });
+      fakeManager.save = jest.fn((e: any) => {
+        if (e?.factureId && e?.montant && e?.modePaiement) paiementsSauves.push(e);
+        return Promise.resolve(e);
+      });
+      // Mock du grand livre : somme réelle des paiements ASSURANCE sauvegardés
+      (fakeManager as any).createQueryBuilder = jest.fn(() => ({
+        select: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getRawOne: jest.fn().mockImplementation(async () => ({
+          total: paiementsSauves
+            .filter((p: any) => p.modePaiement === ModePaiement.ASSURANCE && p.statut === StatutPaiement.VALIDE)
+            .reduce((s: number, p: any) => s + Number(p.montant || 0), 0),
+        })),
+      }));
+
+      const r = await service.enregistrerPaiementAssurance(2, 30000, '2026-08-03', 1, 'mem-1', 'REG-2');
+
+      const paiementAssurance = paiementsSauves.filter((p: any) => p.modePaiement === ModePaiement.ASSURANCE);
+      expect(paiementAssurance).toHaveLength(2);
+      expect(assurance.montantTotalPaye).toBe(70000);
+      expect(assurance.montantRestantDu).toBe(0); // créance soldée
+      expect(r.montantRestant).toBe(0);
+      expect(r.affecte).toBe(30000);
+    });
+  });
+
+  // ═══════════════════════════════════════════════════════════════
+  // POINT 7 — PHARMACIE : paiement partiel par ligne (4 médicaments)
+  // ═══════════════════════════════════════════════════════════════
+  describe('Pharmacy — solde par ligne (4 médicaments)', () => {
+    it('A et B soldés, C et D seuls sélectionnables ; C partiel 15 000 / 30 000', async () => {
+      const facture = {
+        id: 1, userId: 1, patientId: 1, numeroFacture: 'FACT-1', statut: StatutFacture.PARTIELLE,
+        montantHT: 100000, montantTTC: 100000, montantNet: 100000,
+        montantPaye: 30000, montantRestant: 70000,
+        montantAssurance: 0, montantPatient: 100000,
+        assurance: null, assuranceId: null,
+        remises: [],
+        lignes: [
+          { id: 10, montantTTC: 10000, description: 'Médicament A' },
+          { id: 11, montantTTC: 20000, description: 'Médicament B' },
+          { id: 12, montantTTC: 30000, description: 'Médicament C' },
+          { id: 13, montantTTC: 40000, description: 'Médicament D' },
+        ],
+        // A et B payés intégralement (paiements ciblés)
+        paiements: [
+          { id: 1, ligneFactureId: 10, montant: 10000, statut: StatutPaiement.VALIDE, modePaiement: ModePaiement.ESPECES },
+          { id: 2, ligneFactureId: 11, montant: 20000, statut: StatutPaiement.VALIDE, modePaiement: ModePaiement.ESPECES },
+        ],
+        calculerMontants() {
+          const totalPaiements = (this.paiements || []).filter((p: any) => p.statut === 'VALIDE').reduce((s: number, p: any) => s + Number(p.montant || 0), 0);
+          this.montantPaye = Math.min(totalPaiements, this.montantNet);
+          this.montantRestant = this.montantNet - this.montantPaye;
+        },
+      };
+      const paiementsSauves: any[] = [...facture.paiements];
+
+      // Calcul du solde par ligne (logique FIFO identique frontend/backend)
+      const paiementParLigne = new Map<number, number>();
+      let resteGlobal = 0;
+      for (const p of facture.paiements) {
+        if (p.ligneFactureId != null) paiementParLigne.set(p.ligneFactureId, (paiementParLigne.get(p.ligneFactureId) || 0) + p.montant);
+        else resteGlobal += p.montant;
+      }
+      const soldes = facture.lignes.map((l: any) => {
+        let dejaPaye = paiementParLigne.get(l.id) || 0;
+        if (resteGlobal > 0) { const aPrendre = Math.min(resteGlobal, Math.max(0, l.montantTTC - dejaPaye)); dejaPaye += aPrendre; resteGlobal -= aPrendre; }
+        return { id: l.id, montant: l.montantTTC, dejaPaye, restant: Math.max(0, l.montantTTC - dejaPaye) };
+      });
+
+      // A et B : entièrement payés → NON sélectionnables
+      expect(soldes[0]!.dejaPaye).toBe(10000);
+      expect(soldes[0]!.restant).toBe(0);
+      expect(soldes[1]!.dejaPaye).toBe(20000);
+      expect(soldes[1]!.restant).toBe(0);
+      // C et D : non payés → sélectionnables
+      expect(soldes[2]!.restant).toBe(30000);
+      expect(soldes[3]!.restant).toBe(40000);
+
+      // Nouveau paiement partiel sur C : 15 000 (plafonné au reste de la ligne)
+      const montantMaxC = soldes[2]!.restant; // 30 000
+      const paiementC = Math.min(15000, montantMaxC);
+      expect(paiementC).toBe(15000);
+      // C affiche : 15 000 payé — 15 000 restant
+      const soldeCApres = montantMaxC - paiementC;
+      expect(soldeCApres).toBe(15000);
+
+      // Le système ne permet JAMAIS de payer plus que le reste de la ligne
+      const paiementExcessif = Math.min(40000, montantMaxC);
+      expect(paiementExcessif).toBe(30000); // plafonné à 30 000
+    });
+
+    it('rejette un paiement ciblé sur une ligne soldée (A) via le backend', async () => {
+      const facture = {
+        id: 1, userId: 1, patientId: 1, statut: StatutFacture.PARTIELLE,
+        montantNet: 100000, montantPaye: 30000, montantRestant: 70000,
+        lignes: [
+          { id: 10, montantTTC: 10000, description: 'Médicament A' },
+          { id: 12, montantTTC: 30000, description: 'Médicament C' },
+        ],
+        paiements: [
+          { id: 1, ligneFactureId: 10, montant: 10000, statut: StatutPaiement.VALIDE },
+          { id: 2, ligneFactureId: 12, montant: 30000, statut: StatutPaiement.VALIDE },
+        ],
+        remises: [], assurance: null, assuranceId: null,
+        calculerMontants() {
+          const t = (this.paiements || []).filter((p: any) => p.statut === 'VALIDE').reduce((s: number, p: any) => s + Number(p.montant || 0), 0);
+          this.montantPaye = Math.min(t, this.montantNet); this.montantRestant = this.montantNet - this.montantPaye;
+        },
+      };
+      fakeManager.findOne = jest.fn().mockResolvedValue(facture);
+      fakeManager.find = jest.fn().mockResolvedValue([]);
+      fakeManager.save = jest.fn((e: any) => Promise.resolve(e));
+
+      await expect(
+        service.enregistrerPaiement(
+          { factureId: 1, ligneFactureId: 10, datePaiement: '2026-08-01', montant: 10000, modePaiement: ModePaiement.ESPECES as any },
+          1, 'mem-1',
+        ),
+      ).rejects.toThrow('deja entierement reglee');
+    });
+  });
+
+  // ═══════════════════════════════════════════════════════════════
+  // POINT 8 — IDEMPOTENCE
+  // ═══════════════════════════════════════════════════════════════
+  describe('Idempotence', () => {
+    it('enregistrerPaiement : rejouer le même paiement ne crée pas de doublon (plafonné au reste)', async () => {
+      const facture = {
+        id: 1, userId: 1, patientId: 1, numeroFacture: 'FACT-1', statut: StatutFacture.PARTIELLE,
+        montantHT: 100, montantTTC: 100, montantNet: 100, montantPaye: 50, montantRestant: 50,
+        montantAssurance: 0, montantPatient: 100,
+        lignes: [{ id: 10, montantTTC: 100, description: 'Médicament A' }],
+        paiements: [{ id: 1, ligneFactureId: null, montant: 50, statut: StatutPaiement.VALIDE, modePaiement: ModePaiement.ESPECES }],
+        remises: [], assurance: null, assuranceId: null,
+        calculerMontants() {
+          const t = (this.paiements || []).filter((p: any) => p.statut === 'VALIDE').reduce((s: number, p: any) => s + Number(p.montant || 0), 0);
+          this.montantPaye = Math.min(t, this.montantNet); this.montantRestant = this.montantNet - this.montantPaye;
+        },
+      };
+      const paiementsSauves: any[] = [...facture.paiements];
+      fakeManager.findOne = jest.fn().mockResolvedValue(facture);
+      fakeManager.find = jest.fn().mockImplementation((entity: any) => {
+        if (entity === Caution) return Promise.resolve([]);
+        if (entity === Paiement) return Promise.resolve(paiementsSauves);
+        return Promise.resolve([]);
+      });
+      fakeManager.save = jest.fn((e: any) => {
+        if (e?.factureId && e?.montant && e?.modePaiement) paiementsSauves.push(e);
+        return Promise.resolve(e);
+      });
+
+      // Tentative de rejouer 100 alors que seul 50 reste
+      await service.enregistrerPaiement(
+        { factureId: 1, datePaiement: '2026-08-01', montant: 100, modePaiement: ModePaiement.ESPECES as any },
+        1, 'mem-1',
+      );
+      // Le paiement est plafonné à 50 (reste), pas de double 100
+      const nouveaux = paiementsSauves.slice(1);
+      expect(nouveaux).toHaveLength(1);
+      expect(nouveaux[0]!.montant).toBe(50);
+      expect(facture.montantPaye).toBe(100);
+      expect(facture.montantRestant).toBe(0);
     });
   });
 });

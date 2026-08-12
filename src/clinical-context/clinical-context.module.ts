@@ -17,12 +17,14 @@ import { LegacyCompatibilityService } from '../staff/services/legacy-compatibili
 import { User } from '../user/user.entity';
 import { PatientClinicalContextController } from './controllers/patient-clinical-context.controller';
 import { ClinicalContextAdminController } from './controllers/clinical-context-admin.controller';
+import { FeatureFlagsController } from './controllers/feature-flags.controller';
 import { ClinicalObservation } from './entities/clinical-observation.entity';
 import { EncounterContextSnapshot } from './entities/encounter-context-snapshot.entity';
 import { PatientClinicalFact } from './entities/patient-clinical-fact.entity';
 import { ClinicalContextIntegrityMonitor } from './integrity/clinical-context-integrity.monitor';
 import { ClinicalContextCacheRepository } from './repositories/clinical-context-cache.repository';
 import { ClinicalAlertService } from './services/clinical-alert.service';
+import { FeatureFlagsService } from './services/feature-flags.service';
 import { ClinicalContextShadowWriteService } from './services/clinical-context-shadow-write.service';
 import { ClinicalObservationService } from './services/clinical-observation.service';
 import { ClinicalTerminologyService } from './services/clinical-terminology.service';
@@ -62,9 +64,11 @@ import { ClinicalContextWebSocketGateway } from './gateways/clinical-context-web
   controllers: [
     PatientClinicalContextController,
     ClinicalContextAdminController,
+    FeatureFlagsController,
   ],
   providers: [
     LegacyCompatibilityService,
+    FeatureFlagsService,
     ClinicalContextCacheRepository,
     ClinicalTerminologyService,
     ClinicalAlertService,

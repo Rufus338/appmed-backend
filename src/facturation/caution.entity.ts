@@ -150,6 +150,10 @@ export class MouvementCaution {
   @Column({ type: 'decimal', precision: 12, scale: 2 })
   montant!: number;
 
+  // ✅ Solde disponible AVANT le mouvement (traçabilité complète — jamais négatif)
+  @Column({ name: 'solde_avant', type: 'decimal', precision: 12, scale: 2, nullable: true })
+  soldeAvant?: number;
+
   @Column({ type: 'decimal', precision: 12, scale: 2, default: 0 })
   soldeApres!: number;
 
@@ -165,6 +169,11 @@ export class MouvementCaution {
 
   @Column({ name: 'effectue_par_membership_id', type: 'uuid', nullable: true })
   effectueParMembershipId?: string;
+
+  // Relation vers le staff qui a effectué le mouvement (traçabilité)
+  @ManyToOne(() => StaffMembership, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'effectue_par_membership_id' })
+  effectueParMembership?: StaffMembership;
 
   @Column({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
   dateMouvement!: Date;

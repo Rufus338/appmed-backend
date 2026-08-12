@@ -44,6 +44,27 @@ export enum TypeFacture {
   MIXTE = 'MIXTE',
 }
 
+/**
+ * Source de revenu / activité de facturation.
+ *
+ * ⚠️ DISTINCTION : un « département » est administratif (Médecine interne, Pédiatrie…)
+ * tandis que la « source de revenu » est l'activité qui a réellement généré la facture
+ * (Consultation, Pharmacie, Laboratoire…). Le CA est agrégé par SOURCE DE REVENU.
+ *
+ * L'attribution est AUTOMATIQUE à la génération de la facture (jamais saisie manuellement).
+ */
+export enum SourceRevenu {
+  CONSULTATION = 'CONSULTATION',
+  PHARMACIE = 'PHARMACIE',
+  LABORATOIRE = 'LABORATOIRE',
+  IMAGERIE = 'IMAGERIE',
+  HOSPITALISATION = 'HOSPITALISATION',
+  SOINS_INFIRMIERS = 'SOINS_INFIRMIERS',
+  ACTES_CHIRURGICAUX = 'ACTES_CHIRURGICAUX',
+  URGENCES = 'URGENCES',
+  AUTRE = 'AUTRE',
+}
+
 @Entity('facture')
 @Unique('UQ_facture_numero', ['user', 'numeroFacture'])
 @Index('IDX_facture_user', ['user'])
@@ -190,6 +211,10 @@ export class Facture {
     default: TypeFacture.CONSULTATION,
   })
   type!: TypeFacture;
+
+  // ✅ Source de revenu (activité) — attribuée automatiquement à la génération
+  @Column({ name: 'source_revenu', type: 'varchar', length: 30, nullable: true })
+  sourceRevenu?: SourceRevenu;
 
   // ✅ Devise de la facture
   @Column({ type: 'varchar', length: 10, default: 'FC' })

@@ -10,7 +10,16 @@ import { Patient } from '../patient/patient.entity';
 import { User } from '../user/user.entity'; // Structure (hôpital)
 import { Consultation } from '../consultation/consultation.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
-import { CategorieActe } from './catalogue-acte.entity';
+// ⚠️ Ne PAS importer CategorieActe ici : il y a un cycle d'import
+// (catalogue_acte → user → ... → acte_chirurgical) qui rend l'enum `undefined`
+// au moment de l'évaluation des décorateurs TypeORM. On utilise une string.
+export type CategorieActeType =
+  | 'CHIRURGIE'
+  | 'OBSTETRIQUE'
+  | 'GYNECOLOGIE'
+  | 'NEONATOLOGIE'
+  | 'MECANIQUE'
+  | 'AUTRE';
 
 /**
  * Statut d'un acte médico-chirurgical (cycle du bloc opératoire).
@@ -51,8 +60,8 @@ export class ActeChirurgical {
   // ============ NOUVEAU : CYCLE & CATALOGUE ============
 
   /** Famille médicale : CHIRURGIE, OBSTETRIQUE, GYNECOLOGIE, NEONATOLOGIE, MECANIQUE, AUTRE */
-  @Column({ type: 'varchar', length: 50, default: CategorieActe.CHIRURGIE })
-  categorie!: CategorieActe;
+  @Column({ type: 'varchar', length: 50, default: 'CHIRURGIE' })
+  categorie!: CategorieActeType;
 
   /** Statut du cycle : PROGRAMME → PREPARATION → REALISE → TERMINE / ANNULE */
   @Column({ type: 'varchar', length: 50, default: StatutActe.PROGRAMME })

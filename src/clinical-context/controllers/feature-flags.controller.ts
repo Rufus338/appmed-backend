@@ -21,7 +21,7 @@ import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
  * - Mobile Hive: Cache with 5-minute TTL + WebSocket invalidation
  * - Fallback: Use stale cache if network unavailable
  */
-@Controller('api/feature-flags')
+@Controller('feature-flags')
 @ApiTags('Feature Flags')
 @UseGuards(JwtAuthGuard)
 export class FeatureFlagsController {

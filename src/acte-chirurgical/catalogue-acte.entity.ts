@@ -55,7 +55,7 @@ export class CatalogueActe {
   prix!: number;
 
   /** Durée estimée de l'intervention (minutes) */
-  @Column({ type: 'int', nullable: true })
+  @Column({ type: 'int', nullable: true, name: 'dureeestimee' })
   dureeEstimee?: number;
 
   /** Préparation requise (bilan pré-op, jeûne...) */
@@ -63,7 +63,7 @@ export class CatalogueActe {
   preparation?: string;
 
   /** Type d'anesthésie usuel (optionnel) */
-  @Column({ type: 'varchar', length: 100, nullable: true })
+  @Column({ type: 'varchar', length: 100, nullable: true, name: 'typeanesthesie' })
   typeAnesthesie?: string;
 
   /** Notes / spécificités de l'acte */
@@ -71,13 +71,13 @@ export class CatalogueActe {
   notes?: string;
 
   /** Indique si l'acte nécessite une salle de bloc */
-  @Column({ type: 'boolean', default: true })
+  @Column({ type: 'boolean', default: true, name: 'blocoperatoire' })
   blocOperatoire!: boolean;
 
   @Column({ type: 'boolean', default: true })
   disponible!: boolean;
 
-  @Column({ type: 'boolean', default: true })
+  @Column({ type: 'boolean', default: true, name: 'isactive' })
   isActive!: boolean;
 
   /** Structure propriétaire : NULL = catalogue global (partagé) */
