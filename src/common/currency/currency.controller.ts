@@ -15,7 +15,6 @@ import {
 import { CurrencyService } from './currency.service';
 import { RequiredRoles } from '../../security/guards/role-based.guard';
 import { UseStaffGuards } from '../../staff/decorators/use-staff-guards.decorator';
-import { AllowPublic } from '../../security/decorators/allow-public.decorator';
 import { GetMembership } from '../../staff/decorators/get-membership.decorator';
 import { StaffMembership } from '../../staff/entities/staff-membership.entity';
 import {
@@ -38,7 +37,6 @@ export class CurrencyController {
   ) {}
 
   @Get('rates')
-  @AllowPublic()
   @ApiOperation({ summary: 'Obtenir les taux de change' })
   @ApiResponse({ status: 200, description: 'Taux de change disponibles' })
   async getAllRates(@GetMembership() membership?: StaffMembership) {

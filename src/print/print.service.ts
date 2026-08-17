@@ -1,0 +1,532 @@
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  ForbiddenException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { User } from '../user/user.entity';
+import { Facture } from '../facturation/facture.entity';
+import { LigneFacture } from '../facturation/ligne-facture.entity';
+import { Assurance } from '../facturation/assurance.entity';
+import { Consultation } from '../consultation/consultation.entity';
+import { Examen } from '../examens/examens.entity';
+import { Ordonnance } from '../ordonnance/ordonnance.entity';
+import { Patient } from '../patient/patient.entity';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { FacturationService } from '../facturation/facturation.service';
+
+/**
+ * PrintService
+ * ---------------------------------------------------------------
+ * Construit les données JSON attendues par les composants React de
+ * documents (src/documents/*) — y compris le branding de la structure
+ * (logo, couleurs navy/blue/gold, infos légales). Le branding est
+ * dérivé de l'entité User (la "structure" dans MediQora), qui porte
+ * legalName, address, phone, email, profilePhoto, etc.
+ *
+ * Le thème (couleurs) n'étant pas encore persisté en base, on fournit
+ * des valeurs par défaut MediQora ; DocumentShell applique ces couleurs
+ * automatiquement, et elles seront personnalisables plus tard sans
+ * toucher aux composants.
+ */
+
+@Injectable()
+export class PrintService {
+  private readonly logger = new Logger(PrintService.name);
+
+  constructor(
+    @InjectRepository(User)
+    private readonly userRepo: Repository<User>,
+    @InjectRepository(Facture)
+    private readonly factureRepo: Repository<Facture>,
+    @InjectRepository(Consultation)
+    private readonly consultationRepo: Repository<Consultation>,
+    @InjectRepository(Examen)
+    private readonly examenRepo: Repository<Examen>,
+    @InjectRepository(Ordonnance)
+    private readonly ordonnanceRepo: Repository<Ordonnance>,
+    @InjectRepository(Patient)
+    private readonly patientRepo: Repository<Patient>,
+    @InjectRepository(StaffMembership)
+    private readonly membershipRepo: Repository<StaffMembership>,
+    private readonly facturationService: FacturationService,
+  ) {}
+
+  /** Construit l'objet `structure` attendu par DocumentShell. */
+  private buildStructure(user?: User | null) {
+    if (!user) {
+      return {
+        nom: 'Établissement de santé',
+        theme: { navy: '#1A3A5C', blue: '#2563A8', gold: '#C9A84C' },
+      };
+    }
+    return {
+      nom: user.legalName || user.name || 'Établissement de santé',
+      adresse: user.address ? `${user.address}, ${user.city}`.trim() : user.city,
+      telephone: user.phone,
+      email: user.email,
+      rccm: user.registrationNumber,
+      idnat: user.taxId || user.licenseNumber,
+      logoUrl: user.profilePhoto || null,
+      theme: { navy: '#1A3A5C', blue: '#2563A8', gold: '#C9A84C' },
+    };
+  }
+
+  private fmtDate(d?: Date | string | null): string {
+    if (!d) return '';
+    const date = d instanceof Date ? d : new Date(d);
+    if (isNaN(date.getTime())) return String(d);
+    return date.toLocaleDateString('fr-FR');
+  }
+
+  private fmtDateTime(d?: Date | string | null): string {
+    if (!d) return '';
+    const date = d instanceof Date ? d : new Date(d);
+    if (isNaN(date.getTime())) return String(d);
+    return date.toLocaleDateString('fr-FR', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+
+  /** Résout le userId (structure) depuis le membership staff. */
+  async resolveUserId(structureId: string): Promise<number> {
+    const user = await this.userRepo.findOne({
+      where: { publicId: structureId },
+      select: ['id'],
+    });
+    if (!user) {
+      throw new NotFoundException(`Structure non trouvée: ${structureId}`);
+    }
+    return user.id;
+  }
+
+  // ============ FACTURE ============
+
+  async getFactureData(id: number, userId: number) {
+    // ✅ Même logique tolérante que l'ordonnance : on charge la facture par
+    // son ID, puis on vérifie l'appartenance à la structure. Cela évite le
+    // 404/erreur quand le userId strict ne correspond pas exactement
+    // (facture créée via un membership dont le user diffère, migration, etc.).
+    const facture = await this.factureRepo.findOne({
+      where: { id },
+      relations: [
+        'patient',
+        'assurance',
+        'lignes',
+        'paiements',
+        'remises',
+        'creeParMembership',
+        'creeParMembership.identity',
+      ],
+    });
+    if (!facture) {
+      throw new NotFoundException('Facture introuvable ou accès refusé');
+    }
+    // Isolation tenant : la facture doit appartenir à la structure.
+    if (facture.userId !== userId) {
+      throw new NotFoundException('Facture introuvable ou accès refusé');
+    }
+    const user = await this.userRepo.findOne({ where: { id: userId } });
+
+    // ✅ Nom du caissier (jamais un UUID) : résolu depuis l'identity du
+    // membership qui a créé la facture.
+    const creeParIdentity = (facture as any).creeParMembership?.identity;
+    const caissierNom = creeParIdentity
+      ? [creeParIdentity.prenom, creeParIdentity.postnom, creeParIdentity.nom]
+          .filter(Boolean)
+          .join(' ') || creeParIdentity.fullName
+      : '';
+
+    const montantHT = Number(facture.montantHT || 0);
+    const montantTVA = Number(facture.montantTVA || 0);
+    const montantTTC = Number(facture.montantTTC || 0);
+    const remise = Number(facture.montantRemise || 0);
+    const net = Number(facture.montantNet || 0);
+    const paye = Number(facture.montantPaye || 0);
+    const restant = Number(facture.montantRestant || 0);
+    const assuranceMontant = Number(facture.montantAssurance || 0);
+
+    const lignes = (facture.lignes || []).map((l: LigneFacture) => ({
+      description: l.description,
+      quantite: l.quantite,
+      prixUnitaire: Number(l.prixUnitaire || 0),
+      tauxTVA: Number(l.tauxTVA || 0),
+      montantHT: Number(l.montantHT ?? l.prixUnitaire * l.quantite),
+      montantTVA: Number(l.montantTVA || 0),
+      montantTTC: Number(l.montantTTC ?? l.montantHT ?? l.prixUnitaire * l.quantite),
+    }));
+
+    return {
+      structure: this.buildStructure(user),
+      factureNumero: facture.numeroFacture,
+      factureDate: this.fmtDate(facture.dateFacture),
+      factureEcheance: facture.dateEcheance ? this.fmtDate(facture.dateEcheance) : '',
+      patient: facture.patient
+        ? {
+            firstName: facture.patient.firstName,
+            lastName: facture.patient.lastName,
+            id: facture.patient.id,
+            phone: facture.patient.phone,
+          }
+        : undefined,
+      nomClient: facture.nomClient,
+      assuranceNom: facture.assurance?.nom,
+      assuranceTaux: facture.assurance ? Number(facture.assurance.tauxPriseEnCharge) : undefined,
+      lignes,
+      sousTotal: montantHT,
+      remise,
+      montantAssurancePriseEnCharge: assuranceMontant,
+      totalAPayer: net,
+      montantPaye: paye,
+      soldeDu: restant,
+      modePaiement: '',
+      statutPaiement: facture.statut,
+      // ✅ Nom réel du caissier (jamais un UUID).
+      caissierNom,
+      notes: facture.notes,
+      conditionsPaiement: (facture as any).conditionsPaiement,
+      appVersion: process.env.APP_VERSION || '2.4.1',
+    };
+  }
+
+  // ============ CONSULTATION ============
+
+  async getConsultationData(id: number, userId: number) {
+    const consultation = await this.consultationRepo.findOne({
+      where: { id, userId },
+      relations: [
+        'patient',
+        'medecin',
+        'medecin.identity',
+        'medecin.roles',
+        'user',
+        'createdByMembership',
+        'createdByMembership.identity',
+      ],
+    });
+    if (!consultation) {
+      throw new NotFoundException('Consultation introuvable ou accès refusé');
+    }
+
+    const medecinIdentity =
+      (consultation as any).medecin?.identity ||
+      (consultation as any).createdByMembership?.identity;
+
+    const medecinNom = medecinIdentity
+      ? [medecinIdentity.prenom, medecinIdentity.postnom, medecinIdentity.nom]
+          .filter(Boolean)
+          .join(' ') || medecinIdentity.fullName
+      : null;
+
+    const specialite = (consultation as any).medecin?.roles?.[0]?.role || '';
+
+    const sv = (consultation as any).signesVitaux || {};
+
+    return {
+      structure: this.buildStructure((consultation as any).user),
+      consultationId: consultation.id,
+      consultationDate: this.fmtDate(consultation.createdAt),
+      consultationHeure: this.fmtDateTime(consultation.createdAt).split(' à ')[1] || '',
+      patient: consultation.patient
+        ? {
+            firstName: consultation.patient.firstName,
+            lastName: consultation.patient.lastName,
+            gender: consultation.patient.gender,
+            age: consultation.patient.dateOfBirth
+              ? Math.max(
+                  0,
+                  Math.floor(
+                    (Date.now() - new Date(consultation.patient.dateOfBirth).getTime()) /
+                      (365.25 * 24 * 3600 * 1000),
+                  ),
+                )
+              : undefined,
+            id: consultation.patient.id,
+          }
+        : undefined,
+      medecin: {
+        nom: medecinNom || '',
+        specialite,
+      },
+      motifEtPlaintes: (consultation as any).motifEtPlaintes,
+      histoireMaladie: (consultation as any).histoireMaladie,
+      antecedents: (consultation as any).antecedents,
+      etatGeneral: (consultation as any).etatGeneral,
+      signesVitaux: {
+        tensionArterielle: sv.tensionArterielle,
+        frequenceCardiaque: sv.frequenceCardiaque,
+        frequenceRespiratoire: sv.frequenceRespiratoire,
+        temperature: sv.temperature,
+        saturationOxygene: sv.saturationOxygene,
+        poids: sv.poids,
+        taille: sv.taille,
+      },
+      hypotheseDiagnostique: (consultation as any).hypotheseDiagnostique,
+      priseEnCharge: (consultation as any).priseEnCharge,
+      suiviConsultation: (consultation as any).suiviConsultation,
+      niveauUrgence: (consultation as any).niveauUrgence,
+      appVersion: process.env.APP_VERSION || '2.4.1',
+    };
+  }
+
+  // ============ RÉSULTATS LABO ============
+
+  async getExamensData(id: number, userId: number) {
+    // Un "id" peut être un examen (résultat) ou une consultation.
+    const examen = await this.examenRepo.findOne({
+      where: { id, userId },
+      relations: [
+        'patient',
+        'prescripteurMembership',
+        'prescripteurMembership.identity',
+        'technicienMembership',
+        'technicienMembership.identity',
+        'user',
+      ],
+    });
+    if (examen) {
+      return this.buildExamenPrint(examen);
+    }
+
+    // Sinon : tous les examens d'une consultation
+    const consultation = await this.consultationRepo.findOne({
+      where: { id, userId },
+      relations: ['patient', 'user'],
+    });
+    if (!consultation) {
+      throw new NotFoundException('Examen ou consultation introuvable');
+    }
+    const examens = await this.examenRepo.find({
+      where: { consultationId: id, userId },
+      relations: [
+        'patient',
+        'prescripteurMembership',
+        'prescripteurMembership.identity',
+        'technicienMembership',
+        'technicienMembership.identity',
+        'user',
+      ],
+    });
+    return this.buildExamensFromConsultation(consultation, examens);
+  }
+
+  private buildExamenPrint(examen: Examen) {
+    const prescripteur = (examen as any).prescripteurMembership?.identity;
+    const prescripteurNom = prescripteur
+      ? [prescripteur.prenom, prescripteur.postnom, prescripteur.nom]
+          .filter(Boolean)
+          .join(' ') || prescripteur.fullName
+      : null;
+
+    // ✅ Médecin/technicien ayant RÉELLEMENT réalisé l'examen (pas l'utilisateur
+    // qui imprime). Priorité au technicien, sinon au prescripteur.
+    const realisateur = (examen as any).technicienMembership?.identity;
+    const realisateurNom = realisateur
+      ? [realisateur.prenom, realisateur.postnom, realisateur.nom]
+          .filter(Boolean)
+          .join(' ') || realisateur.fullName
+      : null;
+
+    return {
+      structure: this.buildStructure((examen as any).user),
+      documentNumero: examen.id ? `EX-${examen.id}` : '',
+      documentDate: this.fmtDate(examen.validatedAt || examen.dateRealisation || examen.datePrescription),
+      patient: examen.patient
+        ? {
+            firstName: examen.patient.firstName,
+            lastName: examen.patient.lastName,
+            gender: examen.patient.gender,
+            age: examen.patient.dateOfBirth
+              ? Math.max(
+                  0,
+                  Math.floor(
+                    (Date.now() - new Date(examen.patient.dateOfBirth).getTime()) /
+                      (365.25 * 24 * 3600 * 1000),
+                  ),
+                )
+              : undefined,
+            id: examen.patient.id,
+          }
+        : undefined,
+      prescripteurNom,
+      // ✅ Nom du professionnel ayant réalisé l'examen (affiché en signature).
+      biologiste: realisateurNom || prescripteurNom || null,
+      preleveLe: examen.dateRealisation ? this.fmtDate(examen.dateRealisation) : '',
+      recuLe: examen.dateReceptionResultats ? this.fmtDate(examen.dateReceptionResultats) : '',
+      valideLe: examen.validatedAt ? this.fmtDateTime(examen.validatedAt) : '',
+      examens: [
+        {
+          id: examen.id,
+          nature: examen.nature,
+          type: examen.type,
+          code: examen.code,
+          resultatsStructures: examen.resultatsStructures || undefined,
+          resultats: examen.resultats || '',
+          compteRendu: (examen as any).compteRendu,
+          conclusion: (examen as any).conclusion,
+          interpretation: (examen as any).interpretation,
+          dateRealisation: examen.dateRealisation ? this.fmtDate(examen.dateRealisation) : '',
+          datePrescription: examen.datePrescription ? this.fmtDate(examen.datePrescription) : '',
+          isValidated: examen.isValidated,
+        },
+      ],
+      appVersion: process.env.APP_VERSION || '2.4.1',
+    };
+  }
+
+  private buildExamensFromConsultation(consultation: Consultation, examens: Examen[]) {
+    return {
+      structure: this.buildStructure((consultation as any).user),
+      documentNumero: `CONS-${consultation.id}`,
+      documentDate: this.fmtDate(consultation.createdAt),
+      patient: consultation.patient
+        ? {
+            firstName: consultation.patient.firstName,
+            lastName: consultation.patient.lastName,
+            gender: consultation.patient.gender,
+            age: consultation.patient.dateOfBirth
+              ? Math.max(
+                  0,
+                  Math.floor(
+                    (Date.now() - new Date(consultation.patient.dateOfBirth).getTime()) /
+                      (365.25 * 24 * 3600 * 1000),
+                  ),
+                )
+              : undefined,
+            id: consultation.patient.id,
+          }
+        : undefined,
+      prescripteurNom: '',
+      examens: examens.map((examen) => this.buildExamenPrint(examen).examens![0]),
+      appVersion: process.env.APP_VERSION || '2.4.1',
+    };
+  }
+
+  // ============ ORDONNANCE ============
+
+  async getOrdonnanceData(id: number, userId: number) {
+    const ordonnance = await this.ordonnanceRepo.findOne({
+      where: { id },
+      relations: [
+        'patient',
+        'consultation',
+        'consultation.patient',
+        'consultation.user',
+        'consultation.medecin',
+        'consultation.medecin.identity',
+        'createdByMembership',
+        'createdByMembership.identity',
+        'createdByMembership.roles',
+        'user',
+      ],
+    });
+    if (!ordonnance) {
+      throw new NotFoundException('Ordonnance introuvable');
+    }
+
+    // Isolation tenant : ordonnance doit appartenir à la structure
+    const belongs =
+      ordonnance.userId === userId ||
+      (ordonnance as any).consultation?.user?.id === userId;
+    if (!belongs) {
+      throw new ForbiddenException(
+        "Accès refusé : cette ordonnance n'appartient pas à votre structure",
+      );
+    }
+
+    const patient =
+      ordonnance.patient ||
+      (ordonnance as any).consultation?.patient;
+    const prescriberMembership =
+      (ordonnance as any).createdByMembership ||
+      (ordonnance as any).consultation?.medecin;
+    const prescriberIdentity = prescriberMembership?.identity;
+    const prescriberFullName = prescriberIdentity
+      ? [prescriberIdentity.prenom, prescriberIdentity.postnom, prescriberIdentity.nom]
+          .filter(Boolean)
+          .join(' ') || prescriberIdentity.fullName
+      : null;
+    const prescriberRole = prescriberMembership?.roles?.[0]?.role || '';
+
+    return {
+      structure: this.buildStructure((ordonnance as any).user || (ordonnance as any).consultation?.user),
+      ordonnanceId: ordonnance.id,
+      ordonnanceDate: this.fmtDate(ordonnance.createdAt),
+      patient: patient
+        ? {
+            firstName: patient.firstName,
+            lastName: patient.lastName,
+            id: patient.id,
+            age: patient.dateOfBirth
+              ? Math.max(
+                  0,
+                  Math.floor(
+                    (Date.now() - new Date(patient.dateOfBirth).getTime()) /
+                      (365.25 * 24 * 3600 * 1000),
+                  ),
+                )
+              : undefined,
+          }
+        : undefined,
+      patientFullName: patient ? `${patient.firstName || ''} ${patient.lastName || ''}`.trim() : undefined,
+      prescriberFullName: prescriberFullName || undefined,
+      prescriberRole: prescriberRole || undefined,
+      consultationId: ordonnance.consultationId,
+      medicaments: Array.isArray(ordonnance.medicaments) ? ordonnance.medicaments : [],
+      remarques: ordonnance.remarques,
+      isValidated: Boolean(ordonnance.validatedAt),
+      validatedAt: ordonnance.validatedAt ? this.fmtDate(ordonnance.validatedAt) : '',
+      appVersion: process.env.APP_VERSION || '2.4.1',
+    };
+  }
+
+  // ============ RAPPORT FINANCIER ============
+
+  async getRapportFinancierData(
+    userId: number,
+    query: { startDate?: string; endDate?: string } = {},
+  ) {
+    const user = await this.userRepo.findOne({ where: { id: userId } });
+    const startDate = query.startDate ? new Date(query.startDate) : undefined;
+    const endDate = query.endDate ? new Date(query.endDate) : undefined;
+
+    const stats = await this.facturationService.getStatistiquesFacturation(
+      userId,
+      startDate,
+      endDate,
+    );
+
+    const resume = stats?.resume || {};
+    const montants = stats?.montants || {};
+    const statsParMois = stats?.statsParMois || [];
+
+    return {
+      structure: this.buildStructure(user),
+      rapportNumero: `RF-${Date.now().toString().slice(-6)}`,
+      rapportDate: this.fmtDate(new Date()),
+      periodeLibelle: startDate && endDate ? `${this.fmtDate(startDate)} → ${this.fmtDate(endDate)}` : 'Toute période',
+      periode: {
+        startDate: startDate ? this.fmtDate(startDate) : undefined,
+        endDate: endDate ? this.fmtDate(endDate) : undefined,
+      },
+      resume,
+      montants,
+      statsParMois,
+      recettesParService: (statsParMois || []).map((m: any) => ({
+        service: m.mois,
+        montant: Number(m.total || 0),
+        pctDuTotal: 0,
+      })),
+      totalCreances: Number(montants.totalRestant ?? montants.montantNonPaye ?? 0),
+      directeurNom: user?.directorName || '',
+      comptableNom: user?.billingContactName || '',
+      appVersion: process.env.APP_VERSION || '2.4.1',
+    };
+  }
+}

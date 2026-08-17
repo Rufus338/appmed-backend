@@ -938,6 +938,18 @@ export class ExamenService {
         'examen.prescripteurMembership',
         'prescripteurMembership',
       )
+      .leftJoinAndSelect(
+        'prescripteurMembership.identity',
+        'prescripteurIdentity',
+      )
+      .leftJoinAndSelect(
+        'examen.technicienMembership',
+        'technicienMembership',
+      )
+      .leftJoinAndSelect(
+        'technicienMembership.identity',
+        'technicienIdentity',
+      )
       .leftJoinAndSelect('examen.patient', 'patient')
       .leftJoinAndSelect('patient.user', 'patientUser')
       .leftJoinAndSelect('examen.user', 'examenUser')
@@ -1467,6 +1479,18 @@ export class ExamenService {
         'examen.prescripteurMembership',
         'prescripteurMembership',
       )
+      .leftJoinAndSelect(
+        'prescripteurMembership.identity',
+        'prescripteurIdentity',
+      )
+      .leftJoinAndSelect(
+        'examen.technicienMembership',
+        'technicienMembership',
+      )
+      .leftJoinAndSelect(
+        'technicienMembership.identity',
+        'technicienIdentity',
+      )
       .where(
         `(
         user.id = :userId
@@ -1495,6 +1519,32 @@ export class ExamenService {
 
     const examens = await qb.getMany();
     return this.generateExportFile(examens, format);
+  }
+
+  /**
+   * ✅ Résout le NOM du professionnel ayant réalisé l'examen.
+   *
+   * Priorité :
+   * 1. `technicienMembership` — le médecin/technicien qui a réellement
+   *    réalisé l'acte/examen (ex: le biologiste qui a fait le prélèvement).
+   * 2. `prescripteurMembership` — le médecin qui a prescrit l'examen.
+   *
+   * Retourne un nom humain (prenom + postnom + nom), JAMAIS un UUID.
+   * Retourne `null` si aucune identité exploitable.
+   */
+  private getMedecinRealisationNom(examen: Examen): string | null {
+    const membership =
+      (examen as any).technicienMembership ||
+      (examen as any).prescripteurMembership;
+    const identity = (membership as any)?.identity;
+    if (identity) {
+      const nomComplet =
+        [identity.prenom, identity.postnom, identity.nom]
+          .filter(Boolean)
+          .join(' ') || identity.fullName;
+      if (nomComplet) return nomComplet;
+    }
+    return null;
   }
 
   private async generateExportFile(
@@ -1532,7 +1582,9 @@ export class ExamenService {
             this.escapeCsvField((e.description || '').substring(0, 200)),
             this.escapeCsvField((e.resultats || '').substring(0, 200)),
             this.escapeCsvField(e.status || ''),
-            this.escapeCsvField(e.prescripteurMembership?.id ?? 'N/A'),
+            this.escapeCsvField(
+              this.getMedecinRealisationNom(e) ?? 'N/A',
+            ),
             e.consultationId ? 'Consultation' : 'Suivi hosp.',
             e.createdAt ? e.createdAt.toISOString().slice(0, 10) : '',
           ];
@@ -1598,7 +1650,7 @@ export class ExamenService {
           : e.hospitalization?.patient
             ? `${e.hospitalization.patient.firstName} ${e.hospitalization.patient.lastName}`
             : '';
-        const prescripteur = e.prescripteurMembership?.id ?? '';
+        const prescripteur = this.getMedecinRealisationNom(e) ?? '';
         ws.addRow({
           id: e.id,
           patient,
@@ -1647,7 +1699,9 @@ export class ExamenService {
       doc.text(
         `Origine: ${e.consultationId ? 'Consultation' : "Suivi d'hosp."}`,
       );
-      doc.text(`Prescripteur: ${e.prescripteurMembership?.id ?? 'N/A'}`);
+      doc.text(
+        `Prescripteur: ${this.getMedecinRealisationNom(e) ?? 'N/A'}`,
+      );
       doc.text(`Résultats: ${e.resultats || 'N/A'}`);
       doc.text(
         `Diagnostics confirmés: ${e.diagnosticsConfirmes?.join(', ') || 'Aucun'}`,
@@ -1702,6 +1756,18 @@ export class ExamenService {
         'examen.prescripteurMembership',
         'prescripteurMembership',
       )
+      .leftJoinAndSelect(
+        'prescripteurMembership.identity',
+        'prescripteurIdentity',
+      )
+      .leftJoinAndSelect(
+        'examen.technicienMembership',
+        'technicienMembership',
+      )
+      .leftJoinAndSelect(
+        'technicienMembership.identity',
+        'technicienIdentity',
+      )
       .where('(patient.id = :patientId) OR (hpatient.id = :patientId)', {
         patientId,
       })
@@ -1751,6 +1817,9 @@ export class ExamenService {
         'consultation',
         'consultation.patient',
         'prescripteurMembership',
+        'prescripteurMembership.identity',
+        'technicienMembership',
+        'technicienMembership.identity',
       ],
       order: { createdAt: 'DESC' },
     });

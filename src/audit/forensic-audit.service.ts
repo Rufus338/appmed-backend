@@ -197,6 +197,16 @@ export class ForensicAuditService {
       log.chainId = chainId;
       log.isChainStart = isChainStart;
 
+      // 3b. ✅ NONCE UNIQUE — garantit un hash distinct même pour des contenus
+      // identiques insérés en concurrence (évite la violation de la contrainte
+      // unique `audit_logs_current_hash_key`). Le nonce est stocké dans metadata
+      // (qui fait partie du hash canonique) → la vérification d'intégrité peut le
+      // relire et recalculer le même hash.
+      log.metadata = {
+        ...(log.metadata || {}),
+        forensicNonce: crypto.randomUUID(),
+      };
+
       // 4. Calculer le hash du log actuel
       const currentHash = this.computeLogHash(log, previousHash);
 

@@ -189,9 +189,12 @@ export class CurrencyService {
 
     const saved = await this.currencyRateRepo.save(currencyRate);
 
-    // Invalider le cache pour cette structure
+    // Invalider le cache pour cette structure (les deux sens)
+    // Le taux peut être lu dans les deux directions (FC→USD et USD→FC)
     const cacheKey = `currency:rate:${userId}:${from}:${to}`;
+    const cacheKeyInverse = `currency:rate:${userId}:${to}:${from}`;
     await this.cacheManager.del(cacheKey);
+    await this.cacheManager.del(cacheKeyInverse);
 
     this.logger.log(
       `Taux de change mis à jour pour structure ${userId}: ${from} → ${to} = ${rate}`,

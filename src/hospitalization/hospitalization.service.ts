@@ -21,6 +21,7 @@ import { Patient } from '../patient/patient.entity';
 import {
   Consultation,
   ConsultationOutcome,
+  NiveauUrgence,
 } from '../consultation/consultation.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { StaffRole } from '../staff/entities/membership-role.entity';
@@ -1401,7 +1402,13 @@ export class HospitalizationService {
   }
 
   /**
-   * Liste des patients en état critique
+   * Liste des patients en état critique.
+   *
+   * ✅ v6.3 : seuls les patients RÉELLEMENT marqués urgents apparaissent.
+   * Un patient n'est considéré critique/urgent que si sa consultation
+   * d'origine a un niveau d'urgence ELEVEE ou CRITIQUE. Un patient dont
+   * l'urgence n'est pas définie (ou absente) n'apparaît PAS, même si son
+   * hospitalisation est en cours.
    */
   async getPatientsCritiques(userId: number, membership?: StaffMembership) {
     const queryBuilder = this.hospitalizationRepository
@@ -1410,10 +1417,15 @@ export class HospitalizationService {
       .leftJoinAndSelect('h.responsibleDoctorMembership', 'doctorMembership')
       .leftJoinAndSelect('doctorMembership.identity', 'doctorIdentity')
       .leftJoinAndSelect('h.department', 'department')
+      .leftJoinAndSelect('h.originConsultation', 'originConsultation')
       .leftJoin('h.user', 'user')
       .where('user.id = :userId', { userId })
       .andWhere('h.status IN (:...statuses)', {
         statuses: [HospitalizationStatus.IN_TREATMENT, HospitalizationStatus.PENDING_DISCHARGE],
+      })
+      // ✅ Seuls les patients marqués urgents (consultation d'origine ELEVEE/CRITIQUE)
+      .andWhere('originConsultation.niveauUrgence IN (:...urgences)', {
+        urgences: [NiveauUrgence.ELEVEE, NiveauUrgence.CRITIQUE],
       })
       .orderBy('h.admissionDate', 'DESC')
       .limit(20);

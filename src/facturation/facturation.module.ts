@@ -29,6 +29,7 @@ import { Dispensation } from '../pharmacie/dispensation.entity';
 import { LigneDispensation } from '../pharmacie/ligne-dispensation.entity';
 import { Consultation } from '../consultation/consultation.entity';
 import { Hospitalization } from '../hospitalization/hospitalization.entity';
+import { HospitalizationFollowUp } from '../hospitalization/hospitalization-followup.entity';
 import { Department } from '../department/department.entity';
 import { StaffModule } from '../staff/staff.module';
 import { SecurityModule } from '../security/security.module';
@@ -65,6 +66,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
       LigneDispensation,
       Consultation,
       Hospitalization,
+      HospitalizationFollowUp,
       Department,
       Identity,
       StaffMembership,

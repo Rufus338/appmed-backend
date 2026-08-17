@@ -1447,18 +1447,14 @@ export class FacturationService {
     return final;
   }
 
-  // ========== STATUT FACTURATION ACTE ==========
+  // ========== STATUT FACTURATION ACTES CHIRURGICAUX ==========
 
   /**
-   * Retourne l'état de facturation d'un acte chirurgical (facture liée + paiement).
+   * Retourne l'état de facturation d'un acte chirurgical.
    *
-   * Utilisé par le workflow des actes pour bloquer la réalisation (préparation,
-   * intervention, post-op) tant que la facture n'est pas réglée.
-   *
-   * Retourne :
-   * - `facture` : la facture liée (ou null si absente)
-   * - `paye` : true si la facture est intégralement réglée
-   * - `statut` : statut de facturation lisible (PAYEE / PARTIELLE / NON_PAYEE / EN_ATTENTE)
+   * - `facture` : la facture liée à l'acte (ou null si aucune)
+   * - `paye`    : true si la facture est intégralement réglée
+   * - `statut`  : statut de facturation lisible (PAYEE / PARTIELLE / NON_PAYEE / EN_ATTENTE)
    */
   async getStatutFacturationActe(
     acteId: number,
@@ -1558,7 +1554,8 @@ export class FacturationService {
       // ✅ Déterminer l'acteId : via le champ facture OU via une ligne
       const acteId =
         facture.acteChirurgicalId ??
-        facture.lignes?.find((l: LigneFacture) => l.acteChirurgicalId)?.acteChirurgicalId;
+        facture.lignes?.find((l: LigneFacture) => l.acteChirurgicalId)
+          ?.acteChirurgicalId;
       if (!acteId) continue;
       const montantPaye = Number(facture.montantPaye || 0);
       const montantRestant = Number(facture.montantRestant || 0);
@@ -2609,17 +2606,47 @@ export class FacturationService {
     const montantPaye = Number(summaryRaw?.montantPaye || 0);
     const montantNonPaye = Number(summaryRaw?.montantNonPaye || 0);
 
-    // ✅ NOUVEAU : Convertir les montants principaux en toutes devises
+    // ════════════════════════════════════════════════════════════════════
+    // ENCAISSEMENT RÉEL : Σ des paiements VALIDÉS de la période.
+    // C'est le montant réellement encaissé (patient + caution utilisée +
+    // assureur réglé), indépendant du montantPaye stocké sur la facture
+    // (qui est clampé à montantNet et peut ignorer un trop-payé).
+    // Le CA encaissé affiché dans les rapports doit reposer sur CETTE valeur.
+    // ════════════════════════════════════════════════════════════════════
+    const encaissementQb = this.paiementRepo
+      .createQueryBuilder('p')
+      .innerJoin('p.facture', 'f')
+      .select('COALESCE(SUM(p.montant), 0)', 'encaissementReel')
+      .where('f.userId = :userId', { userId })
+      .andWhere('p.statut = :statut', { statut: StatutPaiement.VALIDE });
+    if (startDate) {
+      encaissementQb.andWhere('p.datePaiement >= :startDate', { startDate });
+    }
+    if (endDate) {
+      encaissementQb.andWhere('p.datePaiement <= :endDate', { endDate });
+    }
+    const encaissementRaw = await encaissementQb.getRawOne();
+    const encaissementReel = Number(encaissementRaw?.encaissementReel || 0);
+
+    // ✅ Convertir les montants principaux en toutes devises.
+    // IMPORTANT : on passe userId pour que le CurrencyService utilise les
+    // TAUX DE LA STRUCTURE (isolation multi-tenant), pas les taux par défaut.
     const montantsMultidevises = {
       totalPaye: await this.currencyService.convertToAll(
-        montantTotalPaye,
+        encaissementReel,
         'FC',
+        userId,
       ),
       totalRestant: await this.currencyService.convertToAll(
         montantTotalRestant,
         'FC',
+        userId,
       ),
-      totalNet: await this.currencyService.convertToAll(montantTotalNet, 'FC'),
+      totalNet: await this.currencyService.convertToAll(
+        montantTotalNet,
+        'FC',
+        userId,
+      ),
     };
 
     const result = {
@@ -2644,8 +2671,10 @@ export class FacturationService {
         totalRemises: montantTotalRemises,
         montantPaye,
         montantNonPaye,
+        // ✅ Encaissement réel (Σ paiements VALIDÉS de la période)
+        encaissementReel,
       },
-      montantsMultidevises, // ✅ NOUVEAU : Montants dans toutes les devises
+      montantsMultidevises, // ✅ NOUVEAU : Montants dans toutes les devises (taux de la structure)
       statsParMois: monthlyRaw.map((row) => ({
         mois: row.mois,
         total: Number(row.total || 0),

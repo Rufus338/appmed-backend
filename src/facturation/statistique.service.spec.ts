@@ -20,6 +20,7 @@ import { Facture, StatutFacture, SourceRevenu } from './facture.entity';
 import { Paiement, ModePaiement, StatutPaiement } from './paiement.entity';
 import { Caution, StatutCaution } from './caution.entity';
 import { Assurance } from './assurance.entity';
+import { HospitalizationFollowUp } from '../hospitalization/hospitalization-followup.entity';
 import { CurrencyService } from '../common/currency/currency.service';
 
 describe('StatistiqueService — CA par activité (source de revenu)', () => {
@@ -35,6 +36,7 @@ describe('StatistiqueService — CA par activité (source de revenu)', () => {
         { provide: getRepositoryToken(Paiement), useValue: { createQueryBuilder: jest.fn() } },
         { provide: getRepositoryToken(Caution), useValue: { createQueryBuilder: jest.fn() } },
         { provide: getRepositoryToken(Assurance), useValue: {} },
+        { provide: getRepositoryToken(HospitalizationFollowUp), useValue: { createQueryBuilder: jest.fn() } },
         { provide: CACHE_MANAGER, useValue: { get: jest.fn().mockResolvedValue(undefined), set: jest.fn(), del: jest.fn() } },
         { provide: CurrencyService, useValue: { convertToAll: jest.fn().mockResolvedValue({ FC: 0 }) } },
       ],

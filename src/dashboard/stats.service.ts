@@ -458,10 +458,37 @@ export class StatsService {
       const examTypes = await examTypesQb.getRawMany();
 
       const result = {
-        diagnoses: diagnoses.map((r: any) => ({
-          name: r.diagnosis || 'Non spécifié',
-          value: parseInt(r.count) || 0,
-        })),
+        diagnoses: diagnoses
+          // ✅ On exclut les valeurs techniques (UUID, IDs, tokens) qui
+          // peuvent se retrouver dans hypotheseDiagnostique : on ne garde
+          // que les diagnostics réellement lisibles.
+          .filter((r: any) => {
+            const v = String(r?.diagnosis || '').trim();
+            if (!v) return false;
+            if (v.toLowerCase() === 'non spécifié') return false;
+            // UUID / token technique (36 chars, hex + tirets)
+            if (
+              /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+                v,
+              )
+            ) {
+              return false;
+            }
+            // Préfixes techniques fréquents (UID_, #, id numérique seul)
+            if (/^(uid[_:-]|#\d+$|\d{5,}$)/i.test(v)) return false;
+            return true;
+          })
+          .map((r: any) => ({
+            name: String(r.diagnosis || '').trim(),
+            value: parseInt(r.count) || 0,
+          }))
+          // ✅ Enlève les doublons de libellés (cas sensible à la casse)
+          .filter(
+            (d, i, arr) =>
+              arr.findIndex(
+                (x) => x.name.toLowerCase() === d.name.toLowerCase(),
+              ) === i,
+          ),
         examTypes: examTypes.map((r: any) => ({
           name: r.type || 'Non spécifié',
           value: parseInt(r.count) || 0,

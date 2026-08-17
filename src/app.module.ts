@@ -45,6 +45,7 @@ import { ScheduleModule } from './schedule/schedule.module';
 import { AppointmentModule } from './appointment/appointment.module';
 import { PharmacieModule } from './pharmacie/pharmacie.module';
 import { FacturationModule } from './facturation/facturation.module';
+import { PrintModule } from './print/print.module';
 import { ClinicalContextModule } from './clinical-context/clinical-context.module';
 
 // Modules support et utilitaires
@@ -461,6 +462,7 @@ try {
     ExamensModule,
     PharmacieModule,
     FacturationModule,
+    PrintModule,
     ActeChirurgicalModule,
     HospitalizationModule,
     ClinicalContextModule,

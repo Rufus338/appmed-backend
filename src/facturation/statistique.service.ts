@@ -10,6 +10,7 @@ import { Caution, StatutCaution } from './caution.entity';
 import { Assurance } from './assurance.entity';
 import { CurrencyService } from '../common/currency/currency.service';
 import { CacheKeys } from '../common/cache/cache-keys';
+import { HospitalizationFollowUp } from '../hospitalization/hospitalization-followup.entity';
 
 /**
  * Libellés d'affichage des sources de revenu (activités de soins).
@@ -37,6 +38,8 @@ export class StatistiqueService {
     @InjectRepository(Paiement) private paiementRepo: Repository<Paiement>,
     @InjectRepository(Caution) private cautionRepo: Repository<Caution>,
     @InjectRepository(Assurance) private assuranceRepo: Repository<Assurance>,
+    @InjectRepository(HospitalizationFollowUp)
+    private followupRepo: Repository<HospitalizationFollowUp>,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
     private readonly currencyService: CurrencyService,
   ) {}
@@ -169,8 +172,34 @@ export class StatistiqueService {
       .addSelect('COALESCE(SUM(facture.montantPaye), 0)', 'montantEncaisse')
       .addSelect('COALESCE(SUM(facture.montantRestant), 0)', 'montantRestant')
       .addSelect('COUNT(DISTINCT consultation.id)', 'nbConsultations')
+      // ✅ VOLUME D'ACTIVITÉ PAR SOURCE DE REVENU (facturé par le professionnel) :
+      // actes chirurgicaux, soins infirmiers, pharmacie, labo/imagerie.
+      // (Hospitalisation N'EST PAS compté ici : on compte les SUIVIS RÉALISÉS
+      // via hospitalization_followup ci-dessous, pas les créations de factures.)
+      .addSelect(
+        `COUNT(DISTINCT CASE WHEN facture.sourceRevenu = :srcActes THEN facture.id END)`,
+        'nbActesChirurgicaux',
+      )
+      .addSelect(
+        `COUNT(DISTINCT CASE WHEN facture.sourceRevenu = :srcSoins THEN facture.id END)`,
+        'nbSoinsInfirmiers',
+      )
+      .addSelect(
+        `COUNT(DISTINCT CASE WHEN facture.sourceRevenu = :srcPharmacie THEN facture.id END)`,
+        'nbPharmacie',
+      )
+      .addSelect(
+        `COUNT(DISTINCT CASE WHEN facture.sourceRevenu IN (:...srcLaboImagerie) THEN facture.id END)`,
+        'nbExamens',
+      )
       .where('facture.userId = :userId', { userId })
       .andWhere('facture.creeParMembershipId IS NOT NULL')
+      .setParameters({
+        srcActes: SourceRevenu.ACTES_CHIRURGICAUX,
+        srcSoins: SourceRevenu.SOINS_INFIRMIERS,
+        srcPharmacie: SourceRevenu.PHARMACIE,
+        srcLaboImagerie: [SourceRevenu.LABORATOIRE, SourceRevenu.IMAGERIE],
+      })
       .groupBy('facture.creeParMembershipId')
       .addGroupBy('identity.prenom')
       .addGroupBy('identity.nom')
@@ -180,7 +209,33 @@ export class StatistiqueService {
     if (startDate) qb.andWhere('facture.dateFacture >= :startDate', { startDate });
     if (endDate) qb.andWhere('facture.dateFacture <= :endDate', { endDate });
 
-    return qb.getRawMany();
+    const rows = await qb.getRawMany();
+
+    // ── SUIVIS D'HOSPITALISATION RÉALISÉS par professionnel ───────────────
+    // Compte le nombre de followups (suivis) effectués par chaque membre du
+    // staff (staffMembershipId), rattachés à une hospitalisation de la structure.
+    // dateTime = date du suivi (filtre période).
+    const followupQb = this.followupRepo
+      .createQueryBuilder('fu')
+      .innerJoin('fu.hospitalization', 'h')
+      .select('fu.staffMembershipId', 'membershipId')
+      .addSelect('COUNT(DISTINCT fu.id)', 'nbSuivisHospitalisation')
+      .where('h.userId = :userId', { userId })
+      .groupBy('fu.staffMembershipId');
+    if (startDate) followupQb.andWhere('fu.dateTime >= :startDate', { startDate });
+    if (endDate) followupQb.andWhere('fu.dateTime <= :endDate', { endDate });
+    const followupRows = await followupQb.getRawMany();
+
+    // Fusion : attacher nbSuivisHospitalisation à chaque ligne professionnel
+    const suivisByMembership = new Map<string, number>();
+    for (const row of followupRows || []) {
+      suivisByMembership.set(String(row.membershipId), Number(row.nbSuivisHospitalisation || 0));
+    }
+    for (const row of rows) {
+      row.nbSuivisHospitalisation = suivisByMembership.get(String(row.membershipId)) || 0;
+    }
+
+    return rows;
   }
 
   async getStatsAssurances(userId: number, assuranceId?: number, startDate?: Date, endDate?: Date) {

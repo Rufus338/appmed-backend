@@ -775,50 +775,64 @@ export class AccessDecisionService {
     context: AccessContext,
     decision: AccessDecision,
   ): Promise<void> {
-    await this.auditService.logAsync({
-      identityId: context.identity.id,
-      membershipId: context.membership.id,
-      action: AuditAction.ACCESS_DECISION,
-      resourceType: AuditResourceType.SECURITY,
-      resourceId: context.resource?.id?.toString() || context.action,
-      success: decision.allowed,
-      metadata: {
-        action: context.action,
-        reason: decision.reason,
-        auditLevel: decision.auditLevel,
-        conditions: decision.conditions,
-        clientInfo: context.clientInfo,
-      },
-      endpoint: '/security/access-decision',
-      httpMethod: 'POST',
-      ipAddress: context.clientInfo.ipAddress,
-      userAgent: context.clientInfo.userAgent,
-    });
+    try {
+      await this.auditService.logAsync({
+        identityId: context.identity.id,
+        membershipId: context.membership.id,
+        action: AuditAction.ACCESS_DECISION,
+        resourceType: AuditResourceType.SECURITY,
+        resourceId: context.resource?.id?.toString() || context.action,
+        success: decision.allowed,
+        metadata: {
+          action: context.action,
+          reason: decision.reason,
+          auditLevel: decision.auditLevel,
+          conditions: decision.conditions,
+          clientInfo: context.clientInfo,
+        },
+        endpoint: '/security/access-decision',
+        httpMethod: 'POST',
+        ipAddress: context.clientInfo.ipAddress,
+        userAgent: context.clientInfo.userAgent,
+      });
+    } catch (error) {
+      // L'échec d'audit ne doit JAMAIS bloquer l'accès légitime.
+      this.logger.error(
+        `Audit access decision failed (non-bloquant): ${(error as Error)?.message}`,
+      );
+    }
   }
 
   private async auditAccessError(
     context: AccessContext,
     error: Error,
   ): Promise<void> {
-    await this.auditService.logAsync({
-      identityId: context.identity.id,
-      membershipId: context.membership?.id,
-      action: AuditAction.ACCESS_DECISION_ERROR,
-      resourceType: AuditResourceType.SECURITY,
-      success: false,
-      metadata: {
-        error: error.message,
-        stack: error.stack,
-        context: {
-          action: context.action,
-          resource: context.resource,
+    try {
+      await this.auditService.logAsync({
+        identityId: context.identity.id,
+        membershipId: context.membership?.id,
+        action: AuditAction.ACCESS_DECISION_ERROR,
+        resourceType: AuditResourceType.SECURITY,
+        success: false,
+        metadata: {
+          error: error.message,
+          stack: error.stack,
+          context: {
+            action: context.action,
+            resource: context.resource,
+          },
         },
-      },
-      endpoint: '/security/access-decision',
-      httpMethod: 'POST',
-      ipAddress: context.clientInfo?.ipAddress,
-      userAgent: context.clientInfo?.userAgent,
-    });
+        endpoint: '/security/access-decision',
+        httpMethod: 'POST',
+        ipAddress: context.clientInfo?.ipAddress,
+        userAgent: context.clientInfo?.userAgent,
+      });
+    } catch (auditErr) {
+      // L'échec d'audit ne doit JAMAIS bloquer la décision.
+      this.logger.error(
+        `Audit access error failed (non-bloquant): ${(auditErr as Error)?.message}`,
+      );
+    }
   }
 
   // Autres méthodes d'audit...
