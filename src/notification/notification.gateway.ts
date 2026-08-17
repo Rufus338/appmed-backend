@@ -13,7 +13,13 @@ import { ConfigService } from '@nestjs/config';
 @Injectable()
 @WebSocketGateway({
   cors: {
-    origin: process.env.FRONTEND_URL || 'https://app.mediqora.org',
+    origin: [
+      ...(process.env.FRONTEND_URL || 'https://app.mediqora.org')
+        .split(',')
+        .map((s) => s.trim()),
+      'http://tauri.localhost', // ✅ Tauri desktop (WebView2)
+      'https://tauri.localhost',
+    ],
     credentials: true,
   },
   namespace: 'notifications',

@@ -12,6 +12,11 @@ FROM node:20-alpine AS builder
 # Accélération npm: désactiver audit et fund (économie ~30-60s par npm ci)
 RUN npm config set audit false && npm config set fund false
 
+# Puppeteer: ne PAS télécharger Chrome pendant le build. Le binaire glibc
+# téléchargé par Puppeteer ne fonctionne pas sur Alpine (musl) ; on utilisera
+# le paquet `chromium` Alpine installé dans le stage production.
+ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
+
 # Install build tools for native modules (bcrypt, argon2, sharp, etc.)
 RUN apk add --no-cache python3 make g++
 
@@ -50,6 +55,25 @@ WORKDIR /app
 # Security: run as non-root user
 RUN addgroup -g 1001 -S nestjs && \
     adduser -S nestjs -u 1001
+
+# ─── Chromium (Puppeteer) — binaire Alpine natif (musl) ────────────────
+# Le binaire Chrome téléchargé par Puppeteer (googleapis) est compilé pour
+# glibc et NE FONCTIONNE PAS sur Alpine. On installe donc le paquet `chromium`
+# d'Alpine (compilé pour musl) + polices pour un rendu PDF correct.
+RUN apk add --no-cache \
+    chromium \
+    nss \
+    freetype \
+    harfbuzz \
+    ca-certificates \
+    fontconfig \
+    ttf-freefont
+
+# Indiquer à Puppeteer d'utiliser le Chromium système (et ne PAS tenter de
+# télécharger son propre binaire au runtime : le cache est en lecture seule
+# sur Cloud Run et le home de nestjs serait vide).
+ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
+ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser
 
 # Copy already-compiled node_modules from builder (native binaries intact)
 COPY --from=builder /app/node_modules ./node_modules

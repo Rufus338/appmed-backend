@@ -64,8 +64,17 @@ export class PrintPdfService {
 
       try {
         const browser = await puppeteer.launch({
-          headless: 'new',
-          args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+          headless: true,
+          // Sur l'image Docker (Alpine), on utilise le Chromium système installé
+          // via `apk add chromium`. En dev local, la variable n'est pas définie
+          // et Puppeteer utilise son binaire téléchargé par défaut.
+          executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
+          args: [
+            '--no-sandbox',
+            '--disable-setuid-sandbox',
+            '--disable-dev-shm-usage',
+            '--disable-gpu',
+          ],
         });
         this.logger.log('✅ Puppeteer démarré pour la génération PDF');
         return browser;

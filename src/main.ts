@@ -416,6 +416,10 @@ async function bootstrap() {
         .filter((o: string) => Boolean(o)),
       'https://app.mediqora.org',
       'https://mediqora.org',
+      // ✅ Tauri desktop app (WebView2) — the desktop app loads the frontend
+      // from a custom origin (http://tauri.localhost on Windows).
+      'http://tauri.localhost',
+      'https://tauri.localhost',
     ];
 
     const devOrigins = [
@@ -426,6 +430,8 @@ async function bootstrap() {
       'http://localhost:8081',
       'http://127.0.0.1:3000',
       'http://127.0.0.1:5173',
+      // ✅ Tauri dev builds also use the tauri.localhost origin
+      'http://tauri.localhost',
     ];
 
     // Réactiver uniquement les logs essentiels

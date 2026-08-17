@@ -32,7 +32,13 @@ import { RedisCacheService } from '../../cache/redis-cache.service';
   namespace: 'ws/clinical-context',
   path: '/api/socket.io', // ✅ CRITIQUE: même chemin que les autres gateways (préfixe /api)
   cors: {
-    origin: process.env.FRONTEND_URL || 'http://localhost:3000',
+    origin: [
+      ...(process.env.FRONTEND_URL || 'http://localhost:3000')
+        .split(',')
+        .map((s) => s.trim()),
+      'http://tauri.localhost', // ✅ Tauri desktop (WebView2)
+      'https://tauri.localhost',
+    ],
     credentials: true,
   },
   transports: ['websocket', 'polling'],

@@ -16,13 +16,17 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
 
 @WebSocketGateway({
   cors: {
-    origin: (
-      process.env.CORS_ORIGIN ||
-      process.env.FRONTEND_URL ||
-      'http://localhost:5173'
-    )
-      .split(',')
-      .map((s) => s.trim()),
+    origin: [
+      ...(
+        process.env.CORS_ORIGIN ||
+        process.env.FRONTEND_URL ||
+        'http://localhost:5173'
+      )
+        .split(',')
+        .map((s) => s.trim()),
+      'http://tauri.localhost', // ✅ Tauri desktop (WebView2)
+      'https://tauri.localhost',
+    ],
     credentials: true,
   },
   namespace: 'waiting-queue',
