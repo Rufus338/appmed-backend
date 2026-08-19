@@ -588,37 +588,6 @@ export class FacturationController {
     };
   }
 
-  // ========== CA PAR DÉPARTEMENT ==========
-
-  @Get('stats/par-departement')
-  @RequiredRoles(...BILLING_REPORT_ROLES)
-  @ApiOperation({
-    summary:
-      'Chiffre d’affaires par département (CA facturé, encaissé, créances, contribution)',
-  })
-  @ApiQuery({ name: 'startDate', required: false, type: String, description: 'YYYY-MM-DD' })
-  @ApiQuery({ name: 'endDate', required: false, type: String, description: 'YYYY-MM-DD' })
-  async getStatsParDepartement(
-    @GetMembership() membership: StaffMembership,
-    @Query('startDate') startDate?: string,
-    @Query('endDate') endDate?: string,
-  ) {
-    const userId = await this.legacyService.getUserIdFromStructureId(
-      membership.structureId,
-    );
-    const start = startDate ? new Date(startDate) : undefined;
-    const end = endDate ? new Date(endDate) : undefined;
-    const stats = await this.statistiqueService.getStatsParDepartement(
-      userId,
-      start,
-      end,
-    );
-    return {
-      message: 'Chiffre d’affaires par département récupéré avec succès',
-      data: stats,
-    };
-  }
-
   @Get('stats/par-activite/evolution')
   @RequiredRoles(...BILLING_REPORT_ROLES)
   @ApiOperation({

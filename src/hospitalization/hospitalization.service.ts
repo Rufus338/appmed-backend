@@ -632,6 +632,19 @@ export class HospitalizationService {
     const hospitalization = await this.findOne(id, actor);
     const oldStatus = hospitalization.status;
 
+    // ✅ Règle métier: une hospitalisation terminée ne peut plus être modifiée via updateStatus.
+    // La réouverture passe uniquement par l'action dédiée reopenHospitalization().
+    if (
+      HospitalizationService.isTerminalStatus(
+        hospitalization.status,
+        hospitalization.dischargeType,
+      )
+    ) {
+      throw new ForbiddenException(
+        "Cette hospitalisation est terminée et ne peut plus être modifiée. Utilisez l'action de réouverture dédiée si nécessaire.",
+      );
+    }
+
     hospitalization.status = status;
     if (notes) {
       hospitalization.medicalNotes = hospitalization.medicalNotes
@@ -673,22 +686,63 @@ export class HospitalizationService {
     return hospitalization;
   }
 
+  /**
+   * Indique si un statut d'hospitalisation est terminal (non modifiable, jours arrêtés).
+   * @param status Statut de l'hospitalisation
+   * @param dischargeType Type de sortie (complète le statut pour Décès / Sortie forcée)
+   */
+  static isTerminalStatus(
+    status: HospitalizationStatus,
+    dischargeType?: DischargeType,
+  ): boolean {
+    // Statuts terminaux explicites
+    if (
+      status === HospitalizationStatus.DISCHARGED ||
+      status === HospitalizationStatus.TRANSFERRED
+    ) {
+      return true;
+    }
+    // Décès / Sortie forcée enregistrés via dischargeType → l'hospitalisation est terminée
+    if (
+      dischargeType === DischargeType.DECEASED ||
+      dischargeType === DischargeType.AGAINST_ADVICE
+    ) {
+      return true;
+    }
+    return false;
+  }
+
   async dischargePatient(
     id: number,
     dischargeType: DischargeType,
     summary: string,
     actor: User,
+    dischargeDate?: Date,
   ): Promise<Hospitalization> {
     const hospitalization = await this.findOne(id, actor);
 
     // Vérifier si le patient peut être libéré
-    if (hospitalization.status === HospitalizationStatus.DISCHARGED) {
-      throw new BadRequestException('Ce patient a déjà été libéré');
+    if (
+      HospitalizationService.isTerminalStatus(
+        hospitalization.status,
+        hospitalization.dischargeType,
+      )
+    ) {
+      throw new BadRequestException(
+        'Cette hospitalisation est déjà terminée (sortie, décès, transfert ou sortie forcée)',
+      );
     }
+
+    // ✅ Règle métier: une action de fin (sortie, décès, sortie forcée) arrête immédiatement
+    // le comptage des jours. La date/heure réelle de fin est enregistrée ici.
+    const actualDischargeDate =
+      dischargeDate && !Number.isNaN(new Date(dischargeDate).getTime())
+        ? new Date(dischargeDate)
+        : new Date();
 
     // Mettre à jour les informations de sortie
     hospitalization.status = HospitalizationStatus.DISCHARGED;
-    hospitalization.dischargeDate = new Date();
+    hospitalization.dischargeDate = actualDischargeDate;
     hospitalization.dischargeType = dischargeType;
     hospitalization.dischargeSummary = summary;
 
@@ -704,37 +758,9 @@ export class HospitalizationService {
     );
 
     // ✅ v6.0: Facturation des journées — utilise roomType (enum)
-    const admissionDate = new Date(hospitalization.admissionDate);
-    const dischargeDate = new Date(hospitalization.dischargeDate!);
-    const msPerDay = 1000 * 60 * 60 * 24;
-    const nombreJours = Math.max(1, Math.ceil((dischargeDate.getTime() - admissionDate.getTime()) / msPerDay));
-
-    const typeChambre = hospitalization.roomType || 'STANDARD';
-
-    this.logger.log(
-      `Génération des factures journalières: ${nombreJours} jour(s) pour hospitalisation #${id} (chambre ${typeChambre})`,
-    );
-
-    // Émet un événement par journée (idempotent via billingAnchor dans le listener)
-    for (let jour = 1; jour <= nombreJours; jour++) {
-      this.eventEmitter.emit('hospitalisation.jour.facturable', {
-        hospitalizationId: hospitalization.id,
-        patientId: hospitalization.patient.id,
-        jourCount: jour,
-        typeChambre,
-        userId: ownerUserId,
-        membershipId: actor.id as any,
-        dateJour: new Date(admissionDate.getTime() + (jour - 1) * msPerDay),
-      });
-    }
-
-    // ✅ Événement de facturation sortie hospitalisation (frais de clôture)
-    this.eventEmitter.emit('hospitalisation.sortie', {
-      hospitalizationId: hospitalization.id,
-      patientId: hospitalization.patient.id,
-      userId: ownerUserId,
-      membershipId: actor.id as any,
-    });
+    // Règle métier : nombre de jours réellement passés dans la chambre × tarif journalier de la chambre.
+    // La règle de comptage (Math.ceil) est celle déjà définie dans l'application.
+    this.emitJourEtSortieFacturation(hospitalization, ownerUserId, actor.id as any);
 
     // Émettre un événement pour les WebSockets
     this.eventEmitter.emit('patient.discharged', {
@@ -811,11 +837,13 @@ export class HospitalizationService {
     // ✅ Vérifier si l'hospitalisation peut être modifiée (v6.0 — statut/décharge gérés par actions dédiées)
     // Bloquer les modifications si l'hospitalisation est dans un état final
     if (
-      hospitalization.status === HospitalizationStatus.TRANSFERRED ||
-      hospitalization.status === HospitalizationStatus.DISCHARGED
+      HospitalizationService.isTerminalStatus(
+        hospitalization.status,
+        hospitalization.dischargeType,
+      )
     ) {
       this.logger.warn(
-        `❌ Tentative de modification d'une hospitalisation ${hospitalization.status} (ID: ${id})`,
+        `❌ Tentative de modification d'une hospitalisation terminée (${hospitalization.status}/${hospitalization.dischargeType}) (ID: ${id})`,
       );
       throw new ForbiddenException(
         'Cette hospitalisation ne peut plus être modifiée. Utilisez les actions dédiées (transfert, sortie, réouverture).',
@@ -1234,14 +1262,46 @@ export class HospitalizationService {
     return h;
   }
 
-  async transferPatient(id: number, userId: number, membership?: StaffMembership, transferDetails?: string): Promise<Hospitalization> {
+  async transferPatient(id: number, userId: number, membership?: StaffMembership, transferDetails?: string, transferDate?: Date): Promise<Hospitalization> {
     const h = await this.findOne(id, { id: userId } as User, membership);
     const oldStatus = h.status;
+
+    // ✅ Règle métier: un transfert est un statut de fin → l'hospitalisation est terminée
+    if (HospitalizationService.isTerminalStatus(h.status, h.dischargeType)) {
+      throw new BadRequestException(
+        'Cette hospitalisation est déjà terminée (sortie, décès, transfert ou sortie forcée)',
+      );
+    }
+
     h.status = HospitalizationStatus.TRANSFERRED;
+    // ✅ Arrêt immédiat du comptage des jours : la date de transfert devient la date de fin
+    h.dischargeDate =
+      transferDate && !Number.isNaN(new Date(transferDate).getTime())
+        ? new Date(transferDate)
+        : new Date();
+    h.dischargeType = DischargeType.TRANSFER;
     if (transferDetails) h.transferDetails = transferDetails;
     await this.hospitalizationRepository.save(h);
     await this.bumpUserCacheVersion(userId);
-    this.logger.log(`Hospitalisation ${id}: ${oldStatus} → TRANSFERRED`);
+
+    this.logger.log(
+      `Hospitalisation ${id}: ${oldStatus} → TRANSFERRED (dischargeDate=${h.dischargeDate.toISOString()})`,
+    );
+
+    // ✅ Facturation immédiate du transfert (jours réellement effectués + clôture)
+    this.logger.log(
+      `Génération des factures journalières pour le transfert de l'hospitalisation #${id}`,
+    );
+    this.emitJourEtSortieFacturation(h, userId, membership?.id || '');
+
+    // Émettre un événement pour les WebSockets
+    this.eventEmitter.emit('patient.discharged', {
+      hospitalizationId: h.id,
+      patientId: h.patient?.id,
+      dischargeType: DischargeType.TRANSFER,
+      dischargeSummary: transferDetails || 'Transfert',
+    });
+
     this.auditService.logAsync({
       action: AuditAction.UPDATE,
       resourceType: AuditResourceType.HOSPITALIZATION,
@@ -1250,8 +1310,12 @@ export class HospitalizationService {
       userId,
       endpoint: `/hospitalizations/${id}/transfer`,
       httpMethod: 'PATCH',
-      oldValues: { status: oldStatus },
-      newValues: { status: h.status, transferDetails: h.transferDetails },
+      oldValues: { status: oldStatus, dischargeDate: undefined },
+      newValues: {
+        status: h.status,
+        transferDetails: h.transferDetails,
+        dischargeDate: h.dischargeDate,
+      },
       metadata: { message: 'Patient transféré' },
     });
     this.emitHospitalizationUpdate(h, 'transferred');
@@ -1260,14 +1324,29 @@ export class HospitalizationService {
 
   async reopenHospitalization(id: number, userId: number, membership?: StaffMembership): Promise<Hospitalization> {
     const h = await this.findOne(id, { id: userId } as User, membership);
-    if (h.status !== HospitalizationStatus.DISCHARGED) {
-      throw new BadRequestException('Seule une hospitalisation sortie peut être rouverte');
+
+    // ✅ Réouverture autorisée pour : Sortie (DISCHARGED) et Transfert (TRANSFERRED).
+    // ❌ Refusée pour un décès (le statut d'un patient décédé ne doit pas être réouvert).
+    const isDischargedOrTransferred =
+      h.status === HospitalizationStatus.DISCHARGED ||
+      h.status === HospitalizationStatus.TRANSFERRED;
+    if (!isDischargedOrTransferred) {
+      throw new BadRequestException(
+        'Seule une hospitalisation sortie ou transférée peut être rouverte',
+      );
     }
+    if (h.dischargeType === DischargeType.DECEASED) {
+      throw new BadRequestException(
+        "Une hospitalisation clôturée par un décès ne peut pas être rouverte",
+      );
+    }
+
     const oldStatus = h.status;
     h.status = HospitalizationStatus.IN_TREATMENT;
     h.dischargeDate = undefined as any;
     h.dischargeType = undefined as any;
     h.dischargeSummary = undefined;
+    h.transferDetails = undefined as any;
     await this.hospitalizationRepository.save(h);
     await this.bumpUserCacheVersion(userId);
     this.logger.log(`Hospitalisation ${id}: ${oldStatus} → IN_TREATMENT (réouverture)`);
@@ -1457,6 +1536,150 @@ export class HospitalizationService {
     applyDepartmentScopeToQuery(queryBuilder, membership, ['h.departmentId']);
 
     return await queryBuilder.getMany();
+  }
+
+  /**
+   * Règle de comptage des jours d'hospitalisation (source unique).
+   * Identique au comportement historique : différence entre la date de fin réelle et l'admission,
+   * arrondie au plafond (une journée entamée compte), minimum 1 jour.
+   */
+  static calculeNombreJoursHospitalisation(
+    admissionDate: Date,
+    dischargeDate?: Date | null,
+  ): number {
+    const admission = new Date(admissionDate);
+    if (!dischargeDate) {
+      // Hospitalisation encore active → comptage jusqu'à aujourd'hui
+      return Math.max(1, Math.ceil((Date.now() - admission.getTime()) / (1000 * 60 * 60 * 24)));
+    }
+    const discharge = new Date(dischargeDate);
+    return Math.max(1, Math.ceil((discharge.getTime() - admission.getTime()) / (1000 * 60 * 60 * 24)));
+  }
+
+  /**
+   * Émet les événements de facturation pour une hospitalisation terminée :
+   * 1. Un événement `hospitalisation.jour.facturable` par jour réellement effectué dans la chambre
+   *    (le tarif journalier de la chambre est résolu par le listener → CHAMBRE_<type>).
+   * 2. L'événement `hospitalisation.sortie` pour les frais de clôture.
+   * Idempotence assurée côté facturation via billingAnchor JOUR_<n> / SORTIE.
+   */
+  private emitJourEtSortieFacturation(
+    hospitalization: Hospitalization,
+    userId: number,
+    membershipId: string,
+  ): void {
+    const admissionDate = new Date(hospitalization.admissionDate);
+    const dischargeDate = new Date(hospitalization.dischargeDate!);
+    const msPerDay = 1000 * 60 * 60 * 24;
+    const nombreJours = HospitalizationService.calculeNombreJoursHospitalisation(
+      admissionDate,
+      dischargeDate,
+    );
+
+    const typeChambre = hospitalization.roomType || 'STANDARD';
+
+    this.logger.log(
+      `Génération des factures journalières: ${nombreJours} jour(s) pour hospitalisation #${hospitalization.id} (chambre ${typeChambre})`,
+    );
+
+    // Émet un événement par journée (idempotent via billingAnchor dans le listener)
+    for (let jour = 1; jour <= nombreJours; jour++) {
+      this.eventEmitter.emit('hospitalisation.jour.facturable', {
+        hospitalizationId: hospitalization.id,
+        patientId: hospitalization.patient?.id,
+        jourCount: jour,
+        typeChambre,
+        userId,
+        membershipId,
+        dateJour: new Date(admissionDate.getTime() + (jour - 1) * msPerDay),
+      });
+    }
+
+    // ✅ Événement de facturation sortie hospitalisation (frais de clôture)
+    this.eventEmitter.emit('hospitalisation.sortie', {
+      hospitalizationId: hospitalization.id,
+      patientId: hospitalization.patient?.id,
+      userId,
+      membershipId,
+    });
+  }
+
+  /**
+   * Statistiques des hospitalisations terminées : décès, sorties, transferts, sorties forcées.
+   * Renvoie les vrais comptes + listes (patient, dates, chambre, jours, statut, type de sortie).
+   */
+  async getTerminatedHospitalizationsStats(
+    userId: number,
+    membership?: StaffMembership,
+  ) {
+    const queryBuilder = this.hospitalizationRepository
+      .createQueryBuilder('h')
+      .leftJoinAndSelect('h.patient', 'patient')
+      .leftJoinAndSelect('h.responsibleDoctorMembership', 'doctorMembership')
+      .leftJoinAndSelect('doctorMembership.identity', 'doctorIdentity')
+      .leftJoinAndSelect('h.department', 'department')
+      .leftJoin('h.user', 'user')
+      .where('user.id = :userId', { userId })
+      .andWhere('h.status IN (:...terminalStatuses)', {
+        terminalStatuses: [
+          HospitalizationStatus.DISCHARGED,
+          HospitalizationStatus.TRANSFERRED,
+        ],
+      })
+      .orderBy('h.dischargeDate', 'DESC');
+
+    applyDepartmentScopeToQuery(queryBuilder, membership, ['h.departmentId']);
+
+    const rows = await queryBuilder.getMany();
+
+    const deces: any[] = [];
+    const sorties: any[] = [];
+    const sortiesForcees: any[] = [];
+    const transferts: any[] = [];
+
+    for (const h of rows) {
+      const days = HospitalizationService.calculeNombreJoursHospitalisation(
+        h.admissionDate,
+        h.dischargeDate,
+      );
+      const item = {
+        id: h.id,
+        patientId: h.patient?.id,
+        patientName: `${h.patient?.firstName || ''} ${h.patient?.lastName || ''}`.trim(),
+        admissionDate: h.admissionDate,
+        dischargeDate: h.dischargeDate || null,
+        roomType: h.roomType || null,
+        room: h.room || null,
+        bed: h.bed || null,
+        days,
+        status: h.status,
+        dischargeType: h.dischargeType || null,
+        departmentId: h.department?.id,
+        departmentName: h.department?.name,
+        responsibleDoctorMembershipId: h.responsibleDoctorMembershipId,
+        doctorName: h.responsibleDoctorMembership?.identity
+          ? `${h.responsibleDoctorMembership.identity.prenom || ''} ${h.responsibleDoctorMembership.identity.nom || ''}`.trim()
+          : null,
+      };
+
+      if (h.dischargeType === DischargeType.DECEASED) {
+        deces.push(item);
+      } else if (h.dischargeType === DischargeType.AGAINST_ADVICE) {
+        sortiesForcees.push(item);
+      } else if (h.status === HospitalizationStatus.TRANSFERRED) {
+        transferts.push(item);
+      } else {
+        sorties.push(item);
+      }
+    }
+
+    return {
+      deces: { count: deces.length, items: deces },
+      sorties: { count: sorties.length, items: sorties },
+      transferts: { count: transferts.length, items: transferts },
+      sortiesForcees: { count: sortiesForcees.length, items: sortiesForcees },
+      totalTerminees: rows.length,
+    };
   }
 
   private async getUserCacheVersion(userId: number): Promise<number> {

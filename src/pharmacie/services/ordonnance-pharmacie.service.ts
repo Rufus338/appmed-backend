@@ -22,10 +22,52 @@ export class OrdonnancePharmacieService {
   ) {}
 
   async getOrdonnancesEnAttente(userId: number): Promise<Ordonnance[]> {
-    return this.ordonnanceRepo.find({
+    const ordonnances = await this.ordonnanceRepo.find({
       where: { userId },
-      relations: ['consultation', 'hospitalization'],
+      relations: [
+        'consultation',
+        'consultation.patient',
+        'hospitalization',
+        'hospitalization.patient',
+        'patient',
+        'createdByMembership',
+        'createdByMembership.identity',
+      ],
       order: { createdAt: 'DESC' },
+    });
+
+    // Enrichit chaque ordonnance avec les informations patient (parité Web
+    // OrdonnancesPage.getPatientLabel) : le client affiche le nom réel du
+    // patient, et non « Patient n°X ».
+    return ordonnances.map((o: any) => {
+      const patient =
+        o?.patient ||
+        o?.consultation?.patient ||
+        o?.hospitalization?.patient ||
+        o?.hospitalisation?.patient ||
+        null;
+
+      const patientId = patient?.id ?? o?.patientId ?? null;
+      const patientFirstName = patient?.firstName ?? patient?.prenom ?? null;
+      const patientLastName = patient?.lastName ?? patient?.nom ?? null;
+
+      let patientFullName: string | null = null;
+      const composed = `${patientFirstName || ''} ${patientLastName || ''}`.trim();
+      if (composed) {
+        patientFullName = composed;
+      } else if (patient?.fullName) {
+        patientFullName = patient.fullName;
+      } else if (patient?.name) {
+        patientFullName = patient.name;
+      }
+
+      return {
+        ...o,
+        patientId,
+        patientFirstName,
+        patientLastName,
+        patientFullName,
+      } as Ordonnance;
     });
   }
 

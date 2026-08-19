@@ -20,7 +20,6 @@ import { Facture, StatutFacture, SourceRevenu } from './facture.entity';
 import { Paiement, ModePaiement, StatutPaiement } from './paiement.entity';
 import { Caution, StatutCaution } from './caution.entity';
 import { Assurance } from './assurance.entity';
-import { HospitalizationFollowUp } from '../hospitalization/hospitalization-followup.entity';
 import { CurrencyService } from '../common/currency/currency.service';
 
 describe('StatistiqueService — CA par activité (source de revenu)', () => {
@@ -36,7 +35,6 @@ describe('StatistiqueService — CA par activité (source de revenu)', () => {
         { provide: getRepositoryToken(Paiement), useValue: { createQueryBuilder: jest.fn() } },
         { provide: getRepositoryToken(Caution), useValue: { createQueryBuilder: jest.fn() } },
         { provide: getRepositoryToken(Assurance), useValue: {} },
-        { provide: getRepositoryToken(HospitalizationFollowUp), useValue: { createQueryBuilder: jest.fn() } },
         { provide: CACHE_MANAGER, useValue: { get: jest.fn().mockResolvedValue(undefined), set: jest.fn(), del: jest.fn() } },
         { provide: CurrencyService, useValue: { convertToAll: jest.fn().mockResolvedValue({ FC: 0 }) } },
       ],
@@ -431,87 +429,6 @@ describe('StatistiqueService — CA par activité (source de revenu)', () => {
       expect(consult.caEncaisse).toBe(100000);
       expect(pharma.caFacture).toBe(200000);
       expect(pharma.caEncaisse).toBe(0);
-    });
-  });
-
-  describe('getStatsParDepartement — CA par département', () => {
-    it('agrège les factures par département (consultation + hospitalisation) et les paiements', async () => {
-      // Requête factures → lignes par département
-      const factureQb = {
-        select: jest.fn().mockReturnThis(),
-        addSelect: jest.fn().mockReturnThis(),
-        leftJoin: jest.fn().mockReturnThis(),
-        where: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        groupBy: jest.fn().mockReturnThis(),
-        addGroupBy: jest.fn().mockReturnThis(),
-        getRawMany: jest.fn().mockResolvedValue([
-          { departement: 'Médecine', caFacture: '100000', creances: '20000', montantAssurance: '30000', nbFactures: '5' },
-          { departement: 'Chirurgie', caFacture: '200000', creances: '50000', montantAssurance: '10000', nbFactures: '3' },
-        ]),
-      };
-      // Requête paiements → encaissé par département
-      const paiementQb = {
-        select: jest.fn().mockReturnThis(),
-        addSelect: jest.fn().mockReturnThis(),
-        innerJoin: jest.fn().mockReturnThis(),
-        leftJoin: jest.fn().mockReturnThis(),
-        where: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        groupBy: jest.fn().mockReturnThis(),
-        addGroupBy: jest.fn().mockReturnThis(),
-        getRawMany: jest.fn().mockResolvedValue([
-          { departement: 'Médecine', montant: '60000' },
-          { departement: 'Chirurgie', montant: '120000' },
-        ]),
-      };
-      factureRepo.createQueryBuilder.mockReturnValue(factureQb);
-      paiementRepo.createQueryBuilder.mockReturnValue(paiementQb);
-
-      const r: any = await service.getStatsParDepartement(1);
-      const med = r.parDepartement.find((d: any) => d.departement === 'Médecine');
-      const chir = r.parDepartement.find((d: any) => d.departement === 'Chirurgie');
-      expect(r.parDepartement).toHaveLength(2);
-      expect(med.caFacture).toBe(100000);
-      expect(med.caEncaisse).toBe(60000);
-      expect(med.creances).toBe(20000);
-      expect(med.creanceAssurance).toBe(30000);
-      expect(chir.caFacture).toBe(200000);
-      expect(chir.caEncaisse).toBe(120000);
-      expect(r.total.caFacture).toBe(300000);
-      expect(r.total.caEncaisse).toBe(180000);
-      expect(med.contribution).toBeCloseTo((100000 / 300000) * 100, 1);
-    });
-
-    it('groupe sous « Sans département » les factures sans département', async () => {
-      factureRepo.createQueryBuilder.mockReturnValue({
-        select: jest.fn().mockReturnThis(),
-        addSelect: jest.fn().mockReturnThis(),
-        leftJoin: jest.fn().mockReturnThis(),
-        where: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        groupBy: jest.fn().mockReturnThis(),
-        addGroupBy: jest.fn().mockReturnThis(),
-        getRawMany: jest.fn().mockResolvedValue([
-          { departement: null, caFacture: '50000', creances: '5000', montantAssurance: '0', nbFactures: '2' },
-        ]),
-      });
-      paiementRepo.createQueryBuilder.mockReturnValue({
-        select: jest.fn().mockReturnThis(),
-        addSelect: jest.fn().mockReturnThis(),
-        innerJoin: jest.fn().mockReturnThis(),
-        leftJoin: jest.fn().mockReturnThis(),
-        where: jest.fn().mockReturnThis(),
-        andWhere: jest.fn().mockReturnThis(),
-        groupBy: jest.fn().mockReturnThis(),
-        addGroupBy: jest.fn().mockReturnThis(),
-        getRawMany: jest.fn().mockResolvedValue([{ departement: null, montant: '40000' }]),
-      });
-
-      const r: any = await service.getStatsParDepartement(1);
-      expect(r.parDepartement[0].departement).toBe('Sans département');
-      expect(r.parDepartement[0].caFacture).toBe(50000);
-      expect(r.parDepartement[0].caEncaisse).toBe(40000);
     });
   });
 });

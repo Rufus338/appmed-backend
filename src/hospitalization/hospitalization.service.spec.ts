@@ -22,7 +22,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { AuditService } from '../audit/audit.service';
 import { User, UserRole } from '../user/user.entity';
 import { HospitalizationGateway } from './hospitalization.gateway';
-import { NotFoundException, BadRequestException } from '@nestjs/common';
+import { NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Repository, DeepPartial } from 'typeorm';
 import { AuditAction, AuditResourceType } from '../audit/audit.entity';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
@@ -723,6 +723,318 @@ describe('HospitalizationService', () => {
           },
         ],
       });
+    });
+  });
+
+  describe("Règles métier de fin d'hospitalisation", () => {
+    it('isTerminalStatus: DISCHARGED / TRANSFERRED / DECEASED / AGAINST_ADVICE sont terminaux', () => {
+      expect(
+        HospitalizationService.isTerminalStatus(
+          HospitalizationStatus.DISCHARGED,
+        ),
+      ).toBe(true);
+      expect(
+        HospitalizationService.isTerminalStatus(
+          HospitalizationStatus.TRANSFERRED,
+        ),
+      ).toBe(true);
+      expect(
+        HospitalizationService.isTerminalStatus(
+          HospitalizationStatus.IN_TREATMENT,
+          DischargeType.DECEASED,
+        ),
+      ).toBe(true);
+      expect(
+        HospitalizationService.isTerminalStatus(
+          HospitalizationStatus.IN_TREATMENT,
+          DischargeType.AGAINST_ADVICE,
+        ),
+      ).toBe(true);
+      expect(
+        HospitalizationService.isTerminalStatus(
+          HospitalizationStatus.IN_TREATMENT,
+        ),
+      ).toBe(false);
+    });
+
+    it('calculeNombreJoursHospitalisation: arrête le comptage à la date de fin', () => {
+      const admission = new Date('2026-08-01T08:00:00');
+      const discharge = new Date('2026-08-06T10:00:00');
+      const jours = HospitalizationService.calculeNombreJoursHospitalisation(
+        admission,
+        discharge,
+      );
+      // 5 jours + 1 (jour d'admission compté) = 6 (ceil de 5.08)
+      expect(jours).toBe(6);
+    });
+
+    it('transferPatient: définit dischargeDate, dischargeType=TRANSFER et émet la facturation', async () => {
+      const mockHospitalization = {
+        id: 1,
+        patient: mockPatient,
+        responsibleDoctorMembership: { id: mockMembership.id },
+        responsibleDoctorMembershipId: mockMembership.id,
+        department: mockDepartment,
+        user: mockUser,
+        admissionReason: 'Initial reason',
+        admissionDate: new Date('2026-08-01T08:00:00'),
+        status: HospitalizationStatus.IN_TREATMENT,
+        roomType: 'VIP',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        createdByMembershipId: mockMembership.id,
+      } as Hospitalization;
+
+      const queryBuilder = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(mockHospitalization),
+      };
+      hospitalizationRepo.createQueryBuilder.mockReturnValue(
+        queryBuilder as any,
+      );
+      hospitalizationRepo.save.mockImplementation(async (h: any) => h);
+
+      const result = await service.transferPatient(
+        1,
+        mockUser.id,
+        mockMembership,
+        'Transfert vers chir',
+        new Date('2026-08-04T09:00:00'),
+      );
+
+      expect(result.status).toBe(HospitalizationStatus.TRANSFERRED);
+      expect(result.dischargeType).toBe(DischargeType.TRANSFER);
+      expect(result.dischargeDate).toEqual(new Date('2026-08-04T09:00:00'));
+      // Facturation des jours + clôture émis
+      const jourEvents = eventEmitter.emit.mock.calls.filter(
+        (call) => call[0] === 'hospitalisation.jour.facturable',
+      );
+      expect(jourEvents.length).toBeGreaterThan(0);
+      expect(
+        eventEmitter.emit.mock.calls.some(
+          (call) => call[0] === 'hospitalisation.sortie',
+        ),
+      ).toBe(true);
+    });
+
+    it('transferPatient: refuse un transfert si l\u2019hospitalisation est déjà terminée', async () => {
+      const mockHospitalization = {
+        id: 1,
+        patient: mockPatient,
+        responsibleDoctorMembership: { id: mockMembership.id },
+        responsibleDoctorMembershipId: mockMembership.id,
+        department: mockDepartment,
+        user: mockUser,
+        admissionReason: 'Initial reason',
+        admissionDate: new Date('2026-08-01T08:00:00'),
+        status: HospitalizationStatus.DISCHARGED,
+        dischargeType: DischargeType.NORMAL,
+        dischargeDate: new Date('2026-08-06T10:00:00'),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        createdByMembershipId: mockMembership.id,
+      } as Hospitalization;
+
+      const queryBuilder = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(mockHospitalization),
+      };
+      hospitalizationRepo.createQueryBuilder.mockReturnValue(
+        queryBuilder as any,
+      );
+
+      await expect(
+        service.transferPatient(1, mockUser.id, mockMembership),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('updateStatus: refuse de modifier une hospitalisation terminée', async () => {
+      const mockHospitalization = {
+        id: 1,
+        patient: mockPatient,
+        responsibleDoctorMembership: { id: mockMembership.id },
+        responsibleDoctorMembershipId: mockMembership.id,
+        department: mockDepartment,
+        user: mockUser,
+        admissionReason: 'Initial reason',
+        admissionDate: new Date('2026-08-01T08:00:00'),
+        status: HospitalizationStatus.DISCHARGED,
+        dischargeType: DischargeType.NORMAL,
+        dischargeDate: new Date('2026-08-06T10:00:00'),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        createdByMembershipId: mockMembership.id,
+      } as Hospitalization;
+
+      const queryBuilder = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(mockHospitalization),
+      };
+      hospitalizationRepo.createQueryBuilder.mockReturnValue(
+        queryBuilder as any,
+      );
+
+      await expect(
+        service.updateStatus(
+          1,
+          HospitalizationStatus.IN_TREATMENT,
+          '',
+          mockUser,
+        ),
+      ).rejects.toThrow('terminée');
+    });
+
+    it('dischargePatient: refuse une sortie si l\u2019hospitalisation est déjà terminée (décès)', async () => {
+      const mockHospitalization = {
+        id: 1,
+        patient: mockPatient,
+        responsibleDoctorMembership: { id: mockMembership.id },
+        responsibleDoctorMembershipId: mockMembership.id,
+        department: mockDepartment,
+        user: mockUser,
+        admissionReason: 'Initial reason',
+        admissionDate: new Date('2026-08-01T08:00:00'),
+        status: HospitalizationStatus.IN_TREATMENT,
+        dischargeType: DischargeType.DECEASED,
+        dischargeDate: new Date('2026-08-03T08:00:00'),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        createdByMembershipId: mockMembership.id,
+      } as Hospitalization;
+
+      const queryBuilder = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(mockHospitalization),
+      };
+      hospitalizationRepo.createQueryBuilder.mockReturnValue(
+        queryBuilder as any,
+      );
+
+      await expect(
+        service.dischargePatient(
+          1,
+          DischargeType.NORMAL,
+          'Sortie',
+          mockUser,
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('reopenHospitalization: autorise la réouverture d\u2019une sortie normale', async () => {
+      const mockHospitalization = {
+        id: 1,
+        patient: mockPatient,
+        responsibleDoctorMembership: { id: mockMembership.id },
+        responsibleDoctorMembershipId: mockMembership.id,
+        department: mockDepartment,
+        user: mockUser,
+        admissionReason: 'Initial reason',
+        admissionDate: new Date('2026-08-01T08:00:00'),
+        status: HospitalizationStatus.DISCHARGED,
+        dischargeType: DischargeType.NORMAL,
+        dischargeDate: new Date('2026-08-06T10:00:00'),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        createdByMembershipId: mockMembership.id,
+      } as Hospitalization;
+
+      const queryBuilder = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(mockHospitalization),
+      };
+      hospitalizationRepo.createQueryBuilder.mockReturnValue(
+        queryBuilder as any,
+      );
+      hospitalizationRepo.save.mockImplementation(async (h: any) => h);
+
+      const result = await service.reopenHospitalization(
+        1,
+        mockUser.id,
+        mockMembership,
+      );
+      expect(result.status).toBe(HospitalizationStatus.IN_TREATMENT);
+      expect(result.dischargeDate).toBeUndefined();
+      expect(result.dischargeType).toBeUndefined();
+    });
+
+    it('reopenHospitalization: autorise la réouverture d\u2019un transfert', async () => {
+      const mockHospitalization = {
+        id: 1,
+        patient: mockPatient,
+        responsibleDoctorMembership: { id: mockMembership.id },
+        responsibleDoctorMembershipId: mockMembership.id,
+        department: mockDepartment,
+        user: mockUser,
+        admissionReason: 'Initial reason',
+        admissionDate: new Date('2026-08-01T08:00:00'),
+        status: HospitalizationStatus.TRANSFERRED,
+        dischargeType: DischargeType.TRANSFER,
+        dischargeDate: new Date('2026-08-04T09:00:00'),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        createdByMembershipId: mockMembership.id,
+      } as Hospitalization;
+
+      const queryBuilder = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(mockHospitalization),
+      };
+      hospitalizationRepo.createQueryBuilder.mockReturnValue(
+        queryBuilder as any,
+      );
+      hospitalizationRepo.save.mockImplementation(async (h: any) => h);
+
+      const result = await service.reopenHospitalization(
+        1,
+        mockUser.id,
+        mockMembership,
+      );
+      expect(result.status).toBe(HospitalizationStatus.IN_TREATMENT);
+    });
+
+    it('reopenHospitalization: refuse la réouverture d\u2019un décès', async () => {
+      const mockHospitalization = {
+        id: 1,
+        patient: mockPatient,
+        responsibleDoctorMembership: { id: mockMembership.id },
+        responsibleDoctorMembershipId: mockMembership.id,
+        department: mockDepartment,
+        user: mockUser,
+        admissionReason: 'Initial reason',
+        admissionDate: new Date('2026-08-01T08:00:00'),
+        status: HospitalizationStatus.DISCHARGED,
+        dischargeType: DischargeType.DECEASED,
+        dischargeDate: new Date('2026-08-03T08:00:00'),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        createdByMembershipId: mockMembership.id,
+      } as Hospitalization;
+
+      const queryBuilder = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(mockHospitalization),
+      };
+      hospitalizationRepo.createQueryBuilder.mockReturnValue(
+        queryBuilder as any,
+      );
+
+      await expect(
+        service.reopenHospitalization(1, mockUser.id, mockMembership),
+      ).rejects.toThrow(BadRequestException);
     });
   });
 });

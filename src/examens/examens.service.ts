@@ -210,6 +210,16 @@ export class ExamenService {
       );
     }
 
+    // ✅ Règle métier: on ne peut plus ajouter d'examen si l'hospitalisation est terminée
+    if (
+      followUp.hospitalization?.status === 'DISCHARGED' ||
+      followUp.hospitalization?.status === 'TRANSFERRED'
+    ) {
+      throw new ForbiddenException(
+        "Impossible d'ajouter un examen : l'hospitalisation est terminée (sortie/transfert).",
+      );
+    }
+
     assertDepartmentAccess(
       membership,
       followUp.hospitalization?.department?.id,

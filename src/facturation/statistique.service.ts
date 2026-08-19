@@ -10,7 +10,6 @@ import { Caution, StatutCaution } from './caution.entity';
 import { Assurance } from './assurance.entity';
 import { CurrencyService } from '../common/currency/currency.service';
 import { CacheKeys } from '../common/cache/cache-keys';
-import { HospitalizationFollowUp } from '../hospitalization/hospitalization-followup.entity';
 
 /**
  * Libellés d'affichage des sources de revenu (activités de soins).
@@ -38,8 +37,6 @@ export class StatistiqueService {
     @InjectRepository(Paiement) private paiementRepo: Repository<Paiement>,
     @InjectRepository(Caution) private cautionRepo: Repository<Caution>,
     @InjectRepository(Assurance) private assuranceRepo: Repository<Assurance>,
-    @InjectRepository(HospitalizationFollowUp)
-    private followupRepo: Repository<HospitalizationFollowUp>,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
     private readonly currencyService: CurrencyService,
   ) {}
@@ -154,88 +151,25 @@ export class StatistiqueService {
       .leftJoin('facture.consultation', 'consultation')
       .leftJoin('facture.creeParMembership', 'membership')
       .leftJoin('membership.identity', 'identity')
-      .leftJoin('membership.roles', 'mr')
       .select('facture.creeParMembershipId', 'membershipId')
-      .addSelect('COALESCE(identity.prenom, \'Inconnu\')', 'prenom')
-      .addSelect('COALESCE(identity.nom, \'\')', 'nom')
-      .addSelect('COALESCE(identity.postnom, \'\')', 'postnom')
-      // ✅ Rôle / type d'activité du professionnel (agrégé : un membership peut
-      // avoir plusieurs rôles) — pour un classement nuancé (pas purement financier).
-      // NOTE : `role` est un enum PostgreSQL → cast `::text` obligatoire pour STRING_AGG.
-      // Noms de colonnes SQL réels (valid_from / valid_to) car SQL brut.
-      .addSelect(
-        `COALESCE(STRING_AGG(DISTINCT mr.role::text, ', ') FILTER (WHERE mr.valid_from <= NOW() AND (mr.valid_to IS NULL OR mr.valid_to > NOW())), '')`,
-        'roles',
-      )
+      .addSelect('COALESCE(identity.firstName, \'Inconnu\')', 'prenom')
+      .addSelect('COALESCE(identity.lastName, \'\')', 'nom')
       .addSelect('COUNT(DISTINCT facture.id)', 'nbFactures')
       .addSelect('COALESCE(SUM(facture.montantNet), 0)', 'montantFacture')
       .addSelect('COALESCE(SUM(facture.montantPaye), 0)', 'montantEncaisse')
       .addSelect('COALESCE(SUM(facture.montantRestant), 0)', 'montantRestant')
       .addSelect('COUNT(DISTINCT consultation.id)', 'nbConsultations')
-      // ✅ VOLUME D'ACTIVITÉ PAR SOURCE DE REVENU (facturé par le professionnel) :
-      // actes chirurgicaux, soins infirmiers, pharmacie, labo/imagerie.
-      // (Hospitalisation N'EST PAS compté ici : on compte les SUIVIS RÉALISÉS
-      // via hospitalization_followup ci-dessous, pas les créations de factures.)
-      .addSelect(
-        `COUNT(DISTINCT CASE WHEN facture.sourceRevenu = :srcActes THEN facture.id END)`,
-        'nbActesChirurgicaux',
-      )
-      .addSelect(
-        `COUNT(DISTINCT CASE WHEN facture.sourceRevenu = :srcSoins THEN facture.id END)`,
-        'nbSoinsInfirmiers',
-      )
-      .addSelect(
-        `COUNT(DISTINCT CASE WHEN facture.sourceRevenu = :srcPharmacie THEN facture.id END)`,
-        'nbPharmacie',
-      )
-      .addSelect(
-        `COUNT(DISTINCT CASE WHEN facture.sourceRevenu IN (:...srcLaboImagerie) THEN facture.id END)`,
-        'nbExamens',
-      )
       .where('facture.userId = :userId', { userId })
       .andWhere('facture.creeParMembershipId IS NOT NULL')
-      .setParameters({
-        srcActes: SourceRevenu.ACTES_CHIRURGICAUX,
-        srcSoins: SourceRevenu.SOINS_INFIRMIERS,
-        srcPharmacie: SourceRevenu.PHARMACIE,
-        srcLaboImagerie: [SourceRevenu.LABORATOIRE, SourceRevenu.IMAGERIE],
-      })
       .groupBy('facture.creeParMembershipId')
-      .addGroupBy('identity.prenom')
-      .addGroupBy('identity.nom')
-      .addGroupBy('identity.postnom')
-      .orderBy('"montantFacture"', 'DESC');
+      .addGroupBy('identity.firstName')
+      .addGroupBy('identity.lastName')
+      .orderBy('montantFacture', 'DESC');
 
     if (startDate) qb.andWhere('facture.dateFacture >= :startDate', { startDate });
     if (endDate) qb.andWhere('facture.dateFacture <= :endDate', { endDate });
 
-    const rows = await qb.getRawMany();
-
-    // ── SUIVIS D'HOSPITALISATION RÉALISÉS par professionnel ───────────────
-    // Compte le nombre de followups (suivis) effectués par chaque membre du
-    // staff (staffMembershipId), rattachés à une hospitalisation de la structure.
-    // dateTime = date du suivi (filtre période).
-    const followupQb = this.followupRepo
-      .createQueryBuilder('fu')
-      .innerJoin('fu.hospitalization', 'h')
-      .select('fu.staffMembershipId', 'membershipId')
-      .addSelect('COUNT(DISTINCT fu.id)', 'nbSuivisHospitalisation')
-      .where('h.userId = :userId', { userId })
-      .groupBy('fu.staffMembershipId');
-    if (startDate) followupQb.andWhere('fu.dateTime >= :startDate', { startDate });
-    if (endDate) followupQb.andWhere('fu.dateTime <= :endDate', { endDate });
-    const followupRows = await followupQb.getRawMany();
-
-    // Fusion : attacher nbSuivisHospitalisation à chaque ligne professionnel
-    const suivisByMembership = new Map<string, number>();
-    for (const row of followupRows || []) {
-      suivisByMembership.set(String(row.membershipId), Number(row.nbSuivisHospitalisation || 0));
-    }
-    for (const row of rows) {
-      row.nbSuivisHospitalisation = suivisByMembership.get(String(row.membershipId)) || 0;
-    }
-
-    return rows;
+    return qb.getRawMany();
   }
 
   async getStatsAssurances(userId: number, assuranceId?: number, startDate?: Date, endDate?: Date) {
@@ -257,7 +191,7 @@ export class StatistiqueService {
     if (assuranceId) qb.andWhere('f.assuranceId = :assuranceId', { assuranceId });
     if (startDate) qb.andWhere('f.dateFacture >= :startDate', { startDate });
     if (endDate) qb.andWhere('f.dateFacture <= :endDate', { endDate });
-    qb.groupBy('f.assuranceId').addGroupBy('a.nom').orderBy('"montantTotalFacture"', 'DESC');
+    qb.groupBy('f.assuranceId').addGroupBy('a.nom').orderBy('montantTotalFacture', 'DESC');
     qb.setParameters({ modeAssurance: 'ASSURANCE', statutValide: 'VALIDE' });
 
     const rows = await qb.getRawMany();
@@ -357,115 +291,6 @@ export class StatistiqueService {
       startDate: startDate || null,
       endDate: endDate || null,
     });
-
-    await this.cache.set(ck, result, this.cacheKeys.TTL.STATS * 1000);
-    return result;
-  }
-
-  /**
-   * CA facturé / encaissé / créances PAR DÉPARTEMENT.
-   *
-   * Les factures sont rattachées à un département via :
-   *   - facture.consultation.department (consultations)
-   *   - facture.hospitalization.department (hospitalisations)
-   * Les factures sans département (pharmacie, labo, imagerie, actes…) sont
-   * regroupées sous « Sans département ».
-   *
-   * Tenant Isolation : toutes les requêtes sont filtrées par `userId` (structure).
-   */
-  async getStatsParDepartement(userId: number, startDate?: Date, endDate?: Date) {
-    const cacheVer = await this.getCacheVersion(userId);
-    const ck = `${this.cacheKeys.statsFacturation(userId, startDate?.toISOString(), endDate?.toISOString())}:by-departement:v${cacheVer}`;
-    const cached = await this.cache.get<any>(ck);
-    if (cached) return cached;
-
-    // ── CA facturé + créances par département ─────────────────────────────
-    const factureQb = this.factureRepo
-      .createQueryBuilder('f')
-      .leftJoin('f.consultation', 'c')
-      .leftJoin('c.department', 'cd')
-      .leftJoin('f.hospitalization', 'h')
-      .leftJoin('h.department', 'hd')
-      .select('COALESCE(cd.name, hd.name)', 'departement')
-      .addSelect('COALESCE(cd.id, hd.id)', 'departmentId')
-      .addSelect('COALESCE(SUM(f.montantNet), 0)', 'caFacture')
-      .addSelect('COALESCE(SUM(f.montantRestant), 0)', 'creances')
-      .addSelect('COALESCE(SUM(f.montantAssurance), 0)', 'montantAssurance')
-      .addSelect('COUNT(*)', 'nbFactures')
-      .where('f.userId = :userId', { userId })
-      .andWhere('f.statut <> :annulee', { annulee: StatutFacture.ANNULEE })
-      .groupBy('cd.name')
-      .addGroupBy('cd.id')
-      .addGroupBy('hd.name')
-      .addGroupBy('hd.id');
-    if (startDate) factureQb.andWhere('f.dateFacture >= :startDate', { startDate });
-    if (endDate) factureQb.andWhere('f.dateFacture <= :endDate', { endDate });
-    const factureRows = await factureQb.getRawMany();
-
-    // ── CA encaissé par département (paiements VALIDES) ───────────────────
-    const paiementQb = this.paiementRepo
-      .createQueryBuilder('p')
-      .innerJoin('p.facture', 'f')
-      .leftJoin('f.consultation', 'c')
-      .leftJoin('c.department', 'cd')
-      .leftJoin('f.hospitalization', 'h')
-      .leftJoin('h.department', 'hd')
-      .select('COALESCE(cd.name, hd.name)', 'departement')
-      .addSelect('COALESCE(SUM(p.montant), 0)', 'montant')
-      .where('f.userId = :userId', { userId })
-      .andWhere('p.statut = :valide', { valide: StatutPaiement.VALIDE })
-      .groupBy('cd.name')
-      .addGroupBy('hd.name');
-    if (startDate) paiementQb.andWhere('p.datePaiement >= :startDate', { startDate });
-    if (endDate) paiementQb.andWhere('p.datePaiement <= :endDate', { endDate });
-    const paiementRows = await paiementQb.getRawMany();
-
-    // ── Agrégation (fusion factures + paiements) ──────────────────────────
-    const map = new Map<string, any>();
-    const getOrCreate = (dep: string) => {
-      let e = map.get(dep);
-      if (!e) {
-        e = { departement: dep, nbFactures: 0, caFacture: 0, caEncaisse: 0, creances: 0, creanceAssurance: 0, contribution: 0 };
-        map.set(dep, e);
-      }
-      return e;
-    };
-
-    for (const row of factureRows || []) {
-      const dep = row.departement || 'Sans département';
-      const e = getOrCreate(dep);
-      e.caFacture += Number(row.caFacture || 0);
-      e.creances += Number(row.creances || 0);
-      e.creanceAssurance += Number(row.montantAssurance || 0);
-      e.nbFactures += Number(row.nbFactures || 0);
-    }
-    for (const row of paiementRows || []) {
-      const dep = row.departement || 'Sans département';
-      const e = getOrCreate(dep);
-      e.caEncaisse += Number(row.montant || 0);
-    }
-
-    const total = { caFacture: 0, caEncaisse: 0, creances: 0, nbFactures: 0 };
-    for (const e of map.values()) {
-      total.caFacture += e.caFacture;
-      total.caEncaisse += e.caEncaisse;
-      total.creances += e.creances;
-      total.nbFactures += e.nbFactures;
-    }
-
-    const parDepartement = Array.from(map.values())
-      .map((e) => {
-        e.contribution = total.caFacture > 0 ? (e.caFacture / total.caFacture) * 100 : 0;
-        e.solde = e.caFacture - e.caEncaisse;
-        return e;
-      })
-      .sort((a, b) => b.caFacture - a.caFacture);
-
-    const result = {
-      periode: { startDate: startDate || null, endDate: endDate || null },
-      total,
-      parDepartement,
-    };
 
     await this.cache.set(ck, result, this.cacheKeys.TTL.STATS * 1000);
     return result;

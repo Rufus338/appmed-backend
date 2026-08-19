@@ -19,6 +19,7 @@ import {
 } from '@nestjs/swagger';
 import { HospitalizationService } from './hospitalization.service';
 import { CreateHospitalizationDto } from './dto/create-hospitalization.dto';
+import { DischargeHospitalizationDto } from './dto/discharge-hospitalization.dto';
 import { RequiredRoles } from '../security/guards/role-based.guard';
 import { RequireDepartmentScope } from '../staff/guards/department-scope.guard';
 import { UseStaffGuards } from '../staff/decorators/use-staff-guards.decorator';
@@ -107,6 +108,63 @@ export class HospitalizationController {
     return {
       message: 'Patients critiques récupérés avec succès',
       data: critiques,
+    };
+  }
+
+  @Get('stats/by-department')
+  @RequiredRoles(...HOSPITALIZATION_READ_ROLES)
+  @ApiOperation({ summary: "Statistiques d'hospitalisation par département" })
+  async getHospitalizationStatsByDepartment(
+    @GetMembership() membership: StaffMembership,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const userContext = { userId, structureId: membership.structureId };
+    const stats = await this.hospitalizationService.getHospitalizationStatsByDepartment(
+      userContext as any,
+      startDate,
+      endDate,
+    );
+    return {
+      message: "Statistiques d'hospitalisation par département récupérées",
+      data: stats,
+    };
+  }
+
+  @Get('stats/current-patients')
+  @RequiredRoles(...HOSPITALIZATION_READ_ROLES)
+  @ApiOperation({ summary: 'Patients actuellement hospitalisés par département' })
+  async getCurrentHospitalizedPatients(@GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const userContext = { userId, structureId: membership.structureId };
+    const stats = await this.hospitalizationService.getCurrentHospitalizedPatientsByDepartment(
+      userContext as any,
+    );
+    return {
+      message: 'Patients hospitalisés récupérés',
+      data: stats,
+    };
+  }
+
+  @Get('stats/fin')
+  @RequiredRoles(...HOSPITALIZATION_READ_ROLES)
+  @ApiOperation({ summary: "Statistiques des hospitalisations terminées (décès, sorties, transferts, sorties forcées)" })
+  async getTerminatedStats(@GetMembership() membership: StaffMembership) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const stats = await this.hospitalizationService.getTerminatedHospitalizationsStats(
+      userId,
+      membership,
+    );
+    return {
+      message: 'Statistiques des hospitalisations terminées récupérées',
+      data: stats,
     };
   }
 
@@ -219,18 +277,40 @@ export class HospitalizationController {
     return { message: 'Patient mis en attente de sortie', data: result };
   }
 
-  @Patch(':id/transfer')
+  @Patch(':id/discharge')
+  @RequireDepartmentScope()
   @RequiredRoles(...HOSPITALIZATION_UPDATE_ROLES)
-  @ApiOperation({ summary: 'Transférer le patient' })
-  async transferPatient(
+  @ApiOperation({ summary: 'Terminer une hospitalisation (sortie, décès, sortie forcée)' })
+  async dischargePatient(
     @Param('id', ParseIntPipe) id: number,
-    @Body() body: { transferDetails?: string },
+    @Body() body: DischargeHospitalizationDto,
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.legacyService.getUserIdFromStructureId(
       membership.structureId,
     );
-    const result = await this.hospitalizationService.transferPatient(id, userId, membership, body.transferDetails);
+    const result = await this.hospitalizationService.dischargePatient(
+      id,
+      body.dischargeType,
+      body.summary || '',
+      { id: userId } as any,
+      body.dischargeDate,
+    );
+    return { message: 'Hospitalisation terminée', data: result };
+  }
+
+  @Patch(':id/transfer')
+  @RequiredRoles(...HOSPITALIZATION_UPDATE_ROLES)
+  @ApiOperation({ summary: 'Transférer le patient' })
+  async transferPatient(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { transferDetails?: string; transferDate?: Date },
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const result = await this.hospitalizationService.transferPatient(id, userId, membership, body.transferDetails, body.transferDate);
     return { message: 'Patient transféré', data: result };
   }
 
