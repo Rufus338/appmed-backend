@@ -152,8 +152,8 @@ export class StatistiqueService {
       .leftJoin('facture.creeParMembership', 'membership')
       .leftJoin('membership.identity', 'identity')
       .select('facture.creeParMembershipId', 'membershipId')
-      .addSelect('COALESCE(identity.firstName, \'Inconnu\')', 'prenom')
-      .addSelect('COALESCE(identity.lastName, \'\')', 'nom')
+      .addSelect('COALESCE(identity.prenom, \'Inconnu\')', 'prenom')
+      .addSelect('COALESCE(identity.nom, \'\')', 'nom')
       .addSelect('COUNT(DISTINCT facture.id)', 'nbFactures')
       .addSelect('COALESCE(SUM(facture.montantNet), 0)', 'montantFacture')
       .addSelect('COALESCE(SUM(facture.montantPaye), 0)', 'montantEncaisse')
@@ -162,14 +162,14 @@ export class StatistiqueService {
       .where('facture.userId = :userId', { userId })
       .andWhere('facture.creeParMembershipId IS NOT NULL')
       .groupBy('facture.creeParMembershipId')
-      .addGroupBy('identity.firstName')
-      .addGroupBy('identity.lastName')
-      .orderBy('montantFacture', 'DESC');
+      .addGroupBy('identity.prenom')
+      .addGroupBy('identity.nom');
 
     if (startDate) qb.andWhere('facture.dateFacture >= :startDate', { startDate });
     if (endDate) qb.andWhere('facture.dateFacture <= :endDate', { endDate });
 
-    return qb.getRawMany();
+    const rows = await qb.getRawMany();
+    return rows.sort((a, b) => (b.montantFacture || 0) - (a.montantFacture || 0));
   }
 
   async getStatsAssurances(userId: number, assuranceId?: number, startDate?: Date, endDate?: Date) {
