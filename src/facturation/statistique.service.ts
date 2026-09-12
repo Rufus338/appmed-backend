@@ -212,7 +212,7 @@ export class StatistiqueService {
         .addSelect(`COALESCE(identity.prenom, '')`, 'prenom')
         .addSelect(`COALESCE(identity.nom, '')`, 'nom')
         .addSelect(
-          `COALESCE((SELECT MAX(mr.role) FROM membership_role mr
+          `COALESCE((SELECT MAX(mr.role)::text FROM membership_role mr
             WHERE mr.membership_id = remise.accordee_par_membership_id
               AND mr.is_revoked = false), :roleInconnu)`,
           'role',
