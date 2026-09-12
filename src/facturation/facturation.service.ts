@@ -7,7 +7,8 @@ import {
   Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource, Between } from 'typeorm';
+import { Repository, DataSource, Between, EntityManager, In } from 'typeorm';
+import { randomUUID } from 'crypto';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import PDFDocument from 'pdfkit';
@@ -18,9 +19,12 @@ import { Remise, TypeRemise } from './remise.entity';
 import { Assurance, PriseEnCharge, TypeAssurance } from './assurance.entity';
 import { Tarif, TypeTarif } from './tarif.entity';
 import { Caution, StatutCaution, MouvementCaution, TypeMouvementCaution } from './caution.entity';
+import { CompteFinancier } from './compte-financier.entity';
 import { CreateFactureDto } from './dto/create-facture.dto';
 import { CreatePaiementDto } from './dto/create-paiement.dto';
+import { CreatePaiementGroupeDto } from './dto/create-paiement-groupe.dto';
 import { CreateRemiseDto } from './dto/create-remise.dto';
+import { CreateRemiseGroupeeDto } from './dto/create-remise-groupee.dto';
 import { CreateCautionDto, RembourserCautionDto, DeduireCautionDto } from './dto/create-caution.dto';
 import { CreateTarifDto, UpdateTarifDto } from './dto/create-tarif.dto';
 import { CreateAssuranceDto, UpdateAssuranceDto } from './dto/create-assurance.dto';
@@ -348,6 +352,9 @@ export class FacturationService {
       .leftJoinAndSelect('facture.lignes', 'lignes')
       .leftJoinAndSelect('facture.paiements', 'paiements')
       .leftJoinAndSelect('facture.remises', 'remises')
+      // ✅ Traçabilité : qui a accordé chaque remise
+      .leftJoinAndSelect('remises.accordeeParMembership', 'remisePar')
+      .leftJoinAndSelect('remisePar.identity', 'remiseParIdentity')
       .leftJoinAndSelect('facture.assurance', 'assurance')
       .leftJoinAndSelect('facture.patient', 'patient')
       .leftJoinAndSelect('facture.consultation', 'consultation')
@@ -1597,8 +1604,24 @@ export class FacturationService {
     userId: number,
     membershipId: string,
   ): Promise<{ paiement: Paiement[]; caution?: Caution | null; montantRestantApres: number }> {
-    return await this.dataSource.transaction(async (manager) => {
-      const facture = await manager.findOne(Facture, {
+    return await this.dataSource.transaction((manager) =>
+      this.executerPaiementFacture(manager, dto, userId, membershipId),
+    );
+  }
+
+  /**
+   * Cœur du paiement d'UNE facture, exécuté dans un manager/transaction fourni.
+   * ✅ Réutilisé tel quel par le paiement simple et le paiement groupé :
+   *    aucune duplication de la logique assurance / caution / ligne / statut.
+   */
+  private async executerPaiementFacture(
+    manager: EntityManager,
+    dto: CreatePaiementDto,
+    userId: number,
+    membershipId: string,
+    options?: { groupeId?: string },
+  ): Promise<{ paiement: Paiement[]; caution?: Caution | null; montantRestantApres: number }> {
+    const facture = await manager.findOne(Facture, {
         where: { id: dto.factureId, userId },
         relations: ['paiements', 'patient', 'lignes', 'remises', 'assurance'],
       });
@@ -1691,6 +1714,7 @@ export class FacturationService {
             datePaiement: new Date(dto.datePaiement), montant: montantPrev,
             modePaiement: ModePaiement.CAUTION, encaisseParMembershipId: membershipId,
             reference: 'CAUTION-' + caution.id, statut: StatutPaiement.VALIDE, currency: dto.currency || 'FC',
+            groupeId: options?.groupeId,
           })));
           montantADeduire += montantPrev;
         }
@@ -1727,6 +1751,7 @@ export class FacturationService {
           statut: StatutPaiement.VALIDE,
           currency: dto.currency || 'FC',
           montantEnFC: dto.montantEnFC,
+          groupeId: options?.groupeId,
         })));
         montantADeduire += montantDirect;
       }
@@ -1768,12 +1793,239 @@ export class FacturationService {
         this.logger.error('Erreur emission evenement paiement: ' + eventErr.message);
       }
 
+    return {
+      paiement: paiementsCrees,
+      caution: cautionUtilisee,
+      montantRestantApres: Math.max(0, montantRestantReel - montantADeduire),
+    };
+  }
+
+  /**
+   * Paiement GROUPÉ : règle en une seule opération plusieurs factures d'un
+   * même patient (non payées ou partiellement payées).
+   *
+   * ✅ Additif : chaque facture est traitée par le même cœur que le paiement
+   *    simple (`executerPaiementFacture`). La logique par facture est donc
+   *    strictement identique ; seule l'orchestration est mutualisée.
+   * ✅ Une facture entièrement payée ou annulée ne peut pas être incluse.
+   */
+  async enregistrerPaiementsGroupes(
+    dto: CreatePaiementGroupeDto,
+    userId: number,
+    membershipId: string,
+  ): Promise<{
+    groupeId: string;
+    patientId: number;
+    nombreFactures: number;
+    totalEncaisse: number;
+    paiements: Paiement[];
+    factures: Array<{
+      factureId: number;
+      numeroFacture: string;
+      statut: StatutFacture;
+      montantPaye: number;
+      montantRestant: number;
+      montantRemise: number;
+      montantEncaisse: number;
+    }>;
+  }> {
+    return await this.dataSource.transaction(async (manager) => {
+      if (!dto.allocations?.length) {
+        throw new BadRequestException('Aucune facture sélectionnée');
+      }
+
+      // ✅ Identifiant commun à tous les paiements créés → reçu groupé unique.
+      const groupeId = randomUUID();
+
+      const factureIds = dto.allocations.map((a) => a.factureId);
+      if (new Set(factureIds).size !== factureIds.length) {
+        throw new BadRequestException(
+          'Une même facture est présente plusieurs fois dans le paiement groupé',
+        );
+      }
+
+      const factures = await manager.find(Facture, {
+        where: { id: In(factureIds), userId },
+        relations: ['paiements', 'patient', 'lignes', 'remises', 'assurance'],
+      });
+      if (factures.length !== factureIds.length) {
+        throw new NotFoundException('Une ou plusieurs factures sont introuvables');
+      }
+
+      // ✅ Toutes les factures doivent concerner le même patient (sécurité).
+      const patientIds = new Set(factures.map((f) => f.patientId));
+      if (patientIds.size > 1 || !patientIds.has(dto.patientId)) {
+        throw new BadRequestException(
+          'Toutes les factures d’un paiement groupé doivent appartenir au même patient',
+        );
+      }
+
+      const paiements: Paiement[] = [];
+      const resultats: Array<{
+        factureId: number;
+        numeroFacture: string;
+        statut: StatutFacture;
+        montantPaye: number;
+        montantRestant: number;
+        montantRemise: number;
+        montantEncaisse: number;
+      }> = [];
+      let totalEncaisse = 0;
+
+      for (const alloc of dto.allocations) {
+        const facture = factures.find((f) => f.id === alloc.factureId);
+        if (!facture) {
+          throw new NotFoundException(`Facture #${alloc.factureId} introuvable`);
+        }
+        if (facture.statut === StatutFacture.ANNULEE) {
+          throw new BadRequestException(
+            `Impossible de payer la facture ${facture.numeroFacture} : facture annulée`,
+          );
+        }
+
+        const restant = Math.max(0, Number(facture.montantRestant || 0));
+        if (restant <= 0) {
+          throw new BadRequestException(
+            `La facture ${facture.numeroFacture} est déjà entièrement payée`,
+          );
+        }
+
+        // ✅ Sélection ligne par ligne (examens, médicaments…).
+        //    - 1 ligne cochée  → paiement ciblé sur cette ligne ;
+        //    - plusieurs lignes → paiement de la somme de leur reste dû.
+        let ligneFactureId = alloc.ligneFactureId;
+        let montantCible =
+          alloc.montant != null ? Number(alloc.montant) : restant;
+
+        if (alloc.ligneFactureIds?.length) {
+          const restantsParLigne = this.calculerRestantParLigne(facture);
+          const lignesValides = alloc.ligneFactureIds.filter(
+            (id) => (restantsParLigne.get(id) || 0) > 0,
+          );
+          if (!lignesValides.length) {
+            throw new BadRequestException(
+              `Aucune ligne payable sélectionnée sur la facture ${facture.numeroFacture}`,
+            );
+          }
+          const totalLignes = lignesValides.reduce(
+            (s, id) => s + (restantsParLigne.get(id) || 0),
+            0,
+          );
+          if (lignesValides.length === 1) {
+            const [ligneUnique] = lignesValides;
+            ligneFactureId = ligneUnique;
+            montantCible =
+              alloc.montant != null
+                ? Number(alloc.montant)
+                : restantsParLigne.get(ligneUnique!) || 0;
+          } else {
+            ligneFactureId = undefined;
+            montantCible =
+              alloc.montant != null ? Number(alloc.montant) : totalLignes;
+          }
+        }
+
+        if (!Number.isFinite(montantCible) || montantCible <= 0) {
+          throw new BadRequestException(
+            `Montant invalide pour la facture ${facture.numeroFacture}`,
+          );
+        }
+
+        const paiementDto: CreatePaiementDto = {
+          factureId: facture.id,
+          ligneFactureId,
+          datePaiement: dto.datePaiement,
+          montant: montantCible,
+          modePaiement: dto.modePaiement,
+          useCaution: dto.useCaution,
+          assuranceId: dto.assuranceId ?? facture.assuranceId ?? undefined,
+          montantAssurance: alloc.montantAssurance,
+          montantCaution: alloc.montantCaution,
+          reference: dto.reference,
+          notes: dto.notes,
+          currency: dto.currency || facture.currency || 'FC',
+          montantEnFC: dto.montantEnFC,
+        };
+
+        const res = await this.executerPaiementFacture(
+          manager,
+          paiementDto,
+          userId,
+          membershipId,
+          { groupeId },
+        );
+        paiements.push(...res.paiement);
+        const montantEncaisse = res.paiement.reduce(
+          (s, p) => s + Number(p.montant || 0),
+          0,
+        );
+        totalEncaisse += montantEncaisse;
+
+        const maj = await manager.findOne(Facture, {
+          where: { id: facture.id, userId },
+        });
+        resultats.push({
+          factureId: facture.id,
+          numeroFacture: facture.numeroFacture,
+          statut: (maj?.statut ?? facture.statut) as StatutFacture,
+          montantPaye: Number(maj?.montantPaye || 0),
+          montantRestant: Number(maj?.montantRestant || 0),
+          montantRemise: Number(maj?.montantRemise || 0),
+          montantEncaisse,
+        });
+      }
+
+      await this.invalidateFacturationCache(userId);
+
       return {
-        paiement: paiementsCrees,
-        caution: cautionUtilisee,
-        montantRestantApres: Math.max(0, montantRestantReel - montantADeduire),
+        groupeId,
+        patientId: dto.patientId,
+        nombreFactures: resultats.length,
+        totalEncaisse,
+        paiements,
+        factures: resultats,
       };
     });
+  }
+
+  /**
+   * Reste dû par ligne de facture, en répliquant la logique FIFO utilisée par
+   * le frontend : les paiements ciblés d'une ligne s'imputent à cette ligne,
+   * les paiements globaux (sans ligne) couvrent les lignes dans l'ordre.
+   * Sert à la sélection ligne par ligne du paiement groupé.
+   */
+  private calculerRestantParLigne(facture: Facture): Map<number, number> {
+    const paiementsValides = (facture.paiements || []).filter(
+      (p) => p.statut === StatutPaiement.VALIDE,
+    );
+    const paiementsParLigne = new Map<number, number>();
+    let restePaiementGlobal = 0;
+    for (const p of paiementsValides) {
+      if (p.ligneFactureId != null) {
+        paiementsParLigne.set(
+          p.ligneFactureId,
+          (paiementsParLigne.get(p.ligneFactureId) || 0) + Number(p.montant || 0),
+        );
+      } else {
+        restePaiementGlobal += Number(p.montant || 0);
+      }
+    }
+
+    const restants = new Map<number, number>();
+    for (const ligne of facture.lignes || []) {
+      const montantLigne = Number(ligne.montantTTC || 0);
+      let dejaPaye = paiementsParLigne.get(ligne.id) || 0;
+      if (restePaiementGlobal > 0 && montantLigne > 0) {
+        const aPrendre = Math.min(
+          restePaiementGlobal,
+          Math.max(0, montantLigne - dejaPaye),
+        );
+        dejaPaye += aPrendre;
+        restePaiementGlobal -= aPrendre;
+      }
+      restants.set(ligne.id, Math.max(0, montantLigne - dejaPaye));
+    }
+    return restants;
   }
 
   /**
@@ -1856,21 +2108,53 @@ export class FacturationService {
     userId: number,
     membershipId: string,
   ): Promise<Remise> {
-    return await this.dataSource.transaction(async (manager) => {
-      const facture = await manager.findOne(Facture, {
-        where: { id: factureId, userId },
-        relations: ['remises'],
-      });
+    return await this.dataSource.transaction((manager) =>
+      this.executerRemiseFacture(manager, factureId, dto, userId, membershipId),
+    );
+  }
 
-      if (!facture) {
-        throw new NotFoundException('Facture non trouvée');
-      }
+  /**
+   * Cœur de l'application d'une remise sur UNE facture (manager fourni).
+   * ✅ Réutilisé par la remise simple et la remise groupée.
+   *
+   * @param options.permettreFacturesPartiellementPayees
+   *   true → remise groupée : autorise une facture validée/partielle (même
+   *   déjà partiellement payée), à condition que la remise n'excède pas le
+   *   reste à payer. false/défaut → règle historique : brouillon uniquement.
+   */
+  private async executerRemiseFacture(
+    manager: EntityManager,
+    factureId: number,
+    dto: CreateRemiseDto,
+    userId: number,
+    membershipId: string,
+    options?: { permettreFacturesPartiellementPayees?: boolean },
+  ): Promise<Remise> {
+    const facture = await manager.findOne(Facture, {
+      where: { id: factureId, userId },
+      relations: ['remises'],
+    });
 
-      if (facture.statut !== StatutFacture.BROUILLON) {
+    if (!facture) {
+      throw new NotFoundException('Facture non trouvée');
+    }
+
+    if (options?.permettreFacturesPartiellementPayees) {
+      if (facture.statut === StatutFacture.ANNULEE) {
         throw new BadRequestException(
-          "Les remises ne peuvent être appliquées qu'aux factures en brouillon",
+          `Impossible d'accorder une remise sur la facture ${facture.numeroFacture} : facture annulée`,
         );
       }
+      if (facture.statut === StatutFacture.PAYEE) {
+        throw new BadRequestException(
+          `Impossible d'accorder une remise sur la facture ${facture.numeroFacture} : elle est déjà entièrement payée`,
+        );
+      }
+    } else if (facture.statut !== StatutFacture.BROUILLON) {
+      throw new BadRequestException(
+        "Les remises ne peuvent être appliquées qu'aux factures en brouillon",
+      );
+    }
 
       let montant = 0;
       if (dto.type === TypeRemise.POURCENTAGE) {
@@ -1882,6 +2166,18 @@ export class FacturationService {
       if (montant > facture.montantTTC) {
         throw new BadRequestException(
           'Le montant de la remise ne peut pas dépasser le montant TTC',
+        );
+      }
+
+      // ✅ Remise sur facture partiellement payée (groupée) : la remise ne peut
+      //    pas faire descendre le net sous ce qui a déjà été encaissé.
+      if (
+        options?.permettreFacturesPartiellementPayees &&
+        Number(facture.montantPaye || 0) > 0 &&
+        montant > Number(facture.montantRestant || 0)
+      ) {
+        throw new BadRequestException(
+          `Remise trop élevée sur la facture ${facture.numeroFacture} : le reste à payer est de ${facture.montantRestant}`,
         );
       }
 
@@ -1901,10 +2197,132 @@ export class FacturationService {
       facture.calculerMontants();
       await manager.save(facture);
 
-      // ✅ Invalider cache après remise
-      await this.invalidateFacturationCache(userId, factureId);
+      // ✅ Comptabilisation : répercuter la remise dans le compte financier
+      // du patient (totalFacture / totalRemise / totalDu), pour que la remise
+      // apparaisse dans le compte de l'hôpital et pas seulement sur la facture.
+      if (facture.compteFinancierId) {
+        const compte = await manager.findOne(CompteFinancier, {
+          where: { id: facture.compteFinancierId, userId },
+        });
+        if (compte) {
+          const [facturesCompte, paiementsCompte, cautionsCompte] =
+            await Promise.all([
+              manager.find(Facture, {
+                where: { compteFinancierId: facture.compteFinancierId, userId },
+              }),
+              manager.find(Paiement, {
+                where: { compteFinancierId: facture.compteFinancierId, userId },
+              }),
+              manager.find(Caution, {
+                where: { compteFinancierId: facture.compteFinancierId, userId },
+              }),
+            ]);
+          compte.recalculerSynthese(
+            facturesCompte,
+            paiementsCompte,
+            cautionsCompte,
+          );
+          await manager.save(compte);
+        }
+      }
 
-      return savedRemise;
+    // ✅ Invalider cache après remise
+    await this.invalidateFacturationCache(userId, factureId);
+
+    return savedRemise;
+  }
+
+  /**
+   * Remise GROUPÉE : applique la même règle (pourcentage ou montant fixe par
+   * facture) à plusieurs factures non encore payées d'un même patient.
+   * ✅ Additif : réutilise le cœur de la remise simple.
+   */
+  async appliquerRemisesGroupees(
+    dto: CreateRemiseGroupeeDto,
+    userId: number,
+    membershipId: string,
+  ): Promise<{
+    nombreRemises: number;
+    montantTotalRemises: number;
+    remises: Array<{
+      remiseId: number;
+      factureId: number;
+      numeroFacture: string;
+      montant: number;
+      montantRemiseFacture: number;
+      montantNetFacture: number;
+      montantRestantFacture: number;
+    }>;
+  }> {
+    return await this.dataSource.transaction(async (manager) => {
+      const factureIds = [...new Set(dto.factureIds || [])];
+      if (!factureIds.length) {
+        throw new BadRequestException('Aucune facture sélectionnée');
+      }
+
+      const factures = await manager.find(Facture, {
+        where: { id: In(factureIds), userId },
+        relations: ['remises'],
+      });
+      if (factures.length !== factureIds.length) {
+        throw new NotFoundException('Une ou plusieurs factures sont introuvables');
+      }
+      const patientIds = new Set(factures.map((f) => f.patientId));
+      if (patientIds.size > 1) {
+        throw new BadRequestException(
+          'Toutes les factures d’une remise groupée doivent appartenir au même patient',
+        );
+      }
+
+      const remises: Array<{
+        remiseId: number;
+        factureId: number;
+        numeroFacture: string;
+        montant: number;
+        montantRemiseFacture: number;
+        montantNetFacture: number;
+        montantRestantFacture: number;
+      }> = [];
+      let montantTotalRemises = 0;
+
+      for (const factureId of factureIds) {
+        const remiseDto: CreateRemiseDto = {
+          type: dto.type,
+          valeur: dto.valeur,
+          motif: dto.motif,
+          notes: dto.notes,
+        };
+        const remise = await this.executerRemiseFacture(
+          manager,
+          factureId,
+          remiseDto,
+          userId,
+          membershipId,
+          { permettreFacturesPartiellementPayees: true },
+        );
+
+        const maj = await manager.findOne(Facture, {
+          where: { id: factureId, userId },
+        });
+        montantTotalRemises += Number(remise.montant || 0);
+        remises.push({
+          remiseId: remise.id,
+          factureId,
+          numeroFacture: maj?.numeroFacture || factureId.toString(),
+          montant: Number(remise.montant || 0),
+          montantRemiseFacture: Number(maj?.montantRemise || 0),
+          montantNetFacture: Number(maj?.montantNet || 0),
+          montantRestantFacture: Number(maj?.montantRestant || 0),
+        });
+      }
+
+      await this.invalidateFacturationCache(userId);
+
+      return {
+        nombreRemises: remises.length,
+        montantTotalRemises,
+        remises,
+      };
     });
   }
 
@@ -2628,6 +3046,53 @@ export class FacturationService {
     const encaissementRaw = await encaissementQb.getRawOne();
     const encaissementReel = Number(encaissementRaw?.encaissementReel || 0);
 
+    // ════════════════════════════════════════════════════════════════════
+    // REMISES ACCORDÉES : agrégat du rapport global de comptabilité.
+    // On ventile le montant total des remises par auteur (qui a accordé),
+    // sur la période (remise.createdAt). C'est la contrepartie « perte de
+    // revenu » que la structure doit retrouver dans sa comptabilité.
+    // ════════════════════════════════════════════════════════════════════
+    const remiseQb = this.remiseRepo
+      .createQueryBuilder('remise')
+      .innerJoin('remise.facture', 'facture')
+      .leftJoin('remise.accordeeParMembership', 'membership')
+      .leftJoin('membership.identity', 'identity')
+      .where('facture.userId = :userId', { userId });
+    if (startDate) {
+      remiseQb.andWhere('remise.createdAt >= :startDate', { startDate });
+    }
+    if (endDate) {
+      remiseQb.andWhere('remise.createdAt <= :endDate', { endDate });
+    }
+    const remisesParAuteurRaw = await remiseQb
+      .select('remise.accordeeParMembershipId', 'membershipId')
+      .addSelect(`COALESCE(identity.prenom, '')`, 'prenom')
+      .addSelect(`COALESCE(identity.nom, '')`, 'nom')
+      .addSelect('COUNT(remise.id)', 'nombreRemises')
+      .addSelect('COALESCE(SUM(remise.montant), 0)', 'montantTotal')
+      .groupBy('remise.accordeeParMembershipId')
+      .addGroupBy('identity.prenom')
+      .addGroupBy('identity.nom')
+      .getRawMany();
+
+    const remisesParAuteur = remisesParAuteurRaw
+      .map((r: any) => ({
+        membershipId: r.membershipId || null,
+        nom: `${r.prenom || ''} ${r.nom || ''}`.trim() || 'Non tracé',
+        nombreRemises: Number(r.nombreRemises || 0),
+        montantTotal: Number(r.montantTotal || 0),
+      }))
+      .sort((a, b) => b.montantTotal - a.montantTotal);
+
+    const remisesNombreTotal = remisesParAuteur.reduce(
+      (s, r) => s + r.nombreRemises,
+      0,
+    );
+    const remisesMontantTotal = remisesParAuteur.reduce(
+      (s, r) => s + r.montantTotal,
+      0,
+    );
+
     // ✅ Convertir les montants principaux en toutes devises.
     // IMPORTANT : on passe userId pour que le CurrencyService utilise les
     // TAUX DE LA STRUCTURE (isolation multi-tenant), pas les taux par défaut.
@@ -2673,6 +3138,16 @@ export class FacturationService {
         montantNonPaye,
         // ✅ Encaissement réel (Σ paiements VALIDÉS de la période)
         encaissementReel,
+      },
+      // ✅ Remises accordées : traçabilité par auteur pour la comptabilité
+      remises: {
+        nombreRemises: remisesNombreTotal,
+        montantTotalRemises: remisesMontantTotal,
+        montantMoyenRemise:
+          remisesNombreTotal > 0
+            ? remisesMontantTotal / remisesNombreTotal
+            : 0,
+        parAuteur: remisesParAuteur,
       },
       montantsMultidevises, // ✅ NOUVEAU : Montants dans toutes les devises (taux de la structure)
       statsParMois: monthlyRaw.map((row) => ({

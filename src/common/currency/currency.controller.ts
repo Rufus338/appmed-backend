@@ -18,7 +18,7 @@ import { UseStaffGuards } from '../../staff/decorators/use-staff-guards.decorato
 import { GetMembership } from '../../staff/decorators/get-membership.decorator';
 import { StaffMembership } from '../../staff/entities/staff-membership.entity';
 import {
-  BILLING_UPDATE_ROLES,
+  GLOBAL_FINANCE_ROLES,
   SUPER_ADMIN_ONLY,
 } from '../../staff/permissions/role-groups';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -104,7 +104,7 @@ export class CurrencyController {
   }
 
   @Post('rates/update')
-  @RequiredRoles(...BILLING_UPDATE_ROLES)
+  @RequiredRoles(...GLOBAL_FINANCE_ROLES)
   @ApiOperation({
     summary: 'Mettre à jour un taux de change pour la structure',
   })

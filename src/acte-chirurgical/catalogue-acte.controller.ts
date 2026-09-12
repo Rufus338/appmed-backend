@@ -1,3 +1,7 @@
+import { UseGuards } from '@nestjs/common';
+import { AllowRolesOrCapabilities } from '../staff/decorators/allow-roles-or-capabilities.decorator';
+import { RolesOrCapabilitiesGuard } from '../staff/guards/roles-or-capabilities.guard';
+import { Capability } from '../staff/entities/membership-capability.entity';
 import {
   Controller,
   Post,
@@ -21,6 +25,7 @@ import {
   ACTE_CHIRURGICAL_READ_ROLES,
   ACTE_CHIRURGICAL_UPDATE_ROLES,
   ACTE_CHIRURGICAL_DELETE_ROLES,
+  SURGERY_CATALOG_MANAGE_ROLES,
 } from '../staff/permissions/role-groups';
 import { CatalogueActeService } from './catalogue-acte.service';
 import { CatalogueActe } from './catalogue-acte.entity';
@@ -59,7 +64,14 @@ export class CatalogueActeController {
 
   @Post()
   @RequireDepartmentScope()
-  @RequiredRoles(...ACTE_CHIRURGICAL_CREATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: SURGERY_CATALOG_MANAGE_ROLES,
+    capabilities: [
+      Capability.CATALOG_WRITE_SURGERY,
+      Capability.PRICE_WRITE_SURGERY,
+    ],
+  })
   @ApiOperation({ summary: 'Ajouter un acte au catalogue' })
   async add(@Body() dto: any): Promise<CatalogueActe> {
     return this.service.add(dto);
@@ -67,7 +79,14 @@ export class CatalogueActeController {
 
   @Patch(':id')
   @RequireDepartmentScope()
-  @RequiredRoles(...ACTE_CHIRURGICAL_UPDATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: SURGERY_CATALOG_MANAGE_ROLES,
+    capabilities: [
+      Capability.CATALOG_WRITE_SURGERY,
+      Capability.PRICE_WRITE_SURGERY,
+    ],
+  })
   @ApiOperation({ summary: "Modifier un acte du catalogue (prix, dispo, etc.)" })
   async update(
     @Param('id', ParseIntPipe) id: number,

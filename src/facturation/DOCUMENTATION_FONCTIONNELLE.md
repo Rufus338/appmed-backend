@@ -593,6 +593,7 @@ Pour eviter la dependance circulaire `ConsultationModule ↔ FacturationModule`.
 | `BILLING_READ_ROLES` | SUPER_ADMIN, ADMIN_HOPITAL, MEDECIN_DIRECTEUR, COMPTABLE, CAISSIER, PHARMACIEN, RECEPTIONNISTE, SECRETAIRE |
 | `BILLING_UPDATE_ROLES` | SUPER_ADMIN, ADMIN_HOPITAL, COMPTABLE, CAISSIER, PHARMACIEN, RECEPTIONNISTE, SECRETAIRE |
 | `BILLING_VALIDATE_ROLES` | SUPER_ADMIN, ADMIN_HOPITAL, COMPTABLE, CAISSIER |
+| `BILLING_DISCOUNT_ROLES` | SUPER_ADMIN, ADMIN_HOPITAL, MEDECIN_DIRECTEUR, COMPTABLE |
 | `BILLING_DELETE_ROLES` | SUPER_ADMIN uniquement |
 | `BILLING_REFUND_ROLES` | SUPER_ADMIN, ADMIN_HOPITAL, COMPTABLE |
 | `BILLING_CAUTION_ROLES` | SUPER_ADMIN, ADMIN_HOPITAL, COMPTABLE, CAISSIER |
@@ -607,7 +608,9 @@ Le frontend doit afficher ou masquer les actions selon ces groupes:
 |----------------|-------------------|
 | Liste / detail factures | `BILLING_READ_ROLES` |
 | Creation / modification brouillon | `BILLING_CREATE_ROLES` / `BILLING_UPDATE_ROLES` |
-| Validation facture / remise | `BILLING_VALIDATE_ROLES` |
+| Validation facture | `BILLING_VALIDATE_ROLES` |
+| Application d'une remise | `BILLING_DISCOUNT_ROLES` |
+| Rapport des remises | `BILLING_REPORT_ROLES` |
 | Suppression facture / tarif / package | `BILLING_DELETE_ROLES` |
 | PDF facture | `BILLING_EXPORT_ROLES` |
 | Statistiques financieres | `BILLING_REPORT_ROLES` |
@@ -666,15 +669,39 @@ Le front doit traiter ces écrans comme source unique de vérité pour la naviga
 
 | Methode | Endpoint | Description |
 |---------|----------|-------------|
-| POST | `/api/facturation/paiements` | Enregistrer un paiement |
+| POST | `/api/facturation/paiements` | Enregistrer un paiement (une facture) |
+| POST | `/api/facturation/paiements/groupes` | Paiement groupé : plusieurs factures du même patient en une transaction |
 | GET | `/api/facturation/paiements/facture/:factureId` | Paiements d'une facture |
+
+Le paiement groupé (`POST /paiements/groupes`) réutilise exactement le cœur du
+paiement simple facture par facture (assurance → caution → direct) : la logique
+unitaire n'est pas dupliquée ni modifiée. Une facture entièrement payée ou
+annulée est refusée ; toutes les factures doivent appartenir au même patient.
+
+Sélection ligne par ligne : chaque allocation peut porter `ligneFactureIds`
+(examens, médicaments…). Une seule ligne cochée → paiement ciblé ; plusieurs
+lignes → paiement de la somme de leur reste dû (logique FIFO identique au
+frontend). Tous les paiements créés partagent un `groupeId` qui permet
+d'imprimer un **reçu unique** (`GET /api/print/paiements-groupes/:groupeId/impression`).
 
 ### 6.3 Remises
 
 | Methode | Endpoint | Description |
 |---------|----------|-------------|
-| POST | `/api/facturation/factures/:factureId/remises` | Appliquer une remise |
+| POST | `/api/facturation/factures/:factureId/remises` | Appliquer une remise (`BILLING_DISCOUNT_ROLES`) |
+| POST | `/api/facturation/remises/groupes` | Remise groupée sur plusieurs factures non payées d'un même patient (`BILLING_DISCOUNT_ROLES`) |
 | GET | `/api/facturation/factures/:factureId/remises` | Remises d'une facture |
+| GET | `/api/facturation/stats/remises` | Rapport des remises par auteur / type / mois (`BILLING_REPORT_ROLES`) |
+
+Chaque remise enregistre l'auteur (`accordeeParMembershipId`) et l'horodatage
+(`createdAt`), ce qui permet la tracabilite « qui a accorde combien, quand ».
+Le total des remises est egalement expose dans le rapport global
+`GET /api/facturation/statistiques` via le bloc `remises`.
+
+La remise groupée s'applique aux factures non annulées et non entièrement
+payées, y compris **partiellement payées** : dans ce cas la remise est
+plafonnée au reste à payer de chaque facture (le net ne peut pas descendre
+sous ce qui a déjà été encaissé).
 
 ### 6.4 Cautions
 
@@ -700,8 +727,9 @@ Le front doit traiter ces écrans comme source unique de vérité pour la naviga
 
 | Methode | Endpoint | Description |
 |---------|----------|-------------|
-| GET | `/api/facturation/statistiques` | Statistiques globales |
+| GET | `/api/facturation/statistiques` | Statistiques globales (dont bloc `remises` par auteur) |
 | GET | `/api/facturation/stats/moyens-paiement` | Stats par mode de paiement |
+| GET | `/api/facturation/stats/remises` | Rapport detaille des remises (auteur, type, mois) |
 
 ---
 
@@ -729,8 +757,9 @@ Le front doit traiter ces écrans comme source unique de vérité pour la naviga
 6. **Audit** : Toutes les operations financieres sont tracees
 7. **RBAC** : Permissions fines par role (principe du moindre privilege)
 8. **Validation** : Seules les factures validees peuvent etre payees
-9. **Remises** : Applicables uniquement sur facture en brouillon
+9. **Remises** : Applicables uniquement sur facture en brouillon, par les seuls roles `BILLING_DISCOUNT_ROLES` (super admin, admin hopital, medecin directeur, comptable). Toute remise est tracee (auteur + date) et comptabilisee dans le compte financier du patient ainsi que dans le rapport global de comptabilite.
 10. **Suppression** : Reservee au SUPER_ADMIN (securite financiere)
+11. **Paiement groupé** : un caissier peut regrouper plusieurs factures d'un meme patient et les regler en une operation. Chaque facture conserve son propre paiement et son statut ; les factures deja payees sont exclues, les factures partielles ou impayees sont eligibles. Le caissier peut cibler des lignes precises (examens, medicaments). La remise groupee suit les memes regles de traçabilite que la remise simple et est plafonnee au reste a payer sur les factures partiellement payees. Un recu unique est imprimable par paiement groupe.
 
 ---
 

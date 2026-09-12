@@ -11,10 +11,22 @@ import { SecurityModule } from '../security/security.module';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
+import { PriceChangeLog } from './entities/price-change-log.entity';
+import { SalesTransaction } from './entities/sales-transaction.entity';
+import { SalesTransactionLine } from './entities/sales-transaction-line.entity';
+import { PriceGovernanceService } from './price-governance.service';
+import { SalesTraceService } from './sales-trace.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([AuditLog, Identity, StaffMembership]),
+    TypeOrmModule.forFeature([
+      AuditLog,
+      Identity,
+      StaffMembership,
+      PriceChangeLog,
+      SalesTransaction,
+      SalesTransactionLine,
+    ]),
     forwardRef(() => StaffModule),
     forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
   ],
@@ -24,6 +36,8 @@ import { LegacyCompatibilityService } from '../staff/services/legacy-compatibili
     AuditIntegrityService,
     AuditInterceptor,
     LegacyCompatibilityService,
+    PriceGovernanceService,
+    SalesTraceService,
   ],
   controllers: [AuditController],
   exports: [
@@ -32,6 +46,8 @@ import { LegacyCompatibilityService } from '../staff/services/legacy-compatibili
     AuditIntegrityService,
     AuditInterceptor,
     LegacyCompatibilityService,
+    PriceGovernanceService,
+    SalesTraceService,
   ],
 })
 export class AuditModule {}

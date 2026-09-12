@@ -46,7 +46,7 @@ import { CloudflareR2Service } from '../cloudflare-r2/cloudflare-r2.service';
 import { QuotaService } from '../quota/services/quota.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
-import { canInviteRoles } from './permissions/role-groups';
+import { canInviteRoles, canRevokeRole } from './permissions/role-groups';
 
 @Injectable()
 export class StaffService {
@@ -2046,6 +2046,82 @@ export class StaffService {
    * @returns MembershipRole créé
    * @throws ConflictException (409) si rôle actif déjà présent
    */
+  // ============================================================
+  // 🔐 AUTORITÉ DES RÔLES (attribution / révocation) — RBAC v2
+  // ============================================================
+
+  private actorRolesOf(requester?: StaffMembership): StaffRole[] {
+    const roles =
+      typeof requester?.getActiveRoles === 'function'
+        ? requester.getActiveRoles()
+        : [];
+    return roles.map((r) => r.role);
+  }
+
+  private assertCanAssignRole(
+    requester: StaffMembership | undefined,
+    targetRole: StaffRole,
+  ): void {
+    const actorRoles = this.actorRolesOf(requester);
+    if (actorRoles.includes(StaffRole.SUPER_ADMIN)) return;
+    const check = canInviteRoles(actorRoles, [targetRole]);
+    if (!check.allowed) {
+      throw new ForbiddenException(
+        `Vous ne pouvez pas attribuer le rôle ${targetRole} (niveau supérieur ou égal au vôtre).`,
+      );
+    }
+  }
+
+  private async assertCanRevokeRole(
+    requester: StaffMembership | undefined,
+    targetMembership: StaffMembership,
+    role: MembershipRole,
+  ): Promise<void> {
+    const actorRoles = this.actorRolesOf(requester);
+
+    const authority = canRevokeRole(actorRoles, role.role);
+    if (!authority.allowed) {
+      throw new ForbiddenException(authority.reason);
+    }
+
+    // Auto-révocation interdite (hors SUPER_ADMIN)
+    if (
+      requester?.id &&
+      requester.id === targetMembership.id &&
+      !actorRoles.includes(StaffRole.SUPER_ADMIN)
+    ) {
+      throw new ForbiddenException(
+        'Vous ne pouvez pas révoquer votre propre rôle.',
+      );
+    }
+
+    // Continuité : ne pas laisser une structure sans dernier directeur / admin
+    if (
+      role.role === StaffRole.MEDECIN_DIRECTEUR ||
+      role.role === StaffRole.ADMIN_HOPITAL
+    ) {
+      const isSuper = actorRoles.includes(StaffRole.SUPER_ADMIN);
+      if (!isSuper) {
+        const rows: Array<{ count: number }> = await this.roleRepo.query(
+          `SELECT COUNT(*)::int AS count
+             FROM membership_role mr
+             JOIN staff_membership m ON m.id = mr.membership_id
+            WHERE mr.role = $1
+              AND m.structure_id = $2
+              AND m.status = 'ACTIVE'
+              AND m.deleted_at IS NULL`,
+          [role.role, targetMembership.structureId],
+        );
+        const count = rows?.[0]?.count ?? 0;
+        if (count <= 1) {
+          throw new ForbiddenException(
+            `Impossible de révoquer le dernier ${role.role} de la structure. Seul un SUPER_ADMIN peut le faire.`,
+          );
+        }
+      }
+    }
+  }
+
   async assignRoleToMembership(
     membershipId: string,
     dto: AssignRoleDto,
@@ -2069,6 +2145,9 @@ export class StaffService {
         'Vous ne pouvez modifier les rôles que dans votre propre structure',
       );
     }
+
+    // ✅ RBAC v2 : hiérarchie d'attribution (impossible d'attribuer ≥ son niveau)
+    this.assertCanAssignRole(requesterMembership, dto.role);
 
     // 2. ✅ RÈGLE D'OR MÉTIER: un seul rôle par membership
     // DELETE ancien rôle (s'il existe) puis CREATE nouveau
@@ -2182,6 +2261,9 @@ export class StaffService {
     if (!role) {
       throw new NotFoundException('Rôle non trouvé pour ce membership');
     }
+
+    // ✅ RBAC v2 : hiérarchie + continuité + auto-révocation
+    await this.assertCanRevokeRole(requesterMembership, membership, role);
 
     // 3. ✅ Suppression physique du rôle (règle métier: rôle supprimé = supprimé en base)
     const oldValues = {

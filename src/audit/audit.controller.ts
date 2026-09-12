@@ -14,6 +14,7 @@ import { GetMembership } from '../staff/decorators/get-membership.decorator';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import {
   AUDIT_READ_ROLES,
+  AUDIT_TECHNICAL_READ_ROLES,
   CLINICAL_READ_ROLES,
 } from '../staff/permissions/role-groups';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
@@ -176,6 +177,125 @@ export class AuditController {
       limit: safeLimit,
       totalPages: Math.ceil(total / safeLimit),
     };
+  }
+
+  // ============================================================
+  // 🖥️ AUDIT TECHNIQUE (rédigé) — réservé Informatique IT / admin
+  // ============================================================
+
+  @Get('logs/technical')
+  @RequiredRoles(...AUDIT_TECHNICAL_READ_ROLES)
+  @SkipAudit()
+  @ApiOperation({
+    summary: "Journal d'audit technique (rédigé)",
+    description:
+      "Vue technique pour l'IT : qui/quand/action/endpoint, SANS PHI ni montants. " +
+      'Les valeurs avant/après et identifiants sensibles sont masqués.',
+  })
+  @ApiQuery({ name: 'action', required: false, type: String })
+  @ApiQuery({ name: 'success', required: false, type: Boolean })
+  @ApiQuery({ name: 'startDate', required: false, type: String })
+  @ApiQuery({ name: 'endDate', required: false, type: String })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  async getTechnicalLogs(
+    @GetMembership() membership: StaffMembership,
+    @Query('action') action?: string,
+    @Query('success') success?: string,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+    @Query('page') page: number = 1,
+    @Query('limit') limit: number = 50,
+  ) {
+    const structureUserId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+
+    const filters: any = {
+      userId: structureUserId,
+      action: action ? (action as AuditAction) : undefined,
+      success: success !== undefined ? success === 'true' : undefined,
+      startDate: startDate ? new Date(startDate) : undefined,
+      endDate: endDate ? new Date(endDate) : undefined,
+    };
+    Object.keys(filters).forEach((key) => {
+      if (filters[key] === undefined) delete filters[key];
+    });
+
+    const safeLimit = Math.min(Number(limit) || 50, 100);
+    const safePage = Math.max(Number(page) || 1, 1);
+
+    const { data, total } = await this.auditService.getAuditLogs(
+      filters,
+      safePage,
+      safeLimit,
+    );
+
+    return {
+      items: this.redactForTechnical(data),
+      total,
+      page: safePage,
+      limit: safeLimit,
+      totalPages: Math.ceil(total / safeLimit),
+      redacted: true,
+    };
+  }
+
+  private static readonly TECHNICAL_SENSITIVE_RESOURCES = new Set([
+    'PATIENT',
+    'CONSULTATION',
+    'EXAMEN',
+    'ORDONNANCE',
+    'DOSSIER_MEDICAL',
+    'ACTE_CHIRURGICAL',
+    'HOSPITALIZATION',
+    'HOSPITALIZATION_FOLLOWUP',
+    'DISPENSATION',
+    'MEDICAMENT',
+    'STOCK',
+    'ENTREE_STOCK',
+    'SORTIE_STOCK',
+    'INVENTAIRE',
+    'FACTURE',
+    'PAIEMENT',
+    'REMISE',
+    'TARIF',
+    'ASSURANCE',
+  ]);
+
+  private static readonly SENSITIVE_METADATA_KEY =
+    /password|token|secret|refresh|montant|prix|amount|marge|co[uû]t|diagnostic|observation|note|patient|telephone|phone|email|adresse/i;
+
+  /** Projection IT : jamais de valeurs avant/après ni de données PHI/financières. */
+  private redactForTechnical(items: any[]): any[] {
+    return (items ?? []).map((log) => {
+      const isSensitive = AuditController.TECHNICAL_SENSITIVE_RESOURCES.has(
+        log.resourceType,
+      );
+      const safeMetadata: Record<string, any> = {};
+      if (log.metadata && typeof log.metadata === 'object') {
+        for (const [key, value] of Object.entries(log.metadata)) {
+          if (AuditController.SENSITIVE_METADATA_KEY.test(key)) continue;
+          safeMetadata[key] = value;
+        }
+      }
+      return {
+        id: log.id,
+        action: log.action,
+        resourceType: log.resourceType,
+        module: log.module,
+        endpoint: log.endpoint,
+        httpMethod: log.httpMethod,
+        success: log.success,
+        containsSensitiveData: log.containsSensitiveData,
+        identityId: log.identityId, // acteur (enquête technique)
+        membershipId: log.membershipId,
+        createdAt: log.createdAt,
+        resourceId: isSensitive ? null : log.resourceId,
+        metadata: safeMetadata,
+        // oldValues/newValues volontairement omis
+      };
+    });
   }
 
   @Get('actions-personnelles')

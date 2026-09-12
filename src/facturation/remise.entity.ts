@@ -18,6 +18,8 @@ export enum TypeRemise {
 
 @Entity('remise')
 @Index('IDX_remise_facture', ['facture'])
+@Index('IDX_remise_accordee_par_membership_id', ['accordeeParMembership'])
+@Index('IDX_remise_created_at', ['createdAt'])
 @Check('CHK_remise_montant', '"montant" >= 0')
 export class Remise {
   @PrimaryGeneratedColumn()

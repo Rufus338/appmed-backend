@@ -23,10 +23,10 @@ import {
 import { StaffRole } from '../entities/membership-role.entity';
 
 describe('Hiérarchie hospitalière', () => {
-  it('SUPER_ADMIN (12) > ADMIN_HOPITAL (10) > MEDECIN_DIRECTEUR (9)', () => {
+  it('SUPER_ADMIN (12) > MEDECIN_DIRECTEUR (11) > ADMIN_HOPITAL (10)', () => {
     expect(ROLE_PRIVILEGE_LEVEL[StaffRole.SUPER_ADMIN]).toBe(12);
+    expect(ROLE_PRIVILEGE_LEVEL[StaffRole.MEDECIN_DIRECTEUR]).toBe(11);
     expect(ROLE_PRIVILEGE_LEVEL[StaffRole.ADMIN_HOPITAL]).toBe(10);
-    expect(ROLE_PRIVILEGE_LEVEL[StaffRole.MEDECIN_DIRECTEUR]).toBe(9);
   });
 
   it('LABORANTIN (4) > TECHNICIEN_LABO (3)', () => {
@@ -69,7 +69,7 @@ describe('Invitations', () => {
 
   it('getMaxPrivilegeLevel — tableau vide = 0, multi-rôles = max', () => {
     expect(getMaxPrivilegeLevel([])).toBe(0);
-    expect(getMaxPrivilegeLevel([StaffRole.SECRETAIRE, StaffRole.MEDECIN_DIRECTEUR])).toBe(9);
+    expect(getMaxPrivilegeLevel([StaffRole.SECRETAIRE, StaffRole.MEDECIN_DIRECTEUR])).toBe(11);
   });
 });
 

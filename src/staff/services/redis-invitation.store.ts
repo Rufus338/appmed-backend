@@ -8,6 +8,7 @@ import { randomBytes } from 'crypto';
  */
 export interface StoredInvitation {
   id: string;
+  /** Vide si invitation par téléphone uniquement (profil créé sans email) */
   email: string;
   structureId: string;
   departmentId?: number;
@@ -23,6 +24,10 @@ export interface StoredInvitation {
   // ✅ Resend tracking
   resendCount?: number;
   lastResendAt?: number; // timestamp
+  // ✅ Rattachement multi-hôpitaux d'un profil existant
+  identityId?: string;
+  phoneE164?: string;
+  channel?: 'EMAIL' | 'SMS' | 'CODE' | 'NONE';
 }
 
 /**

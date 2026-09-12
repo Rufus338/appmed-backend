@@ -11,34 +11,88 @@ import {
   BeforeUpdate,
 } from 'typeorm';
 import { Identity } from './identity.entity';
-import { IsEmail, IsOptional, IsBoolean, IsDateString, IsNumber, Min, Max } from 'class-validator';
+import { IsEmail, IsOptional, IsBoolean, IsDateString, IsNumber, Min, Max, Matches } from 'class-validator';
+
+/**
+ * Statut du compte global
+ */
+export enum AccountStatus {
+  PENDING_ACTIVATION = 'PENDING_ACTIVATION',
+  ACTIVE = 'ACTIVE',
+  SUSPENDED = 'SUSPENDED',
+  DISABLED = 'DISABLED',
+}
 
 /**
  * 🔐 AuthAccount - Point d'authentification unique global
  * 
  * RÈGLES CRITIQUES:
- * - 1 email = 1 AuthAccount = 1 Identity (UNIQUE CONSTRAINT)
+ * - 1 identifiant vérifié = 1 AuthAccount = 1 Identity (UNIQUE CONSTRAINT)
+ * - Email OU téléphone E.164 (au moins un des deux)
  * - Password global (jamais par structure)
  * - MFA obligatoire pour rôles sensibles
  * - Rate limiting intégré
  * - Audit complet des tentatives
  */
 @Entity('auth_account')
-@Index('IDX_AUTH_EMAIL_UNIQUE', ['email'], { unique: true })
+@Index('IDX_AUTH_EMAIL_UNIQUE', ['email'], {
+  unique: true,
+  where: '"email" IS NOT NULL',
+})
+@Index('IDX_AUTH_PHONE_E164_UNIQUE', ['phoneE164'], {
+  unique: true,
+  where: '"phone_e164" IS NOT NULL',
+})
 @Index('IDX_AUTH_IDENTITY', ['identityId'], { unique: true })
 export class AuthAccount {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
 
-  // ✅ EMAIL GLOBAL UNIQUE (CONTRAINTE DB)
+  // ✅ EMAIL GLOBAL UNIQUE (optionnel si téléphone fourni)
   @Column({ 
     type: 'varchar', 
     length: 255, 
-    unique: true,
-    nullable: false 
+    nullable: true 
   })
+  @IsOptional()
   @IsEmail({}, { message: 'Email invalide' })
-  email!: string;
+  email?: string;
+
+  // ✅ TÉLÉPHONE E.164 UNIQUE (identifiant alternatif)
+  @Column({
+    type: 'varchar',
+    length: 16,
+    nullable: true,
+    name: 'phone_e164',
+  })
+  @IsOptional()
+  @Matches(/^\+[1-9]\d{1,14}$/, { message: 'Téléphone E.164 invalide' })
+  phoneE164?: string;
+
+  @Column({
+    type: 'boolean',
+    default: false,
+    name: 'phone_verified',
+  })
+  @IsBoolean()
+  phoneVerified!: boolean;
+
+  // ✅ STATUT DU COMPTE (activation requise pour les créations directes sans password choisi)
+  @Column({
+    type: 'enum',
+    enum: AccountStatus,
+    default: AccountStatus.ACTIVE,
+  })
+  status!: AccountStatus;
+
+  // ✅ Mot de passe temporaire admin → changement obligatoire au 1er login
+  @Column({
+    type: 'boolean',
+    default: false,
+    name: 'must_change_password',
+  })
+  @IsBoolean()
+  mustChangePassword!: boolean;
 
   // ✅ PASSWORD HASH (Argon2 recommandé pour santé)
   @Column({ 
@@ -194,6 +248,11 @@ export class AuthAccount {
     // Normaliser email
     if (this.email) {
       this.email = this.email.toLowerCase().trim();
+    }
+
+    // Normaliser téléphone E.164 (retirer espaces)
+    if (this.phoneE164) {
+      this.phoneE164 = this.phoneE164.replace(/\s+/g, '');
     }
 
     // Reset failed attempts si unlock

@@ -96,6 +96,17 @@ export class PrintController {
     return this.printService.getOrdonnanceData(id, userId);
   }
 
+  @Get('paiements-groupes/:groupeId/impression')
+  @RequiredRoles(...BILLING_READ_ROLES, ...BILLING_EXPORT_ROLES)
+  @ApiOperation({ summary: "Données d'impression d'un reçu de paiement groupé" })
+  async paiementGroupe(
+    @Param('groupeId') groupeId: string,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.getUserId(membership);
+    return this.printService.getPaiementGroupeData(groupeId, userId);
+  }
+
   @Get('rapports/financier/impression')
   @RequiredRoles(...BILLING_READ_ROLES, ...BILLING_EXPORT_ROLES)
   @ApiOperation({ summary: "Données d'impression du rapport financier" })
@@ -114,6 +125,24 @@ export class PrintController {
   }
 
   // ============ GÉNÉRATION PDF (Puppeteer) ============
+
+  @Get('diagnostic')
+  @RequiredRoles(...BILLING_READ_ROLES, ...BILLING_EXPORT_ROLES)
+  @ApiOperation({
+    summary:
+      "Diagnostic de l'impression PDF (URL frontend, binaire Chromium, Puppeteer)",
+  })
+  @ApiQuery({
+    name: 'launch',
+    required: false,
+    type: String,
+    description: '1 pour tenter un lancement réel de Chromium',
+  })
+  async diagnostic(@Query('launch') launch?: string) {
+    return this.printPdfService.diagnose(
+      launch === '1' || launch === 'true',
+    );
+  }
 
   @Get('pdf/:type/:id')
   @RequiredRoles(

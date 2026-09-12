@@ -12,7 +12,10 @@ import { Identity } from '../auth/entities/identity.entity';
 import { ProfessionalCredential } from '../auth/entities/professional-credential.entity';
 import { StaffMembership } from './entities/staff-membership.entity';
 import { MembershipRole } from './entities/membership-role.entity';
+import { MembershipCapability } from './entities/membership-capability.entity';
+import { RoleChangeRequest } from './entities/role-change-request.entity';
 import { StaffIdentityMapping } from './entities/staff-identity-mapping.entity';
+import { IdentityMergeLog } from '../auth/entities/identity-merge-log.entity';
 import { StaffService } from './staff.service';
 import { StaffController } from './staff.controller';
 import { StaffGuard } from './staff.guard';
@@ -29,6 +32,16 @@ import { RedisInvitationStore } from './services/redis-invitation.store';
 import { RateLimitingService } from './services/rate-limiting.service';
 import { EmailDomainWhitelistService } from './services/email-domain-whitelist.service';
 import { DeviceFingerprintService } from './services/device-fingerprint.service';
+import { PhoneNormalizationService } from './services/phone-normalization.service';
+import { IdentityResolverService } from './services/identity-resolver.service';
+import { IdentityMergeService } from './services/identity-merge.service';
+import { SmsService } from './services/sms.service';
+import { StaffOtpService } from './services/staff-otp.service';
+import { StaffOnboardingService } from './services/staff-onboarding.service';
+import { CapabilityService } from './services/capability.service';
+import { RoleChangeWorkflowService } from './services/role-change-workflow.service';
+import { CapabilityGuard } from './guards/capability.guard';
+import { RolesOrCapabilitiesGuard } from './guards/roles-or-capabilities.guard';
 import { UserModule } from '../user/user.module';
 import { SecurityModule } from '../security/security.module';
 import { AuditModule } from '../audit/audit.module';
@@ -49,7 +62,10 @@ import { QuotaModule } from '../quota/quota.module';
       ProfessionalCredential,
       StaffMembership,
       MembershipRole,
+      MembershipCapability,
+      RoleChangeRequest,
       StaffIdentityMapping,
+      IdentityMergeLog,
     ]),
     // ✅ NOTE: CacheModule is globally registered in app.module.ts - do not re-register here
     // Using global CacheModule for consistent Redis/in-memory cache across all services
@@ -95,6 +111,16 @@ import { QuotaModule } from '../quota/quota.module';
     RateLimitingService,
     EmailDomainWhitelistService,
     DeviceFingerprintService,
+    PhoneNormalizationService,
+    IdentityResolverService,
+    IdentityMergeService,
+    SmsService,
+    StaffOtpService,
+    StaffOnboardingService,
+    CapabilityService,
+    CapabilityGuard,
+    RolesOrCapabilitiesGuard,
+    RoleChangeWorkflowService,
   ],
   exports: [
     StaffService,
@@ -111,6 +137,16 @@ import { QuotaModule } from '../quota/quota.module';
     RateLimitingService,
     EmailDomainWhitelistService,
     DeviceFingerprintService,
+    PhoneNormalizationService,
+    IdentityResolverService,
+    IdentityMergeService,
+    SmsService,
+    StaffOtpService,
+    StaffOnboardingService,
+    CapabilityService,
+    CapabilityGuard,
+    RolesOrCapabilitiesGuard,
+    RoleChangeWorkflowService,
     TypeOrmModule,
     JwtModule,
   ],

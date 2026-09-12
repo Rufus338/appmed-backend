@@ -3,6 +3,7 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import * as fs from 'fs';
 import { PrintTokenService } from './print-token.service';
 
 /**
@@ -35,15 +36,53 @@ export class PrintPdfService {
 
   private browserPromise: Promise<any> | null = null;
   private browserError: string | null = null;
+  private warnedMissingFrontendUrl = false;
 
   constructor(private readonly printTokenService: PrintTokenService) {}
 
   private getFrontendBaseUrl(): string {
-    return (
-      process.env.FRONTEND_INTERNAL_URL ||
-      process.env.FRONTEND_URL ||
-      'http://localhost:5173'
-    );
+    const explicit =
+      process.env.FRONTEND_INTERNAL_URL || process.env.FRONTEND_URL;
+    if (explicit) return explicit;
+
+    // ⚠️ Cause classique de 503 en production : l'URL du frontend n'est pas
+    // configurée, Puppeteer navigue alors vers localhost (injoignable dans le
+    // conteneur) et la génération PDF échoue.
+    if (process.env.NODE_ENV === 'production' && !this.warnedMissingFrontendUrl) {
+      this.warnedMissingFrontendUrl = true;
+      this.logger.error(
+        '❌ FRONTEND_URL / FRONTEND_INTERNAL_URL non défini : la génération PDF ' +
+          'tentera http://localhost:5173 (échec probable en production).',
+      );
+    }
+    return 'http://localhost:5173';
+  }
+
+  /**
+   * Résout le binaire Chromium à utiliser. Le chemin peut varier selon la
+   * distribution (`/usr/bin/chromium` sur Alpine récent,
+   * `/usr/bin/chromium-browser` sur les anciennes). On prend le premier
+   * candidat réellement présent, sinon la valeur configurée.
+   */
+  private resolveExecutablePath(): string | undefined {
+    const configured = process.env.PUPPETEER_EXECUTABLE_PATH;
+    const candidates = [
+      '/usr/bin/chromium-browser',
+      '/usr/bin/chromium',
+      '/usr/bin/google-chrome-stable',
+      '/usr/bin/google-chrome',
+      '/opt/google/chrome/chrome',
+      configured,
+    ].filter((p): p is string => Boolean(p));
+
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate)) return candidate;
+      } catch {
+        // ignore
+      }
+    }
+    return configured;
   }
 
   /** Charge Puppeteer à la demande (une seule fois par process). */
@@ -68,7 +107,7 @@ export class PrintPdfService {
           // Sur l'image Docker (Alpine), on utilise le Chromium système installé
           // via `apk add chromium`. En dev local, la variable n'est pas définie
           // et Puppeteer utilise son binaire téléchargé par défaut.
-          executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
+          executablePath: this.resolveExecutablePath(),
           args: [
             '--no-sandbox',
             '--disable-setuid-sandbox',
@@ -165,5 +204,50 @@ export class PrintPdfService {
     } finally {
       await page.close().catch(() => undefined);
     }
+  }
+
+  /**
+   * Diagnostic de l'impression PDF : expose la configuration effectivement
+   * utilisée (URL frontend, binaire Chromium, présence de Puppeteer) et,
+   * si `attemptLaunch` est vrai, tente réellement d'ouvrir Chromium.
+   * Accessible via GET /api/print/diagnostic.
+   */
+  async diagnose(attemptLaunch = false) {
+    const configured = process.env.PUPPETEER_EXECUTABLE_PATH || null;
+    const resolved = this.resolveExecutablePath() || null;
+
+    let puppeteerInstalled = false;
+    try {
+      require.resolve('puppeteer');
+      puppeteerInstalled = true;
+    } catch {
+      puppeteerInstalled = false;
+    }
+
+    const result: Record<string, any> = {
+      nodeEnv: process.env.NODE_ENV || null,
+      frontendUrl: process.env.FRONTEND_URL || null,
+      frontendInternalUrl: process.env.FRONTEND_INTERNAL_URL || null,
+      frontendBaseUrl: this.getFrontendBaseUrl(),
+      puppeteerExecutablePathEnv: configured,
+      resolvedExecutablePath: resolved,
+      resolvedExecutableExists: resolved ? fs.existsSync(resolved) : false,
+      puppeteerInstalled,
+      browserAlreadyStarted: Boolean(this.browserPromise),
+      browserStartupError: this.browserError,
+    };
+
+    if (attemptLaunch) {
+      try {
+        const browser = await this.getBrowser();
+        result.launchOk = true;
+        result.browserVersion = await browser.version();
+      } catch (err) {
+        result.launchOk = false;
+        result.launchError = err instanceof Error ? err.message : String(err);
+      }
+    }
+
+    return result;
   }
 }

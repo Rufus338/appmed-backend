@@ -126,6 +126,17 @@ export class PrintTokenDataController {
     return this.printService.getOrdonnanceData(id, userId);
   }
 
+  @Get('paiements-groupes/:groupeId/impression')
+  @ApiOperation({ summary: "Données d'impression d'un reçu de paiement groupé (jeton opaque)" })
+  async paiementGroupe(
+    @Param('groupeId') groupeId: string,
+    @Query('pt') pt?: string,
+  ) {
+    const resolved = await this.resolve({ pt });
+    const userId = await this.printService.resolveUserId(resolved.structureId);
+    return this.printService.getPaiementGroupeData(groupeId, userId);
+  }
+
   @Get('rapports/financier/impression')
   @ApiOperation({ summary: "Données d'impression du rapport financier (jeton opaque)" })
   async rapportFinancier(

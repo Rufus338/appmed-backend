@@ -13,7 +13,7 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UseStaffGuards } from '../../staff/decorators/use-staff-guards.decorator';
 import { RequiredRoles } from '../../security/guards/role-based.guard';
-import { StaffRole } from '../../staff/entities/membership-role.entity';
+import { SUBSCRIPTION_MANAGE_ROLES } from '../../staff/permissions/role-groups';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, LessThanOrEqual, MoreThanOrEqual } from 'typeorm';
 import { Subscription } from '../subscription.entity';
@@ -25,7 +25,7 @@ import { SubscriptionPlan } from '../subscription-plan.entity';
 @Controller('admin/subscriptions')
 @UseStaffGuards()
 @ApiBearerAuth('JWT')
-@RequiredRoles(StaffRole.ADMIN_HOPITAL)
+@RequiredRoles(...SUBSCRIPTION_MANAGE_ROLES)
 export class AdminSubscriptionController {
   private readonly logger = new Logger(AdminSubscriptionController.name);
 

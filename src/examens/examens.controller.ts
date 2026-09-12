@@ -1,3 +1,7 @@
+import { UseGuards } from '@nestjs/common';
+import { AllowRolesOrCapabilities } from '../staff/decorators/allow-roles-or-capabilities.decorator';
+import { RolesOrCapabilitiesGuard } from '../staff/guards/roles-or-capabilities.guard';
+import { Capability } from '../staff/entities/membership-capability.entity';
 import {
   Controller,
   Get,
@@ -53,6 +57,7 @@ import {
   EXAM_READ_ROLES,
   EXAM_UPDATE_ROLES,
   EXAM_DELETE_ROLES,
+  EXAM_CATALOG_MANAGE_ROLES,
 } from '../staff/permissions/role-groups';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -348,7 +353,16 @@ export class ExamensController {
   }
 
   @Patch('catalogue/:id')
-  @RequiredRoles(...EXAM_UPDATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: EXAM_CATALOG_MANAGE_ROLES,
+    capabilities: [
+      Capability.CATALOG_WRITE_LAB,
+      Capability.CATALOG_WRITE_IMAGING,
+      Capability.PRICE_WRITE_LAB,
+      Capability.PRICE_WRITE_IMAGING,
+    ],
+  })
   @ApiOperation({ summary: 'Mettre à jour un examen du catalogue (prix, disponibilité, etc.)' })
   async updateCatalogue(@Param('id', ParseIntPipe) id: number, @Body() dto: any) {
     const item = await this.catalogueRepo.findOne({ where: { id } });
@@ -365,7 +379,16 @@ export class ExamensController {
   }
 
   @Post('catalogue')
-  @RequiredRoles(...EXAM_CREATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: EXAM_CATALOG_MANAGE_ROLES,
+    capabilities: [
+      Capability.CATALOG_WRITE_LAB,
+      Capability.CATALOG_WRITE_IMAGING,
+      Capability.PRICE_WRITE_LAB,
+      Capability.PRICE_WRITE_IMAGING,
+    ],
+  })
   @ApiOperation({ summary: 'Ajouter un nouvel examen au catalogue' })
   async addCatalogue(@Body() dto: any) {
     const exists = await this.catalogueRepo.findOne({ where: { code: dto.code } });

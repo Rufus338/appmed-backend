@@ -11,6 +11,7 @@ import {
   BeforeInsert,
   BeforeUpdate,
 } from 'typeorm';
+import { randomUUID } from 'crypto';
 import { AuthAccount } from './auth-account.entity';
 import { ProfessionalCredential } from './professional-credential.entity';
 import { StaffMembership } from '../../staff/entities/staff-membership.entity';
@@ -18,7 +19,6 @@ import {
   IsString,
   IsOptional,
   IsBoolean,
-  IsPhoneNumber,
   Length,
   Matches,
   IsEmail,
@@ -59,13 +59,33 @@ export enum StaffProfession {
 @Entity('identity')
 @Index('IDX_IDENTITY_FULLNAME', ['fullName'])
 @Index('IDX_IDENTITY_VERIFIED', ['verified'])
-@Index('IDX_IDENTITY_EMAIL_UNIQUE', ['email'], { unique: true })
+@Index('IDX_IDENTITY_EMAIL_UNIQUE', ['email'], {
+  unique: true,
+  where: '"email" IS NOT NULL AND "deleted_at" IS NULL',
+})
+@Index('IDX_IDENTITY_PHONE_E164', ['phoneE164'], {
+  where: '"phone_e164" IS NOT NULL',
+})
+@Index('IDX_IDENTITY_PHONE_E164_UNIQUE', ['phoneE164'], {
+  unique: true,
+  where: '"phone_e164" IS NOT NULL AND "phone_verified" = true',
+})
+@Index('IDX_IDENTITY_PUBLIC_ID_UNIQUE', ['publicId'], { unique: true })
 // ⚠️ Index numeroOrdre supprimé (déplacé vers ProfessionalCredential)
 // @Index('IDX_IDENTITY_NUMERO_ORDRE_UNIQUE', ['numeroOrdre'], { unique: true })
 @Index('IDX_IDENTITY_PROFESSION', ['profession'])
 export class Identity {
   @PrimaryGeneratedColumn('uuid')
   id!: string;
+
+  // ✅ Identifiant public opaque (recherche inter-hôpitaux sans exposer l'UUID interne)
+  @Column({
+    type: 'uuid',
+    unique: true,
+    nullable: false,
+    name: 'public_id',
+  })
+  publicId!: string;
 
   // ✅ EMAIL GLOBAL (1 email = 1 Identity)
   @Column({
@@ -134,14 +154,35 @@ export class Identity {
   })
   fullName?: string; // Computed from prenom + postnom + nom in BeforeInsert/BeforeUpdate
 
+  // ✅ Téléphone tel que saisi (affichage), format non garanti
   @Column({
     type: 'varchar',
     length: 20,
     nullable: true,
   })
   @IsOptional()
-  @IsPhoneNumber('FR', { message: 'Numéro de téléphone invalide' })
+  @IsString({ message: 'Téléphone doit être texte' })
   phone?: string;
+
+  // ✅ Téléphone canonique E.164 (+243976543210) — source d'unicité une fois vérifié
+  @Column({
+    type: 'varchar',
+    length: 16,
+    nullable: true,
+    name: 'phone_e164',
+  })
+  @IsOptional()
+  @Matches(/^\+[1-9]\d{1,14}$/, { message: 'Téléphone E.164 invalide' })
+  phoneE164?: string;
+
+  // ✅ Vérifié par OTP — conditionne l'unicité forte du téléphone
+  @Column({
+    type: 'boolean',
+    default: false,
+    name: 'phone_verified',
+  })
+  @IsBoolean()
+  phoneVerified!: boolean;
 
   @Column({
     type: 'varchar',
@@ -321,6 +362,10 @@ export class Identity {
   @BeforeInsert()
   @BeforeUpdate()
   validateAndNormalize() {
+    // ✅ Générer l'identifiant public opaque
+    if (!this.publicId) {
+      this.publicId = randomUUID();
+    }
     // ✅ Normaliser les champs de nom séparés (si fournis)
     if (this.prenom) {
       this.prenom = this.prenom
@@ -358,9 +403,15 @@ export class Identity {
       this.email = this.email.toLowerCase().trim();
     }
 
-    // Normaliser téléphone
+    // Normaliser téléphone (affichage)
     if (this.phone) {
       this.phone = this.phone.replace(/\s+/g, '');
+    }
+
+    // ✅ Si phone est déjà au format E.164, renseigner phone_e164.
+    //    La normalisation locale → E.164 est faite par PhoneNormalizationService.
+    if (!this.phoneE164 && this.phone && /^\+[1-9]\d{1,14}$/.test(this.phone)) {
+      this.phoneE164 = this.phone;
     }
 
     // ✅ VALIDATE: Formation vs Specialities coherence

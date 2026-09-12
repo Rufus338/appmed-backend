@@ -59,6 +59,7 @@ import { MaintenanceModule } from './maintenance/maintenance.module';
 import { HealthModule } from './health/health.module';
 import { AuditModule } from './audit/audit.module';
 import { BreakGlassModule } from './break-glass/break-glass.module';
+import { ItModule } from './it/it.module';
 import { DeveloperModule } from './modules/developer/developer.module';
 import { OwnerControlModule } from './modules/owner-control/owner-control.module';
 import { AuditInterceptor } from './audit/audit.interceptor';
@@ -428,6 +429,7 @@ try {
     MaintenanceModule,
     AuditModule,
     BreakGlassModule, // Phase 4: Break-glass access workflow
+    ItModule, // 🖥️ Espace informatique de la structure (hôpital)
     ObservabilityModule,
 
     // Modules d'infrastructure conditionnels (production seulement)

@@ -9,6 +9,7 @@ import { Repository } from 'typeorm';
 import { User } from '../user/user.entity';
 import { Facture } from '../facturation/facture.entity';
 import { LigneFacture } from '../facturation/ligne-facture.entity';
+import { Paiement } from '../facturation/paiement.entity';
 import { Assurance } from '../facturation/assurance.entity';
 import { Consultation } from '../consultation/consultation.entity';
 import { Examen } from '../examens/examens.entity';
@@ -41,6 +42,8 @@ export class PrintService {
     private readonly userRepo: Repository<User>,
     @InjectRepository(Facture)
     private readonly factureRepo: Repository<Facture>,
+    @InjectRepository(Paiement)
+    private readonly paiementRepo: Repository<Paiement>,
     @InjectRepository(Consultation)
     private readonly consultationRepo: Repository<Consultation>,
     @InjectRepository(Examen)
@@ -505,6 +508,12 @@ export class PrintService {
     const resume = stats?.resume || {};
     const montants = stats?.montants || {};
     const statsParMois = stats?.statsParMois || [];
+    const remises = stats?.remises || {
+      nombreRemises: 0,
+      montantTotalRemises: 0,
+      montantMoyenRemise: 0,
+      parAuteur: [],
+    };
 
     return {
       structure: this.buildStructure(user),
@@ -517,6 +526,7 @@ export class PrintService {
       },
       resume,
       montants,
+      remises,
       statsParMois,
       recettesParService: (statsParMois || []).map((m: any) => ({
         service: m.mois,
@@ -526,6 +536,114 @@ export class PrintService {
       totalCreances: Number(montants.totalRestant ?? montants.montantNonPaye ?? 0),
       directeurNom: user?.directorName || '',
       comptableNom: user?.billingContactName || '',
+      appVersion: process.env.APP_VERSION || '2.4.1',
+    };
+  }
+
+  // ============ REÇU DE PAIEMENT GROUPÉ ============
+
+  /**
+   * Construit le reçu unique d'un paiement groupé à partir de son `groupeId`.
+   * Tous les paiements créés lors d'un paiement groupé partagent ce même
+   * identifiant (colonne paiement.groupe_id).
+   */
+  async getPaiementGroupeData(groupeId: string, userId: number) {
+    const paiements = await this.paiementRepo.find({
+      where: { groupeId },
+      relations: [
+        'facture',
+        'facture.patient',
+        'facture.remises',
+        'patient',
+        'encaisseParMembership',
+        'encaisseParMembership.identity',
+      ],
+      order: { id: 'ASC' },
+    });
+
+    if (!paiements.length) {
+      throw new NotFoundException('Paiement groupé introuvable ou accès refusé');
+    }
+    // Isolation tenant : tous les paiements doivent appartenir à la structure.
+    if (paiements.some((p) => !p.facture || p.facture.userId !== userId)) {
+      throw new NotFoundException('Paiement groupé introuvable ou accès refusé');
+    }
+
+    const user = await this.userRepo.findOne({ where: { id: userId } });
+    const premier = paiements[0]!;
+    const factureRef = premier.facture!;
+    const patient = premier.patient || factureRef.patient;
+
+    // Agrégation par facture (un paiement groupé peut créer plusieurs
+    // paiements pour une même facture : caution + direct).
+    const parFacture = new Map<
+      number,
+      {
+        numeroFacture: string;
+        montantEncaisse: number;
+        remise: number;
+        net: number;
+        paye: number;
+        restant: number;
+        statut: string;
+        datePaiement: Date;
+      }
+    >();
+    for (const p of paiements) {
+      const f = p.facture;
+      if (!f) continue;
+      const ligne = parFacture.get(f.id) || {
+        numeroFacture: f.numeroFacture,
+        montantEncaisse: 0,
+        remise: Number(f.montantRemise || 0),
+        net: Number(f.montantNet || 0),
+        paye: Number(f.montantPaye || 0),
+        restant: Number(f.montantRestant || 0),
+        statut: f.statut,
+        datePaiement: p.datePaiement,
+      };
+      ligne.montantEncaisse += Number(p.montant || 0);
+      ligne.net = Number(f.montantNet || 0);
+      ligne.paye = Number(f.montantPaye || 0);
+      ligne.restant = Number(f.montantRestant || 0);
+      ligne.statut = f.statut;
+      parFacture.set(f.id, ligne);
+    }
+
+    const encaisseParIdentity = (premier as any).encaisseParMembership?.identity;
+    const caissierNom = encaisseParIdentity
+      ? [encaisseParIdentity.prenom, encaisseParIdentity.postnom, encaisseParIdentity.nom]
+          .filter(Boolean)
+          .join(' ') || encaisseParIdentity.fullName
+      : '';
+
+    const modes = [
+      ...new Set(paiements.map((p) => p.modePaiement).filter(Boolean)),
+    ] as string[];
+
+    return {
+      structure: this.buildStructure(user),
+      recuNumero: `RG-${groupeId.slice(0, 8).toUpperCase()}`,
+      groupeId,
+      datePaiement: this.fmtDateTime(premier.datePaiement),
+      patient: patient
+        ? {
+            firstName: patient.firstName,
+            lastName: patient.lastName,
+            phone: patient.phone,
+            id: patient.id,
+          }
+        : undefined,
+      caissierNom,
+      modePaiement: modes.join(', '),
+      reference: premier.reference,
+      notes: premier.notes,
+      lignes: Array.from(parFacture.values()),
+      totalEncaisse: paiements.reduce((s, p) => s + Number(p.montant || 0), 0),
+      totalRemises: Array.from(parFacture.values()).reduce(
+        (s, l) => s + Number(l.remise || 0),
+        0,
+      ),
       appVersion: process.env.APP_VERSION || '2.4.1',
     };
   }

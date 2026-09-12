@@ -335,19 +335,19 @@ export class NotificationService {
    * Marquer toutes les notifications comme lues
    */
   async markAllAsRead(userId?: number, membershipId?: string): Promise<number> {
-    const query = this.notificationRepo.createQueryBuilder('notification');
+    const query = this.notificationRepo.createQueryBuilder();
 
     if (userId) {
-      query.where('notification.userId = :userId', { userId });
+      query.where('notifications.userId = :userId', { userId });
     } else if (membershipId) {
-      query.where('notification.membershipId = :membershipId', {
+      query.where('notifications.membershipId = :membershipId', {
         membershipId,
       });
     } else {
       return 0;
     }
 
-    query.andWhere('notification.read = false');
+    query.andWhere('notifications.read = false');
 
     const result = await query
       .update()

@@ -1,3 +1,6 @@
+import { AllowRolesOrCapabilities } from '../staff/decorators/allow-roles-or-capabilities.decorator';
+import { RolesOrCapabilitiesGuard } from '../staff/guards/roles-or-capabilities.guard';
+import { Capability } from '../staff/entities/membership-capability.entity';
 import {
   Controller,
   Get,
@@ -73,7 +76,14 @@ export class PharmacieController {
   // ========== MÉDICAMENTS ==========
 
   @Post('medicaments')
-  @RequiredRoles(...MEDICATION_CREATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: MEDICATION_CREATE_ROLES,
+    capabilities: [
+      Capability.CATALOG_WRITE_PHARMACY,
+      Capability.PRICE_WRITE_PHARMACY,
+    ],
+  })
   @ApiOperation({ summary: 'Créer un médicament' })
   async createMedicament(
     @Body() dto: CreateMedicamentDto,
@@ -122,7 +132,14 @@ export class PharmacieController {
   }
 
   @Put('medicaments/:id')
-  @RequiredRoles(...MEDICATION_UPDATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: MEDICATION_UPDATE_ROLES,
+    capabilities: [
+      Capability.CATALOG_WRITE_PHARMACY,
+      Capability.PRICE_WRITE_PHARMACY,
+    ],
+  })
   @ApiOperation({ summary: 'Modifier un médicament' })
   async updateMedicament(
     @Param('id', ParseIntPipe) id: number,

@@ -49,7 +49,12 @@ steps:
       # ouvre le port immédiatement), ce qui fait expirer les connexions TypeORM
       # pendant le cold start Neon → 503. Ce flag garde le CPU alloué à 100%.
       - '--no-cpu-throttling'
-      - '--set-env-vars=NODE_ENV=production,PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true,PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser'
+      # ⚠️ `--update-env-vars` (et non `--set-env-vars`) : merge au lieu de
+      # REMPLACER, afin de ne pas effacer les variables existantes du service
+      # (DATABASE_URL, JWT_SECRET, etc.).
+      # FRONTEND_URL est indispensable à la génération PDF : Puppeteer doit
+      # pouvoir atteindre la page /print du frontend depuis le conteneur.
+      - '--update-env-vars=NODE_ENV=production,PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true,PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium,FRONTEND_URL=https://app.mediqora.org,FRONTEND_INTERNAL_URL=https://app.mediqora.org'
 
   # Step 4: Wait for new revision to pass health check
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'

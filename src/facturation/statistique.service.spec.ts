@@ -20,6 +20,7 @@ import { Facture, StatutFacture, SourceRevenu } from './facture.entity';
 import { Paiement, ModePaiement, StatutPaiement } from './paiement.entity';
 import { Caution, StatutCaution } from './caution.entity';
 import { Assurance } from './assurance.entity';
+import { Remise, TypeRemise } from './remise.entity';
 import { CurrencyService } from '../common/currency/currency.service';
 
 describe('StatistiqueService — CA par activité (source de revenu)', () => {
@@ -35,6 +36,7 @@ describe('StatistiqueService — CA par activité (source de revenu)', () => {
         { provide: getRepositoryToken(Paiement), useValue: { createQueryBuilder: jest.fn() } },
         { provide: getRepositoryToken(Caution), useValue: { createQueryBuilder: jest.fn() } },
         { provide: getRepositoryToken(Assurance), useValue: {} },
+        { provide: getRepositoryToken(Remise), useValue: { createQueryBuilder: jest.fn() } },
         { provide: CACHE_MANAGER, useValue: { get: jest.fn().mockResolvedValue(undefined), set: jest.fn(), del: jest.fn() } },
         { provide: CurrencyService, useValue: { convertToAll: jest.fn().mockResolvedValue({ FC: 0 }) } },
       ],
@@ -429,6 +431,58 @@ describe('StatistiqueService — CA par activité (source de revenu)', () => {
       expect(consult.caEncaisse).toBe(100000);
       expect(pharma.caFacture).toBe(200000);
       expect(pharma.caEncaisse).toBe(0);
+    });
+  });
+
+  describe('agregerStatsRemises (traçabilité des remises)', () => {
+    it('totalise les remises et ventile par auteur, type et mois', () => {
+      const r: any = service.agregerStatsRemises(
+        [
+          { membershipId: 'm-1', prenom: 'Alice', nom: 'Kabila', role: 'COMPTABLE', nombreRemises: '2', montantTotal: '150000' },
+          { membershipId: 'm-2', prenom: 'Bob', nom: 'Mukendi', role: 'ADMIN_HOPITAL', nombreRemises: '1', montantTotal: '50000' },
+        ],
+        [
+          { type: TypeRemise.POURCENTAGE, nombre: '2', montant: '120000' },
+          { type: TypeRemise.MONTANT_FIXE, nombre: '1', montant: '80000' },
+        ],
+        [{ mois: '2026-09', nombre: '3', montant: '200000' }],
+        { startDate: null, endDate: null },
+      );
+
+      expect(r.total.nombreRemises).toBe(3);
+      expect(r.total.montantTotalRemises).toBe(200000);
+      expect(r.total.montantMoyenRemise).toBeCloseTo(66666.67, 1);
+      expect(r.total.nombreAuteurs).toBe(2);
+
+      // Tri décroissant par montant
+      expect(r.parAuteur[0].nom).toBe('Alice Kabila');
+      expect(r.parAuteur[0].role).toBe('COMPTABLE');
+      expect(r.parAuteur[0].montantTotal).toBe(150000);
+      expect(r.parAuteur[0].montantMoyen).toBe(75000);
+      expect(r.parAuteur[1].nom).toBe('Bob Mukendi');
+
+      expect(r.parType).toHaveLength(2);
+      expect(r.parMois[0].mois).toBe('2026-09');
+    });
+
+    it('marque les remises sans auteur comme non tracées', () => {
+      const r: any = service.agregerStatsRemises(
+        [{ membershipId: null, prenom: '', nom: '', role: 'INCONNU', nombreRemises: '1', montantTotal: '10000' }],
+        [],
+        [],
+        { startDate: null, endDate: null },
+      );
+      expect(r.parAuteur[0].membershipId).toBeNull();
+      expect(r.parAuteur[0].nom).toBe('Non tracé');
+      expect(r.total.montantTotalRemises).toBe(10000);
+    });
+
+    it('retourne des totaux nuls sans remise', () => {
+      const r: any = service.agregerStatsRemises([], [], [], { startDate: null, endDate: null });
+      expect(r.total.nombreRemises).toBe(0);
+      expect(r.total.montantTotalRemises).toBe(0);
+      expect(r.total.montantMoyenRemise).toBe(0);
+      expect(r.parAuteur).toEqual([]);
     });
   });
 });

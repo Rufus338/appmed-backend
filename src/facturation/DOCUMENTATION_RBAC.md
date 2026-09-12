@@ -122,6 +122,7 @@
 | Lire | `SUPER_ADMIN`, `ADMIN_HOPITAL`, `MEDECIN_DIRECTEUR`, `COMPTABLE`, `CAISSIER`, `PHARMACIEN`, `RECEPTIONNISTE`, `SECRETAIRE` |
 | Modifier | `SUPER_ADMIN`, `ADMIN_HOPITAL`, `COMPTABLE`, `CAISSIER`, `PHARMACIEN`, `RECEPTIONNISTE`, `SECRETAIRE` |
 | Valider | `SUPER_ADMIN`, `ADMIN_HOPITAL`, `COMPTABLE`, `CAISSIER` |
+| Remise | `SUPER_ADMIN`, `ADMIN_HOPITAL`, `MEDECIN_DIRECTEUR`, `COMPTABLE` |
 | Supprimer | **`SUPER_ADMIN` uniquement** |
 | Rembourser | `SUPER_ADMIN`, `ADMIN_HOPITAL`, `COMPTABLE` |
 | Gérer cautions | `SUPER_ADMIN`, `ADMIN_HOPITAL`, `COMPTABLE`, `CAISSIER` |
@@ -212,4 +213,3 @@ Sidebar           → Menu filtré par rôle
 4. **Backend toujours protégé** — Même si le bouton est masqué, la route API DOIT vérifier les rôles.
 5. **Un seul rôle actif par membership** — On remplace, on n'empile pas.
 6. **Groupes centralisés** — Jamais de rôle en dur dans les controllers, utiliser les constantes `*_ROLES`.
-sk-a6eb60ae84ed49ae822e2497ddc536c0

@@ -73,7 +73,10 @@ RUN apk add --no-cache \
 # télécharger son propre binaire au runtime : le cache est en lecture seule
 # sur Cloud Run et le home de nestjs serait vide).
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
-ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser
+# Alpine récent fournit /usr/bin/chromium (les anciennes versions utilisaient
+# /usr/bin/chromium-browser). Le code auto-détecte les deux, mais on indique
+# ici le chemin standard actuel.
+ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 
 # Copy already-compiled node_modules from builder (native binaries intact)
 COPY --from=builder /app/node_modules ./node_modules

@@ -199,12 +199,20 @@ export const JUNIOR_NURSING_ROLES = [
 /**
  * Pharmaciens (gestion des médicaments, dispensation, validation).
  */
-export const PHARMACY_ROLES = [StaffRole.PHARMACIEN, StaffRole.SUPER_ADMIN];
+export const PHARMACY_ROLES = [
+  StaffRole.PHARMACIEN,
+  StaffRole.ADMIN_PHARMACIE,
+  StaffRole.SUPER_ADMIN,
+];
 
 /**
  * Laborantins (traitement des échantillons, rapports, validation).
  */
-export const LAB_ROLES = [StaffRole.LABORANTIN,StaffRole.SUPER_ADMIN];
+export const LAB_ROLES = [
+  StaffRole.LABORANTIN,
+  StaffRole.ADMIN_LABO_IMAGERIE,
+  StaffRole.SUPER_ADMIN,
+];
 
 /**
  * Techniciens de labo (exécution, saisie, sans validation).
@@ -214,7 +222,124 @@ export const LAB_TECH_ROLES = [StaffRole.TECHNICIEN_LABO];
 /**
  * Tout le personnel de laboratoire.
  */
-export const ALL_LAB_ROLES = [StaffRole.LABORANTIN, StaffRole.SUPER_ADMIN, StaffRole.TECHNICIEN_LABO];
+export const ALL_LAB_ROLES = [
+  StaffRole.LABORANTIN,
+  StaffRole.SUPER_ADMIN,
+  StaffRole.TECHNICIEN_LABO,
+  StaffRole.TECHNICIEN_IMAGERIE,
+];
+
+/**
+ * Personnel d'imagerie.
+ */
+export const IMAGING_ROLES = [
+  StaffRole.TECHNICIEN_IMAGERIE,
+  StaffRole.ADMIN_LABO_IMAGERIE,
+  StaffRole.SUPER_ADMIN,
+];
+
+// ============================================
+// 🧭 GESTIONNAIRES DE PÔLE (Gouvernance catalogues/prix)
+// ============================================
+
+/** Administrateurs de pôle (non cliniques) : gèrent catalogue + tarifs de leur périmètre. */
+export const POLE_ADMIN_ROLES = [
+  StaffRole.ADMIN_PHARMACIE,
+  StaffRole.ADMIN_LABO_IMAGERIE,
+  StaffRole.ADMIN_ACTES_CHIRURGICAUX,
+];
+
+/** Gestion du catalogue & des prix pharmacie. */
+export const PHARMACY_CATALOG_MANAGE_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.ADMIN_PHARMACIE,
+];
+
+/** Gestion du catalogue & tarifs examens (labo + imagerie). */
+export const EXAM_CATALOG_MANAGE_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.ADMIN_LABO_IMAGERIE,
+];
+
+/** Gestion du catalogue & tarifs des actes chirurgicaux. */
+export const SURGERY_CATALOG_MANAGE_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.ADMIN_ACTES_CHIRURGICAUX,
+];
+
+/**
+ * ✅ Visibilité des prix (masquage de champs).
+ * Un rôle absent de cette liste reçoit des DTO sans prix d'achat/vente/marge.
+ */
+export const PRICE_VIEW_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.COMPTABLE,
+  StaffRole.ADMIN_PHARMACIE,
+  StaffRole.ADMIN_LABO_IMAGERIE,
+  StaffRole.ADMIN_ACTES_CHIRURGICAUX,
+  StaffRole.CAISSIER, // montants transactionnels uniquement
+];
+
+/** Rôles habilités à fixer des prix/tarifs (tous domaines). */
+export const PRICE_MANAGE_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.ADMIN_PHARMACIE,
+  StaffRole.ADMIN_LABO_IMAGERIE,
+  StaffRole.ADMIN_ACTES_CHIRURGICAUX,
+  StaffRole.COMPTABLE,
+];
+
+/**
+ * 🎯 Finances GLOBALES (revenus, frais, marges, statistiques globales).
+ * STRICT : direction + comptable uniquement.
+ */
+export const GLOBAL_FINANCE_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.COMPTABLE,
+  StaffRole.MEDECIN_DIRECTEUR,
+];
+
+/** Export financier global. */
+export const GLOBAL_FINANCE_EXPORT_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.COMPTABLE,
+];
+
+/** Finances du périmètre Pharmacie. */
+export const PHARMACY_FINANCE_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.COMPTABLE,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.ADMIN_PHARMACIE,
+];
+
+/** Finances du périmètre Labo + Imagerie. */
+export const LAB_IMAGING_FINANCE_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.COMPTABLE,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.ADMIN_LABO_IMAGERIE,
+];
+
+/** Finances du périmètre Actes chirurgicaux / Bloc. */
+export const SURGERY_FINANCE_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.COMPTABLE,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.ADMIN_ACTES_CHIRURGICAUX,
+];
+
 
 /**
  * Pharmaciens + Laborantins.
@@ -527,7 +652,9 @@ export const EXAM_CREATE_ROLES = [
  * Rôles autorisés à LIRE les examens.
  * ✅ Inclut : tous les rôles cliniques.
  */
-export const EXAM_READ_ROLES = CLINICAL_READ_ROLES;
+export const EXAM_READ_ROLES = CLINICAL_READ_ROLES.filter(
+  (role) => role !== StaffRole.PHARMACIEN,
+);
 
 /**
  * Rôles autorisés à MODIFIER un examen.
@@ -551,6 +678,10 @@ export const EXAM_UPDATE_ROLES = [
   // Labo
   StaffRole.LABORANTIN,
   StaffRole.TECHNICIEN_LABO,
+  // ✅ Imagerie
+  StaffRole.TECHNICIEN_IMAGERIE,
+  // ✅ Gestionnaire de pôle (résultats + paramétrage non tarifaire)
+  StaffRole.ADMIN_LABO_IMAGERIE,
 ];
 
 /**
@@ -630,6 +761,9 @@ export const MEDICATION_CREATE_ROLES = [
   // Direction
   StaffRole.MEDECIN_DIRECTEUR,
 
+  // ✅ Gestionnaire pharmacie (catalogue + prix)
+  StaffRole.ADMIN_PHARMACIE,
+
   // Infirmiers seniors
   StaffRole.INFIRMIER_CHEF,
   StaffRole.INFIRMIER_SUPERVISEUR,
@@ -657,6 +791,9 @@ export const MEDICATION_UPDATE_ROLES = [
   // Direction
   StaffRole.MEDECIN_DIRECTEUR,
 
+  // ✅ Gestionnaire pharmacie (prix/catalogue)
+  StaffRole.ADMIN_PHARMACIE,
+
   // Pharmaciens
   StaffRole.PHARMACIEN,
 ];
@@ -677,6 +814,9 @@ export const STOCK_MANAGEMENT_ROLES = [
   // Admin & direction
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
+
+  // ✅ Gestionnaire pharmacie
+  StaffRole.ADMIN_PHARMACIE,
 
   // Pharmaciens
   StaffRole.PHARMACIEN,
@@ -754,12 +894,15 @@ export const BILLING_CREATE_ROLES = [
   // Comptabilité
   StaffRole.COMPTABLE,
 
-  // Pharmaciens
-  StaffRole.PHARMACIEN,
+  // ✅ Gestionnaires de pôle (facturation de leur périmètre)
+  StaffRole.ADMIN_PHARMACIE,
+  StaffRole.ADMIN_LABO_IMAGERIE,
+  StaffRole.ADMIN_ACTES_CHIRURGICAUX,
 
   // Accueil & Secrétariat
   StaffRole.RECEPTIONNISTE,
   StaffRole.SECRETAIRE,
+  // ❌ PHARMACIEN retiré : pas de facturation (règle métier)
 ];
 
 /**
@@ -772,9 +915,13 @@ export const BILLING_READ_ROLES = [
   StaffRole.MEDECIN_DIRECTEUR,
   StaffRole.COMPTABLE,
   StaffRole.CAISSIER,
-  StaffRole.PHARMACIEN,
+  // ✅ Gestionnaires de pôle (factures de leur périmètre)
+  StaffRole.ADMIN_PHARMACIE,
+  StaffRole.ADMIN_LABO_IMAGERIE,
+  StaffRole.ADMIN_ACTES_CHIRURGICAUX,
   StaffRole.RECEPTIONNISTE,
   StaffRole.SECRETAIRE,
+  // ❌ PHARMACIEN retiré : aucune visibilité financière
 ];
 
 /**
@@ -786,7 +933,9 @@ export const BILLING_UPDATE_ROLES = [
   StaffRole.ADMIN_HOPITAL,
   StaffRole.COMPTABLE,
   StaffRole.CAISSIER,
-  StaffRole.PHARMACIEN,
+  StaffRole.ADMIN_PHARMACIE,
+  StaffRole.ADMIN_LABO_IMAGERIE,
+  StaffRole.ADMIN_ACTES_CHIRURGICAUX,
   StaffRole.RECEPTIONNISTE,
   StaffRole.SECRETAIRE,
 ];
@@ -800,6 +949,26 @@ export const BILLING_VALIDATE_ROLES = [
   StaffRole.ADMIN_HOPITAL,
   StaffRole.COMPTABLE,
   StaffRole.CAISSIER,
+  // ✅ Gestionnaires de pôle : validation des factures de leur périmètre
+  StaffRole.ADMIN_PHARMACIE,
+  StaffRole.ADMIN_LABO_IMAGERIE,
+  StaffRole.ADMIN_ACTES_CHIRURGICAUX,
+];
+
+/**
+ * Rôles autorisés à ACCORDER une remise (réduction financière).
+ *
+ * ✅ Règle métier stricte : seuls la direction et la comptabilité peuvent
+ * accorder une remise. Toute remise est tracée (auteur + date) et agrégée
+ * dans le rapport global de comptabilité.
+ *
+ * ❌ Exclus volontairement : CAISSIER, secrétaires, gestionnaires de pôle.
+ */
+export const BILLING_DISCOUNT_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.COMPTABLE,
 ];
 
 /**
@@ -987,7 +1156,135 @@ export const OBSERVABILITY_ROLES = [
   StaffRole.ADMIN_HOPITAL,
   StaffRole.MEDECIN_DIRECTEUR,
   StaffRole.SUPER_ADMIN,
+  // ✅ L'informaticien est le propriétaire de l'observabilité technique
+  StaffRole.INFORMATICIEN,
 ];
+
+// ============================================
+// 🖥️ INFORMATIQUE & SUPPORT (RBAC v2)
+// ============================================
+
+/**
+ * ✅ Gestion IT (observabilité, sessions, intégrations, feature flags).
+ */
+export const IT_MANAGEMENT_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.INFORMATICIEN,
+];
+
+/**
+ * ✅ Audit TECHNIQUE (logs rédigés : pas de PHI, pas de montants).
+ * Distinct de `AUDIT_READ_ROLES` (audit métier complet).
+ */
+export const AUDIT_TECHNICAL_READ_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.INFORMATICIEN,
+];
+
+/**
+ * ✅ Provisioning du personnel par l'IT (rôles de l'allowlist uniquement).
+ */
+export const STAFF_PROVISION_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.INFORMATICIEN,
+];
+
+/**
+ * 🔒 Allowlist stricte des rôles que l'INFORMATICIEN peut attribuer.
+ * Aucun rôle clinique prescripteur, aucun rôle financier, aucune direction.
+ */
+export const IT_PROVISION_ALLOWED_ROLES = [
+  StaffRole.SECRETAIRE,
+  StaffRole.RECEPTIONNISTE,
+  StaffRole.CAISSIER,
+  StaffRole.TECHNICIEN_LABO,
+  StaffRole.TECHNICIEN_IMAGERIE,
+  StaffRole.AIDE_SOIGNANT,
+  StaffRole.MEDECIN_STAGIAIRE,
+  StaffRole.INFIRMIER_STAGIAIRE,
+];
+
+/**
+ * ✅ Developer / intégrations (clés API, webhooks, applications).
+ */
+export const DEVELOPER_MANAGE_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.INFORMATICIEN,
+];
+
+/**
+ * ✅ Approbateurs d'un changement de rôle soumis au préavis.
+ */
+export const ROLE_CHANGE_APPROVER_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.ADMIN_HOPITAL,
+];
+
+// ============================================
+// 🔐 AUTORITÉ DE RÉVOCATION (RBAC v2)
+// ============================================
+
+/** Niveau maximal détenu par un ensemble de rôles. */
+export function getActorMaxLevel(actorRoles: StaffRole[]): number {
+  return actorRoles.reduce(
+    (max, role) => Math.max(max, ROLE_PRIVILEGE_LEVEL[role] ?? 0),
+    0,
+  );
+}
+
+/**
+ * Peut-on révoquer `targetRole` ?
+ *
+ * Règles :
+ * - SUPER_ADMIN ne peut être révoqué par personne.
+ * - Un acteur ne peut révoquer QUE des rôles strictement inférieurs au sien.
+ * - SUPER_ADMIN peut tout révoquer (sauf SUPER_ADMIN).
+ *
+ * NB : la continuité (dernier directeur/admin d'une structure) et
+ * l'auto-révocation sont vérifiées côté service (accès base).
+ */
+export function canRevokeRole(
+  actorRoles: StaffRole[],
+  targetRole: StaffRole,
+): { allowed: boolean; reason?: string } {
+  if (targetRole === StaffRole.SUPER_ADMIN) {
+    return {
+      allowed: false,
+      reason: 'Le rôle SUPER_ADMIN ne peut jamais être révoqué',
+    };
+  }
+
+  if (actorRoles.includes(StaffRole.SUPER_ADMIN)) {
+    return { allowed: true };
+  }
+
+  const actorMax = getActorMaxLevel(actorRoles);
+  const targetLevel = ROLE_PRIVILEGE_LEVEL[targetRole] ?? 0;
+
+  if (actorMax <= targetLevel) {
+    return {
+      allowed: false,
+      reason: `Votre niveau (${actorMax}) est insuffisant pour révoquer le rôle ${targetRole} (niveau ${targetLevel}). Seul un rôle supérieur peut le faire.`,
+    };
+  }
+
+  return { allowed: true };
+}
+
+/** Valeur du préavis (jours) selon la sensibilité du changement. */
+export const ROLE_CHANGE_DELAY_DAYS = {
+  /** Promotion / montée en privilège : préavis long */
+  PRIVILEGE_INCREASE: 4,
+  /** Rétrogradation / révocation : préavis standard */
+  REVOKE_OR_DEMOTE: 3,
+  /** Onboarding (aucun rôle courant) : immédiat */
+  ONBOARDING: 0,
+  /** Sécurité (compromission/départ) : immédiat, tracé */
+  SECURITY: 0,
+} as const;
 
 /**
  * Rôles autorisés à GÉRER les staff.
@@ -1022,13 +1319,13 @@ export const DASHBOARD_READ_ROLES = [
 
 /**
  * Rôles autorisés à CONSULTER les statistiques globales.
- * ✅ Inclut : direction médicale, admin.
+ * ✅ STRICT : direction + comptable (revenus, frais, marges).
  */
-export const STATS_GLOBAL_ROLES = MEDICAL_DIRECTION_ROLES;
+export const STATS_GLOBAL_ROLES = GLOBAL_FINANCE_ROLES;
 
 /**
  * Rôles autorisés à CONSULTER les statistiques par département.
- * ✅ Inclut : direction médicale, admin.
+ * ✅ Direction médicale + chefs de service (sur leur département).
  */
 export const STATS_DEPARTMENT_ROLES = MEDICAL_DIRECTION_ROLES;
 
@@ -1087,8 +1384,12 @@ export const APPOINTMENT_DELETE_ROLES = [
  */
 export const ROLE_PRIVILEGE_LEVEL: Record<StaffRole, number> = {
   [StaffRole.SUPER_ADMIN]: 12,
+  // ✅ Le Médecin Directeur est le chef de l'administrateur (RBAC v2)
+  [StaffRole.MEDECIN_DIRECTEUR]: 11,
   [StaffRole.ADMIN_HOPITAL]: 10,
-  [StaffRole.MEDECIN_DIRECTEUR]: 9,
+  [StaffRole.ADMIN_PHARMACIE]: 8,
+  [StaffRole.ADMIN_LABO_IMAGERIE]: 8,
+  [StaffRole.ADMIN_ACTES_CHIRURGICAUX]: 8,
   [StaffRole.MEDECIN_CHEF_SERVICE]: 7,
   [StaffRole.MEDECIN_SUPERVISEUR]: 6,
   [StaffRole.INFIRMIER_CHEF]: 6,
@@ -1097,7 +1398,10 @@ export const ROLE_PRIVILEGE_LEVEL: Record<StaffRole, number> = {
   [StaffRole.INFIRMIER_SIMPLE]: 4,
   [StaffRole.PHARMACIEN]: 4,
   [StaffRole.LABORANTIN]: 4,
+  // ✅ Informatique / support : niveau bas (provisioning borné)
+  [StaffRole.INFORMATICIEN]: 4,
   [StaffRole.TECHNICIEN_LABO]: 3,
+  [StaffRole.TECHNICIEN_IMAGERIE]: 3,
   [StaffRole.SECRETAIRE]: 3,
   [StaffRole.RECEPTIONNISTE]: 3,
   [StaffRole.CAISSIER]: 3,
@@ -1200,6 +1504,8 @@ export const DEPARTMENT_READ_ROLES = CLINICAL_READ_ROLES;
 export const ACTE_CHIRURGICAL_CREATE_ROLES = [
   StaffRole.MEDECIN_DIRECTEUR,
   StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.ADMIN_ACTES_CHIRURGICAUX,
   StaffRole.MEDECIN_CHEF_SERVICE,
   StaffRole.MEDECIN_SUPERVISEUR,
   StaffRole.MEDECIN_SIMPLE,

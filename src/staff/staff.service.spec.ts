@@ -290,6 +290,7 @@ describe('StaffService', () => {
     const requesterMembership = {
       identityId: 'identity-admin',
       structureId: 'structure-1',
+      getActiveRoles: () => [{ role: StaffRole.ADMIN_HOPITAL }],
     } as any;
 
     const result = await service.assignRoleToMembership(
@@ -319,6 +320,7 @@ describe('StaffService', () => {
     const requesterMembership = {
       identityId: 'identity-admin',
       structureId: 'structure-1',
+      getActiveRoles: () => [{ role: StaffRole.ADMIN_HOPITAL }],
     } as any;
 
     await expect(

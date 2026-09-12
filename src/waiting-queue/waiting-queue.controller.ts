@@ -29,9 +29,10 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import {
   QUEUE_MANAGEMENT_ROLES,
   CLINICAL_READ_ROLES,
+  ADMIN_ONLY_ROLES,
 } from '../staff/permissions/role-groups';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
-import { RoleScope, StaffRole } from '../staff/entities/membership-role.entity';
+import { RoleScope } from '../staff/entities/membership-role.entity';
 
 @ApiTags('waiting-queue')
 @Controller('waiting-queue')
@@ -141,8 +142,7 @@ export class WaitingQueueController {
     return activeRoles.some(
       (role) =>
         role.scope === RoleScope.GLOBAL ||
-        role.role === StaffRole.ADMIN_HOPITAL ||
-        role.role === StaffRole.MEDECIN_DIRECTEUR,
+        ADMIN_ONLY_ROLES.includes(role.role),
     );
   }
 

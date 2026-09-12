@@ -1,3 +1,7 @@
+import { UseGuards } from '@nestjs/common';
+import { AllowRolesOrCapabilities } from '../staff/decorators/allow-roles-or-capabilities.decorator';
+import { RolesOrCapabilitiesGuard } from '../staff/guards/roles-or-capabilities.guard';
+import { Capability } from '../staff/entities/membership-capability.entity';
 import {
   Controller,
   Get,
@@ -21,7 +25,9 @@ import {
 import { FacturationService } from './facturation.service';
 import { CreateFactureDto } from './dto/create-facture.dto';
 import { CreatePaiementDto } from './dto/create-paiement.dto';
+import { CreatePaiementGroupeDto } from './dto/create-paiement-groupe.dto';
 import { CreateRemiseDto } from './dto/create-remise.dto';
+import { CreateRemiseGroupeeDto } from './dto/create-remise-groupee.dto';
 import { CreateCautionDto, RembourserCautionDto, DeduireCautionDto } from './dto/create-caution.dto';
 import { CreateTarifDto, UpdateTarifDto } from './dto/create-tarif.dto';
 import { CreateAssuranceDto, UpdateAssuranceDto } from './dto/create-assurance.dto';
@@ -45,11 +51,13 @@ import {
   BILLING_READ_ROLES,
   BILLING_UPDATE_ROLES,
   BILLING_VALIDATE_ROLES,
+  BILLING_DISCOUNT_ROLES,
   BILLING_DELETE_ROLES,
   BILLING_REFUND_ROLES,
   BILLING_CAUTION_ROLES,
   BILLING_REPORT_ROLES,
   BILLING_EXPORT_ROLES,
+  PRICE_MANAGE_ROLES,
 } from '../staff/permissions/role-groups';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
 
@@ -75,7 +83,11 @@ export class FacturationController {
 
   @Post('factures')
   @RequireDepartmentScope()
-  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_CREATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
   @ApiOperation({ summary: 'Créer une facture manuelle' })
   async createFacture(
     @Body() dto: CreateFactureDto,
@@ -93,7 +105,11 @@ export class FacturationController {
 
   @Get('factures')
   @RequireDepartmentScope()
-  @RequiredRoles(...BILLING_READ_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
   @ApiOperation({ summary: 'Lister les factures' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
@@ -124,7 +140,11 @@ export class FacturationController {
   }
 
   @Get('factures/:id')
-  @RequiredRoles(...BILLING_READ_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
   @ApiOperation({ summary: "Détails d'une facture" })
   async getFacture(
     @Param('id', ParseIntPipe) id: number,
@@ -137,7 +157,11 @@ export class FacturationController {
   }
 
   @Put('factures/:id')
-  @RequiredRoles(...BILLING_UPDATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_UPDATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
   @ApiOperation({ summary: 'Modifier une facture (brouillon uniquement)' })
   async updateFacture(
     @Param('id', ParseIntPipe) id: number,
@@ -191,7 +215,11 @@ export class FacturationController {
   }
 
   @Patch('factures/:id/annuler')
-  @RequiredRoles(...BILLING_UPDATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_UPDATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
   @ApiOperation({ summary: "Annuler une facture (sauf si deja payee)" })
   async annulerFacture(
     @Param('id', ParseIntPipe) id: number,
@@ -210,7 +238,11 @@ export class FacturationController {
   // ========== GÉNÉRATION AUTOMATIQUE ==========
 
   @Post('factures/dispensation/:dispensationId')
-  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_CREATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
   @ApiOperation({ summary: 'Générer facture depuis dispensation' })
   async genererFactureDispensation(
     @Param('dispensationId', ParseIntPipe) dispensationId: number,
@@ -229,7 +261,11 @@ export class FacturationController {
   // ========== PAIEMENTS ==========
 
   @Post('paiements')
-  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_CREATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
   @ApiOperation({ summary: 'Enregistrer un paiement' })
   async enregistrerPaiement(
     @Body() dto: CreatePaiementDto,
@@ -245,8 +281,36 @@ export class FacturationController {
     );
   }
 
+  @Post('paiements/groupes')
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_CREATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
+  @ApiOperation({
+    summary:
+      'Enregistrer un paiement groupé : plusieurs factures du même patient en une fois',
+  })
+  async enregistrerPaiementsGroupes(
+    @Body() dto: CreatePaiementGroupeDto,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.facturationService.enregistrerPaiementsGroupes(
+      dto,
+      userId,
+      membership.id,
+    );
+  }
+
   @Get('paiements/facture/:factureId')
-  @RequiredRoles(...BILLING_READ_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
   @ApiOperation({ summary: "Paiements d'une facture" })
   async getPaiementsByFacture(
     @Param('factureId', ParseIntPipe) factureId: number,
@@ -264,8 +328,11 @@ export class FacturationController {
   // ========== REMISES ==========
 
   @Post('factures/:factureId/remises')
-  @RequiredRoles(...BILLING_VALIDATE_ROLES)
-  @ApiOperation({ summary: 'Appliquer une remise' })
+  @RequiredRoles(...BILLING_DISCOUNT_ROLES)
+  @ApiOperation({
+    summary:
+      'Appliquer une remise (super admin, admin hôpital, médecin directeur, comptable)',
+  })
   async appliquerRemise(
     @Param('factureId', ParseIntPipe) factureId: number,
     @Body() dto: CreateRemiseDto,
@@ -283,7 +350,11 @@ export class FacturationController {
   }
 
   @Get('factures/:factureId/remises')
-  @RequiredRoles(...BILLING_READ_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
   @ApiOperation({ summary: "Remises d'une facture" })
   async getRemisesByFacture(
     @Param('factureId', ParseIntPipe) factureId: number,
@@ -294,6 +365,26 @@ export class FacturationController {
     );
     const facture = await this.facturationService.getFacture(factureId, userId);
     return facture.remises || [];
+  }
+
+  @Post('remises/groupes')
+  @RequiredRoles(...BILLING_DISCOUNT_ROLES)
+  @ApiOperation({
+    summary:
+      'Appliquer une remise groupée à plusieurs factures non payées d’un même patient',
+  })
+  async appliquerRemisesGroupees(
+    @Body() dto: CreateRemiseGroupeeDto,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.facturationService.appliquerRemisesGroupees(
+      dto,
+      userId,
+      membership.id,
+    );
   }
 
   @Get('factures/:id/pdf')
@@ -319,7 +410,11 @@ export class FacturationController {
   }
 
   @Get('tarifs')
-  @RequiredRoles(...BILLING_READ_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
   @ApiOperation({ summary: 'Liste paginée des tarifs' })
   @ApiQuery({ name: 'type', required: false, type: String })
   @ApiQuery({ name: 'isActive', required: false, type: String })
@@ -347,7 +442,7 @@ export class FacturationController {
   }
 
   @Post('tarifs')
-  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @RequiredRoles(...PRICE_MANAGE_ROLES)
   @ApiOperation({ summary: 'Creer un tarif dans le catalogue' })
   async createTarif(
     @Body() dto: CreateTarifDto,
@@ -360,7 +455,7 @@ export class FacturationController {
   }
 
   @Put('tarifs/:id')
-  @RequiredRoles(...BILLING_UPDATE_ROLES)
+  @RequiredRoles(...PRICE_MANAGE_ROLES)
   @ApiOperation({ summary: 'Modifier un tarif' })
   async updateTarif(
     @Param('id', ParseIntPipe) id: number,
@@ -388,7 +483,11 @@ export class FacturationController {
   }
 
   @Get('assurances')
-  @RequiredRoles(...BILLING_READ_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
   @ApiOperation({ summary: 'Liste paginée des assurances' })
   @ApiQuery({ name: 'isActive', required: false, type: String })
   @ApiQuery({ name: 'page', required: false, type: Number })
@@ -413,7 +512,11 @@ export class FacturationController {
   }
 
   @Post('assurances')
-  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_CREATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
   @ApiOperation({ summary: 'Creer une assurance' })
   async createAssurance(
     @Body() dto: CreateAssuranceDto,
@@ -426,7 +529,11 @@ export class FacturationController {
   }
 
   @Put('assurances/:id')
-  @RequiredRoles(...BILLING_UPDATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_UPDATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
   @ApiOperation({ summary: 'Modifier une assurance' })
   async updateAssurance(
     @Param('id', ParseIntPipe) id: number,
@@ -617,6 +724,37 @@ export class FacturationController {
     };
   }
 
+  // ========== REMISES (TRAÇABILITÉ & COMPTABILITÉ) ==========
+
+  @Get('stats/remises')
+  @RequiredRoles(...BILLING_REPORT_ROLES)
+  @ApiOperation({
+    summary:
+      'Rapport des remises : total, répartition par auteur (qui), par type et par mois',
+  })
+  @ApiQuery({ name: 'startDate', required: false, type: String, description: 'YYYY-MM-DD' })
+  @ApiQuery({ name: 'endDate', required: false, type: String, description: 'YYYY-MM-DD' })
+  async getStatsRemises(
+    @GetMembership() membership: StaffMembership,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const dateDebut = startDate ? new Date(startDate) : undefined;
+    const dateFin = endDate ? new Date(endDate) : undefined;
+    const stats = await this.statistiqueService.getStatistiquesRemises(
+      userId,
+      dateDebut,
+      dateFin,
+    );
+    return {
+      message: 'Rapport des remises récupéré avec succès',
+      data: stats,
+    };
+  }
+
   // ========== CAUTIONS ==========
 
   @Post('cautions')
@@ -768,7 +906,11 @@ export class FacturationController {
   }
 
   @Post('comptes/patient/:patientId')
-  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_CREATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
   @ApiOperation({ summary: "Creer ou recuperer le compte financier d'un patient" })
   async getOrCreateCompteFinancier(
     @Param('patientId', ParseIntPipe) patientId: number,
@@ -781,7 +923,11 @@ export class FacturationController {
   }
 
   @Post('comptes/:compteId/recalculer')
-  @RequiredRoles(...BILLING_UPDATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_UPDATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
   @ApiOperation({ summary: 'Recalculer la synthese du compte financier' })
   async recalculerCompteFinancier(
     @Param('compteId', ParseIntPipe) compteId: number,
@@ -794,7 +940,11 @@ export class FacturationController {
   }
 
   @Post('comptes/:compteId/lier-facture/:factureId')
-  @RequiredRoles(...BILLING_UPDATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_UPDATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
   @ApiOperation({ summary: 'Lier une facture a un compte financier' })
   async lierFactureAuCompte(
     @Param('compteId', ParseIntPipe) compteId: number,
@@ -813,7 +963,11 @@ export class FacturationController {
   // ========== DEVIS ==========
 
   @Post('devis')
-  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_CREATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
   @ApiOperation({ summary: 'Creer un devis' })
   async createDevis(@Body() dto: CreateDevisDto, @GetMembership() membership: StaffMembership) {
     const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
@@ -821,7 +975,11 @@ export class FacturationController {
   }
 
   @Get('devis')
-  @RequiredRoles(...BILLING_READ_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
   @ApiOperation({ summary: 'Lister les devis' })
   async getDevis(@GetMembership() membership: StaffMembership, @Query('page') page?: number, @Query('limit') limit?: number, @Query('statut') statut?: string) {
     const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
@@ -829,7 +987,11 @@ export class FacturationController {
   }
 
   @Get('devis/:id')
-  @RequiredRoles(...BILLING_READ_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
   @ApiOperation({ summary: 'Detail d un devis' })
   async getDevisById(@Param('id', ParseIntPipe) id: number, @GetMembership() membership: StaffMembership) {
     const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
@@ -837,7 +999,11 @@ export class FacturationController {
   }
 
   @Put('devis/:id')
-  @RequiredRoles(...BILLING_UPDATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_UPDATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
   @ApiOperation({ summary: 'Modifier un devis' })
   async updateDevis(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateDevisDto, @GetMembership() membership: StaffMembership) {
     const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
@@ -861,7 +1027,11 @@ export class FacturationController {
   }
 
   @Post('devis/:id/transformer-en-facture')
-  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_CREATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
   @ApiOperation({ summary: 'Transformer un devis valide en facture' })
   async transformerDevisEnFacture(@Param('id', ParseIntPipe) id: number, @GetMembership() membership: StaffMembership) {
     const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
@@ -871,7 +1041,11 @@ export class FacturationController {
   // ========== PACKAGES MEDICAUX ==========
 
   @Post('packages')
-  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_CREATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
   @ApiOperation({ summary: 'Creer un package medical' })
   async createPackage(@Body() dto: any, @GetMembership() membership: StaffMembership) {
     const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
@@ -879,7 +1053,11 @@ export class FacturationController {
   }
 
   @Get('packages')
-  @RequiredRoles(...BILLING_READ_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
   @ApiOperation({ summary: 'Lister les packages medicaux' })
   async getPackages(@GetMembership() membership: StaffMembership, @Query('categorie') categorie?: string) {
     const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
@@ -887,7 +1065,11 @@ export class FacturationController {
   }
 
   @Get('packages/:id')
-  @RequiredRoles(...BILLING_READ_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
   @ApiOperation({ summary: 'Detail d un package' })
   async getPackage(@Param('id', ParseIntPipe) id: number, @GetMembership() membership: StaffMembership) {
     const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
@@ -895,7 +1077,11 @@ export class FacturationController {
   }
 
   @Put('packages/:id')
-  @RequiredRoles(...BILLING_UPDATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_UPDATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
   @ApiOperation({ summary: 'Modifier un package' })
   async updatePackage(@Param('id', ParseIntPipe) id: number, @Body() dto: any, @GetMembership() membership: StaffMembership) {
     const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
@@ -912,7 +1098,11 @@ export class FacturationController {
   }
 
   @Post('packages/:packageId/generer-facture/:patientId')
-  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_CREATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
   @ApiOperation({ summary: 'Generer une facture depuis un package medical' })
   async genererFacturePackage(@Param('packageId', ParseIntPipe) packageId: number, @Param('patientId', ParseIntPipe) patientId: number, @GetMembership() membership: StaffMembership) {
     const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
@@ -920,7 +1110,11 @@ export class FacturationController {
   }
 
   @Post('autoriser/patient/:patientId')
-  @RequiredRoles(...BILLING_READ_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
   @ApiOperation({ summary: "Verifier si un acte peut etre realise (controle financier)" })
   @ApiQuery({ name: 'montantEstime', required: false, type: Number })
   @ApiQuery({ name: 'acteType', required: false, type: String })
@@ -949,7 +1143,11 @@ export class FacturationController {
   // ========== CAISSE ==========
 
   @Post('caisse/ouvrir')
-  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_CREATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
   @ApiOperation({ summary: 'Ouvrir la caisse journalière' })
   async ouvrirCaisse(
     @Body('fondInitial') fondInitial: number,
@@ -960,7 +1158,11 @@ export class FacturationController {
   }
 
   @Post('caisse/:id/fermer')
-  @RequiredRoles(...BILLING_CREATE_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_CREATE_ROLES,
+    capabilities: [Capability.CASH_RECEIVE],
+  })
   @ApiOperation({ summary: 'Fermer la caisse' })
   async fermerCaisse(
     @Param('id', ParseIntPipe) id: number,
@@ -973,7 +1175,11 @@ export class FacturationController {
   }
 
   @Get('caisse')
-  @RequiredRoles(...BILLING_READ_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
   @ApiOperation({ summary: 'Lister les caisses' })
   async listerCaisses(
     @GetMembership() membership: StaffMembership,
@@ -985,7 +1191,11 @@ export class FacturationController {
   }
 
   @Get('caisse/jour')
-  @RequiredRoles(...BILLING_READ_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
   @ApiOperation({ summary: 'Caisse du jour' })
   async caisseDuJour(@GetMembership() membership: StaffMembership) {
     const userId = await this.legacyService.getUserIdFromStructureId(membership.structureId);
@@ -993,7 +1203,11 @@ export class FacturationController {
   }
 
   @Get('caisse/:id')
-  @RequiredRoles(...BILLING_READ_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
   @ApiOperation({ summary: 'Détail d\'une caisse' })
   async detailCaisse(
     @Param('id', ParseIntPipe) id: number,
@@ -1049,7 +1263,11 @@ export class FacturationController {
   // ========== PATIENTS PAR ASSURANCE ==========
 
   @Get('assurances/:id/patients')
-  @RequiredRoles(...BILLING_READ_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
   @ApiOperation({ summary: 'Liste des patients couverts par une assurance' })
   async getPatientsByAssurance(
     @Param('id', ParseIntPipe) id: number,
@@ -1062,7 +1280,11 @@ export class FacturationController {
   // ========== LISTE PATIENTS PAR ASSURANCE (FINANCE) ==========
 
   @Get('assurances/:id/factures')
-  @RequiredRoles(...BILLING_READ_ROLES)
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
   @ApiOperation({ summary: 'Factures liees a une assurance' })
   async getFacturesByAssurance(
     @Param('id', ParseIntPipe) id: number,

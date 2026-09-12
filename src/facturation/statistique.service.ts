@@ -8,6 +8,7 @@ import { Facture, StatutFacture, SourceRevenu } from './facture.entity';
 import { Paiement, StatutPaiement, ModePaiement } from './paiement.entity';
 import { Caution, StatutCaution } from './caution.entity';
 import { Assurance } from './assurance.entity';
+import { Remise, TypeRemise } from './remise.entity';
 import { CurrencyService } from '../common/currency/currency.service';
 import { CacheKeys } from '../common/cache/cache-keys';
 
@@ -37,6 +38,7 @@ export class StatistiqueService {
     @InjectRepository(Paiement) private paiementRepo: Repository<Paiement>,
     @InjectRepository(Caution) private cautionRepo: Repository<Caution>,
     @InjectRepository(Assurance) private assuranceRepo: Repository<Assurance>,
+    @InjectRepository(Remise) private remiseRepo: Repository<Remise>,
     @Inject(CACHE_MANAGER) private readonly cache: Cache,
     private readonly currencyService: CurrencyService,
   ) {}
@@ -172,6 +174,144 @@ export class StatistiqueService {
     return rows.sort((a, b) => (b.montantFacture || 0) - (a.montantFacture || 0));
   }
 
+  /**
+   * Rapport des remises accordées par la structure.
+   *
+   * Traçabilité complète demandée par la comptabilité :
+   *  - combien de remises et quel montant total,
+   *  - QUI a accordé chaque remise (membership + identité + rôle),
+   *  - répartition par type (pourcentage / montant fixe),
+   *  - évolution mensuelle.
+   *
+   * La période porte sur `remise.createdAt` (moment où la remise a été
+   * accordée), pas sur la date de facture.
+   */
+  async getStatistiquesRemises(
+    userId: number,
+    startDate?: Date,
+    endDate?: Date,
+  ) {
+    const cacheVer = await this.getCacheVersion(userId);
+    const ck = `${this.cacheKeys.statsFacturation(userId, startDate?.toISOString(), endDate?.toISOString())}:remises:v${cacheVer}`;
+    const cached = await this.cache.get<any>(ck);
+    if (cached) return cached;
+
+    const baseQb = this.remiseRepo
+      .createQueryBuilder('remise')
+      .innerJoin('remise.facture', 'facture')
+      .leftJoin('remise.accordeeParMembership', 'membership')
+      .leftJoin('membership.identity', 'identity')
+      .where('facture.userId = :userId', { userId });
+    if (startDate) baseQb.andWhere('remise.createdAt >= :startDate', { startDate });
+    if (endDate) baseQb.andWhere('remise.createdAt <= :endDate', { endDate });
+
+    const [parAuteurRaw, parTypeRaw, parMoisRaw] = await Promise.all([
+      baseQb
+        .clone()
+        .select('remise.accordeeParMembershipId', 'membershipId')
+        .addSelect(`COALESCE(identity.prenom, '')`, 'prenom')
+        .addSelect(`COALESCE(identity.nom, '')`, 'nom')
+        .addSelect(
+          `COALESCE((SELECT MAX(mr.role) FROM membership_role mr
+            WHERE mr.membership_id = remise.accordee_par_membership_id
+              AND mr.is_revoked = false), :roleInconnu)`,
+          'role',
+        )
+        .addSelect('COUNT(remise.id)', 'nombreRemises')
+        .addSelect('COALESCE(SUM(remise.montant), 0)', 'montantTotal')
+        .setParameter('roleInconnu', 'INCONNU')
+        .groupBy('remise.accordeeParMembershipId')
+        .addGroupBy('identity.prenom')
+        .addGroupBy('identity.nom')
+        .getRawMany(),
+      baseQb
+        .clone()
+        .select('remise.type', 'type')
+        .addSelect('COUNT(remise.id)', 'nombre')
+        .addSelect('COALESCE(SUM(remise.montant), 0)', 'montant')
+        .groupBy('remise.type')
+        .getRawMany(),
+      baseQb
+        .clone()
+        .select(`TO_CHAR(remise.createdAt, 'YYYY-MM')`, 'mois')
+        .addSelect('COUNT(remise.id)', 'nombre')
+        .addSelect('COALESCE(SUM(remise.montant), 0)', 'montant')
+        .groupBy('mois')
+        .orderBy('mois', 'ASC')
+        .getRawMany(),
+    ]);
+
+    const result = this.agregerStatsRemises(parAuteurRaw, parTypeRaw, parMoisRaw, {
+      startDate: startDate || null,
+      endDate: endDate || null,
+    });
+
+    await this.cache.set(ck, result, this.cacheKeys.TTL.STATS * 1000);
+    return result;
+  }
+
+  /**
+   * Agrège les lignes brutes de remises (par auteur, type, mois).
+   * Fonction pure (aucune requête) → facile à tester unitairement.
+   */
+  agregerStatsRemises(
+    parAuteurRaw: any[],
+    parTypeRaw: any[],
+    parMoisRaw: any[],
+    periode: { startDate?: Date | null; endDate?: Date | null },
+  ) {
+    const parAuteur = (parAuteurRaw || [])
+      .map((r: any) => {
+        const prenom = r.prenom || '';
+        const nom = r.nom || '';
+        const nombreRemises = Number(r.nombreRemises || 0);
+        const montantTotal = Number(r.montantTotal || 0);
+        return {
+          membershipId: r.membershipId || null,
+          nom: `${prenom} ${nom}`.trim() || 'Non tracé',
+          prenom: prenom || null,
+          nomFamille: nom || null,
+          role: r.role || 'INCONNU',
+          nombreRemises,
+          montantTotal,
+          montantMoyen:
+            nombreRemises > 0 ? montantTotal / nombreRemises : 0,
+        };
+      })
+      .sort((a, b) => b.montantTotal - a.montantTotal);
+
+    const nombreRemises = parAuteur.reduce((s, a) => s + a.nombreRemises, 0);
+    const montantTotalRemises = parAuteur.reduce(
+      (s, a) => s + a.montantTotal,
+      0,
+    );
+
+    return {
+      periode: {
+        startDate: periode.startDate || null,
+        endDate: periode.endDate || null,
+      },
+      total: {
+        nombreRemises,
+        montantTotalRemises,
+        montantMoyenRemise:
+          nombreRemises > 0 ? montantTotalRemises / nombreRemises : 0,
+        nombreAuteurs: parAuteur.length,
+      },
+      parAuteur,
+      parType: (parTypeRaw || []).map((r: any) => ({
+        type: r.type || TypeRemise.MONTANT_FIXE,
+        nombre: Number(r.nombre || 0),
+        montant: Number(r.montant || 0),
+      })),
+      parMois: (parMoisRaw || []).map((r: any) => ({
+        mois: r.mois,
+        nombre: Number(r.nombre || 0),
+        montant: Number(r.montant || 0),
+      })),
+    };
+  }
+
   async getStatsAssurances(userId: number, assuranceId?: number, startDate?: Date, endDate?: Date) {
     const qb = this.factureRepo.createQueryBuilder('f')
       .leftJoin('f.assurance', 'a').leftJoin('f.patient', 'p')
@@ -191,7 +331,7 @@ export class StatistiqueService {
     if (assuranceId) qb.andWhere('f.assuranceId = :assuranceId', { assuranceId });
     if (startDate) qb.andWhere('f.dateFacture >= :startDate', { startDate });
     if (endDate) qb.andWhere('f.dateFacture <= :endDate', { endDate });
-    qb.groupBy('f.assuranceId').addGroupBy('a.nom').orderBy('montantTotalFacture', 'DESC');
+    qb.groupBy('f.assuranceId').addGroupBy('a.nom').orderBy('COALESCE(SUM(f.montantTTC), 0)', 'DESC');
     qb.setParameters({ modeAssurance: 'ASSURANCE', statutValide: 'VALIDE' });
 
     const rows = await qb.getRawMany();

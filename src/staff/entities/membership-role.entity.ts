@@ -40,6 +40,15 @@ export enum StaffRole {
   PHARMACIEN = 'PHARMACIEN',
   LABORANTIN = 'LABORANTIN',
   TECHNICIEN_LABO = 'TECHNICIEN_LABO',
+  TECHNICIEN_IMAGERIE = 'TECHNICIEN_IMAGERIE',
+
+  // ✅ Gestionnaires de pôle (non cliniques) — RBAC/ABAC refonte v2
+  ADMIN_PHARMACIE = 'ADMIN_PHARMACIE',
+  ADMIN_LABO_IMAGERIE = 'ADMIN_LABO_IMAGERIE',
+  ADMIN_ACTES_CHIRURGICAUX = 'ADMIN_ACTES_CHIRURGICAUX',
+
+  // ✅ Informatique / support technique (logs, monitoring, provisioning borné)
+  INFORMATICIEN = 'INFORMATICIEN',
 
   // Administratif & Accueil
   SECRETAIRE = 'SECRETAIRE',
@@ -305,7 +314,8 @@ export class MembershipRole {
     const levels = {
       [StaffRole.SUPER_ADMIN]: 12,
       [StaffRole.ADMIN_HOPITAL]: 10,
-      [StaffRole.MEDECIN_DIRECTEUR]: 9,
+      // ✅ Le Médecin Directeur est le chef de l'administrateur (RBAC v2)
+      [StaffRole.MEDECIN_DIRECTEUR]: 11,
       [StaffRole.MEDECIN_CHEF_SERVICE]: 8,
       [StaffRole.MEDECIN_SUPERVISEUR]: 7,
       [StaffRole.INFIRMIER_CHEF]: 6,
@@ -315,6 +325,11 @@ export class MembershipRole {
       [StaffRole.INFIRMIER_SIMPLE]: 3,
       [StaffRole.LABORANTIN]: 3,
       [StaffRole.TECHNICIEN_LABO]: 3,
+      [StaffRole.TECHNICIEN_IMAGERIE]: 3,
+      [StaffRole.INFORMATICIEN]: 4,
+      [StaffRole.ADMIN_PHARMACIE]: 8,
+      [StaffRole.ADMIN_LABO_IMAGERIE]: 8,
+      [StaffRole.ADMIN_ACTES_CHIRURGICAUX]: 8,
       [StaffRole.SECRETAIRE]: 2,
       [StaffRole.RECEPTIONNISTE]: 2,
       [StaffRole.CAISSIER]: 2,
@@ -490,6 +505,40 @@ export class MembershipRole {
         'PROCESS_SAMPLES',
         'ENTER_RESULTS',
         'VIEW_LAB_ORDERS',
+      ],
+      [StaffRole.TECHNICIEN_IMAGERIE]: [
+        'BASIC_ACCESS',
+        'PERFORM_IMAGING',
+        'ENTER_RESULTS',
+        'VIEW_IMAGING_ORDERS',
+      ],
+      [StaffRole.INFORMATICIEN]: [
+        'BASIC_ACCESS',
+        'VIEW_OBSERVABILITY',
+        'VIEW_TECHNICAL_AUDIT',
+        'MANAGE_SESSIONS',
+        'PROVISION_STAFF',
+        'MANAGE_INTEGRATIONS',
+      ],
+      [StaffRole.ADMIN_PHARMACIE]: [
+        'BASIC_ACCESS',
+        'MANAGE_MEDICATIONS',
+        'MANAGE_PHARMACY_PRICES',
+        'MANAGE_PHARMACY_BILLING',
+        'VIEW_PHARMACY_FINANCE',
+        'MANAGE_STOCK',
+      ],
+      [StaffRole.ADMIN_LABO_IMAGERIE]: [
+        'BASIC_ACCESS',
+        'MANAGE_EXAM_CATALOG',
+        'MANAGE_EXAM_PRICES',
+        'MANAGE_EXAM_BILLING',
+        'VIEW_LAB_IMAGING_FINANCE',
+      ],
+      [StaffRole.ADMIN_ACTES_CHIRURGICAUX]: [
+        'BASIC_ACCESS',
+        'MANAGE_SURGERY_CATALOG',
+        'MANAGE_SURGERY_PRICES',
       ],
       [StaffRole.RECEPTIONNISTE]: [
         'BASIC_ACCESS',

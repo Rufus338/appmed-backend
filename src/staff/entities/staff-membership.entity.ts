@@ -24,7 +24,19 @@ export enum MembershipStatus {
   ACTIVE = 'ACTIVE',
   SUSPENDED = 'SUSPENDED',
   PENDING = 'PENDING',
+  PENDING_ACTIVATION = 'PENDING_ACTIVATION',
   TERMINATED = 'TERMINATED',
+}
+
+/**
+ * Origine de l'onboarding du membership (traçabilité)
+ */
+export enum OnboardingSource {
+  DIRECT_CREATED = 'DIRECT_CREATED',
+  EMAIL_INVITED = 'EMAIL_INVITED',
+  PHONE_INVITED = 'PHONE_INVITED',
+  ATTACHED_EXISTING = 'ATTACHED_EXISTING',
+  MIGRATED = 'MIGRATED',
 }
 
 /**
@@ -110,6 +122,25 @@ export class StaffMembership {
   })
   @IsOptional()
   positionTitle?: string;
+
+  // ✅ ORIGINE DE L'ONBOARDING (traçabilité RH)
+  @Column({
+    type: 'enum',
+    enum: OnboardingSource,
+    default: OnboardingSource.MIGRATED,
+    name: 'onboarding_source',
+  })
+  @IsEnum(OnboardingSource, { message: "Origine d'onboarding invalide" })
+  onboardingSource!: OnboardingSource;
+
+  // ✅ Hash du token d'activation (OTP/code) — jamais le token en clair
+  @Column({
+    type: 'varchar',
+    length: 255,
+    nullable: true,
+    name: 'activation_token_hash',
+  })
+  activationTokenHash?: string;
 
   // ✅ STATUT & TEMPORALITÉ
   @Column({
@@ -313,7 +344,10 @@ export class StaffMembership {
     const rolePriority = {
       SUPER_ADMIN: 12,
       ADMIN_HOPITAL: 10,
-      MEDECIN_DIRECTEUR: 9,
+      MEDECIN_DIRECTEUR: 11,
+      ADMIN_PHARMACIE: 8,
+      ADMIN_LABO_IMAGERIE: 8,
+      ADMIN_ACTES_CHIRURGICAUX: 8,
       MEDECIN_CHEF_SERVICE: 8,
       MEDECIN_SUPERVISEUR: 7,
       INFIRMIER_CHEF: 6,
@@ -324,6 +358,8 @@ export class StaffMembership {
       INFIRMIER_SIMPLE: 3,
       LABORANTIN: 3,
       TECHNICIEN_LABO: 3,
+      TECHNICIEN_IMAGERIE: 3,
+      INFORMATICIEN: 4,
       SECRETAIRE: 2,
       RECEPTIONNISTE: 2,
       CAISSIER: 2,
@@ -467,7 +503,7 @@ export class StaffMembership {
     const roleLevels = {
       SUPER_ADMIN: 12,
       ADMIN_HOPITAL: 10,
-      MEDECIN_DIRECTEUR: 9,
+      MEDECIN_DIRECTEUR: 11,
       MEDECIN_CHEF_SERVICE: 8,
       MEDECIN_SUPERVISEUR: 7,
       INFIRMIER_CHEF: 6,
@@ -478,6 +514,11 @@ export class StaffMembership {
       INFIRMIER_SIMPLE: 3,
       LABORANTIN: 3,
       TECHNICIEN_LABO: 3,
+      TECHNICIEN_IMAGERIE: 3,
+      INFORMATICIEN: 4,
+      ADMIN_PHARMACIE: 8,
+      ADMIN_LABO_IMAGERIE: 8,
+      ADMIN_ACTES_CHIRURGICAUX: 8,
       SECRETAIRE: 2,
       RECEPTIONNISTE: 2,
       CAISSIER: 2,

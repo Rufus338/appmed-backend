@@ -56,7 +56,8 @@ describe('🛡️ RoleBasedGuard - Tests de contrat RBAC', () => {
     it('ADMIN_ONLY_ROLES doit contenir ADMIN_HOPITAL et MEDECIN_DIRECTEUR', () => {
       expect(ADMIN_ONLY_ROLES).toContain(StaffRole.ADMIN_HOPITAL);
       expect(ADMIN_ONLY_ROLES).toContain(StaffRole.MEDECIN_DIRECTEUR);
-      expect(ADMIN_ONLY_ROLES.length).toBe(2);
+      expect(ADMIN_ONLY_ROLES).toContain(StaffRole.SUPER_ADMIN);
+      expect(ADMIN_ONLY_ROLES.length).toBe(3);
     });
 
     it('ALL_MEDICAL_ROLES doit contenir tous les médecins', () => {

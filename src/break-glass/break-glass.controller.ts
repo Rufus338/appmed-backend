@@ -4,13 +4,18 @@ import {
   Get,
   Body,
   Param,
-  UseGuards,
   Request,
   HttpCode,
   HttpStatus,
   Query,
 } from '@nestjs/common';
-import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { UseStaffGuards } from '../staff/decorators/use-staff-guards.decorator';
+import { RequiredRoles } from '../security/guards/role-based.guard';
+import {
+  ADMIN_ONLY_ROLES,
+  CLINICAL_READ_ROLES,
+  MEDICAL_DIRECTION_ROLES,
+} from '../staff/permissions/role-groups';
 import {
   BreakGlassService,
   CreateBreakGlassRequestDto,
@@ -50,7 +55,7 @@ import { BreakGlassSession } from './entities/break-glass-session.entity';
  */
 
 @Controller('break-glass')
-@UseGuards(JwtAuthGuard)
+@UseStaffGuards()
 export class BreakGlassController {
   constructor(private readonly breakGlassService: BreakGlassService) {}
 
@@ -65,6 +70,7 @@ export class BreakGlassController {
    */
   @Post('requests')
   @HttpCode(HttpStatus.CREATED)
+  @RequiredRoles(...CLINICAL_READ_ROLES)
   async createRequest(
     @Request() req: any,
     @Body() dto: CreateBreakGlassRequestDto,
@@ -90,6 +96,7 @@ export class BreakGlassController {
    * - structureId (optional): Filtrer par structure
    */
   @Get('requests/pending')
+  @RequiredRoles(...MEDICAL_DIRECTION_ROLES)
   async getPendingRequests(
     @Request() req: any,
     @Query('structureId') structureId?: string,
@@ -113,6 +120,7 @@ export class BreakGlassController {
    */
   @Post('requests/:id/approve')
   @HttpCode(HttpStatus.OK)
+  @RequiredRoles(...MEDICAL_DIRECTION_ROLES)
   async approveRequest(
     @Request() req: any,
     @Param('id') requestId: string,
@@ -138,6 +146,7 @@ export class BreakGlassController {
    */
   @Post('requests/:id/reject')
   @HttpCode(HttpStatus.OK)
+  @RequiredRoles(...MEDICAL_DIRECTION_ROLES)
   async rejectRequest(
     @Request() req: any,
     @Param('id') requestId: string,
@@ -168,6 +177,7 @@ export class BreakGlassController {
    * TODO: Restreindre aux admins et security officers
    */
   @Get('sessions/active')
+  @RequiredRoles(...ADMIN_ONLY_ROLES)
   async getActiveSessions(
     @Request() req: any,
     @Query('structureId') structureId?: string,
@@ -200,6 +210,7 @@ export class BreakGlassController {
    */
   @Post('sessions/:id/revoke')
   @HttpCode(HttpStatus.OK)
+  @RequiredRoles(...ADMIN_ONLY_ROLES)
   async revokeSession(
     @Request() req: any,
     @Param('id') sessionId: string,
@@ -228,6 +239,7 @@ export class BreakGlassController {
    * - structureId (optional): Filtrer par structure
    */
   @Get('statistics')
+  @RequiredRoles(...ADMIN_ONLY_ROLES)
   async getStatistics(
     @Request() req: any,
     @Query('structureId') structureId?: string,

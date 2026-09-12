@@ -34,7 +34,24 @@ import { RevokeRoleDto } from './dto/revoke-role.dto';
 import { CompleteIdentityDto } from './dto/complete-identity.dto';
 import { VerifyInvitationRequestDto } from './dto/verify-invitation-request.dto';
 import { GetStaffListDto } from './dto/get-staff-list.dto';
-import { StaffRole } from './entities/membership-role.entity';
+import { DirectCreateStaffDto } from './dto/direct-create-staff.dto';
+import {
+  AttachExistingStaffDto,
+  VerifyAttachmentDto,
+} from './dto/attach-existing-staff.dto';
+import {
+  RequestActivationOtpDto,
+  ActivateAccountDto,
+} from './dto/activate-account.dto';
+import { StaffOnboardingService, OnboardingActor } from './services/staff-onboarding.service';
+import { IdentityMergeService } from './services/identity-merge.service';
+import { RoleChangeWorkflowService } from './services/role-change-workflow.service';
+import { CapabilityService } from './services/capability.service';
+import { canGrantCapability } from './permissions/capabilities';
+import { Capability } from './entities/membership-capability.entity';
+import { RoleChangeType } from './entities/role-change-request.entity';
+import { IdentityMergeAuthStrategy } from '../auth/entities/identity-merge-log.entity';
+import { RoleScope, StaffRole } from './entities/membership-role.entity';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -54,8 +71,11 @@ import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from './entities/staff-membership.entity';
 import {
   STAFF_MANAGEMENT_ROLES,
+  STAFF_PROVISION_ROLES,
   ADMIN_ONLY_ROLES,
   CLINICAL_READ_ROLES,
+  ROLE_CHANGE_APPROVER_ROLES,
+  SUPER_ADMIN_ONLY,
 } from './permissions/role-groups';
 import { LegacyCompatibilityService } from './services/legacy-compatibility.service';
 import { VerifyAndConsentDto } from './dto/verify-and-consent.dto';
@@ -77,6 +97,10 @@ export class StaffController {
     private readonly pendingInvitationService: PendingInvitationService,
     private readonly membershipRoleService: MembershipRoleService,
     private readonly legacyService: LegacyCompatibilityService,
+    private readonly onboardingService: StaffOnboardingService,
+    private readonly identityMergeService: IdentityMergeService,
+    private readonly roleChangeWorkflow: RoleChangeWorkflowService,
+    private readonly capabilityService: CapabilityService,
     @InjectRepository(Staff)
     private readonly staffRepository: Repository<Staff>,
     @InjectRepository(User)
@@ -155,6 +179,317 @@ export class StaffController {
       membership,
       req?.user?.isOwner === true,
     );
+  }
+
+  // ✅ AJOUT DIRECT D'UN STAFF (sans invitation email, téléphone possible)
+  @Post('direct')
+  @RequiredRoles(...STAFF_MANAGEMENT_ROLES)
+  @ApiOperation({
+    summary: 'Créer directement un membre du staff (sans invitation email)',
+    description:
+      "Permet à un administrateur de créer un profil et un compte avec email OU téléphone E.164. " +
+      "Avec initialPassword (canal NONE/CODE), le compte est ACTIVE avec changement de mot de passe forcé. " +
+      "Sans mot de passe (canal SMS/CODE), le compte est PENDING_ACTIVATION et un OTP est requis.",
+  })
+  @ApiResponse({ status: 201, description: 'Staff créé' })
+  @ApiResponse({ status: 409, description: 'Profil existant dans une autre structure → utiliser /staff/attach' })
+  async directCreateStaff(
+    @Body() dto: DirectCreateStaffDto,
+    @GetIdentity() identity: Identity,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    return this.onboardingService.createDirectStaff(dto, this.toActor(identity, membership));
+  }
+
+  // 🖥️ PROVISIONING PAR L'INFORMATIQUE (allowlist stricte)
+  @Post('it/provision')
+  @RequiredRoles(...STAFF_PROVISION_ROLES)
+  @ApiOperation({
+    summary: "Provisionner un compte (Informatique IT)",
+    description:
+      "Réservé à l'informatique / admin / direction. L'informaticien ne peut attribuer " +
+      'que des rôles non privilégiés (allowlist) : jamais direction, clinique prescripteur ou finance.',
+  })
+  @ApiResponse({ status: 201, description: 'Compte provisionné' })
+  @ApiResponse({ status: 403, description: 'Rôle hors allowlist' })
+  async itProvisionStaff(
+    @Body() dto: DirectCreateStaffDto,
+    @GetIdentity() identity: Identity,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    return this.onboardingService.provisionStaffByIt(
+      dto,
+      this.toActor(identity, membership),
+    );
+  }
+
+  // ✅ RATTACHEMENT D'UN PROFIL EXISTANT (consentement OTP requis)
+  @Post('attach')
+  @RequiredRoles(...STAFF_MANAGEMENT_ROLES)
+  @ApiOperation({
+    summary: "Rattacher un staff existant à la structure (consentement requis)",
+    description:
+      "Un Identity existe déjà (créé par un autre hôpital). Un code (OTP/code) est émis ; " +
+      "le StaffMembership naît PENDING_ACTIVATION et devient ACTIVE après validation par la personne.",
+  })
+  @ApiResponse({ status: 201, description: 'Rattachement initié (PENDING_ACTIVATION)' })
+  async attachExistingStaff(
+    @Body() dto: AttachExistingStaffDto,
+    @GetIdentity() identity: Identity,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    return this.onboardingService.attachExistingStaff(dto, this.toActor(identity, membership));
+  }
+
+  // ✅ VALIDATION DU RATTACHEMENT PAR LA PERSONNE (OTP/code)
+  @Post('attach/verify')
+  @AllowPublic()
+  @Throttle({ default: { limit: 10, ttl: 900000 } })
+  @ApiOperation({
+    summary: 'Valider le rattachement (code de consentement)',
+    description:
+      'La personne valide le code reçu. Le StaffMembership passe alors à ACTIVE.',
+  })
+  @ApiResponse({ status: 200, description: 'Rattachement activé' })
+  async verifyAttach(@Body() dto: VerifyAttachmentDto) {
+    const result = await this.onboardingService.verifyAttachment(dto);
+    return { status: 200, data: result };
+  }
+
+  // ✅ DEMANDER UN NOUVEAU CODE D'ACTIVATION (SMS)
+  @Post('activation/request-otp')
+  @AllowPublic()
+  @Throttle({ default: { limit: 5, ttl: 900000 } })
+  @ApiOperation({
+    summary: "Demander un code d'activation par SMS",
+    description:
+      "Pour un compte PENDING_ACTIVATION créé sans mot de passe. Le code n'est jamais renvoyé dans la réponse.",
+  })
+  async requestActivationOtp(@Body() dto: RequestActivationOtpDto) {
+    const result = await this.onboardingService.requestActivationOtp(dto);
+    return { status: 200, data: result };
+  }
+
+  // ✅ ACTIVER UN COMPTE (code + définition du mot de passe)
+  @Post('activation/activate')
+  @AllowPublic()
+  @Throttle({ default: { limit: 10, ttl: 900000 } })
+  @ApiOperation({
+    summary: "Activer un compte avec un code et définir le mot de passe",
+    description:
+      'Valide le code, définit le mot de passe et active le compte + les memberships en attente.',
+  })
+  async activateAccount(@Body() dto: ActivateAccountDto) {
+    const result = await this.onboardingService.activateAccount(dto);
+    return { status: 200, data: result };
+  }
+
+  // ✅ RECHERCHE ANNUAIRE INTER-HÔPITAUX (données masquées)
+  @Get('directory/search')
+  @RequiredRoles(...STAFF_MANAGEMENT_ROLES)
+  @ApiOperation({
+    summary: "Rechercher un profil existant (inter-hôpitaux)",
+    description:
+      'Recherche par téléphone, email ou public_id. Retourne une projection masquée (RGPD).',
+  })
+  async searchDirectory(
+    @Query('phone') phone: string | undefined,
+    @Query('email') email: string | undefined,
+    @Query('publicId') publicId: string | undefined,
+    @GetIdentity() identity: Identity,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    return this.onboardingService.searchDirectory(
+      { phone, email, publicId },
+      this.toActor(identity, membership),
+    );
+  }
+
+  // 🔀 FUSION MANUELLE D'IDENTITÉS (super-admin, point 3)
+  @Post('merge-identities')
+  @RequiredRoles(...SUPER_ADMIN_ONLY)
+  @ApiOperation({
+    summary: "Fusionner deux Identity (résolution de doublon)",
+    description:
+      "Réaffecte memberships et credentials d'une Identity source vers une Identity cible, conserve l'AuthAccount cible, soft-delete la source et journalise l'opération.",
+  })
+  async mergeIdentities(
+    @Body()
+    body: {
+      sourceIdentityId: string;
+      targetIdentityId: string;
+      reason?: string;
+      authStrategy?: IdentityMergeAuthStrategy;
+    },
+    @GetIdentity() identity: Identity,
+  ) {
+    return this.identityMergeService.mergeIdentities({
+      sourceIdentityId: body.sourceIdentityId,
+      targetIdentityId: body.targetIdentityId,
+      reason: body.reason,
+      authStrategy: body.authStrategy,
+      mergedBy: identity.id,
+    });
+  }
+
+  // 🔁 WORKFLOW DE CHANGEMENT DE RÔLE (préavis 3-4 jours)
+  @Post('role-change')
+  @RequiredRoles(...ROLE_CHANGE_APPROVER_ROLES)
+  @ApiOperation({
+    summary: 'Demander un changement de rôle (préavis 3-4 jours)',
+    description:
+      "Crée une demande PENDING appliquée automatiquement à l'échéance (promotion 4j, révocation 3j). Onboarding/sécurité = immédiat.",
+  })
+  async requestRoleChange(
+    @Body()
+    body: {
+      membershipId: string;
+      type: RoleChangeType;
+      currentRole?: StaffRole;
+      requestedRole?: StaffRole;
+      reason: string;
+      isSecurity?: boolean;
+    },
+    @GetIdentity() identity: Identity,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    return this.roleChangeWorkflow.requestChange({
+      membershipId: body.membershipId,
+      type: body.type,
+      currentRole: body.currentRole,
+      requestedRole: body.requestedRole,
+      reason: body.reason,
+      isSecurity: body.isSecurity,
+      requestedBy: identity.id,
+      requesterMembership: membership,
+    });
+  }
+
+  @Get('role-change/pending')
+  @RequiredRoles(...ROLE_CHANGE_APPROVER_ROLES)
+  @ApiOperation({ summary: 'Demandes de changement de rôle en attente' })
+  async listPendingRoleChanges(@GetMembership() membership: StaffMembership) {
+    return this.roleChangeWorkflow.listPending(membership.structureId);
+  }
+
+  @Post('role-change/:id/approve')
+  @RequiredRoles(...ROLE_CHANGE_APPROVER_ROLES)
+  @ApiOperation({ summary: 'Approuver une demande de changement de rôle' })
+  async approveRoleChange(
+    @Param('id') id: string,
+    @GetIdentity() identity: Identity,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    return this.roleChangeWorkflow.approve(id, membership, identity.id);
+  }
+
+  @Post('role-change/:id/cancel')
+  @RequiredRoles(...ROLE_CHANGE_APPROVER_ROLES)
+  @ApiOperation({ summary: 'Annuler une demande de changement de rôle' })
+  async cancelRoleChange(
+    @Param('id') id: string,
+    @Body() body: { reason?: string },
+    @GetIdentity() identity: Identity,
+  ) {
+    return this.roleChangeWorkflow.cancel(id, identity.id, body?.reason);
+  }
+
+  @Post('role-change/:id/force')
+  @RequiredRoles(...SUPER_ADMIN_ONLY)
+  @ApiOperation({
+    summary: 'Appliquer immédiatement un changement de rôle (urgence)',
+  })
+  async forceRoleChange(
+    @Param('id') id: string,
+    @Body() body: { reason: string },
+    @GetIdentity() identity: Identity,
+  ) {
+    return this.roleChangeWorkflow.forceImmediate(id, identity.id, body.reason);
+  }
+
+  // 🎚️ MES habilitations effectives (rôle ∪ habilitations) — pour l'UI
+  @Get('me/capabilities')
+  @ApiOperation({
+    summary: 'Mes habilitations effectives',
+    description:
+      "Capacités du rôle + habilitations accordées. Permet au front d'afficher les boutons/formulaires correspondants.",
+  })
+  async getMyCapabilities(@GetMembership() membership: StaffMembership) {
+    const capabilities =
+      await this.capabilityService.getEffectiveCapabilities(membership);
+    return { capabilities };
+  }
+
+  // 🎚️ HABILITATIONS (petites structures) — rôle principal + capacités bornées
+  @Get(':membershipId/capabilities')
+  @RequiredRoles(...ADMIN_ONLY_ROLES)
+  @ApiOperation({ summary: "Lister les habilitations actives d'un membre" })
+  async listCapabilities(@Param('membershipId') membershipId: string) {
+    return this.capabilityService.getActiveGrants(membershipId);
+  }
+
+  @Post(':membershipId/capabilities')
+  @RequiredRoles(...ADMIN_ONLY_ROLES)
+  @ApiOperation({
+    summary:
+      'Accorder une habilitation bornée (catalogue/prix/caisse) — petites structures',
+  })
+  async grantCapability(
+    @Param('membershipId') membershipId: string,
+    @Body()
+    body: {
+      capability: Capability;
+      scope?: RoleScope;
+      departmentId?: number;
+      maxAmount?: number;
+      currency?: string;
+      validFrom?: string;
+      validTo?: string;
+      reason?: string;
+    },
+    @GetIdentity() identity: Identity,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const actorRoles = membership.getActiveRoles().map((r) => r.role);
+    const auth = canGrantCapability(actorRoles, body.capability);
+    if (!auth.allowed) {
+      throw new ForbiddenException(auth.reason);
+    }
+    return this.capabilityService.grant({
+      membershipId,
+      capability: body.capability,
+      structureId: membership.structureId,
+      scope: body.scope,
+      departmentId: body.departmentId,
+      maxAmount: body.maxAmount,
+      currency: body.currency,
+      validFrom: body.validFrom ? new Date(body.validFrom) : undefined,
+      validTo: body.validTo ? new Date(body.validTo) : undefined,
+      grantedBy: identity.id,
+      reason: body.reason,
+    });
+  }
+
+  @Post('capabilities/:id/revoke')
+  @RequiredRoles(...ADMIN_ONLY_ROLES)
+  @ApiOperation({ summary: 'Révoquer une habilitation (immédiat)' })
+  async revokeCapability(
+    @Param('id') id: string,
+    @Body() body: { reason?: string },
+    @GetIdentity() identity: Identity,
+  ) {
+    return this.capabilityService.revoke(id, identity.id, body?.reason);
+  }
+
+  private toActor(
+    identity: Identity,
+    membership: StaffMembership,
+  ): OnboardingActor {
+    return {
+      identityId: identity.id,
+      membership,
+      roles: membership.getActiveRoles().map((r) => r.role),
+    };
   }
 
   // ✅ COMPLÉTER IDENTITÉ STAFF - Workflow SIH Étape 3

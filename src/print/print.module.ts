@@ -11,6 +11,7 @@ import {
 import { User } from '../user/user.entity';
 import { Facture } from '../facturation/facture.entity';
 import { LigneFacture } from '../facturation/ligne-facture.entity';
+import { Paiement } from '../facturation/paiement.entity';
 import { Assurance } from '../facturation/assurance.entity';
 import { Consultation } from '../consultation/consultation.entity';
 import { Examen } from '../examens/examens.entity';
@@ -28,6 +29,7 @@ import { RedisCacheModule } from '../cache/redis-cache.module';
       User,
       Facture,
       LigneFacture,
+      Paiement,
       Assurance,
       Consultation,
       Examen,

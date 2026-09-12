@@ -37,7 +37,8 @@ export enum StatutPaiement {
 @Index('IDX_paiement_facture_date', ['facture', 'datePaiement'])
 @Index('IDX_paiement_patient', ['patient'])
 @Index('IDX_paiement_statut', ['statut'])
-@Index('IDX_paiement_mode', ['modePaiement'])  
+@Index('IDX_paiement_mode', ['modePaiement'])
+@Index('IDX_paiement_groupe', ['groupeId'])
 @Check('CHK_paiement_montant', '"montant" > 0')
 export class Paiement {
   @PrimaryGeneratedColumn()
@@ -112,6 +113,11 @@ export class Paiement {
 
   @Column({ type: 'varchar', length: 20, nullable: true })
   typePaiement?: string;
+
+  // ✅ Regroupement : identifiant du paiement groupé (reçu unique).
+  //    Nul pour un paiement de facture simple.
+  @Column({ name: 'groupe_id', type: 'varchar', length: 36, nullable: true })
+  groupeId?: string;
 
   // ✅ Devise du paiement
   @Column({ type: 'varchar', length: 10, default: 'FC' })

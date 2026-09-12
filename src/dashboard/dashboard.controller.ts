@@ -16,6 +16,7 @@ import { LegacyCompatibilityService } from '../staff/services/legacy-compatibili
 import {
   DASHBOARD_READ_ROLES,
   DASHBOARD_ADMIN_ROLES,
+  GLOBAL_FINANCE_ROLES,
 } from '../staff/permissions/role-groups';
 
 @ApiTags('Dashboard')
@@ -39,11 +40,24 @@ export class DashboardController {
     const userId = await this.legacyService.getUserIdFromStructureId(
       membership.structureId,
     );
-    return this.dashboardService.getGlobalStats(
+    const response: any = await this.dashboardService.getGlobalStats(
       userId, // ✅ Utiliser userId (institution)
       startDate,
       endDate,
     );
+
+    // 🔒 ABAC : le bloc financier (CA, impayés) n'est visible que pour la finance globale
+    if (response?.data && !this.canViewGlobalFinance(membership)) {
+      delete response.data.financial;
+    }
+    return response;
+  }
+
+  /** ✅ Finances globales : direction + comptable uniquement (RBAC/ABAC v2). */
+  private canViewGlobalFinance(membership: StaffMembership): boolean {
+    return membership
+      .getActiveRoles()
+      .some((r) => GLOBAL_FINANCE_ROLES.includes(r.role));
   }
 
   @Get('activite-par-role')

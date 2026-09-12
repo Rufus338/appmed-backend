@@ -20,11 +20,13 @@ import { CaisseService } from './caisse.service';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
 import { AccessDecisionService } from '../security/access-decision.service';
 import { BreakGlassService } from '../security/break-glass.service';
+import { CapabilityService } from '../staff/services/capability.service';
 import {
   BILLING_CREATE_ROLES,
   BILLING_READ_ROLES,
   BILLING_UPDATE_ROLES,
   BILLING_VALIDATE_ROLES,
+  BILLING_DISCOUNT_ROLES,
   BILLING_DELETE_ROLES,
   BILLING_REFUND_ROLES,
   BILLING_CAUTION_ROLES,
@@ -72,13 +74,14 @@ describe('🔐 FacturationController — Tests de permissions', () => {
         { provide: 'StaffMembershipRepository', useValue: { findByIdentityId: jest.fn() } },
         { provide: AccessDecisionService, useValue: { canPerform: jest.fn() } },
         { provide: BreakGlassService, useValue: { canBreakGlass: jest.fn() } },
+        { provide: CapabilityService, useValue: { hasCapability: jest.fn().mockResolvedValue(false), getCapabilities: jest.fn().mockResolvedValue([]) } },
         // Nouveaux services injectés dans le controller
         { provide: CompteFinancierService, useValue: { getComptes: jest.fn(), getCompte: jest.fn(), getOrCreateCompte: jest.fn(), recalculerCompte: jest.fn(), lierFacture: jest.fn() } },
         { provide: AssuranceCalculationService, useValue: { getPrisesEnCharge: jest.fn(), createPriseEnCharge: jest.fn(), calculerRepartition: jest.fn() } },
         { provide: PaymentAuthorizationService, useValue: { authorize: jest.fn() } },
         { provide: DevisService, useValue: { create: jest.fn(), findAll: jest.fn(), findOne: jest.fn(), update: jest.fn(), valider: jest.fn(), refuser: jest.fn(), transformerEnFacture: jest.fn() } },
         { provide: PackageMedicalService, useValue: { create: jest.fn(), findAll: jest.fn(), findOne: jest.fn(), update: jest.fn(), delete: jest.fn(), genererFacture: jest.fn() } },
-        { provide: StatistiqueService, useValue: { getStatistiques: jest.fn(), getStatsMoyensPaiement: jest.fn() } },
+        { provide: StatistiqueService, useValue: { getStatistiques: jest.fn(), getStatsMoyensPaiement: jest.fn(), getStatistiquesRemises: jest.fn() } },
         { provide: CaisseService, useValue: { getCaisse: jest.fn(), ouvrirCaisse: jest.fn(), fermerCaisse: jest.fn(), mouvementCaisse: jest.fn() } },
       ],
     }).compile();
@@ -100,6 +103,7 @@ describe('🔐 FacturationController — Tests de permissions', () => {
       expect(BILLING_READ_ROLES).toBeDefined();
       expect(BILLING_UPDATE_ROLES).toBeDefined();
       expect(BILLING_VALIDATE_ROLES).toBeDefined();
+      expect(BILLING_DISCOUNT_ROLES).toBeDefined();
       expect(BILLING_DELETE_ROLES).toBeDefined();
       expect(BILLING_REFUND_ROLES).toBeDefined();
       expect(BILLING_CAUTION_ROLES).toBeDefined();
@@ -145,7 +149,11 @@ describe('🔐 FacturationController — Tests de permissions', () => {
       expect(BILLING_READ_ROLES).toContain(StaffRole.MEDECIN_DIRECTEUR);
       expect(BILLING_READ_ROLES).toContain(StaffRole.COMPTABLE);
       expect(BILLING_READ_ROLES).toContain(StaffRole.CAISSIER);
-      expect(BILLING_READ_ROLES).toContain(StaffRole.PHARMACIEN);
+      // ✅ Refonte RBAC v2 : le PHARMACIEN opérationnel n'a AUCUN accès financier
+      expect(BILLING_READ_ROLES).not.toContain(StaffRole.PHARMACIEN);
+      // ✅ Les gestionnaires de pôle accèdent aux factures de leur périmètre
+      expect(BILLING_READ_ROLES).toContain(StaffRole.ADMIN_PHARMACIE);
+      expect(BILLING_READ_ROLES).toContain(StaffRole.ADMIN_LABO_IMAGERIE);
       expect(BILLING_READ_ROLES).not.toContain(StaffRole.MEDECIN_SIMPLE);
     });
 
@@ -153,13 +161,30 @@ describe('🔐 FacturationController — Tests de permissions', () => {
       expect(BILLING_VALIDATE_ROLES).toContain(StaffRole.ADMIN_HOPITAL);
       expect(BILLING_VALIDATE_ROLES).toContain(StaffRole.COMPTABLE);
       expect(BILLING_VALIDATE_ROLES).toContain(StaffRole.CAISSIER);
-      expect(BILLING_VALIDATE_ROLES.length).toBe(4);
+      // ✅ Les gestionnaires de pôle valident les factures de leur périmètre
+      expect(BILLING_VALIDATE_ROLES).toContain(StaffRole.ADMIN_PHARMACIE);
+      expect(BILLING_VALIDATE_ROLES).toContain(StaffRole.ADMIN_LABO_IMAGERIE);
+      expect(BILLING_VALIDATE_ROLES).not.toContain(StaffRole.PHARMACIEN);
+      expect(BILLING_VALIDATE_ROLES.length).toBe(7);
     });
 
     it('suppression tres restreinte (SUPER_ADMIN seulement)', () => {
       expect(BILLING_DELETE_ROLES).not.toContain(StaffRole.ADMIN_HOPITAL);
       expect(BILLING_DELETE_ROLES).toContain(StaffRole.SUPER_ADMIN);
       expect(BILLING_DELETE_ROLES.length).toBe(1);
+    });
+
+    it('remise reservee a la direction et a la comptabilite', () => {
+      expect(BILLING_DISCOUNT_ROLES).toContain(StaffRole.SUPER_ADMIN);
+      expect(BILLING_DISCOUNT_ROLES).toContain(StaffRole.ADMIN_HOPITAL);
+      expect(BILLING_DISCOUNT_ROLES).toContain(StaffRole.MEDECIN_DIRECTEUR);
+      expect(BILLING_DISCOUNT_ROLES).toContain(StaffRole.COMPTABLE);
+      // ❌ Le caissier, les secrétaires et les gestionnaires de pôle ne
+      // peuvent pas accorder de remise.
+      expect(BILLING_DISCOUNT_ROLES).not.toContain(StaffRole.CAISSIER);
+      expect(BILLING_DISCOUNT_ROLES).not.toContain(StaffRole.SECRETAIRE);
+      expect(BILLING_DISCOUNT_ROLES).not.toContain(StaffRole.ADMIN_PHARMACIE);
+      expect(BILLING_DISCOUNT_ROLES.length).toBe(4);
     });
 
     it('reporting finance doit rester plus restrictif que la lecture courante', () => {
@@ -230,6 +255,7 @@ describe('🔐 FacturationController — Tests de permissions', () => {
         BILLING_READ_ROLES,
         BILLING_UPDATE_ROLES,
         BILLING_VALIDATE_ROLES,
+        BILLING_DISCOUNT_ROLES,
         BILLING_DELETE_ROLES,
       ];
 

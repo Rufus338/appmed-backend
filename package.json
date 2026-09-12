@@ -12,7 +12,7 @@
     "build": "nest build",
     "lint": "eslint . --ext .ts --fix",
     "format": "prettier --write .",
-    "typeorm": "ts-node -r tsconfig-paths/register ./node_modules/typeorm/cli.js",
+    "typeorm": "cross-env TS_NODE_PREFER_TS_EXTS=true ts-node -r tsconfig-paths/register ./node_modules/typeorm/cli.js",
     "migration:generate": "npm run typeorm -- migration:generate -d src/data-source.ts",
     "migration:run": "npm run typeorm -- migration:run -d src/data-source.ts",
     "test": "jest",
@@ -47,11 +47,14 @@
     "migrate:staff-batch": "ts-node -r tsconfig-paths/register src/scripts/migrate-staff-batch.ts",
     "audit:staff-numero-ordre": "ts-node -r tsconfig-paths/register src/scripts/analyze-staff-numero-ordre-conflicts.ts",
     "migrate:files": "ts-node -r tsconfig-paths/register scripts/migrate-files.ts",
-    "recover:incomplete-user": "cross-env NODE_TLS_REJECT_UNAUTHORIZED=0 ts-node -r tsconfig-paths/register src/scripts/recover-incomplete-user.ts"
+    "recover:incomplete-user": "cross-env NODE_TLS_REJECT_UNAUTHORIZED=0 ts-node -r tsconfig-paths/register src/scripts/recover-incomplete-user.ts",
+    "verify:multi-identifier": "cross-env TS_NODE_PREFER_TS_EXTS=true ts-node -r tsconfig-paths/register src/scripts/verify-multi-identifier-preconditions.ts",
+    "smoke:staff-onboarding": "cross-env TS_NODE_PREFER_TS_EXTS=true RUN_STAFF_SMOKE=1 ts-node -r tsconfig-paths/register src/scripts/smoke-test-staff-onboarding.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1024.0",
     "@aws-sdk/s3-request-presigner": "^3.1024.0",
+    "@capacitor/keyboard": "^8.0.5",
     "@nestjs/axios": "^4.0.1",
     "@nestjs/bull": "^11.0.2",
     "@nestjs/cache-manager": "^3.0.1",

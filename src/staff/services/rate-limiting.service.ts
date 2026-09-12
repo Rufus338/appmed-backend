@@ -45,6 +45,14 @@ export class RateLimitingService {
     'accept-invitation': { endpoint: 'POST /staff/accept-invitation', maxRequests: 10, windowSeconds: 3600 }, // 10/heure
     'resend-invitation': { endpoint: 'POST /staff/invitations/:id/resend', maxRequests: 3, windowSeconds: 86400 }, // 3/jour
     'complete-identity': { endpoint: 'POST /staff/:id/complete-identity', maxRequests: 10, windowSeconds: 3600 }, // 10/heure
+    // ✅ Nouveaux endpoints (création directe / rattachement multi-hôpitaux)
+    'direct-create': { endpoint: 'POST /staff/direct', maxRequests: 50, windowSeconds: 86400 }, // 50/jour/admin
+    'attach-staff': { endpoint: 'POST /staff/attach', maxRequests: 30, windowSeconds: 86400 }, // 30/jour/admin
+    'directory-search': { endpoint: 'GET /staff/directory/search', maxRequests: 20, windowSeconds: 3600 }, // 20/h/admin
+    // ✅ Throttle CIBLÉ (anti-énumération cross-tenant, cumulé tous hôpitaux)
+    'directory-search-target': { endpoint: 'GET /staff/directory/search#target', maxRequests: 5, windowSeconds: 3600 }, // 5/h/identifiant cible
+    'otp-target': { endpoint: 'POST /auth/phone/request-otp#target', maxRequests: 5, windowSeconds: 900 }, // 5/15min/numéro cible
+    'otp-verify-target': { endpoint: 'POST /auth/phone/verify-otp#target', maxRequests: 10, windowSeconds: 900 }, // 10/15min/numéro cible
   };
 
   constructor(@Inject(CACHE_MANAGER) private cacheManager: Cache) {}

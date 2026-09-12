@@ -14,7 +14,7 @@ import * as argon2 from 'argon2';
 import * as bcrypt from 'bcrypt';
 import * as speakeasy from 'speakeasy';
 import * as crypto from 'crypto';
-import { AuthAccount } from '../entities/auth-account.entity';
+import { AuthAccount, AccountStatus } from '../entities/auth-account.entity';
 import { Identity } from '../entities/identity.entity';
 import { User } from '../../user/user.entity';
 import {
@@ -41,6 +41,10 @@ export interface AuthStep1Result {
   requiresStructureSelection: boolean;
   mfaRequired?: boolean;
   mfaQrCode?: string;
+  /** ✅ Le mot de passe est temporaire (création directe admin) → changement obligatoire */
+  mustChangePassword?: boolean;
+  /** ✅ Statut du compte (ACTIVE, PENDING_ACTIVATION, ...) */
+  accountStatus?: string;
 }
 
 /**
@@ -133,7 +137,10 @@ export interface AuthResult {
  * Données de login
  */
 export interface LoginData {
-  email: string;
+  /** @deprecated utiliser `identifier` — conservé pour compatibilité */
+  email?: string;
+  /** Email ou téléphone E.164 (identifiant de connexion unifié) */
+  identifier?: string;
   password: string;
   mfaCode?: string;
   clientInfo: ClientInfo;
@@ -199,15 +206,28 @@ export class AuthSecureService {
    * 🎯 ÉTAPE 1: LOGIN EMAIL + PASSWORD
    */
   async login(loginData: LoginData): Promise<AuthStep1Result> {
-    const { email, password, mfaCode, clientInfo } = loginData;
+    const { password, mfaCode, clientInfo } = loginData;
+
+    // ✅ Identifiant unifié: email OU téléphone E.164
+    const rawIdentifier = (loginData.identifier ?? loginData.email ?? '').trim();
+    const compact = rawIdentifier.replace(/[\s\-().]/g, '');
+    const isPhoneIdentifier = /^\+?[1-9]\d{6,14}$/.test(compact);
+    const phoneE164 = isPhoneIdentifier
+      ? compact.startsWith('+')
+        ? compact
+        : `+${compact}`
+      : undefined;
+    const email = isPhoneIdentifier
+      ? phoneE164!
+      : rawIdentifier.toLowerCase();
 
     try {
       // 1. Rate limiting strict (3 tentatives / 15 min)
       await this.checkLoginRateLimit(email, clientInfo.ipAddress);
 
-      // 2. Recherche AuthAccount UNIQUE
+      // 2. Recherche AuthAccount UNIQUE (email ou téléphone)
       let authAccount = await this.authAccountRepository.findOne({
-        where: { email: email.toLowerCase().trim() },
+        where: isPhoneIdentifier ? { phoneE164 } : { email },
         relations: [
           'identity',
           'identity.memberships',
@@ -216,7 +236,8 @@ export class AuthSecureService {
       });
 
       // 🔄 FALLBACK: Si pas d'AuthAccount, vérifier si c'est un User avant de migrer
-      if (!authAccount) {
+      //    (legacy email uniquement — un téléphone n'a pas de compte User)
+      if (!authAccount && !isPhoneIdentifier) {
         this.logger.debug(
           `[LOGIN] AuthAccount non trouvé pour ${email}, vérification si c'est un User...`,
         );
@@ -341,6 +362,14 @@ export class AuthSecureService {
         throw new UnauthorizedException('Email ou mot de passe incorrect');
       }
 
+      // 4.6. Vérifier le statut du compte (activation directe / rattachement)
+      if (authAccount.status && authAccount.status !== AccountStatus.ACTIVE) {
+        await this.auditFailedLogin(email, 'ACCOUNT_NOT_ACTIVE', clientInfo);
+        throw new UnauthorizedException(
+          'Compte non activé. Validez votre identifiant (code reçu par SMS) avant de vous connecter.',
+        );
+      }
+
       // 4.5. Si le password était en bcrypt, migrer vers Argon2
       if (needsMigration && passwordValid) {
         try {
@@ -426,6 +455,8 @@ export class AuthSecureService {
         identity: identityInfo, // ✅ NOUVEAU: Retourner l'identité complète
         availableStructures,
         requiresStructureSelection: true,
+        mustChangePassword: authAccount.mustChangePassword,
+        accountStatus: authAccount.status,
       };
     } catch (error) {
       const errorMessage =
@@ -705,9 +736,26 @@ export class AuthSecureService {
       // bloquer la restauration. On tolère donc le mismatch de sessionId
       // au refresh et on régénère avec le nouveau sessionId.
       if (!this.validateTokenBinding(payload, effectiveClientInfo, true)) {
-        this.logger.error(`[REFRESH] Token binding mismatch pour sub=${payload.sub}. Fingerprint Req=${clientInfo.deviceFingerprint?.substring(0,8)} vs Token=${payload.deviceFingerprint?.substring(0,8)}`);
-        // Note: On pourrait être encore plus tolérant ici si nécessaire
-        throw new UnauthorizedException('Validation de session échouée (changement de terminal)');
+        // 🛡️ TOLÉRANCE DE MIGRATION / RESTAURATION :
+        // Un mismatch de deviceFingerprint au refresh ne doit PAS faire
+        // tomber la session. Causes légitimes :
+        //   - Évolution de l'algorithme de fingerprint côté client (ancien
+        //     canvas-hash → nouveau hash stable) : le même navigateur envoie
+        //     un fingerprint différent, à une seule itération. Le refresh
+        //     token reste valide et signé → on adopte le nouveau device et
+        //     on régénère des tokens cohérents.
+        //   - Fingerprint non transmis ponctuellement (proxy, cache).
+        // Le refresh token étant un secret signé, la restauration est sûre.
+        this.logger.warn(
+          `[REFRESH] Token binding mismatch au refresh (toléré). sub=${payload.sub}. Fingerprint Req=${clientInfo.deviceFingerprint?.substring(0,8)} vs Token=${payload.deviceFingerprint?.substring(0,8)} — on adopte le device de la requête`,
+        );
+        // Adopter le device fingerprint de la requête (sinon celui du token)
+        effectiveClientInfo.deviceFingerprint =
+          clientInfo.deviceFingerprint || payload.deviceFingerprint || '';
+        effectiveClientInfo.sessionId =
+          clientInfo.sessionId || payload.sessionId || '';
+        effectiveClientInfo.userAgent =
+          clientInfo.userAgent || payload.userAgentHash || '';
       }
 
       // 5. Charger membership
@@ -897,32 +945,42 @@ export class AuthSecureService {
       const resetUrl = `${frontendUrl}/reset-password?token=${resetToken}`;
 
       // 🔥 FIRE AND FORGET: On n'attend pas la résolution pour répondre rapidement au client
-      this.emailService.sendEmail({
-        to: authAccount.email,
-        subject: 'Réinitialisation de votre mot de passe - MediQora',
-        html: `
-          <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-            <h2>Réinitialisation du mot de passe</h2>
-            <p>Bonjour ${authAccount.identity?.fullName || 'Utilisateur'},</p>
-            <p>Vous avez demandé la réinitialisation de votre mot de passe MediQora.</p>
-            <p>
-              <a href="${resetUrl}" style="display:inline-block;background:#2563eb;color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px;">
-                Réinitialiser mon mot de passe
-              </a>
-            </p>
-            <p>Ce lien expire dans 24 heures.</p>
-            <p>Si vous n'êtes pas à l'origine de cette demande, ignorez cet email.</p>
-          </div>
-        `,
-      }).then(() => {
-        this.logger.log(`[PASSWORD-RESET] Email de réinitialisation envoyé à ${authAccount.email}`);
-      }).catch((emailError) => {
-        this.logger.error(
-          `[PASSWORD-RESET] Échec envoi email reset (arrière-plan) pour ${authAccount.email}: ${
-            emailError instanceof Error ? emailError.message : String(emailError)
-          }`,
+      // ✅ Le compte peut désormais ne pas avoir d'email (création directe par téléphone):
+      //    dans ce cas, l'envoi par SMS est géré par le flux OTP dédié.
+      const targetEmail = authAccount.email;
+      if (!targetEmail) {
+        this.logger.warn(
+          `[PASSWORD-RESET] Aucun email pour le compte ${authAccount.id} — envoi email ignoré (utiliser le canal téléphone/SMS)`,
         );
-      });
+      } else {
+        this.emailService.sendEmail({
+          to: targetEmail,
+          subject: 'Réinitialisation de votre mot de passe - MediQora',
+          html: `
+            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+              <h2>Réinitialisation du mot de passe</h2>
+              <p>Bonjour ${authAccount.identity?.fullName || 'Utilisateur'},</p>
+              <p>Vous avez demandé la réinitialisation de votre mot de passe MediQora.</p>
+              <p>
+                <a href="${resetUrl}" style="display:inline-block;background:#2563eb;color:#fff;padding:10px 16px;text-decoration:none;border-radius:6px;">
+                  Réinitialiser mon mot de passe
+                </a>
+              </p>
+              <p>Ce lien expire dans 24 heures.</p>
+              <p>Si vous n'êtes pas à l'origine de cette demande, ignorez cet email.</p>
+            </div>
+          `,
+        }).then(() => {
+          this.logger.log(`[PASSWORD-RESET] Email de réinitialisation envoyé à ${targetEmail}`);
+        }).catch((emailError) => {
+          this.logger.error(
+            `[PASSWORD-RESET] Échec envoi email reset (arrière-plan) pour ${targetEmail}: ${
+              emailError instanceof Error ? emailError.message : String(emailError)
+            }`,
+          );
+        });
+      }
+
       
     } catch (error) {
       this.logger.error(`[PASSWORD-RESET] Erreur préparation email: ${error}`);

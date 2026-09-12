@@ -40,7 +40,11 @@ describe('FacturationService', () => {
     select: jest.fn().mockReturnThis(),
     addSelect: jest.fn().mockReturnThis(),
     setParameters: jest.fn().mockReturnThis(),
+    setParameter: jest.fn().mockReturnThis(),
+    innerJoin: jest.fn().mockReturnThis(),
+    leftJoin: jest.fn().mockReturnThis(),
     groupBy: jest.fn().mockReturnThis(),
+    addGroupBy: jest.fn().mockReturnThis(),
     getManyAndCount: jest.fn().mockResolvedValue([[], 0]),
     getOne: jest.fn().mockResolvedValue(null),
     getRawOne: jest.fn().mockResolvedValue({}),
@@ -1043,6 +1047,272 @@ describe('FacturationService', () => {
       expect(nouveaux[0]!.montant).toBe(50);
       expect(facture.montantPaye).toBe(100);
       expect(facture.montantRestant).toBe(0);
+    });
+  });
+
+  // ========== PAIEMENT / REMISE GROUPÉS ==========
+
+  describe('enregistrerPaiementsGroupes', () => {
+    beforeEach(() => {
+      fakeManager.findOne = jest.fn().mockResolvedValue(null);
+      fakeManager.find = jest.fn().mockResolvedValue([]);
+    });
+
+    it('refuse des factures appartenant à des patients différents', async () => {
+      fakeManager.find = jest.fn().mockResolvedValue([
+        { id: 1, patientId: 10, statut: StatutFacture.BROUILLON, montantRestant: 100, numeroFacture: 'F1' },
+        { id: 2, patientId: 11, statut: StatutFacture.BROUILLON, montantRestant: 100, numeroFacture: 'F2' },
+      ]);
+
+      await expect(
+        service.enregistrerPaiementsGroupes(
+          {
+            patientId: 10,
+            allocations: [{ factureId: 1 }, { factureId: 2 }],
+            datePaiement: '2026-09-12',
+            modePaiement: ModePaiement.ESPECES,
+          } as any,
+          1,
+          'mem-1',
+        ),
+      ).rejects.toThrow(/même patient/i);
+    });
+
+    it('refuse une facture déjà entièrement payée', async () => {
+      fakeManager.find = jest.fn().mockResolvedValue([
+        { id: 1, patientId: 10, statut: StatutFacture.PAYEE, montantRestant: 0, numeroFacture: 'F1' },
+      ]);
+
+      await expect(
+        service.enregistrerPaiementsGroupes(
+          {
+            patientId: 10,
+            allocations: [{ factureId: 1 }],
+            datePaiement: '2026-09-12',
+            modePaiement: ModePaiement.ESPECES,
+          } as any,
+          1,
+          'mem-1',
+        ),
+      ).rejects.toThrow(/déjà entièrement payée/i);
+    });
+
+    it('paie plusieurs factures du même patient en une opération (cœur mutualisé)', async () => {
+      const facture = {
+        id: 1,
+        patientId: 10,
+        statut: StatutFacture.VALIDEE,
+        montantRestant: 100,
+        numeroFacture: 'F1',
+        currency: 'FC',
+      };
+      fakeManager.find = jest.fn().mockImplementation((entity: any) => {
+        if (entity === Facture) return Promise.resolve([facture]);
+        return Promise.resolve([]);
+      });
+      fakeManager.findOne = jest.fn().mockResolvedValue({
+        ...facture,
+        statut: StatutFacture.PAYEE,
+        montantPaye: 100,
+        montantRestant: 0,
+        montantRemise: 0,
+      });
+
+      const spy = jest
+        .spyOn(service as any, 'executerPaiementFacture')
+        .mockResolvedValue({
+          paiement: [{ id: 99, montant: 100 } as any],
+          caution: null,
+          montantRestantApres: 0,
+        });
+
+      const r = await service.enregistrerPaiementsGroupes(
+        {
+          patientId: 10,
+          allocations: [{ factureId: 1 }],
+          datePaiement: '2026-09-12',
+          modePaiement: ModePaiement.ESPECES,
+        } as any,
+        1,
+        'mem-1',
+      );
+
+      expect(r.nombreFactures).toBe(1);
+      expect(r.totalEncaisse).toBe(100);
+      expect(r.factures[0]!.statut).toBe(StatutFacture.PAYEE);
+      expect(spy).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+    });
+  });
+
+  describe('appliquerRemisesGroupees', () => {
+    it('applique la remise à plusieurs factures non payées', async () => {
+      fakeManager.find = jest.fn().mockResolvedValue([
+        { id: 1, patientId: 10, statut: StatutFacture.BROUILLON, montantPaye: 0, numeroFacture: 'F1' },
+        { id: 2, patientId: 10, statut: StatutFacture.BROUILLON, montantPaye: 0, numeroFacture: 'F2' },
+      ]);
+      fakeManager.findOne = jest.fn().mockResolvedValue({
+        numeroFacture: 'F1',
+        montantRemise: 10,
+        montantNet: 90,
+        montantRestant: 90,
+      });
+
+      const spy = jest
+        .spyOn(service as any, 'executerRemiseFacture')
+        .mockResolvedValue({ id: 5, montant: 10 } as any);
+
+      const r = await service.appliquerRemisesGroupees(
+        { factureIds: [1, 2], type: 'MONTANT_FIXE' as any, valeur: 10 } as any,
+        1,
+        'mem-1',
+      );
+
+      expect(r.nombreRemises).toBe(2);
+      expect(r.montantTotalRemises).toBe(20);
+      expect(spy).toHaveBeenCalledTimes(2);
+      spy.mockRestore();
+    });
+
+    it('autorise une remise sur facture partiellement payée dans la limite du reste', async () => {
+      const facture = {
+        id: 1,
+        userId: 1,
+        numeroFacture: 'F1',
+        statut: StatutFacture.PARTIELLE,
+        montantTTC: 100000,
+        montantNet: 100000,
+        montantPaye: 60000,
+        montantRestant: 40000,
+        remises: [],
+        compteFinancierId: null,
+        calculerMontants() {},
+      };
+      const manager = {
+        findOne: jest.fn().mockResolvedValue(facture),
+        find: jest.fn().mockResolvedValue([]),
+        create: jest.fn((_e: any, d: any) => d),
+        save: jest.fn((e: any) => Promise.resolve(e)),
+      };
+
+      // ❌ Remise (50 000) > reste (40 000) → refusée
+      await expect(
+        (service as any).executerRemiseFacture(
+          manager,
+          1,
+          { type: 'MONTANT_FIXE', valeur: 50000 },
+          1,
+          'mem-1',
+          { permettreFacturesPartiellementPayees: true },
+        ),
+      ).rejects.toThrow(/reste à payer/i);
+
+      // ✅ Remise (30 000) ≤ reste → acceptée
+      const remise = await (service as any).executerRemiseFacture(
+        manager,
+        1,
+        { type: 'MONTANT_FIXE', valeur: 30000 },
+        1,
+        'mem-1',
+        { permettreFacturesPartiellementPayees: true },
+      );
+      expect(remise.montant).toBe(30000);
+    });
+  });
+
+  describe('paiement groupé — sélection de lignes', () => {
+    beforeEach(() => {
+      fakeManager.findOne = jest.fn().mockResolvedValue(null);
+      fakeManager.find = jest.fn().mockResolvedValue([]);
+    });
+
+    const factureAvecLignes = {
+      id: 1,
+      patientId: 10,
+      statut: StatutFacture.VALIDEE,
+      montantRestant: 300,
+      numeroFacture: 'F1',
+      currency: 'FC',
+      remises: [],
+      assurance: null,
+      paiements: [],
+      lignes: [
+        { id: 10, montantTTC: 100 },
+        { id: 11, montantTTC: 200 },
+      ],
+    };
+
+    it('calcule le reste dû par ligne (FIFO paiements globaux)', () => {
+      const restants = (service as any).calculerRestantParLigne({
+        lignes: [
+          { id: 10, montantTTC: 100 },
+          { id: 11, montantTTC: 200 },
+        ],
+        paiements: [
+          { ligneFactureId: 11, montant: 50, statut: StatutPaiement.VALIDE },
+          { ligneFactureId: null, montant: 100, statut: StatutPaiement.VALIDE },
+        ],
+      });
+      expect(restants.get(10)).toBe(0);
+      expect(restants.get(11)).toBe(150);
+    });
+
+    it('cible une ligne précise quand une seule ligne est sélectionnée', async () => {
+      fakeManager.find = jest.fn().mockImplementation((entity: any) =>
+        entity === Facture ? Promise.resolve([factureAvecLignes]) : Promise.resolve([]),
+      );
+      const spy = jest
+        .spyOn(service as any, 'executerPaiementFacture')
+        .mockResolvedValue({
+          paiement: [{ id: 1, montant: 100 } as any],
+          caution: null,
+          montantRestantApres: 200,
+        });
+
+      await service.enregistrerPaiementsGroupes(
+        {
+          patientId: 10,
+          allocations: [{ factureId: 1, ligneFactureIds: [10] }],
+          datePaiement: '2026-09-12',
+          modePaiement: ModePaiement.ESPECES,
+        } as any,
+        1,
+        'mem-1',
+      );
+
+      const dto = spy.mock.calls[0]![1] as any;
+      expect(dto.ligneFactureId).toBe(10);
+      expect(dto.montant).toBe(100);
+      spy.mockRestore();
+    });
+
+    it('additionne le reste des lignes sélectionnées quand plusieurs le sont', async () => {
+      fakeManager.find = jest.fn().mockImplementation((entity: any) =>
+        entity === Facture ? Promise.resolve([factureAvecLignes]) : Promise.resolve([]),
+      );
+      const spy = jest
+        .spyOn(service as any, 'executerPaiementFacture')
+        .mockResolvedValue({
+          paiement: [{ id: 1, montant: 300 } as any],
+          caution: null,
+          montantRestantApres: 0,
+        });
+
+      await service.enregistrerPaiementsGroupes(
+        {
+          patientId: 10,
+          allocations: [{ factureId: 1, ligneFactureIds: [10, 11] }],
+          datePaiement: '2026-09-12',
+          modePaiement: ModePaiement.ESPECES,
+        } as any,
+        1,
+        'mem-1',
+      );
+
+      const dto = spy.mock.calls[0]![1] as any;
+      expect(dto.ligneFactureId).toBeUndefined();
+      expect(dto.montant).toBe(300);
+      spy.mockRestore();
     });
   });
 });
