@@ -20,6 +20,7 @@ export enum TypeRemise {
 @Index('IDX_remise_facture', ['facture'])
 @Index('IDX_remise_accordee_par_membership_id', ['accordeeParMembership'])
 @Index('IDX_remise_created_at', ['createdAt'])
+@Index('IDX_remise_groupe', ['groupeRemiseId'])
 @Check('CHK_remise_montant', '"montant" >= 0')
 export class Remise {
   @PrimaryGeneratedColumn()
@@ -51,6 +52,14 @@ export class Remise {
 
   @Column({ name: 'accordee_par_membership_id', type: 'uuid', nullable: true })
   accordeeParMembershipId?: string;
+
+  /**
+   * Regroupement : identifiant commun aux remises issues d'une même remise
+   * groupée (ventilation d'une remise globale sur plusieurs factures).
+   * Nul pour une remise saisie facture par facture.
+   */
+  @Column({ name: 'groupe_remise_id', type: 'varchar', length: 36, nullable: true })
+  groupeRemiseId?: string;
 
   @Column({ type: 'text', nullable: true })
   notes?: string;

@@ -116,12 +116,20 @@ export class FacturationController {
   @ApiQuery({ name: 'cursor', required: false, type: String })
   @ApiQuery({ name: 'patientId', required: false, type: Number })
   @ApiQuery({ name: 'statut', required: false, enum: StatutFacture })
+  @ApiQuery({
+    name: 'onlyUnpaid',
+    required: false,
+    type: Boolean,
+    description:
+      'Créances uniquement : factures dont le solde restant > 0 (partielles incluses)',
+  })
   async getFactures(
     @Query('page') page: string = '1',
     @Query('limit') limit: string = '10',
     @Query('cursor') cursor?: string,
     @Query('patientId') patientId?: string,
     @Query('statut') statut?: StatutFacture,
+    @Query('onlyUnpaid') onlyUnpaid?: string,
     @GetMembership() membership?: StaffMembership,
   ) {
     const userId = membership
@@ -136,7 +144,42 @@ export class FacturationController {
       patientId ? parseInt(patientId) : undefined,
       statut,
       cursor,
+      onlyUnpaid === 'true' || onlyUnpaid === '1',
     );
+  }
+
+  @Get('patients/:patientId/factures-a-payer')
+  @RequireDepartmentScope()
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
+  @ApiOperation({
+    summary:
+      "Factures à payer d'un patient (impayées ou partiellement payées)",
+  })
+  async getFacturesAPayer(
+    @Param('patientId', ParseIntPipe) patientId: number,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const result = await this.facturationService.getFactures(
+      userId,
+      1,
+      200,
+      patientId,
+      undefined,
+      undefined,
+      true,
+    );
+    return {
+      message: 'Factures à payer récupérées avec succès',
+      total: result.total,
+      data: result.items,
+    };
   }
 
   @Get('factures/:id')
@@ -385,6 +428,22 @@ export class FacturationController {
       userId,
       membership.id,
     );
+  }
+
+  @Post('remises/groupes/simuler')
+  @RequiredRoles(...BILLING_DISCOUNT_ROLES)
+  @ApiOperation({
+    summary:
+      'Simuler une remise groupée (validation inline : dépassement + ventilation prévisualisée)',
+  })
+  async simulerRemisesGroupees(
+    @Body() dto: CreateRemiseGroupeeDto,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return await this.facturationService.simulerRemiseGroupee(dto, userId);
   }
 
   @Get('factures/:id/pdf')
@@ -751,6 +810,36 @@ export class FacturationController {
     );
     return {
       message: 'Rapport des remises récupéré avec succès',
+      data: stats,
+    };
+  }
+
+  @Get('remises/audit')
+  @RequiredRoles(...BILLING_REPORT_ROLES)
+  @ApiOperation({
+    summary:
+      'Audit détaillé des remises (date, auteur, facture, montant initial, remise, solde final)',
+  })
+  @ApiQuery({ name: 'startDate', required: false, type: String, description: 'YYYY-MM-DD' })
+  @ApiQuery({ name: 'endDate', required: false, type: String, description: 'YYYY-MM-DD' })
+  @ApiQuery({ name: 'membershipId', required: false, type: String })
+  async getAuditRemises(
+    @GetMembership() membership: StaffMembership,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+    @Query('membershipId') membershipId?: string,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const stats = await this.statistiqueService.getAuditRemises(
+      userId,
+      startDate ? new Date(startDate) : undefined,
+      endDate ? new Date(endDate) : undefined,
+      membershipId,
+    );
+    return {
+      message: 'Audit des remises récupéré avec succès',
       data: stats,
     };
   }

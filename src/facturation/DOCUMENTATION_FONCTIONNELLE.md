@@ -672,6 +672,8 @@ Le front doit traiter ces écrans comme source unique de vérité pour la naviga
 | POST | `/api/facturation/paiements` | Enregistrer un paiement (une facture) |
 | POST | `/api/facturation/paiements/groupes` | Paiement groupé : plusieurs factures du même patient en une transaction |
 | GET | `/api/facturation/paiements/facture/:factureId` | Paiements d'une facture |
+| GET | `/api/facturation/factures?onlyUnpaid=true` | Créances : factures dont le solde restant > 0 (partielles incluses) |
+| GET | `/api/facturation/patients/:patientId/factures-a-payer` | Factures à payer d'un patient (interactif, sélection unitaire/globale) |
 
 Le paiement groupé (`POST /paiements/groupes`) réutilise exactement le cœur du
 paiement simple facture par facture (assurance → caution → direct) : la logique
@@ -689,9 +691,17 @@ d'imprimer un **reçu unique** (`GET /api/print/paiements-groupes/:groupeId/impr
 | Methode | Endpoint | Description |
 |---------|----------|-------------|
 | POST | `/api/facturation/factures/:factureId/remises` | Appliquer une remise (`BILLING_DISCOUNT_ROLES`) |
-| POST | `/api/facturation/remises/groupes` | Remise groupée sur plusieurs factures non payées d'un même patient (`BILLING_DISCOUNT_ROLES`) |
+| POST | `/api/facturation/remises/groupes` | Remise groupée sur plusieurs factures d'un même patient (`BILLING_DISCOUNT_ROLES`) |
+| POST | `/api/facturation/remises/groupes/simuler` | Simulation (validation inline + ventilation prévisualisée) |
 | GET | `/api/facturation/factures/:factureId/remises` | Remises d'une facture |
 | GET | `/api/facturation/stats/remises` | Rapport des remises par auteur / type / mois (`BILLING_REPORT_ROLES`) |
+| GET | `/api/facturation/remises/audit` | Audit détaillé : date, auteur, facture, montant initial, remise, solde final |
+
+**Remise globale ventilée** : le corps peut contenir `montantGlobal` +
+`repartition` (`PROPORTIONNELLE` par TTC ou `EGALE`). La remise est répartie
+automatiquement sur chaque facture (plafonnée par facture, reliquat reporté),
+puis **persistée ligne par ligne** : chaque facture reste soldable
+indépendamment. Les remises du lot partagent un `groupeRemiseId`.
 
 Chaque remise enregistre l'auteur (`accordeeParMembershipId`) et l'horodatage
 (`createdAt`), ce qui permet la tracabilite « qui a accorde combien, quand ».

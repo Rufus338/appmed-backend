@@ -1148,8 +1148,8 @@ describe('FacturationService', () => {
   describe('appliquerRemisesGroupees', () => {
     it('applique la remise à plusieurs factures non payées', async () => {
       fakeManager.find = jest.fn().mockResolvedValue([
-        { id: 1, patientId: 10, statut: StatutFacture.BROUILLON, montantPaye: 0, numeroFacture: 'F1' },
-        { id: 2, patientId: 10, statut: StatutFacture.BROUILLON, montantPaye: 0, numeroFacture: 'F2' },
+        { id: 1, patientId: 10, statut: StatutFacture.BROUILLON, montantPaye: 0, montantTTC: 1000, montantRemise: 0, remises: [], numeroFacture: 'F1' },
+        { id: 2, patientId: 10, statut: StatutFacture.BROUILLON, montantPaye: 0, montantTTC: 1000, montantRemise: 0, remises: [], numeroFacture: 'F2' },
       ]);
       fakeManager.findOne = jest.fn().mockResolvedValue({
         numeroFacture: 'F1',
@@ -1217,6 +1217,72 @@ describe('FacturationService', () => {
         { permettreFacturesPartiellementPayees: true },
       );
       expect(remise.montant).toBe(30000);
+    });
+  });
+
+  describe('ventilation de remise globale (calculerAllocationsRemise)', () => {
+    const mkFacture = (id: number, ttc: number, paye = 0) => ({
+      id,
+      numeroFacture: `F${id}`,
+      montantTTC: ttc,
+      montantPaye: paye,
+      montantRestant: ttc - paye,
+      montantRemise: 0,
+      statut: 'VALIDEE',
+      remises: [],
+    });
+
+    it('répartit proportionnellement une remise globale (5 factures égales → parts égales)', () => {
+      const factures = [1, 2, 3, 4, 5].map((id) => mkFacture(id, 100000));
+      const allocations = (service as any).calculerAllocationsRemise(
+        factures,
+        { montantGlobal: 20000, repartition: 'PROPORTIONNELLE' } as any,
+        [1, 2, 3, 4, 5],
+      );
+      expect(allocations).toHaveLength(5);
+      allocations.forEach((a: any) => expect(a.remise).toBe(4000));
+      expect(
+        allocations.reduce((s: number, a: any) => s + a.remise, 0),
+      ).toBe(20000);
+    });
+
+    it('répartit à parts égales sur des montants différents (mode EGALE)', () => {
+      const factures = [mkFacture(1, 100000), mkFacture(2, 300000)];
+      const allocations = (service as any).calculerAllocationsRemise(
+        factures,
+        { montantGlobal: 20000, repartition: 'EGALE' } as any,
+        [1, 2],
+      );
+      expect(allocations.every((a: any) => a.remise === 10000)).toBe(true);
+    });
+
+    it('refuse une remise globale supérieure au montant remisable', () => {
+      const factures = [mkFacture(1, 100000), mkFacture(2, 100000)];
+      expect(() =>
+        (service as any).calculerAllocationsRemise(
+          factures,
+          { montantGlobal: 250000, repartition: 'PROPORTIONNELLE' } as any,
+          [1, 2],
+        ),
+      ).toThrow(/dépasse le montant remisable/i);
+    });
+
+    it('plafonne une facture partiellement payée et reporte le reliquat', () => {
+      // Facture 1 partiellement payée : remisable = reste dû (10 000)
+      const factures = [mkFacture(1, 100000, 90000), mkFacture(2, 100000, 0)];
+      const allocations = (service as any).calculerAllocationsRemise(
+        factures,
+        { montantGlobal: 50000, repartition: 'PROPORTIONNELLE' } as any,
+        [1, 2],
+      );
+      const map = new Map(
+        allocations.map((a: any) => [a.factureId, a.remise]),
+      );
+      expect(map.get(1)).toBe(10000);
+      expect(map.get(2)).toBe(40000);
+      expect(
+        (map.get(1) as number) + (map.get(2) as number),
+      ).toBe(50000);
     });
   });
 

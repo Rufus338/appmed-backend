@@ -263,9 +263,10 @@ export class FacturationService {
     patientId?: number,
     statut?: StatutFacture,
     cursor?: string,
+    onlyUnpaid = false,
   ) {
     // ✅ Cache key basé sur les paramètres
-    const filters = `${patientId || ''}:${statut || ''}`;
+    const filters = `${patientId || ''}:${statut || ''}:${onlyUnpaid ? 'unpaid' : 'all'}`;
     const cacheVersion = await this.getFacturationCacheVersion(userId);
     const cacheKey = `${this.cacheKeys.factures(userId, filters)}:v${cacheVersion}:${page || 'cursor'}:${limit}:${cursor || 'first'}`;
 
@@ -288,6 +289,17 @@ export class FacturationService {
 
     if (statut) {
       query.andWhere('facture.statut = :statut', { statut });
+    }
+
+    // ✅ Créances uniquement : solde restant > 0 et facture non annulée.
+    //    Une facture partiellement payée RESTE donc dans la liste jusqu'à
+    //    ce que son solde soit strictement égal à zéro.
+    if (onlyUnpaid) {
+      query
+        .andWhere('facture.montantRestant > 0')
+        .andWhere('facture.statut <> :statutAnnulee', {
+          statutAnnulee: StatutFacture.ANNULEE,
+        });
     }
 
     // ✅ Pagination cursor-based (si cursor fourni) ou offset (compatibilité)
@@ -2128,7 +2140,13 @@ export class FacturationService {
     dto: CreateRemiseDto,
     userId: number,
     membershipId: string,
-    options?: { permettreFacturesPartiellementPayees?: boolean },
+    options?: {
+      permettreFacturesPartiellementPayees?: boolean;
+      /** Ventilation : montant exact imposé (remise globale répartie). */
+      montantImpose?: number;
+      /** Regroupement : lot de remises issues d'une même remise globale. */
+      groupeRemiseId?: string;
+    },
   ): Promise<Remise> {
     const facture = await manager.findOne(Facture, {
       where: { id: factureId, userId },
@@ -2157,15 +2175,28 @@ export class FacturationService {
     }
 
       let montant = 0;
-      if (dto.type === TypeRemise.POURCENTAGE) {
+      if (options?.montantImpose != null) {
+        montant = Math.max(0, Number(options.montantImpose));
+      } else if (dto.type === TypeRemise.POURCENTAGE) {
         montant = (facture.montantTTC * dto.valeur) / 100;
       } else {
         montant = dto.valeur;
       }
+      montant = Math.round(montant * 100) / 100;
 
-      if (montant > facture.montantTTC) {
+      // ✅ Plafond cumulé : la somme des remises ne peut pas dépasser le TTC.
+      const dejaRemise = (facture.remises || []).reduce(
+        (s, r) => s + Number(r.montant || 0),
+        0,
+      );
+      if (montant + dejaRemise > Number(facture.montantTTC || 0) + 0.005) {
         throw new BadRequestException(
-          'Le montant de la remise ne peut pas dépasser le montant TTC',
+          `Le cumul des remises ne peut pas dépasser le montant TTC de la facture ${facture.numeroFacture}`,
+        );
+      }
+      if (montant <= 0) {
+        throw new BadRequestException(
+          `Le montant de la remise doit être supérieur à 0 (facture ${facture.numeroFacture})`,
         );
       }
 
@@ -2183,9 +2214,13 @@ export class FacturationService {
 
       const remise = manager.create(Remise, {
         ...dto,
+        type:
+          options?.montantImpose != null ? TypeRemise.MONTANT_FIXE : dto.type,
+        valeur: options?.montantImpose != null ? montant : dto.valeur,
         factureId,
         montant,
         accordeeParMembershipId: membershipId,
+        groupeRemiseId: options?.groupeRemiseId,
       });
 
       const savedRemise = await manager.save(remise);
@@ -2195,6 +2230,14 @@ export class FacturationService {
         where: { factureId },
       });
       facture.calculerMontants();
+
+      // ✅ Statut cohérent après remise : soldée si le net devient nul,
+      //    partielle si un encaissement existe, sinon statut inchangé.
+      if (facture.montantRestant <= 0) {
+        facture.statut = StatutFacture.PAYEE;
+      } else if (Number(facture.montantPaye || 0) > 0) {
+        facture.statut = StatutFacture.PARTIELLE;
+      }
       await manager.save(facture);
 
       // ✅ Comptabilisation : répercuter la remise dans le compte financier
@@ -2233,15 +2276,24 @@ export class FacturationService {
   }
 
   /**
-   * Remise GROUPÉE : applique la même règle (pourcentage ou montant fixe par
-   * facture) à plusieurs factures non encore payées d'un même patient.
-   * ✅ Additif : réutilise le cœur de la remise simple.
+   * Remise GROUPÉE sur plusieurs factures d'un même patient.
+   *
+   * Deux modes :
+   *  1. Remise GLOBALE (`montantGlobal`) : ventilée automatiquement sur chaque
+   *     facture (proportionnelle au TTC, ou à parts égales) puis persistée
+   *     facture par facture → chaque facture reste soldable indépendamment.
+   *  2. Remise PAR FACTURE (`type` + `valeur`) : même règle appliquée à chaque
+   *     facture (mode historique).
+   *
+   * Toutes les remises du lot partagent un `groupeRemiseId` pour l'audit.
    */
   async appliquerRemisesGroupees(
     dto: CreateRemiseGroupeeDto,
     userId: number,
     membershipId: string,
   ): Promise<{
+    groupeRemiseId: string;
+    modeGlobal: boolean;
     nombreRemises: number;
     montantTotalRemises: number;
     remises: Array<{
@@ -2274,6 +2326,18 @@ export class FacturationService {
         );
       }
 
+      const groupeRemiseId = randomUUID();
+      const modeGlobal =
+        dto.montantGlobal != null && Number(dto.montantGlobal) > 0;
+
+      // ✅ Ventilation calculée AVANT écriture (validation + répartition).
+      const allocations = this.calculerAllocationsRemise(
+        factures,
+        dto,
+        factureIds,
+      );
+      const byId = new Map(factures.map((f) => [f.id, f]));
+
       const remises: Array<{
         remiseId: number;
         factureId: number;
@@ -2285,30 +2349,38 @@ export class FacturationService {
       }> = [];
       let montantTotalRemises = 0;
 
-      for (const factureId of factureIds) {
+      for (const alloc of allocations) {
+        if (alloc.remise <= 0) continue;
         const remiseDto: CreateRemiseDto = {
-          type: dto.type,
-          valeur: dto.valeur,
+          type: dto.type ?? TypeRemise.MONTANT_FIXE,
+          valeur: dto.valeur ?? 0,
           motif: dto.motif,
           notes: dto.notes,
         };
         const remise = await this.executerRemiseFacture(
           manager,
-          factureId,
+          alloc.factureId,
           remiseDto,
           userId,
           membershipId,
-          { permettreFacturesPartiellementPayees: true },
+          {
+            permettreFacturesPartiellementPayees: true,
+            groupeRemiseId,
+            montantImpose: modeGlobal ? alloc.remise : undefined,
+          },
         );
 
         const maj = await manager.findOne(Facture, {
-          where: { id: factureId, userId },
+          where: { id: alloc.factureId, userId },
         });
         montantTotalRemises += Number(remise.montant || 0);
         remises.push({
           remiseId: remise.id,
-          factureId,
-          numeroFacture: maj?.numeroFacture || factureId.toString(),
+          factureId: alloc.factureId,
+          numeroFacture:
+            maj?.numeroFacture ||
+            byId.get(alloc.factureId)?.numeroFacture ||
+            alloc.factureId.toString(),
           montant: Number(remise.montant || 0),
           montantRemiseFacture: Number(maj?.montantRemise || 0),
           montantNetFacture: Number(maj?.montantNet || 0),
@@ -2319,11 +2391,257 @@ export class FacturationService {
       await this.invalidateFacturationCache(userId);
 
       return {
+        groupeRemiseId,
+        modeGlobal,
         nombreRemises: remises.length,
-        montantTotalRemises,
+        montantTotalRemises: Math.round(montantTotalRemises * 100) / 100,
         remises,
       };
     });
+  }
+
+  /**
+   * Simule une remise groupée SANS écrire en base : support de la validation
+   * inline côté frontend (dépassement + prévisualisation de la ventilation).
+   */
+  async simulerRemiseGroupee(dto: CreateRemiseGroupeeDto, userId: number) {
+    const factureIds = [...new Set(dto.factureIds || [])];
+    if (!factureIds.length) {
+      throw new BadRequestException('Aucune facture sélectionnée');
+    }
+    const factures = await this.factureRepo.find({
+      where: { id: In(factureIds), userId },
+      relations: ['remises'],
+    });
+    if (factures.length !== factureIds.length) {
+      throw new NotFoundException('Une ou plusieurs factures sont introuvables');
+    }
+    const patientIds = new Set(factures.map((f) => f.patientId));
+    if (patientIds.size > 1) {
+      throw new BadRequestException(
+        'Toutes les factures doivent appartenir au même patient',
+      );
+    }
+
+    const totalFactures = factures.reduce(
+      (s, f) => s + Number(f.montantTTC || 0),
+      0,
+    );
+    const montantRemisableTotal = factures.reduce(
+      (s, f) => s + this.plafondRemiseFacture(f),
+      0,
+    );
+
+    try {
+      const allocations = this.calculerAllocationsRemise(
+        factures,
+        dto,
+        factureIds,
+      );
+      const montantTotalRemises = allocations.reduce(
+        (s, a) => s + a.remise,
+        0,
+      );
+      return {
+        valide: montantTotalRemises > 0,
+        message: 'Remise valide',
+        montantGlobal: Number(dto.montantGlobal || 0),
+        totalFactures: Math.round(totalFactures * 100) / 100,
+        montantRemisableTotal: Math.round(montantRemisableTotal * 100) / 100,
+        montantTotalRemises: Math.round(montantTotalRemises * 100) / 100,
+        allocations: allocations.map((a) => ({
+          factureId: a.factureId,
+          numeroFacture: a.numeroFacture,
+          montantTTC: a.base,
+          plafond: a.maxRemise,
+          remise: a.remise,
+          montantNetApres: Math.max(0, Math.round((a.base - a.remise) * 100) / 100),
+        })),
+      };
+    } catch (e) {
+      return {
+        valide: false,
+        message: e instanceof Error ? e.message : 'Remise invalide',
+        montantGlobal: Number(dto.montantGlobal || 0),
+        totalFactures: Math.round(totalFactures * 100) / 100,
+        montantRemisableTotal: Math.round(montantRemisableTotal * 100) / 100,
+        montantTotalRemises: 0,
+        allocations: [],
+      };
+    }
+  }
+
+  /** Plafond de remise encore applicable sur une facture (cumul inclus). */
+  private plafondRemiseFacture(facture: Facture): number {
+    if (
+      facture.statut === StatutFacture.ANNULEE ||
+      facture.statut === StatutFacture.PAYEE
+    ) {
+      return 0;
+    }
+    const dejaRemise = (facture.remises || []).reduce(
+      (s, r) => s + Number(r.montant || 0),
+      0,
+    );
+    const restantTTC = Math.max(
+      0,
+      Number(facture.montantTTC || 0) - dejaRemise,
+    );
+    const paye = Number(facture.montantPaye || 0);
+    if (paye > 0) {
+      return Math.max(
+        0,
+        Math.min(restantTTC, Number(facture.montantRestant || 0)),
+      );
+    }
+    return restantTTC;
+  }
+
+  /**
+   * Calcule la remise par facture (pure, sans I/O → testable).
+   * - mode global : ventilation de `montantGlobal` avec plafonds ;
+   * - mode par facture : même règle (pourcentage/fixe) sur chaque facture.
+   */
+  private calculerAllocationsRemise(
+    factures: Facture[],
+    dto: CreateRemiseGroupeeDto,
+    ordre: number[],
+  ): Array<{
+    factureId: number;
+    numeroFacture: string;
+    base: number;
+    maxRemise: number;
+    remise: number;
+  }> {
+    const byId = new Map(factures.map((f) => [f.id, f]));
+    const items = ordre
+      .map((id) => byId.get(id))
+      .filter((f): f is Facture => Boolean(f))
+      .map((f) => ({
+        factureId: f.id,
+        numeroFacture: f.numeroFacture,
+        base: Number(f.montantTTC || 0),
+        maxRemise: this.plafondRemiseFacture(f),
+      }));
+
+    const modeGlobal =
+      dto.montantGlobal != null && Number(dto.montantGlobal) > 0;
+
+    if (!modeGlobal) {
+      const valeur = Number(dto.valeur || 0);
+      const type = dto.type ?? TypeRemise.MONTANT_FIXE;
+      return items.map((it) => {
+        const brute =
+          type === TypeRemise.POURCENTAGE ? (it.base * valeur) / 100 : valeur;
+        const remise = Math.round(brute * 100) / 100;
+        if (remise <= 0) {
+          throw new BadRequestException(
+            'Le montant de la remise doit être supérieur à 0',
+          );
+        }
+        if (remise > it.maxRemise + 0.005) {
+          throw new BadRequestException(
+            `La remise (${remise}) dépasse le montant remisable de la facture ${it.numeroFacture} (${Math.round(it.maxRemise * 100) / 100})`,
+          );
+        }
+        return { ...it, remise };
+      });
+    }
+
+    const montantGlobal = Math.round(Number(dto.montantGlobal) * 100) / 100;
+    const capacite = items.reduce((s, it) => s + it.maxRemise, 0);
+    if (montantGlobal > capacite + 0.005) {
+      throw new BadRequestException(
+        `La remise globale (${montantGlobal}) dépasse le montant remisable total (${Math.round(capacite * 100) / 100})`,
+      );
+    }
+
+    const shares = this.ventilerRemiseGlobale(
+      items,
+      montantGlobal,
+      dto.repartition || 'PROPORTIONNELLE',
+    );
+    return items.map((it) => ({ ...it, remise: shares.get(it.factureId) || 0 }));
+  }
+
+  /**
+   * Ventilation d'un montant global sur des factures avec plafonds.
+   * Remplissage itératif : la somme retournée = montantGlobal (arrondi 2).
+   */
+  private ventilerRemiseGlobale(
+    items: Array<{ factureId: number; base: number; maxRemise: number }>,
+    montantGlobal: number,
+    repartition: 'PROPORTIONNELLE' | 'EGALE',
+  ): Map<number, number> {
+    const result = new Map<number, number>();
+    if (!items.length || montantGlobal <= 0) {
+      items.forEach((i) => result.set(i.factureId, 0));
+      return result;
+    }
+
+    const restantCap = new Map(
+      items.map((i) => [i.factureId, Math.max(0, i.maxRemise)]),
+    );
+    const weightOf = (i: { base: number; maxRemise: number }) =>
+      repartition === 'EGALE' ? 1 : Math.max(0, i.base);
+
+    let restant = montantGlobal;
+    for (let passe = 0; passe <= items.length && restant > 0.005; passe += 1) {
+      const actifs = items.filter(
+        (i) => (restantCap.get(i.factureId) || 0) > 0.005,
+      );
+      if (!actifs.length) break;
+      const poidsTotal = actifs.reduce((s, i) => s + weightOf(i), 0);
+
+      if (poidsTotal <= 0) {
+        const part = restant / actifs.length;
+        for (const i of actifs) {
+          const cap = restantCap.get(i.factureId) || 0;
+          const take = Math.min(cap, part, restant);
+          result.set(i.factureId, (result.get(i.factureId) || 0) + take);
+          restantCap.set(i.factureId, cap - take);
+          restant -= take;
+        }
+      } else {
+        let distribue = 0;
+        for (const i of actifs) {
+          const poids = weightOf(i);
+          if (poids <= 0) continue;
+          const cap = restantCap.get(i.factureId) || 0;
+          const take = Math.min(cap, (restant * poids) / poidsTotal);
+          result.set(i.factureId, (result.get(i.factureId) || 0) + take);
+          restantCap.set(i.factureId, cap - take);
+          distribue += take;
+        }
+        if (distribue <= 0.005) break;
+        restant -= distribue;
+      }
+    }
+
+    // Arrondi 2 décimales et ajustement du reliquat sur la facture la plus marge.
+    const arrondi = new Map<number, number>();
+    let cumul = 0;
+    for (const it of items) {
+      const v = Math.round((result.get(it.factureId) || 0) * 100) / 100;
+      arrondi.set(it.factureId, v);
+      cumul += v;
+    }
+    const delta = Math.round((montantGlobal - cumul) * 100) / 100;
+    if (delta !== 0) {
+      const cible = [...items].sort(
+        (a, b) =>
+          b.maxRemise -
+          (arrondi.get(b.factureId) || 0) -
+          (a.maxRemise - (arrondi.get(a.factureId) || 0)),
+      )[0];
+      if (cible) {
+        arrondi.set(
+          cible.factureId,
+          Math.round(((arrondi.get(cible.factureId) || 0) + delta) * 100) / 100,
+        );
+      }
+    }
+    return arrondi;
   }
 
   // ========== ASSURANCES ==========

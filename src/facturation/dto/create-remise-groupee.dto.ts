@@ -2,6 +2,7 @@ import {
   ArrayMinSize,
   IsArray,
   IsEnum,
+  IsIn,
   IsNumber,
   IsOptional,
   IsString,
@@ -11,8 +12,12 @@ import { TypeRemise } from '../remise.entity';
 
 /**
  * Remise appliquée à plusieurs factures en une seule opération.
- * La règle métier de la remise (auteur tracé, non payée) est appliquée
- * facture par facture par le service.
+ *
+ * Deux modes :
+ *  - `montantGlobal` : remise globale ventilée automatiquement sur les
+ *    factures (`repartition` = PROPORTIONNELLE ou EGALE) ;
+ *  - `type` + `valeur` : remise (pourcentage ou montant fixe) appliquée
+ *    à chaque facture.
  */
 export class CreateRemiseGroupeeDto {
   @IsArray()
@@ -20,12 +25,26 @@ export class CreateRemiseGroupeeDto {
   @IsNumber({}, { each: true })
   factureIds!: number[];
 
-  @IsEnum(TypeRemise)
-  type!: TypeRemise;
-
+  /** Remise globale à ventiler sur le lot. */
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  valeur!: number;
+  montantGlobal?: number;
+
+  /** Mode de ventilation de la remise globale (défaut : PROPORTIONNELLE). */
+  @IsOptional()
+  @IsIn(['PROPORTIONNELLE', 'EGALE'])
+  repartition?: 'PROPORTIONNELLE' | 'EGALE';
+
+  /** Mode par facture. Requis si `montantGlobal` n'est pas fourni. */
+  @IsOptional()
+  @IsEnum(TypeRemise)
+  type?: TypeRemise;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  valeur?: number;
 
   @IsOptional()
   @IsString()

@@ -319,6 +319,11 @@ export class StatistiqueService {
       .addSelect('a.nom', 'assuranceNom')
       .addSelect('COUNT(DISTINCT f.id)', 'nbFactures')
       .addSelect('COUNT(DISTINCT f.patientId)', 'patientsCouverts')
+      // ✅ Réconciliation : brut − remises = net (les remises ne sont plus ignorées)
+      .addSelect('COALESCE(SUM(f.montantTTC),0)', 'montantBrut')
+      .addSelect('COALESCE(SUM(f.montantRemise),0)', 'montantRemises')
+      .addSelect('COALESCE(SUM(f.montantNet),0)', 'montantNet')
+      // Conservé pour compatibilité : montant facturé brut (TTC)
       .addSelect('COALESCE(SUM(f.montantTTC),0)', 'montantTotalFacture')
       // CRÉANCE : la part assurée non encore réglée par l'assureur
       .addSelect('COALESCE(SUM(f.montantAssurance),0)', 'montantPriseEnCharge')
@@ -338,12 +343,15 @@ export class StatistiqueService {
     const total = rows.reduce((s: any, r: any) => ({
       nbFactures: s.nbFactures + Number(r.nbFactures || 0),
       patientsCouverts: s.patientsCouverts + Number(r.patientsCouverts || 0),
+      montantBrut: s.montantBrut + Number(r.montantBrut || 0),
+      montantRemises: s.montantRemises + Number(r.montantRemises || 0),
+      montantNet: s.montantNet + Number(r.montantNet || 0),
       montantTotalFacture: s.montantTotalFacture + Number(r.montantTotalFacture || 0),
       montantPriseEnCharge: s.montantPriseEnCharge + Number(r.montantPriseEnCharge || 0),
       montantRestantPatient: s.montantRestantPatient + Number(r.montantRestantPatient || 0),
       montantDejaRegle: s.montantDejaRegle + Number(r.montantDejaRegle || 0),
       montantRestantARecouvrer: s.montantRestantARecouvrer + Number(r.montantRestantARecouvrer || 0),
-    }), { nbFactures: 0, patientsCouverts: 0, montantTotalFacture: 0, montantPriseEnCharge: 0, montantRestantPatient: 0, montantDejaRegle: 0, montantRestantARecouvrer: 0 });
+    }), { nbFactures: 0, patientsCouverts: 0, montantBrut: 0, montantRemises: 0, montantNet: 0, montantTotalFacture: 0, montantPriseEnCharge: 0, montantRestantPatient: 0, montantDejaRegle: 0, montantRestantARecouvrer: 0 });
 
     const stats = rows.map((r: any) => {
       const montantPriseEnCharge = Number(r.montantPriseEnCharge || 0);
@@ -352,6 +360,9 @@ export class StatistiqueService {
         assurance: { id: Number(r.assuranceId), nom: r.assuranceNom || `Assurance #${r.assuranceId}` },
         patientsCouverts: Number(r.patientsCouverts || 0),
         nbFactures: Number(r.nbFactures || 0),
+        montantBrut: Number(r.montantBrut || 0),
+        montantRemises: Number(r.montantRemises || 0),
+        montantNet: Number(r.montantNet || 0),
         montantTotalFacture: Number(r.montantTotalFacture || 0),
         montantPriseEnCharge,
         montantRestantPatient: Number(r.montantRestantPatient || 0),
@@ -605,6 +616,116 @@ export class StatistiqueService {
     return {
       periode: { startDate: startDate || null, endDate: endDate || null },
       evolution,
+    };
+  }
+
+  /**
+   * Audit détaillé des remises : pour chaque remise, la date, l'auteur,
+   * la facture concernée, le montant initial, la remise appliquée, le net
+   * et le solde final. Les remises issues d'une même remise globale sont
+   * identifiables via `groupeRemiseId`.
+   */
+  async getAuditRemises(
+    userId: number,
+    startDate?: Date,
+    endDate?: Date,
+    membershipId?: string,
+  ) {
+    const qb = this.remiseRepo
+      .createQueryBuilder('remise')
+      .innerJoin('remise.facture', 'facture')
+      .leftJoin('remise.accordeeParMembership', 'membership')
+      .leftJoin('membership.identity', 'identity')
+      .where('facture.userId = :userId', { userId });
+
+    if (startDate) qb.andWhere('remise.createdAt >= :startDate', { startDate });
+    if (endDate) qb.andWhere('remise.createdAt <= :endDate', { endDate });
+    if (membershipId) {
+      qb.andWhere('remise.accordeeParMembershipId = :membershipId', {
+        membershipId,
+      });
+    }
+
+    const rows = await qb
+      .select('remise.id', 'remiseId')
+      .addSelect('remise.createdAt', 'date')
+      .addSelect('remise.groupeRemiseId', 'groupeRemiseId')
+      .addSelect('remise.type', 'type')
+      .addSelect('remise.valeur', 'valeur')
+      .addSelect('remise.montant', 'montantRemise')
+      .addSelect('remise.motif', 'motif')
+      .addSelect('facture.id', 'factureId')
+      .addSelect('facture.numeroFacture', 'numeroFacture')
+      .addSelect('facture.statut', 'statutFacture')
+      .addSelect('facture.montantTTC', 'montantInitial')
+      .addSelect('facture.montantRemise', 'montantRemiseCumule')
+      .addSelect('facture.montantNet', 'montantNet')
+      .addSelect('facture.montantPaye', 'montantPaye')
+      .addSelect('facture.montantRestant', 'soldeFinal')
+      .addSelect('remise.accordeeParMembershipId', 'membershipId')
+      .addSelect(`COALESCE(identity.prenom, '')`, 'prenom')
+      .addSelect(`COALESCE(identity.nom, '')`, 'nom')
+      .addSelect(
+        `COALESCE((SELECT MAX(mr.role)::text FROM membership_role mr
+          WHERE mr.membership_id = remise.accordee_par_membership_id
+            AND mr.is_revoked = false), :roleInconnu)`,
+        'role',
+      )
+      .setParameter('roleInconnu', 'INCONNU')
+      .orderBy('remise.createdAt', 'DESC')
+      .limit(2000)
+      .getRawMany();
+
+    const remises = rows.map((r: any) => ({
+      remiseId: Number(r.remiseId),
+      groupeRemiseId: r.groupeRemiseId || null,
+      date: r.date,
+      auteur: {
+        membershipId: r.membershipId || null,
+        nom:
+          `${r.prenom || ''} ${r.nom || ''}`.trim() || 'Non tracé',
+        role: r.role || 'INCONNU',
+      },
+      facture: {
+        id: Number(r.factureId),
+        numeroFacture: r.numeroFacture,
+        statut: r.statutFacture,
+      },
+      type: r.type,
+      valeur: Number(r.valeur || 0),
+      montantInitial: Number(r.montantInitial || 0),
+      montantRemise: Number(r.montantRemise || 0),
+      montantRemiseCumule: Number(r.montantRemiseCumule || 0),
+      montantNet: Number(r.montantNet || 0),
+      montantPaye: Number(r.montantPaye || 0),
+      soldeFinal: Number(r.soldeFinal || 0),
+      motif: r.motif || null,
+    }));
+
+    const total = remises.reduce(
+      (s, r) => ({
+        nombreRemises: s.nombreRemises + 1,
+        montantTotalRemises: s.montantTotalRemises + r.montantRemise,
+        montantInitial: s.montantInitial + r.montantInitial,
+        montantNet: s.montantNet + r.montantNet,
+        soldeFinal: s.soldeFinal + r.soldeFinal,
+      }),
+      {
+        nombreRemises: 0,
+        montantTotalRemises: 0,
+        montantInitial: 0,
+        montantNet: 0,
+        soldeFinal: 0,
+      },
+    );
+
+    return {
+      periode: {
+        startDate: startDate || null,
+        endDate: endDate || null,
+      },
+      total,
+      remises,
     };
   }
 
