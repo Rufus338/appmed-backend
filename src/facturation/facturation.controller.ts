@@ -43,6 +43,7 @@ import { RequiredRoles } from '../security/guards/role-based.guard';
 import { RequireDepartmentScope } from '../staff/guards/department-scope.guard';
 import { UseStaffGuards } from '../staff/decorators/use-staff-guards.decorator';
 import { StatutFacture } from './facture.entity';
+import { ModePaiement } from './paiement.entity';
 import { GetMembership } from '../staff/decorators/get-membership.decorator';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { StaffRole } from '../staff/entities/membership-role.entity';
@@ -179,6 +180,41 @@ export class FacturationController {
       message: 'Factures à payer récupérées avec succès',
       total: result.total,
       data: result.items,
+    };
+  }
+
+  @Get('patients-avec-factures')
+  @RequireDepartmentScope()
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
+  @ApiOperation({
+    summary:
+      'Patients ayant des factures (vue agrégée par patient pour l’onglet Factures)',
+  })
+  @ApiQuery({ name: 'search', required: false, type: String })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  async getPatientsAvecFactures(
+    @GetMembership() membership: StaffMembership,
+    @Query('search') search?: string,
+    @Query('page') page: string = '1',
+    @Query('limit') limit: string = '20',
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const result = await this.facturationService.getPatientsAvecFactures(
+      userId,
+      search,
+      parseInt(page),
+      parseInt(limit),
+    );
+    return {
+      message: 'Patients avec factures récupérés avec succès',
+      ...result,
     };
   }
 
@@ -346,6 +382,45 @@ export class FacturationController {
       userId,
       membership.id,
     );
+  }
+
+  @Get('paiements')
+  @UseGuards(RolesOrCapabilitiesGuard)
+  @AllowRolesOrCapabilities({
+    roles: BILLING_READ_ROLES,
+    capabilities: [Capability.CASH_RECEIVE, Capability.CASH_REFUND],
+  })
+  @ApiOperation({ summary: 'Historique des paiements encaissés' })
+  @ApiQuery({ name: 'startDate', required: false, type: String })
+  @ApiQuery({ name: 'endDate', required: false, type: String })
+  @ApiQuery({ name: 'modePaiement', required: false, type: String })
+  @ApiQuery({ name: 'patientId', required: false, type: Number })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  async getPaiementsHistorique(
+    @GetMembership() membership: StaffMembership,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+    @Query('modePaiement') modePaiement?: string,
+    @Query('patientId') patientId?: string,
+    @Query('page') page: string = '1',
+    @Query('limit') limit: string = '20',
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const result = await this.facturationService.getPaiementsHistorique(
+      userId,
+      {
+        startDate: startDate ? new Date(startDate) : undefined,
+        endDate: endDate ? new Date(endDate) : undefined,
+        modePaiement: (modePaiement as ModePaiement) || undefined,
+        patientId: patientId ? parseInt(patientId) : undefined,
+        page: parseInt(page),
+        limit: parseInt(limit),
+      },
+    );
+    return { message: 'Historique des paiements récupéré', ...result };
   }
 
   @Get('paiements/facture/:factureId')

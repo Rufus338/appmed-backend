@@ -674,6 +674,8 @@ Le front doit traiter ces écrans comme source unique de vérité pour la naviga
 | GET | `/api/facturation/paiements/facture/:factureId` | Paiements d'une facture |
 | GET | `/api/facturation/factures?onlyUnpaid=true` | Créances : factures dont le solde restant > 0 (partielles incluses) |
 | GET | `/api/facturation/patients/:patientId/factures-a-payer` | Factures à payer d'un patient (interactif, sélection unitaire/globale) |
+| GET | `/api/facturation/patients-avec-factures` | Vue « Factures » par patient : agrégat (nb factures, impayées, totaux) |
+| GET | `/api/facturation/paiements` | Historique des paiements déjà encaissés (filtres période/mode/patient) |
 
 Le paiement groupé (`POST /paiements/groupes`) réutilise exactement le cœur du
 paiement simple facture par facture (assurance → caution → direct) : la logique

@@ -1286,6 +1286,31 @@ describe('FacturationService', () => {
     });
   });
 
+  describe('getFactures — filtre créances (onlyUnpaid)', () => {
+    it('ajoute "solde restant > 0" et exclut les factures annulées', async () => {
+      const qb = mockQb();
+      factureRepo.createQueryBuilder = jest.fn().mockReturnValue(qb);
+
+      await service.getFactures(1, 1, 20, undefined, undefined, undefined, true);
+
+      const clauses = qb.andWhere.mock.calls.map((c: any[]) => String(c[0]));
+      expect(clauses).toContain('facture.montantRestant > 0');
+      expect(
+        clauses.some((c) => c.includes('facture.statut <> :statutAnnulee')),
+      ).toBe(true);
+    });
+
+    it('sans onlyUnpaid, n’ajoute pas le filtre de créances', async () => {
+      const qb = mockQb();
+      factureRepo.createQueryBuilder = jest.fn().mockReturnValue(qb);
+
+      await service.getFactures(1, 1, 20, undefined, undefined, undefined, false);
+
+      const clauses = qb.andWhere.mock.calls.map((c: any[]) => String(c[0]));
+      expect(clauses).not.toContain('facture.montantRestant > 0');
+    });
+  });
+
   describe('paiement groupé — sélection de lignes', () => {
     beforeEach(() => {
       fakeManager.findOne = jest.fn().mockResolvedValue(null);

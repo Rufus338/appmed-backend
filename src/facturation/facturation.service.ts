@@ -344,6 +344,80 @@ export class FacturationService {
   }
 
   /**
+   * Liste agrégée des patients ayant des factures (vue « Factures » par
+   * patient : on clique un patient pour voir ses factures groupées).
+   * Renvoie les totaux par patient (nb factures, impayées, montant, reste).
+   */
+  async getPatientsAvecFactures(
+    userId: number,
+    search?: string,
+    page = 1,
+    limit = 20,
+  ) {
+    const applyFilters = (qb: any) => {
+      qb.where('f.userId = :userId', { userId })
+        .andWhere('f.statut <> :annulee', { annulee: StatutFacture.ANNULEE })
+        .andWhere('f.patientId IS NOT NULL');
+      if (search && search.trim()) {
+        qb.andWhere(
+          '(p.firstName ILIKE :search OR p.lastName ILIKE :search OR p.phone ILIKE :search)',
+          { search: `%${search.trim()}%` },
+        );
+      }
+      return qb;
+    };
+
+    const totalRow = await applyFilters(
+      this.factureRepo.createQueryBuilder('f').innerJoin('f.patient', 'p'),
+    )
+      .select('COUNT(DISTINCT f.patientId)', 'total')
+      .getRawOne();
+    const total = Number(totalRow?.total || 0);
+
+    const skip = (Math.max(1, page) - 1) * limit;
+    const rows = await applyFilters(
+      this.factureRepo.createQueryBuilder('f').innerJoin('f.patient', 'p'),
+    )
+      .select('f.patientId', 'patientId')
+      .addSelect('p.firstName', 'firstName')
+      .addSelect('p.lastName', 'lastName')
+      .addSelect('p.phone', 'phone')
+      .addSelect('COUNT(f.id)', 'nbFactures')
+      .addSelect(
+        `SUM(CASE WHEN f.montantRestant > 0 THEN 1 ELSE 0 END)`,
+        'nbImpayees',
+      )
+      .addSelect('COALESCE(SUM(f.montantTTC),0)', 'montantTotal')
+      .addSelect('COALESCE(SUM(f.montantRestant),0)', 'montantRestant')
+      .groupBy('f.patientId')
+      .addGroupBy('p.firstName')
+      .addGroupBy('p.lastName')
+      .addGroupBy('p.phone')
+      .orderBy('p.lastName', 'ASC')
+      .addOrderBy('p.firstName', 'ASC')
+      .offset(skip)
+      .limit(limit)
+      .getRawMany();
+
+    return {
+      items: rows.map((r: any) => ({
+        patientId: Number(r.patientId),
+        firstName: r.firstName || '',
+        lastName: r.lastName || '',
+        phone: r.phone || null,
+        nbFactures: Number(r.nbFactures || 0),
+        nbImpayees: Number(r.nbImpayees || 0),
+        montantTotal: Number(r.montantTotal || 0),
+        montantRestant: Number(r.montantRestant || 0),
+      })),
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    };
+  }
+
+  /**
    * ✅ OPTIMISÉ: QueryBuilder + Cache Redis + Isolation tenant stricte
    */
   async getFacture(id: number, userId: number): Promise<Facture> {
@@ -2110,6 +2184,97 @@ export class FacturationService {
       .orderBy('paiement.datePaiement', 'DESC')
       .addOrderBy('paiement.createdAt', 'DESC')
       .getMany();
+  }
+
+  /**
+   * Historique des paiements encaissés (onglet Encaissements).
+   * Filtres : période, mode de paiement, patient. Pagination offset.
+   */
+  async getPaiementsHistorique(
+    userId: number,
+    options: {
+      startDate?: Date;
+      endDate?: Date;
+      modePaiement?: ModePaiement;
+      patientId?: number;
+      page?: number;
+      limit?: number;
+    } = {},
+  ) {
+    const page = Math.max(1, options.page || 1);
+    const limit = Math.min(200, Math.max(1, options.limit || 20));
+
+    const build = () => {
+      const qb = this.paiementRepo
+        .createQueryBuilder('p')
+        .innerJoin('p.facture', 'f')
+        .leftJoin('p.patient', 'patient')
+        .leftJoin('p.encaisseParMembership', 'm')
+        .leftJoin('m.identity', 'identity')
+        .where('f.userId = :userId', { userId })
+        .andWhere('p.statut = :valide', { valide: StatutPaiement.VALIDE });
+      if (options.startDate) {
+        qb.andWhere('p.datePaiement >= :startDate', {
+          startDate: options.startDate,
+        });
+      }
+      if (options.endDate) {
+        qb.andWhere('p.datePaiement <= :endDate', { endDate: options.endDate });
+      }
+      if (options.modePaiement) {
+        qb.andWhere('p.modePaiement = :modePaiement', {
+          modePaiement: options.modePaiement,
+        });
+      }
+      if (options.patientId) {
+        qb.andWhere('p.patientId = :patientId', { patientId: options.patientId });
+      }
+      return qb;
+    };
+
+    const total = await build().getCount();
+    const rows = await build()
+      .select('p.id', 'id')
+      .addSelect('p.datePaiement', 'datePaiement')
+      .addSelect('p.montant', 'montant')
+      .addSelect('p.modePaiement', 'modePaiement')
+      .addSelect('p.reference', 'reference')
+      .addSelect('p.groupeId', 'groupeId')
+      .addSelect('p.factureId', 'factureId')
+      .addSelect('f.numeroFacture', 'numeroFacture')
+      .addSelect('p.patientId', 'patientId')
+      .addSelect(`COALESCE(patient.firstName, '')`, 'patientFirstName')
+      .addSelect(`COALESCE(patient.lastName, '')`, 'patientLastName')
+      .addSelect(`COALESCE(identity.prenom, '')`, 'caissierPrenom')
+      .addSelect(`COALESCE(identity.nom, '')`, 'caissierNom')
+      .orderBy('p.datePaiement', 'DESC')
+      .addOrderBy('p.id', 'DESC')
+      .offset((page - 1) * limit)
+      .limit(limit)
+      .getRawMany();
+
+    return {
+      items: rows.map((r: any) => ({
+        id: Number(r.id),
+        datePaiement: r.datePaiement,
+        montant: Number(r.montant || 0),
+        modePaiement: r.modePaiement,
+        reference: r.reference || null,
+        groupeId: r.groupeId || null,
+        factureId: Number(r.factureId),
+        numeroFacture: r.numeroFacture,
+        patientId: r.patientId ? Number(r.patientId) : null,
+        patientNom:
+          `${r.patientFirstName || ''} ${r.patientLastName || ''}`.trim() ||
+          'Client externe',
+        encaissePar:
+          `${r.caissierPrenom || ''} ${r.caissierNom || ''}`.trim() || null,
+      })),
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    };
   }
 
   // ========== REMISES ==========
