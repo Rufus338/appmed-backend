@@ -59,6 +59,28 @@ export class PrintPdfService {
   }
 
   /**
+   * Mode de rendu PDF :
+   *  - 'server' (défaut) : le backend compose le HTML lui-même (Option A),
+   *    Puppeteer navigue vers l'URL interne du backend. Aucune dépendance
+   *    au frontend web (fonctionne en Tauri / Android).
+   *  - 'frontend' : ancien comportement (page React /print).
+   */
+  private getRenderMode(): 'server' | 'frontend' {
+    return (process.env.PRINT_RENDER_MODE || 'server').toLowerCase() ===
+      'frontend'
+      ? 'frontend'
+      : 'server';
+  }
+
+  /** URL interne du backend (loopback) pour le rendu serveur. */
+  private getSelfBaseUrl(): string {
+    return (
+      process.env.PRINT_SELF_URL ||
+      `http://127.0.0.1:${process.env.PORT || '3000'}`
+    );
+  }
+
+  /**
    * Résout le binaire Chromium à utiliser. Le chemin peut varier selon la
    * distribution (`/usr/bin/chromium` sur Alpine récent,
    * `/usr/bin/chromium-browser` sur les anciennes). On prend le premier
@@ -146,6 +168,7 @@ export class PrintPdfService {
   ): Promise<Buffer> {
     const browser = await this.getBrowser();
     const page = await browser.newPage();
+    const mode = this.getRenderMode();
 
     try {
       // 🔑 Créer le jeton d'impression APRÈS que le navigateur est prêt :
@@ -155,36 +178,44 @@ export class PrintPdfService {
       // Le jeton opaque est la SEULE chose dans l'URL — jamais le JWT.
       params.set('pt', printToken);
       const qs = params.toString();
-      const url = `${this.getFrontendBaseUrl()}/print/${type}/${id}${
-        qs ? `?${qs}` : ''
-      }`;
 
-      // networkidle2 : moins strict que networkidle0, plus robuste si le
-      // frontend maintient des connexions (websocket, polling léger).
-      await page.goto(url, { waitUntil: 'networkidle2', timeout: 25000 });
+      // ✅ Option A (défaut) : le backend rend lui-même le HTML, Puppeteer
+      // n'a plus besoin du frontend web. Mode `frontend` conservé pour la
+      // transition (page React /print).
+      const idPart = id ? `/${id}` : '';
+      const url =
+        mode === 'server'
+          ? `${this.getSelfBaseUrl()}/api/print/render/${type}${idPart}${
+              qs ? `?${qs}` : ''
+            }`
+          : `${this.getFrontendBaseUrl()}/print/${type}${idPart}${
+              qs ? `?${qs}` : ''
+            }`;
 
-      // ⏳ ATTENDRE que le document soit VRAIMENT rendu. `networkidle2`
-      // se déclenche trop tôt (pendant l'état « Chargement… » du React),
-      // ce qui produisait un PDF vide ne contenant que « Chargement ».
-      // PrintPage pose `window.__MEDIQORA_PRINT_READY__ = true` une fois
-      // les données reçues et le composant rendu. On attend ce signal
-      // (ou l'erreur), avec un timeout de secours.
-      try {
-        await page.waitForFunction(
-          () =>
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            (globalThis as any).__MEDIQORA_PRINT_READY__ === true ||
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            (globalThis as any).__MEDIQORA_PRINT_ERROR__ === true,
-          { timeout: 20000 },
-        );
-      } catch (e) {
-        // Si le signal n'arrive pas (page lente, JS cassé), on imprime
-        // quand même plutôt que de bloquer — le waitForFunction a déjà
-        // attendu le timeout.
-        this.logger.warn(
-          `Signal d'impression non reçu pour ${type}/${id}, impression forcée`,
-        );
+      if (mode === 'server') {
+        // networkidle0 : le HTML serveur est statique ; on attend aussi le
+        // chargement du logo (URL distante) avant d'imprimer.
+        await page.goto(url, { waitUntil: 'networkidle0', timeout: 25000 });
+      } else {
+        // networkidle2 : moins strict, plus robuste si le frontend maintient
+        // des connexions (websocket, polling léger).
+        await page.goto(url, { waitUntil: 'networkidle2', timeout: 25000 });
+
+        // ⏳ ATTENDRE que le document React soit VRAIMENT rendu.
+        try {
+          await page.waitForFunction(
+            () =>
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              (globalThis as any).__MEDIQORA_PRINT_READY__ === true ||
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              (globalThis as any).__MEDIQORA_PRINT_ERROR__ === true,
+            { timeout: 20000 },
+          );
+        } catch (e) {
+          this.logger.warn(
+            `Signal d'impression non reçu pour ${type}/${id}, impression forcée`,
+          );
+        }
       }
 
       const pdfBuffer = await page.pdf({
@@ -228,6 +259,8 @@ export class PrintPdfService {
       nodeEnv: process.env.NODE_ENV || null,
       frontendUrl: process.env.FRONTEND_URL || null,
       frontendInternalUrl: process.env.FRONTEND_INTERNAL_URL || null,
+      renderMode: this.getRenderMode(),
+      selfBaseUrl: this.getSelfBaseUrl(),
       frontendBaseUrl: this.getFrontendBaseUrl(),
       puppeteerExecutablePathEnv: configured,
       resolvedExecutablePath: resolved,

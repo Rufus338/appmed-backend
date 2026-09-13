@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <title>Facture</title>
+  <style>{{> styles theme=structure.theme}}</style>
+</head>
+<body class="mq-doc">
+  {{> header}}
+
+  <div class="mq-info">
+    <div class="mq-info-box">
+      <div class="mq-label">Patient</div>
+      <div class="mq-value">{{#if patient}}{{patient.firstName}} {{patient.lastName}}{{else}}{{#if nomClient}}{{nomClient}}{{else}}Client externe{{/if}}{{/if}}</div>
+      {{#if patient.phone}}<div class="mq-hospital-sub">Tél : {{patient.phone}}</div>{{/if}}
+    </div>
+    <div class="mq-info-box">
+      <div class="mq-label">Facture</div>
+      <div class="mq-value">{{factureNumero}}</div>
+      <div class="mq-hospital-sub">Date : {{factureDate}}{{#if factureEcheance}} · Échéance : {{factureEcheance}}{{/if}}</div>
+    </div>
+    <div class="mq-info-box">
+      <div class="mq-label">Assurance</div>
+      <div class="mq-value">{{#if assuranceNom}}{{assuranceNom}} ({{assuranceTaux}}%){{else}}—{{/if}}</div>
+      <div class="mq-hospital-sub">Statut : {{statutPaiement}}</div>
+    </div>
+  </div>
+
+  <table class="mq-table">
+    <thead>
+      <tr>
+        <th style="width:48%">Désignation</th>
+        <th style="width:10%; text-align:right">Qté</th>
+        <th style="width:14%; text-align:right">P.U.</th>
+        <th style="width:12%; text-align:right">TVA</th>
+        <th style="width:16%; text-align:right">Montant</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{#each lignes}}
+        <tr>
+          <td>{{this.description}}</td>
+          <td class="num">{{this.quantite}}</td>
+          <td class="num">{{this.prixUnitaire}}</td>
+          <td class="num">{{this.tauxTVA}}%</td>
+          <td class="num">{{this.montantTTC}}</td>
+        </tr>
+      {{/each}}
+    </tbody>
+  </table>
+
+  <table class="mq-table" style="width:52%; margin-left:auto">
+    <tbody>
+      <tr><td>Sous-total</td><td class="num">{{sousTotal}}</td></tr>
+      <tr><td>Remise</td><td class="num">{{remise}}</td></tr>
+      {{#if montantAssurancePriseEnCharge}}<tr><td>Prise en charge assurance</td><td class="num">{{montantAssurancePriseEnCharge}}</td></tr>{{/if}}
+      <tr class="totaux"><td>Net à payer</td><td class="num">{{totalAPayer}}</td></tr>
+      <tr><td>Payé</td><td class="num">{{montantPaye}}</td></tr>
+      <tr class="totaux"><td>Solde dû</td><td class="num">{{soldeDu}}</td></tr>
+    </tbody>
+  </table>
+
+  {{#if notes}}<div class="mq-section-text"><strong>Notes :</strong> {{notes}}</div>{{/if}}
+  {{#if conditionsPaiement}}<div class="mq-section-text"><strong>Conditions :</strong> {{conditionsPaiement}}</div>{{/if}}
+
+  <div class="mq-validation">
+    <div class="mq-signature-caption">{{#if caissierNom}}Caissier : {{caissierNom}}{{/if}}</div>
+    <div class="mq-signature">
+      <div class="mq-sig-line"><div class="mq-signature-caption">Signature &amp; cachet</div></div>
+    </div>
+  </div>
+
+  {{> footer}}
+</body>
+</html>

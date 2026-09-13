@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <title>Ordonnance</title>
+  <style>{{> styles theme=structure.theme}}</style>
+</head>
+<body class="mq-doc">
+  {{> header}}
+
+  <div class="mq-info">
+    <div class="mq-info-box">
+      <div class="mq-label">Patient</div>
+      <div class="mq-value">{{#if patientFullName}}{{patientFullName}}{{else}}{{#if patient}}{{patient.firstName}} {{patient.lastName}}{{/if}}{{/if}}</div>
+      <div class="mq-hospital-sub">{{#if patient.age}}Âge : {{patient.age}} ans{{/if}}</div>
+    </div>
+    <div class="mq-info-box">
+      <div class="mq-label">Prescripteur</div>
+      <div class="mq-value">{{#if prescriberFullName}}{{prescriberFullName}}{{else}}—{{/if}}</div>
+      <div class="mq-hospital-sub">{{prescriberRole}}</div>
+    </div>
+    <div class="mq-info-box">
+      <div class="mq-label">Référence source</div>
+      <div class="mq-value">{{#if consultationId}}CONS-{{consultationId}}{{else}}—{{/if}}</div>
+      <div class="mq-hospital-sub">{{#if validatedAt}}Validé le {{validatedAt}}{{/if}}</div>
+    </div>
+  </div>
+
+  <table class="mq-table">
+    <thead>
+      <tr>
+        <th style="width:30%">Médicament</th>
+        <th style="width:16%">Forme</th>
+        <th style="width:16%">Dosage</th>
+        <th style="width:16%">Fréquence</th>
+        <th style="width:12%">Durée</th>
+        <th style="width:10%; text-align:right">Qté</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{#each medicaments}}
+        <tr>
+          <td>{{this.nom}}{{#if this.dci}}<div class="mq-hospital-sub">{{this.dci}}</div>{{/if}}</td>
+          <td>{{this.forme}}</td>
+          <td>{{this.dosage}}</td>
+          <td>{{this.frequence}}</td>
+          <td>{{this.duree}}</td>
+          <td class="num">{{this.quantite}}</td>
+        </tr>
+      {{/each}}
+      {{#unless medicaments.length}}
+        <tr><td colspan="6" style="text-align:center; color:var(--grey)">Aucun médicament</td></tr>
+      {{/unless}}
+    </tbody>
+  </table>
+
+  {{#if remarques}}<div class="mq-section-title">Remarques</div><div class="mq-section-text">{{remarques}}</div>{{/if}}
+
+  <div class="mq-validation">
+    <div class="mq-signature-caption">{{#unless isValidated}}Ordonnance non validée{{/unless}}</div>
+    <div class="mq-signature">
+      <div class="mq-sig-line">
+        <div class="mq-name">{{prescriberFullName}}</div>
+        <div class="mq-signature-caption">Signature &amp; cachet</div>
+      </div>
+    </div>
+  </div>
+
+  {{> footer}}
+</body>
+</html>

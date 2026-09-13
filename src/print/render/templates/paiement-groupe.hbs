@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <title>Reçu de paiement groupé</title>
+  <style>{{> styles theme=structure.theme}}</style>
+</head>
+<body class="mq-doc">
+  {{> header}}
+
+  <div class="mq-info">
+    <div class="mq-info-box">
+      <div class="mq-label">Patient</div>
+      <div class="mq-value">{{#if patient}}{{patient.firstName}} {{patient.lastName}}{{else}}Client externe{{/if}}</div>
+      {{#if patient.phone}}<div class="mq-hospital-sub">Tél : {{patient.phone}}</div>{{/if}}
+    </div>
+    <div class="mq-info-box">
+      <div class="mq-label">Paiement</div>
+      <div class="mq-value">{{modePaiement}}</div>
+      <div class="mq-hospital-sub">{{#if reference}}Réf : {{reference}}{{/if}}</div>
+    </div>
+    <div class="mq-info-box">
+      <div class="mq-label">Encaissé par</div>
+      <div class="mq-value">{{#if caissierNom}}{{caissierNom}}{{else}}—{{/if}}</div>
+    </div>
+  </div>
+
+  <table class="mq-table">
+    <thead>
+      <tr>
+        <th>Facture</th>
+        <th style="text-align:right">Net</th>
+        <th style="text-align:right">Remise</th>
+        <th style="text-align:right">Encaissé</th>
+        <th style="text-align:right">Reste</th>
+        <th style="text-align:center">Statut</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{#each lignes}}
+        <tr>
+          <td>{{this.numeroFacture}}</td>
+          <td class="num">{{this.net}}</td>
+          <td class="num">{{this.remise}}</td>
+          <td class="num">{{this.montantEncaisse}}</td>
+          <td class="num">{{this.restant}}</td>
+          <td style="text-align:center">{{this.statut}}</td>
+        </tr>
+      {{/each}}
+    </tbody>
+  </table>
+
+  <table class="mq-table" style="width:52%; margin-left:auto">
+    <tbody>
+      <tr><td>Total remises</td><td class="num">{{totalRemises}}</td></tr>
+      <tr class="totaux"><td>Total encaissé</td><td class="num">{{totalEncaisse}}</td></tr>
+    </tbody>
+  </table>
+
+  {{#if notes}}<div class="mq-section-text"><strong>Notes :</strong> {{notes}}</div>{{/if}}
+
+  <div class="mq-validation">
+    <div class="mq-signature-caption">Reçu généré électroniquement</div>
+    <div class="mq-signature">
+      <div class="mq-sig-line"><div class="mq-sig-name">{{caissierNom}}</div><div class="mq-signature-caption">Caissier</div></div>
+    </div>
+  </div>
+
+  {{> footer}}
+</body>
+</html>

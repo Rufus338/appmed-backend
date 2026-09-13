@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <title>Résultats d'examen</title>
+  <style>{{> styles theme=structure.theme}}</style>
+</head>
+<body class="mq-doc">
+  {{> header}}
+
+  <div class="mq-info">
+    <div class="mq-info-box">
+      <div class="mq-label">Patient</div>
+      <div class="mq-value">{{#if patient}}{{patient.firstName}} {{patient.lastName}}{{else}}Client externe{{/if}}</div>
+      <div class="mq-hospital-sub">
+        {{#if patient.gender}}{{patient.gender}} · {{/if}}
+        {{#if patient.age}}Âge : {{patient.age}} ans · {{/if}}
+        {{#if patient.id}}Dossier : {{patient.id}}{{/if}}
+      </div>
+    </div>
+    <div class="mq-info-box">
+      <div class="mq-label">Prescripteur</div>
+      <div class="mq-value">{{#if prescripteurNom}}{{prescripteurNom}}{{else}}—{{/if}}</div>
+      <div class="mq-hospital-sub">
+        Source : {{#if source}}{{source.libelle}} — {{source.reference}}{{else}}—{{/if}}
+      </div>
+    </div>
+    <div class="mq-info-box">
+      <div class="mq-label">Résultats saisis par</div>
+      <div class="mq-value">{{#if saisiPar}}{{saisiPar}}{{else}}—{{/if}}</div>
+      <div class="mq-hospital-sub">
+        Validé par : {{#if validePar}}{{validePar}}{{else}}—{{/if}}
+      </div>
+    </div>
+  </div>
+
+  <div class="mq-info">
+    <div class="mq-info-box">
+      <div class="mq-label">Prélevé le</div>
+      <div class="mq-value">{{#if preleveLe}}{{preleveLe}}{{else}}—{{/if}}</div>
+    </div>
+    <div class="mq-info-box">
+      <div class="mq-label">Reçu le</div>
+      <div class="mq-value">{{#if recuLe}}{{recuLe}}{{else}}—{{/if}}</div>
+    </div>
+    <div class="mq-info-box">
+      <div class="mq-label">Validé le</div>
+      <div class="mq-value">{{#if valideLe}}{{valideLe}}{{else}}—{{/if}}</div>
+    </div>
+  </div>
+
+  {{#if examens.length}}
+    {{#each examens}}
+      <div class="mq-cat-title">
+        {{#if this.nature}}{{this.nature}}{{else}}{{this.type}}{{/if}}
+        {{#if this.code}} ({{this.code}}){{/if}}
+      </div>
+
+      {{#if this.lignes.length}}
+        <table class="mq-table">
+          <thead>
+            <tr>
+              <th style="width:15%">Prélèvement</th>
+              <th style="width:27%">Paramètre</th>
+              <th style="width:14%; text-align:right">Val. Trouvée</th>
+              <th style="width:17%">Val. de référence</th>
+              <th style="width:11%">Unité</th>
+              <th style="width:16%">Observation</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{#each this.lignes}}
+              <tr>
+                <td>{{this.prelevement}}</td>
+                <td>{{this.parametre}}</td>
+                <td class="num">{{this.valeur}}</td>
+                <td>{{this.valeurReference}}</td>
+                <td>{{this.unite}}</td>
+                <td>{{this.observation}}</td>
+              </tr>
+            {{/each}}
+          </tbody>
+        </table>
+      {{/if}}
+
+      {{#if this.compteRendu}}
+        <div class="mq-section-text" style="margin-top:6px"><strong>Compte rendu :</strong><br/>{{this.compteRendu}}</div>
+      {{/if}}
+      {{#if this.conclusion}}
+        <div class="mq-section-text" style="margin-top:6px"><strong>Conclusion :</strong> {{this.conclusion}}</div>
+      {{/if}}
+      {{#if this.resultats}}
+        <div class="mq-section-text" style="margin-top:6px">{{this.resultats}}</div>
+      {{/if}}
+      {{#unless this.lignes.length}}
+        {{#unless this.compteRendu}}
+          {{#unless this.resultats}}
+            <div class="mq-section-text" style="color:var(--grey)">Résultats non saisis.</div>
+          {{/unless}}
+        {{/unless}}
+      {{/unless}}
+    {{/each}}
+  {{else}}
+    <div class="mq-section-text" style="color:var(--grey)">Aucun examen enregistré.</div>
+  {{/if}}
+
+  <div class="mq-interpretation-title">Interprétation</div>
+  <div class="mq-interpretation-box">{{#each examens}}{{#if this.interpretation}}{{this.interpretation}}
+{{/if}}{{/each}}</div>
+
+  <div class="mq-disclaimer">
+    Les valeurs de référence peuvent varier selon la méthode et l'équipement du laboratoire.
+    Document généré électroniquement via MediQora, valide sans cachet humide sauf exigence contraire.
+  </div>
+
+  <div class="mq-validation">
+    <div>
+      <div class="mq-signature-caption">Imprimé le {{documentDate}}</div>
+    </div>
+    <div class="mq-signature">
+      <div class="mq-sig-line">
+        <div class="mq-name">{{#if biologiste}}{{biologiste}}{{else}}—{{/if}}</div>
+        <div class="mq-signature-caption">Biologiste / Technicien</div>
+      </div>
+    </div>
+  </div>
+
+  {{> footer}}
+</body>
+</html>

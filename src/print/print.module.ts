@@ -4,6 +4,8 @@ import { PrintController } from './print.controller';
 import { PrintService } from './print.service';
 import { PrintPdfService } from './print-pdf.service';
 import { PrintTokenService } from './print-token.service';
+import { PrintRenderService } from './render/print-render.service';
+import { PrintRenderController } from './render/print-render.controller';
 import {
   PrintSessionController,
   PrintTokenDataController,
@@ -42,8 +44,18 @@ import { RedisCacheModule } from '../cache/redis-cache.module';
     forwardRef(() => SecurityModule),
     RedisCacheModule,
   ],
-  controllers: [PrintController, PrintSessionController, PrintTokenDataController],
-  providers: [PrintService, PrintPdfService, PrintTokenService],
+  controllers: [
+    PrintController,
+    PrintSessionController,
+    PrintTokenDataController,
+    PrintRenderController,
+  ],
+  providers: [
+    PrintService,
+    PrintPdfService,
+    PrintTokenService,
+    PrintRenderService,
+  ],
   exports: [PrintService, PrintPdfService, PrintTokenService],
 })
 export class PrintModule {}

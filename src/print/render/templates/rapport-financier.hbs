@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <title>Rapport financier</title>
+  <style>{{> styles theme=structure.theme}}</style>
+</head>
+<body class="mq-doc">
+  {{> header}}
+
+  <div class="mq-info">
+    <div class="mq-info-box"><div class="mq-label">Factures émises</div><div class="mq-value">{{resume.totalFactures}}</div></div>
+    <div class="mq-info-box"><div class="mq-label">Factures payées</div><div class="mq-value">{{resume.facturesPayees}}</div></div>
+    <div class="mq-info-box"><div class="mq-label">Factures impayées</div><div class="mq-value">{{resume.facturesNonPayees}}</div></div>
+  </div>
+
+  <div class="mq-section-title">Synthèse des montants</div>
+  <table class="mq-table">
+    <tbody>
+      <tr><td>Montant brut (TTC)</td><td class="num">{{montants.totalTTC}}</td></tr>
+      <tr><td>Remises consenties</td><td class="num">{{montants.totalRemises}}</td></tr>
+      <tr><td>Montant net</td><td class="num">{{montants.totalNet}}</td></tr>
+      <tr><td>Encaissement réel</td><td class="num">{{montants.encaissementReel}}</td></tr>
+      <tr class="totaux"><td>Reste à recouvrer</td><td class="num">{{montants.totalRestant}}</td></tr>
+    </tbody>
+  </table>
+
+  {{#if recettesParService.length}}
+    <div class="mq-section-title">Recettes par service</div>
+    <table class="mq-table">
+      <thead><tr><th>Service</th><th style="text-align:right">Montant</th><th style="text-align:right">%</th></tr></thead>
+      <tbody>
+        {{#each recettesParService}}
+          <tr><td>{{this.service}}</td><td class="num">{{this.montant}}</td><td class="num">{{this.pctDuTotal}}</td></tr>
+        {{/each}}
+      </tbody>
+    </table>
+  {{/if}}
+
+  {{#if statsParMois.length}}
+    <div class="mq-section-title">Évolution mensuelle</div>
+    <table class="mq-table">
+      <thead><tr><th>Mois</th><th style="text-align:right">Total</th><th style="text-align:right">Payées</th><th style="text-align:right">Impayées</th></tr></thead>
+      <tbody>
+        {{#each statsParMois}}
+          <tr><td>{{this.mois}}</td><td class="num">{{this.total}}</td><td class="num">{{this.payees}}</td><td class="num">{{this.nonPayees}}</td></tr>
+        {{/each}}
+      </tbody>
+    </table>
+  {{/if}}
+
+  {{#if remises.parAuteur.length}}
+    <div class="mq-section-title">Remises par auteur</div>
+    <table class="mq-table">
+      <thead><tr><th>Agent</th><th>Rôle</th><th style="text-align:right">Nb</th><th style="text-align:right">Montant</th></tr></thead>
+      <tbody>
+        {{#each remises.parAuteur}}
+          <tr><td>{{this.nom}}</td><td>{{this.role}}</td><td class="num">{{this.nombreRemises}}</td><td class="num">{{this.montantTotal}}</td></tr>
+        {{/each}}
+      </tbody>
+    </table>
+  {{/if}}
+
+  <div class="mq-validation">
+    <div class="mq-signature">
+      <div class="mq-sig-line"><div class="mq-signature-caption">Le Comptable</div><div>{{comptableNom}}</div></div>
+    </div>
+    <div class="mq-signature">
+      <div class="mq-sig-line"><div class="mq-signature-caption">La Direction</div><div>{{directeurNom}}</div></div>
+    </div>
+  </div>
+
+  {{> footer}}
+</body>
+</html>

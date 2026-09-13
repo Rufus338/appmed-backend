@@ -282,6 +282,8 @@ export interface FichierResultat {
  * Structure d'un paramètre de résultat avec statut biologique (nouveau format)
  */
 export interface ParametreResultat {
+  /** Prélèvement / échantillon (ex: LCR, Sérum, Urine…) */
+  prelevement?: string;
   /** Nom du paramètre (issu du catalogue) */
   nom: string;
   /** Valeur saisie par le technicien */

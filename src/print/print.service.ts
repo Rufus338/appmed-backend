@@ -282,16 +282,21 @@ export class PrintService {
 
   async getExamensData(id: number, userId: number) {
     // Un "id" peut être un examen (résultat) ou une consultation.
+    const examenRelations = [
+      'patient',
+      'prescripteurMembership',
+      'prescripteurMembership.identity',
+      'technicienMembership',
+      'technicienMembership.identity',
+      'validatedByMembership',
+      'validatedByMembership.identity',
+      'consultation',
+      'hospitalization',
+      'user',
+    ];
     const examen = await this.examenRepo.findOne({
       where: { id, userId },
-      relations: [
-        'patient',
-        'prescripteurMembership',
-        'prescripteurMembership.identity',
-        'technicienMembership',
-        'technicienMembership.identity',
-        'user',
-      ],
+      relations: examenRelations,
     });
     if (examen) {
       return this.buildExamenPrint(examen);
@@ -313,55 +318,149 @@ export class PrintService {
         'prescripteurMembership.identity',
         'technicienMembership',
         'technicienMembership.identity',
+        'validatedByMembership',
+        'validatedByMembership.identity',
+        'consultation',
+        'hospitalization',
         'user',
       ],
     });
     return this.buildExamensFromConsultation(consultation, examens);
   }
 
-  private buildExamenPrint(examen: Examen) {
-    const prescripteur = (examen as any).prescripteurMembership?.identity;
-    const prescripteurNom = prescripteur
-      ? [prescripteur.prenom, prescripteur.postnom, prescripteur.nom]
-          .filter(Boolean)
-          .join(' ') || prescripteur.fullName
-      : null;
+  private identName(membership?: any): string | null {
+    const id = membership?.identity;
+    if (!id) return null;
+    return (
+      [id.prenom, id.postnom, id.nom].filter(Boolean).join(' ') ||
+      id.fullName ||
+      null
+    );
+  }
 
-    // ✅ Médecin/technicien ayant RÉELLEMENT réalisé l'examen (pas l'utilisateur
-    // qui imprime). Priorité au technicien, sinon au prescripteur.
-    const realisateur = (examen as any).technicienMembership?.identity;
-    const realisateurNom = realisateur
-      ? [realisateur.prenom, realisateur.postnom, realisateur.nom]
-          .filter(Boolean)
-          .join(' ') || realisateur.fullName
-      : null;
+  private ageFromDate(dateOfBirth?: Date | string | null): number | undefined {
+    if (!dateOfBirth) return undefined;
+    return Math.max(
+      0,
+      Math.floor(
+        (Date.now() - new Date(dateOfBirth).getTime()) /
+          (365.25 * 24 * 3600 * 1000),
+      ),
+    );
+  }
+
+  /** Type + référence de la source de l'examen (consultation / hospitalisation…). */
+  private buildExamenSource(examen: Examen) {
+    if (examen.consultationId) {
+      return {
+        type: 'consultation',
+        libelle: 'Consultation',
+        reference: `CONS-${examen.consultationId}`,
+      };
+    }
+    if (examen.hospitalisationId) {
+      return {
+        type: 'hospitalisation',
+        libelle: 'Hospitalisation',
+        reference: `HOSP-${examen.hospitalisationId}`,
+      };
+    }
+    if (examen.estPrescriptionExterne || examen.sourceExterne) {
+      return {
+        type: 'externe',
+        libelle: 'Prescription externe',
+        reference: examen.sourceExterne || 'Externe',
+      };
+    }
+    return {
+      type: 'direct',
+      libelle: 'Patient direct',
+      reference: examen.patientId ? `PAT-${examen.patientId}` : '—',
+    };
+  }
+
+  /**
+   * Normalise les résultats en lignes du tableau officiel de laboratoire :
+   * Prélèvement | Paramètre | Val. Trouvée | Val. de référence | Unité | Observation.
+   */
+  private normaliserLignesResultats(examen: Examen) {
+    const rs: any = examen.resultatsStructures || {};
+    const source: any[] =
+      Array.isArray(rs.parametresResultats) && rs.parametresResultats.length
+        ? rs.parametresResultats
+        : Array.isArray(rs.parametres)
+          ? rs.parametres
+          : [];
+    const observation = (statut?: string) => {
+      switch (statut) {
+        case 'ELEVE':
+          return 'Haut';
+        case 'FAIBLE':
+        case 'DIMINUE':
+          return 'Bas';
+        case 'CRITIQUE':
+          return 'Critique';
+        default:
+          return 'Normal';
+      }
+    };
+    return source.map((p: any) => ({
+      prelevement: p.prelevement || p.echantillon || rs.prelevement || '',
+      parametre: p.nom || p.parametre || '',
+      valeur: p.valeur ?? '',
+      valeurReference: p.valeurNormale || p.valeurReference || '',
+      unite: p.unite || '',
+      observation: observation(p.statutBiologique || p.statut),
+      interpretation: p.interpretation || '',
+    }));
+  }
+
+  private buildExamenPrint(examen: Examen) {
+    const prescripteurNom = this.identName(
+      (examen as any).prescripteurMembership,
+    );
+    // ✅ Personne qui a SAISI les résultats (technicien).
+    const saisiPar = this.identName((examen as any).technicienMembership);
+    // ✅ Personne qui a VALIDÉ les résultats (biologiste).
+    const validePar = this.identName((examen as any).validatedByMembership);
+    const source = this.buildExamenSource(examen);
 
     return {
       structure: this.buildStructure((examen as any).user),
+      documentType: 'labo',
       documentNumero: examen.id ? `EX-${examen.id}` : '',
-      documentDate: this.fmtDate(examen.validatedAt || examen.dateRealisation || examen.datePrescription),
+      documentDate: this.fmtDate(
+        examen.validatedAt || examen.dateRealisation || examen.datePrescription,
+      ),
       patient: examen.patient
         ? {
             firstName: examen.patient.firstName,
             lastName: examen.patient.lastName,
             gender: examen.patient.gender,
-            age: examen.patient.dateOfBirth
-              ? Math.max(
-                  0,
-                  Math.floor(
-                    (Date.now() - new Date(examen.patient.dateOfBirth).getTime()) /
-                      (365.25 * 24 * 3600 * 1000),
-                  ),
-                )
-              : undefined,
+            age: this.ageFromDate(examen.patient.dateOfBirth),
             id: examen.patient.id,
+            phone: (examen.patient as any).phone,
           }
-        : undefined,
+        : examen.nomClient
+          ? {
+              firstName: examen.nomClient,
+              lastName: '',
+              id: '—',
+              phone: examen.telephoneClient,
+            }
+          : undefined,
       prescripteurNom,
-      // ✅ Nom du professionnel ayant réalisé l'examen (affiché en signature).
-      biologiste: realisateurNom || prescripteurNom || null,
-      preleveLe: examen.dateRealisation ? this.fmtDate(examen.dateRealisation) : '',
-      recuLe: examen.dateReceptionResultats ? this.fmtDate(examen.dateReceptionResultats) : '',
+      saisiPar,
+      validePar,
+      source,
+      // ✅ Signature : celui qui valide, sinon celui qui a saisi, sinon le prescripteur.
+      biologiste: validePar || saisiPar || prescripteurNom || null,
+      preleveLe: examen.dateRealisation
+        ? this.fmtDate(examen.dateRealisation)
+        : '',
+      recuLe: examen.dateReceptionResultats
+        ? this.fmtDate(examen.dateReceptionResultats)
+        : '',
       valideLe: examen.validatedAt ? this.fmtDateTime(examen.validatedAt) : '',
       examens: [
         {
@@ -369,13 +468,25 @@ export class PrintService {
           nature: examen.nature,
           type: examen.type,
           code: examen.code,
+          description: examen.description,
           resultatsStructures: examen.resultatsStructures || undefined,
+          lignes: this.normaliserLignesResultats(examen),
           resultats: examen.resultats || '',
-          compteRendu: (examen as any).compteRendu,
-          conclusion: (examen as any).conclusion,
-          interpretation: (examen as any).interpretation,
-          dateRealisation: examen.dateRealisation ? this.fmtDate(examen.dateRealisation) : '',
-          datePrescription: examen.datePrescription ? this.fmtDate(examen.datePrescription) : '',
+          compteRendu:
+            (examen as any).compteRendu ||
+            examen.resultatsStructures?.compteRendu,
+          conclusion:
+            (examen as any).conclusion ||
+            examen.resultatsStructures?.conclusion,
+          interpretation:
+            (examen as any).interpretation ||
+            examen.resultatsStructures?.interpretation,
+          dateRealisation: examen.dateRealisation
+            ? this.fmtDate(examen.dateRealisation)
+            : '',
+          datePrescription: examen.datePrescription
+            ? this.fmtDate(examen.datePrescription)
+            : '',
           isValidated: examen.isValidated,
         },
       ],
@@ -384,8 +495,11 @@ export class PrintService {
   }
 
   private buildExamensFromConsultation(consultation: Consultation, examens: Examen[]) {
+    const built = examens.map((examen) => this.buildExamenPrint(examen));
+    const premier = built[0];
     return {
       structure: this.buildStructure((consultation as any).user),
+      documentType: 'labo',
       documentNumero: `CONS-${consultation.id}`,
       documentDate: this.fmtDate(consultation.createdAt),
       patient: consultation.patient
@@ -393,20 +507,20 @@ export class PrintService {
             firstName: consultation.patient.firstName,
             lastName: consultation.patient.lastName,
             gender: consultation.patient.gender,
-            age: consultation.patient.dateOfBirth
-              ? Math.max(
-                  0,
-                  Math.floor(
-                    (Date.now() - new Date(consultation.patient.dateOfBirth).getTime()) /
-                      (365.25 * 24 * 3600 * 1000),
-                  ),
-                )
-              : undefined,
+            age: this.ageFromDate(consultation.patient.dateOfBirth),
             id: consultation.patient.id,
+            phone: (consultation.patient as any).phone,
           }
         : undefined,
-      prescripteurNom: '',
-      examens: examens.map((examen) => this.buildExamenPrint(examen).examens![0]),
+      prescripteurNom: premier?.prescripteurNom || '',
+      saisiPar: premier?.saisiPar || null,
+      validePar: premier?.validePar || null,
+      source: {
+        type: 'consultation',
+        libelle: 'Consultation',
+        reference: `CONS-${consultation.id}`,
+      },
+      examens: built.map((b) => b.examens![0]),
       appVersion: process.env.APP_VERSION || '2.4.1',
     };
   }
