@@ -5,7 +5,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, In } from 'typeorm';
 import { User } from '../user/user.entity';
 import { Facture } from '../facturation/facture.entity';
 import { LigneFacture } from '../facturation/ligne-facture.entity';
@@ -198,6 +198,78 @@ export class PrintService {
     };
   }
 
+  // ============ FACTURES GROUPÉES D'UN PATIENT ============
+
+  /**
+   * Impression groupée : toutes les factures d'un patient dans un seul
+   * document (avec détail des lignes et totaux).
+   */
+  async getFacturesPatientData(patientId: number, userId: number) {
+    const patient = await this.patientRepo.findOne({
+      where: { id: patientId },
+    });
+    const factures = await this.factureRepo.find({
+      where: { patientId, userId },
+      relations: ['lignes', 'paiements', 'remises', 'assurance'],
+      order: { dateFacture: 'DESC' },
+    });
+    if (!factures.length) {
+      throw new NotFoundException(
+        'Aucune facture à imprimer pour ce patient',
+      );
+    }
+    const user = await this.userRepo.findOne({ where: { id: userId } });
+
+    const facturesData = factures.map((f) => ({
+      numeroFacture: f.numeroFacture,
+      date: this.fmtDate(f.dateFacture),
+      statut: f.statut,
+      assuranceNom: f.assurance?.nom,
+      montantTTC: Number(f.montantTTC || 0),
+      montantRemise: Number(f.montantRemise || 0),
+      montantNet: Number(f.montantNet || 0),
+      montantPaye: Number(f.montantPaye || 0),
+      montantRestant: Number(f.montantRestant || 0),
+      lignes: (f.lignes || []).map((l: LigneFacture) => ({
+        description: l.description,
+        quantite: l.quantite,
+        prixUnitaire: Number(l.prixUnitaire || 0),
+        montantTTC: Number(
+          l.montantTTC ?? l.montantHT ?? Number(l.prixUnitaire) * Number(l.quantite),
+        ),
+      })),
+    }));
+
+    const totaux = facturesData.reduce(
+      (s, f) => ({
+        ttc: s.ttc + f.montantTTC,
+        remise: s.remise + f.montantRemise,
+        net: s.net + f.montantNet,
+        paye: s.paye + f.montantPaye,
+        restant: s.restant + f.montantRestant,
+      }),
+      { ttc: 0, remise: 0, net: 0, paye: 0, restant: 0 },
+    );
+
+    return {
+      structure: this.buildStructure(user),
+      documentNumero: `FACT-${patientId}`,
+      documentDate: this.fmtDate(new Date()),
+      patient: patient
+        ? {
+            firstName: patient.firstName,
+            lastName: patient.lastName,
+            id: patient.id,
+            phone: patient.phone,
+          }
+        : undefined,
+      nombreFactures: facturesData.length,
+      factures: facturesData,
+      totaux,
+      appVersion: process.env.APP_VERSION || '2.4.1',
+    };
+  }
+
   // ============ CONSULTATION ============
 
   async getConsultationData(id: number, userId: number) {
@@ -211,6 +283,8 @@ export class PrintService {
         'user',
         'createdByMembership',
         'createdByMembership.identity',
+        'ordonnances',
+        'examens',
       ],
     });
     if (!consultation) {
@@ -270,10 +344,43 @@ export class PrintService {
         poids: sv.poids,
         taille: sv.taille,
       },
+      // ✅ Valeurs formatées (évite « [object Object] » à l'impression).
+      signesVitauxFormates: this.formaterSignesVitaux(sv),
+      examenClinique: [
+        { label: 'Tête et cou', valeur: (consultation as any).teteEtCou },
+        { label: 'Thorax', valeur: (consultation as any).thorax },
+        { label: 'Abdomen', valeur: (consultation as any).abdomen },
+        { label: 'Membre supérieur', valeur: (consultation as any).membreSuperieur },
+        { label: 'Membre inférieur', valeur: (consultation as any).membreInferieur },
+        { label: 'Autres particularités', valeur: (consultation as any).autresParticularites },
+        { label: 'Complément anamnèse', valeur: (consultation as any).complementAnamnese },
+      ].filter((x) => x.valeur),
+      scoresCliniques: this.objetVersPaires((consultation as any).scoresCliniques),
+      examenNeurologique: this.objetVersPaires(
+        (consultation as any).examenNeurologiqueComplet,
+      ),
+      examenPsychiatrique: this.objetVersPaires(
+        (consultation as any).examenPsychiatrique,
+      ),
       hypotheseDiagnostique: (consultation as any).hypotheseDiagnostique,
       priseEnCharge: (consultation as any).priseEnCharge,
       suiviConsultation: (consultation as any).suiviConsultation,
       niveauUrgence: (consultation as any).niveauUrgence,
+      // ✅ Pièces attachées à la consultation.
+      ordonnances: ((consultation as any).ordonnances || []).map((o: any) => ({
+        id: o.id,
+        date: this.fmtDate(o.createdAt),
+        medicaments: Array.isArray(o.medicaments) ? o.medicaments : [],
+        remarques: o.remarques,
+      })),
+      examensDemandes: ((consultation as any).examens || []).map((e: any) => ({
+        id: e.id,
+        nature: e.nature,
+        type: e.type,
+        code: e.code,
+        status: e.status,
+        datePrescription: this.fmtDate(e.datePrescription),
+      })),
       appVersion: process.env.APP_VERSION || '2.4.1',
     };
   }
@@ -328,6 +435,51 @@ export class PrintService {
     return this.buildExamensFromConsultation(consultation, examens);
   }
 
+  /**
+   * Impression groupée d'un ensemble d'examens (bon) à partir de leurs ids.
+   * Utilisé quand un bon n'est rattaché à aucune consultation (hospitalisation,
+   * imagerie, patient direct).
+   */
+  async getExamensParIds(ids: number[], userId: number) {
+    const uniques = [...new Set(ids.filter((n) => Number.isFinite(n)))];
+    if (!uniques.length) {
+      throw new NotFoundException('Aucun examen sélectionné');
+    }
+    const examens = await this.examenRepo.find({
+      where: { id: In(uniques), userId },
+      relations: [
+        'patient',
+        'prescripteurMembership',
+        'prescripteurMembership.identity',
+        'technicienMembership',
+        'technicienMembership.identity',
+        'validatedByMembership',
+        'validatedByMembership.identity',
+        'consultation',
+        'hospitalization',
+        'user',
+      ],
+    });
+    if (!examens.length) {
+      throw new NotFoundException('Examens introuvables');
+    }
+    const built = examens.map((e) => this.buildExamenPrint(e));
+    const premier = built[0];
+    return {
+      structure: premier?.structure,
+      documentType: 'labo',
+      documentNumero: `BON-${uniques.join('-')}`,
+      documentDate: this.fmtDate(new Date()),
+      patient: premier?.patient,
+      prescripteurNom: premier?.prescripteurNom || '',
+      saisiPar: premier?.saisiPar || null,
+      validePar: premier?.validePar || null,
+      source: premier?.source,
+      examens: built.map((b) => b.examens![0]),
+      appVersion: process.env.APP_VERSION || '2.4.1',
+    };
+  }
+
   private identName(membership?: any): string | null {
     const id = membership?.identity;
     if (!id) return null;
@@ -347,6 +499,66 @@ export class PrintService {
           (365.25 * 24 * 3600 * 1000),
       ),
     );
+  }
+
+  private humaniser(cle: string): string {
+    return cle
+      .replace(/([A-Z])/g, ' $1')
+      .replace(/[_-]/g, ' ')
+      .replace(/^./, (c) => c.toUpperCase())
+      .trim();
+  }
+
+  private valeurTexte(v: any): string {
+    if (v === null || v === undefined) return '';
+    if (v === true) return 'Oui';
+    if (v === false) return 'Non';
+    if (Array.isArray(v)) return v.map((x) => this.valeurTexte(x)).join(', ');
+    if (typeof v === 'object') {
+      return Object.entries(v)
+        .filter(([, x]) => x !== null && x !== undefined && x !== '')
+        .map(([k, x]) => `${this.humaniser(k)} : ${this.valeurTexte(x)}`)
+        .join(' ; ');
+    }
+    return String(v);
+  }
+
+  /** Convertit un objet JSON en liste { label, valeur } lisible à l'impression. */
+  private objetVersPaires(obj?: any): Array<{ label: string; valeur: string }> {
+    if (!obj || typeof obj !== 'object') return [];
+    return Object.entries(obj)
+      .filter(
+        ([, v]) =>
+          v !== null &&
+          v !== undefined &&
+          v !== '' &&
+          !(Array.isArray(v) && v.length === 0),
+      )
+      .map(([k, v]) => ({ label: this.humaniser(k), valeur: this.valeurTexte(v) }));
+  }
+
+  /** Formate les signes vitaux (objets `{ valeur }`) en chaînes affichables. */
+  private formaterSignesVitaux(sv: any = {}) {
+    const val = (o: any): string => {
+      if (o === null || o === undefined) return '';
+      if (typeof o === 'object') return o.valeur !== undefined ? String(o.valeur) : '';
+      return String(o);
+    };
+    const ta = sv.tensionArterielle;
+    return {
+      tensionArterielle:
+        ta && (ta.systolique || ta.diastolique)
+          ? `${ta.systolique ?? ''}/${ta.diastolique ?? ''}`
+          : '',
+      frequenceCardiaque: val(sv.frequenceCardiaque),
+      frequenceRespiratoire: val(sv.frequenceRespiratoire),
+      temperature: val(sv.temperature),
+      saturationOxygene: val(sv.saturationOxygene),
+      glycemie: val(sv.glycemie),
+      poids: sv.poids !== undefined && sv.poids !== null ? String(sv.poids) : '',
+      taille: sv.taille !== undefined && sv.taille !== null ? String(sv.taille) : '',
+      imc: sv.imc !== undefined && sv.imc !== null ? String(sv.imc) : '',
+    };
   }
 
   /** Type + référence de la source de l'examen (consultation / hospitalisation…). */
@@ -405,6 +617,8 @@ export class PrintService {
       }
     };
     return source.map((p: any) => ({
+      // ✅ Première colonne = CODE (paramètre sinon examen), comme demandé.
+      code: p.code || p.codeParametre || examen.code || '',
       prelevement: p.prelevement || p.echantillon || rs.prelevement || '',
       parametre: p.nom || p.parametre || '',
       valeur: p.valeur ?? '',
@@ -468,6 +682,11 @@ export class PrintService {
           nature: examen.nature,
           type: examen.type,
           code: examen.code,
+          // ✅ Titre de section : évite « ASAT (ASAT) » quand nature === code.
+          titre:
+            examen.code && examen.code !== (examen.nature || examen.type)
+              ? `${examen.nature || examen.type} (${examen.code})`
+              : examen.nature || examen.type || '',
           description: examen.description,
           resultatsStructures: examen.resultatsStructures || undefined,
           lignes: this.normaliserLignesResultats(examen),

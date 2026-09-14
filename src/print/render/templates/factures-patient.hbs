@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <title>Factures du patient</title>
+  <style>{{> styles theme=structure.theme}}</style>
+</head>
+<body class="mq-doc">
+  {{> header}}
+
+  <div class="mq-info">
+    <div class="mq-info-box">
+      <div class="mq-label">Patient</div>
+      <div class="mq-value">{{#if patient}}{{patient.firstName}} {{patient.lastName}}{{else}}—{{/if}}</div>
+      {{#if patient.phone}}<div class="mq-hospital-sub">Tél : {{patient.phone}}</div>{{/if}}
+    </div>
+    <div class="mq-info-box">
+      <div class="mq-label">Nombre de factures</div>
+      <div class="mq-value">{{nombreFactures}}</div>
+    </div>
+    <div class="mq-info-box">
+      <div class="mq-label">Total reste dû</div>
+      <div class="mq-value">{{totaux.restant}}</div>
+    </div>
+  </div>
+
+  {{#each factures}}
+    <div class="mq-cat-title">
+      Facture {{this.numeroFacture}} — {{this.date}} — {{this.statut}}
+      {{#if this.assuranceNom}} · Assurance : {{this.assuranceNom}}{{/if}}
+    </div>
+    <table class="mq-table">
+      <thead>
+        <tr>
+          <th style="width:52%">Désignation</th>
+          <th style="width:10%; text-align:right">Qté</th>
+          <th style="width:18%; text-align:right">P.U.</th>
+          <th style="width:20%; text-align:right">Montant</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each this.lignes}}
+          <tr>
+            <td>{{this.description}}</td>
+            <td class="num">{{this.quantite}}</td>
+            <td class="num">{{this.prixUnitaire}}</td>
+            <td class="num">{{this.montantTTC}}</td>
+          </tr>
+        {{/each}}
+      </tbody>
+    </table>
+    <table class="mq-table" style="width:56%; margin-left:auto">
+      <tbody>
+        <tr><td>Total TTC</td><td class="num">{{this.montantTTC}}</td></tr>
+        <tr><td>Remise</td><td class="num">{{this.montantRemise}}</td></tr>
+        <tr><td>Net</td><td class="num">{{this.montantNet}}</td></tr>
+        <tr><td>Payé</td><td class="num">{{this.montantPaye}}</td></tr>
+        <tr class="totaux"><td>Reste dû</td><td class="num">{{this.montantRestant}}</td></tr>
+      </tbody>
+    </table>
+  {{/each}}
+
+  <div class="mq-section-title">Récapitulatif général</div>
+  <table class="mq-table" style="width:60%; margin-left:auto">
+    <tbody>
+      <tr><td>Total TTC</td><td class="num">{{totaux.ttc}}</td></tr>
+      <tr><td>Total remises</td><td class="num">{{totaux.remise}}</td></tr>
+      <tr><td>Total net</td><td class="num">{{totaux.net}}</td></tr>
+      <tr><td>Total payé</td><td class="num">{{totaux.paye}}</td></tr>
+      <tr class="totaux"><td>Total reste dû</td><td class="num">{{totaux.restant}}</td></tr>
+    </tbody>
+  </table>
+
+  <div class="mq-validation">
+    <div class="mq-signature-caption">Document généré électroniquement</div>
+    <div class="mq-signature">
+      <div class="mq-sig-line"><div class="mq-signature-caption">Signature &amp; cachet</div></div>
+    </div>
+  </div>
+
+  {{> footer}}
+</body>
+</html>

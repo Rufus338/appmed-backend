@@ -50,59 +50,50 @@
   </div>
 
   {{#if examens.length}}
-    {{#each examens}}
-      <div class="mq-cat-title">
-        {{#if this.nature}}{{this.nature}}{{else}}{{this.type}}{{/if}}
-        {{#if this.code}} ({{this.code}}){{/if}}
-      </div>
-
-      {{#if this.lignes.length}}
-        <table class="mq-table">
-          <thead>
+    {{!-- ✅ UNE SEULE table compacte (imprimable même avec 10-20 examens) :
+         chaque examen est une ligne de regroupement, puis ses paramètres. --}}
+    <table class="mq-table">
+      <thead>
+        <tr>
+          <th style="width:15%">Code</th>
+          <th style="width:27%">Paramètre</th>
+          <th style="width:14%; text-align:right">Val. Trouvée</th>
+          <th style="width:17%">Val. de référence</th>
+          <th style="width:11%">Unité</th>
+          <th style="width:16%">Observation</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each examens}}
+          {{#each this.lignes}}
             <tr>
-              <th style="width:15%">Prélèvement</th>
-              <th style="width:27%">Paramètre</th>
-              <th style="width:14%; text-align:right">Val. Trouvée</th>
-              <th style="width:17%">Val. de référence</th>
-              <th style="width:11%">Unité</th>
-              <th style="width:16%">Observation</th>
+              <td>{{this.code}}</td>
+              <td>{{this.parametre}}</td>
+              <td class="num">{{this.valeur}}</td>
+              <td>{{this.valeurReference}}</td>
+              <td>{{this.unite}}</td>
+              <td>{{this.observation}}</td>
             </tr>
-          </thead>
-          <tbody>
-            {{#each this.lignes}}
-              <tr>
-                <td>{{this.prelevement}}</td>
-                <td>{{this.parametre}}</td>
-                <td class="num">{{this.valeur}}</td>
-                <td>{{this.valeurReference}}</td>
-                <td>{{this.unite}}</td>
-                <td>{{this.observation}}</td>
-              </tr>
-            {{/each}}
-          </tbody>
-        </table>
-      {{/if}}
-
-      {{#if this.compteRendu}}
-        <div class="mq-section-text" style="margin-top:6px"><strong>Compte rendu :</strong><br/>{{this.compteRendu}}</div>
-      {{/if}}
-      {{#if this.conclusion}}
-        <div class="mq-section-text" style="margin-top:6px"><strong>Conclusion :</strong> {{this.conclusion}}</div>
-      {{/if}}
-      {{#if this.resultats}}
-        <div class="mq-section-text" style="margin-top:6px">{{this.resultats}}</div>
-      {{/if}}
-      {{#unless this.lignes.length}}
-        {{#unless this.compteRendu}}
-          {{#unless this.resultats}}
-            <div class="mq-section-text" style="color:var(--grey)">Résultats non saisis.</div>
+          {{/each}}
+          {{#unless this.lignes.length}}
+            <tr>
+              <td colspan="6" style="color:var(--grey)">
+                <strong>{{#if this.titre}}{{this.titre}}{{else}}{{this.nature}}{{this.type}}{{/if}}</strong> —
+                {{#if this.compteRendu}}{{this.compteRendu}}{{else}}{{#if this.resultats}}{{this.resultats}}{{else}}Résultats non saisis.{{/if}}{{/if}}
+              </td>
+            </tr>
           {{/unless}}
-        {{/unless}}
-      {{/unless}}
-    {{/each}}
+        {{/each}}
+      </tbody>
+    </table>
   {{else}}
     <div class="mq-section-text" style="color:var(--grey)">Aucun examen enregistré.</div>
   {{/if}}
+
+  {{#each examens}}
+    {{#if this.compteRendu}}<div class="mq-section-text" style="margin-top:6px"><strong>Compte rendu :</strong> {{this.compteRendu}}</div>{{/if}}
+    {{#if this.conclusion}}<div class="mq-section-text" style="margin-top:6px"><strong>Conclusion :</strong> {{this.conclusion}}</div>{{/if}}
+  {{/each}}
 
   <div class="mq-interpretation-title">Interprétation</div>
   <div class="mq-interpretation-box">{{#each examens}}{{#if this.interpretation}}{{this.interpretation}}

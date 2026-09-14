@@ -1,4 +1,6 @@
+import { StreamableFile } from '@nestjs/common';
 import { PrintRenderService } from './print-render.service';
+import { PrintRenderController } from './print-render.controller';
 
 describe('PrintRenderService (rendu HTML backend)', () => {
   const structure = {
@@ -42,8 +44,10 @@ describe('PrintRenderService (rendu HTML backend)', () => {
         id: 99,
         nature: 'Bilan sanguin',
         code: 'BIO',
+        titre: 'Bilan sanguin (BIO)',
         lignes: [
           {
+            code: 'A7',
             prelevement: 'Sérum',
             parametre: 'Créatinine',
             valeur: '7',
@@ -52,6 +56,7 @@ describe('PrintRenderService (rendu HTML backend)', () => {
             observation: 'Haut',
           },
           {
+            code: 'B2',
             prelevement: 'Urine',
             parametre: 'Acide urique',
             valeur: '380',
@@ -100,14 +105,19 @@ describe('PrintRenderService (rendu HTML backend)', () => {
     expect(html).toContain('CONS-42');
     expect(html).toContain('13/09/2026');
 
-    // Format du tableau de référence
-    expect(html).toContain('Prélèvement');
+    // Format du tableau de référence (1re colonne = Code)
+    expect(html).toContain('Code');
     expect(html).toContain('Val. Trouvée');
     expect(html).toContain('Val. de référence');
     expect(html).toContain('Observation');
-    expect(html).toContain('Sérum');
+    expect(html).toContain('A7');
     expect(html).toContain('Créatinine');
     expect(html).toContain('Haut');
+    // ✅ Pas de ligne de titre redondante : les paramètres s'empilent
+    //    directement, identifiés par la colonne Code.
+    expect(html).not.toContain('<tr class="mq-group-row"');
+    // Une seule table de résultats.
+    expect((html.match(/<table class="mq-table">/g) || []).length).toBe(1);
 
     // Interprétation + signature + pied de page
     expect(html).toMatch(/Interprétation/);
@@ -121,5 +131,41 @@ describe('PrintRenderService (rendu HTML backend)', () => {
     await expect(service.render('inconnu', '1', 1, {})).rejects.toThrow(
       /non supporté/i,
     );
+  });
+});
+
+describe('PrintRenderController (HTTP)', () => {
+  it('renvoie le HTML en StreamableFile (non enveloppé par l’intercepteur JSON)', async () => {
+    const renderService: any = {
+      render: jest.fn().mockResolvedValue('<!doctype html><p>ok</p>'),
+    };
+    const tokenService: any = {
+      requireToken: jest.fn().mockResolvedValue({ structureId: 'struct-1' }),
+    };
+    const printService: any = {
+      resolveUserId: jest.fn().mockResolvedValue(7),
+    };
+
+    const controller = new PrintRenderController(
+      renderService,
+      tokenService,
+      printService,
+    );
+
+    const result = await controller.renderWithId(
+      'facture',
+      '12',
+      'pt-token',
+      '1',
+    );
+
+    expect(result).toBeInstanceOf(StreamableFile);
+    expect(tokenService.requireToken).toHaveBeenCalledWith('pt-token');
+    expect(printService.resolveUserId).toHaveBeenCalledWith('struct-1');
+    expect(renderService.render).toHaveBeenCalledWith('facture', '12', 7, {
+      startDate: undefined,
+      endDate: undefined,
+      print: '1',
+    });
   });
 });

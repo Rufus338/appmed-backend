@@ -104,6 +104,20 @@ export class LigneFacture {
   @Column({ type: 'decimal', precision: 12, scale: 2 })
   montantTTC!: number;
 
+  /**
+   * ✅ Remise ventilée sur CETTE ligne (part de la remise de la facture).
+   * Le reste dû de la ligne = montantTTC − montantRemise − paiements,
+   * et la ligne n'est soldée que lorsque ce reste atteint 0.
+   */
+  @Column({
+    name: 'montant_remise',
+    type: 'decimal',
+    precision: 12,
+    scale: 2,
+    default: 0,
+  })
+  montantRemise!: number;
+
   @Column({ type: 'text', nullable: true })
   notes?: string;
 

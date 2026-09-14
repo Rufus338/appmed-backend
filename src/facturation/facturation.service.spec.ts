@@ -1174,6 +1174,116 @@ describe('FacturationService', () => {
       spy.mockRestore();
     });
 
+    it('une remise partielle NE clôture PAS la facture (le reste dû est conservé)', async () => {
+      const facture: any = {
+        id: 1,
+        userId: 1,
+        numeroFacture: 'F1',
+        statut: StatutFacture.BROUILLON,
+        montantTTC: 35000,
+        montantNet: 35000,
+        montantPaye: 0,
+        montantRestant: 35000,
+        montantRemise: 0,
+        remises: [],
+        compteFinancierId: null,
+        calculerMontants() {
+          const totalRemises = (this.remises || []).reduce(
+            (s: number, r: any) => s + Number(r.montant || 0),
+            0,
+          );
+          this.montantRemise = totalRemises;
+          this.montantNet = Math.max(0, this.montantTTC - this.montantRemise);
+          this.montantPaye = 0;
+          this.montantRestant = this.montantNet - this.montantPaye;
+        },
+      };
+      const manager = {
+        findOne: jest.fn().mockResolvedValue(facture),
+        find: jest.fn().mockResolvedValue([{ montant: 15000 }]),
+        create: jest.fn((_e: any, d: any) => d),
+        save: jest.fn((e: any) => Promise.resolve(e)),
+      };
+
+      const remise = await (service as any).executerRemiseFacture(
+        manager,
+        1,
+        { type: 'MONTANT_FIXE', valeur: 15000 },
+        1,
+        'mem-1',
+      );
+
+      expect(remise.montant).toBe(15000);
+      expect(facture.montantNet).toBe(20000);
+      expect(facture.montantRestant).toBe(20000);
+      // ⚠️ Doit rester en attente de paiement, PAS « payée ».
+      expect(facture.statut).not.toBe(StatutFacture.PAYEE);
+      // ⚠️ Régression : la facture DOIT être chargée avec ses lignes et
+      //    paiements, sinon calculerMontants() remet le TTC à 0.
+      const relations = manager.findOne.mock.calls[0]![1].relations as string[];
+      expect(relations).toEqual(
+        expect.arrayContaining(['remises', 'lignes', 'paiements']),
+      );
+    });
+
+    it('ventile la remise sur les lignes proportionnellement au TTC', async () => {
+      const lignes = [
+        { id: 1, montantTTC: 20000, montantRemise: 0 },
+        { id: 2, montantTTC: 10000, montantRemise: 0 },
+        { id: 3, montantTTC: 10000, montantRemise: 0 },
+      ];
+      const facture: any = {
+        id: 1,
+        userId: 1,
+        numeroFacture: 'F1',
+        statut: StatutFacture.BROUILLON,
+        montantTTC: 40000,
+        montantNet: 40000,
+        montantPaye: 0,
+        montantRestant: 40000,
+        montantRemise: 0,
+        remises: [],
+        lignes,
+        compteFinancierId: null,
+        calculerMontants() {
+          const totalRemises = (this.remises || []).reduce(
+            (s: number, r: any) => s + Number(r.montant || 0),
+            0,
+          );
+          this.montantRemise = totalRemises;
+          this.montantNet = Math.max(0, this.montantTTC - this.montantRemise);
+          this.montantPaye = 0;
+          this.montantRestant = this.montantNet;
+        },
+      };
+      const manager = {
+        findOne: jest.fn().mockResolvedValue(facture),
+        find: jest.fn().mockResolvedValue([]),
+        create: jest.fn((_e: any, d: any) => d),
+        save: jest.fn((e: any) => Promise.resolve(e)),
+      };
+
+      await (service as any).executerRemiseFacture(
+        manager,
+        1,
+        { type: 'MONTANT_FIXE', valeur: 12000 },
+        1,
+        'mem-1',
+      );
+
+      // Remise 12 000 ventilée proportionnellement au TTC : 6 000 / 3 000 / 3 000.
+      expect(lignes[0]!.montantRemise).toBe(6000);
+      expect(lignes[1]!.montantRemise).toBe(3000);
+      expect(lignes[2]!.montantRemise).toBe(3000);
+      // Somme ventilée = remise, et reste dû de chaque ligne = TTC − remise.
+      expect(
+        lignes.reduce((s, l) => s + l.montantRemise, 0),
+      ).toBe(12000);
+      expect(20000 - lignes[0]!.montantRemise).toBe(14000);
+      expect(10000 - lignes[1]!.montantRemise).toBe(7000);
+      expect(10000 - lignes[2]!.montantRemise).toBe(7000);
+    });
+
     it('autorise une remise sur facture partiellement payée dans la limite du reste', async () => {
       const facture = {
         id: 1,

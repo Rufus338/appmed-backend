@@ -94,15 +94,36 @@ export class PrintRenderService {
       }
       case 'labo':
       case 'examens': {
-        const data = await this.printService.getExamensData(
-          parseInt(id, 10),
-          userId,
-        );
+        // `id` peut être : un examen, une consultation, ou une liste
+        // d'examens séparés par des virgules (bon multi-examens).
+        const data = id.includes(',')
+          ? await this.printService.getExamensParIds(
+              id.split(',').map((v) => parseInt(v, 10)),
+              userId,
+            )
+          : await this.printService.getExamensData(parseInt(id, 10), userId);
         return {
           data,
           docTitle: "Résultats d'examen",
           docMeta: [
             data.documentNumero ? `N° ${data.documentNumero}` : '',
+            data.documentDate ? `Édité le ${data.documentDate}` : '',
+          ].filter(Boolean),
+        };
+      }
+      case 'factures-patient': {
+        const data = await this.printService.getFacturesPatientData(
+          parseInt(id, 10),
+          userId,
+        );
+        const patientNom = data.patient
+          ? `${data.patient.firstName || ''} ${data.patient.lastName || ''}`.trim()
+          : '';
+        return {
+          data,
+          docTitle: 'Factures du patient',
+          docMeta: [
+            patientNom,
             data.documentDate ? `Édité le ${data.documentDate}` : '',
           ].filter(Boolean),
         };
@@ -192,6 +213,8 @@ export class PrintRenderService {
       docTitle,
       docMeta,
       documentNumero: data.documentNumero,
+      // `?print=1` → la page déclenche window.print() à l'ouverture (web).
+      autoPrint: query.print === '1' || query.print === 'true',
       appVersion: data.appVersion || process.env.APP_VERSION || '2.4.1',
     };
 

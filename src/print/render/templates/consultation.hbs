@@ -29,17 +29,18 @@
   <div class="mq-section-title">Signes vitaux</div>
   <table class="mq-table">
     <thead>
-      <tr><th>TA</th><th>Pouls</th><th>FR</th><th>Temp.</th><th>SpO₂</th><th>Poids</th><th>Taille</th></tr>
+      <tr><th>TA</th><th>Pouls</th><th>FR</th><th>Temp.</th><th>SpO₂</th><th>Glycémie</th><th>Poids</th><th>Taille</th></tr>
     </thead>
     <tbody>
       <tr>
-        <td>{{signesVitaux.tensionArterielle}}</td>
-        <td>{{signesVitaux.frequenceCardiaque}}</td>
-        <td>{{signesVitaux.frequenceRespiratoire}}</td>
-        <td>{{signesVitaux.temperature}}</td>
-        <td>{{signesVitaux.saturationOxygene}}</td>
-        <td>{{signesVitaux.poids}}</td>
-        <td>{{signesVitaux.taille}}</td>
+        <td>{{signesVitauxFormates.tensionArterielle}}</td>
+        <td>{{signesVitauxFormates.frequenceCardiaque}}</td>
+        <td>{{signesVitauxFormates.frequenceRespiratoire}}</td>
+        <td>{{signesVitauxFormates.temperature}}</td>
+        <td>{{signesVitauxFormates.saturationOxygene}}</td>
+        <td>{{signesVitauxFormates.glycemie}}</td>
+        <td>{{signesVitauxFormates.poids}}</td>
+        <td>{{signesVitauxFormates.taille}}</td>
       </tr>
     </tbody>
   </table>
@@ -48,9 +49,112 @@
   {{#if histoireMaladie}}<div class="mq-section-title">Histoire de la maladie</div><div class="mq-section-text">{{histoireMaladie}}</div>{{/if}}
   {{#if antecedents}}<div class="mq-section-title">Antécédents</div><div class="mq-section-text">{{antecedents}}</div>{{/if}}
   {{#if etatGeneral}}<div class="mq-section-title">État général</div><div class="mq-section-text">{{etatGeneral}}</div>{{/if}}
-  {{#if hypotheseDiagnostique}}<div class="mq-section-title">Hypothèse diagnostique</div><div class="mq-section-text">{{hypotheseDiagnostique}}</div>{{/if}}
+
+  {{#if examenClinique.length}}
+    <div class="mq-section-title">Examen clinique</div>
+    <table class="mq-table">
+      <tbody>
+        {{#each examenClinique}}
+          <tr><td style="width:32%"><strong>{{this.label}}</strong></td><td>{{this.valeur}}</td></tr>
+        {{/each}}
+      </tbody>
+    </table>
+  {{/if}}
+
+  {{#if scoresCliniques.length}}
+    <div class="mq-section-title">Scores cliniques</div>
+    <table class="mq-table">
+      <tbody>
+        {{#each scoresCliniques}}
+          <tr><td style="width:40%"><strong>{{this.label}}</strong></td><td>{{this.valeur}}</td></tr>
+        {{/each}}
+      </tbody>
+    </table>
+  {{/if}}
+
+  {{#if examenNeurologique.length}}
+    <div class="mq-section-title">Examen neurologique</div>
+    <table class="mq-table">
+      <tbody>
+        {{#each examenNeurologique}}
+          <tr><td style="width:40%"><strong>{{this.label}}</strong></td><td>{{this.valeur}}</td></tr>
+        {{/each}}
+      </tbody>
+    </table>
+  {{/if}}
+
+  {{#if examenPsychiatrique.length}}
+    <div class="mq-section-title">Examen psychiatrique</div>
+    <table class="mq-table">
+      <tbody>
+        {{#each examenPsychiatrique}}
+          <tr><td style="width:40%"><strong>{{this.label}}</strong></td><td>{{this.valeur}}</td></tr>
+        {{/each}}
+      </tbody>
+    </table>
+  {{/if}}
+
+  {{#if hypotheseDiagnostique}}<div class="mq-section-title">Diagnostic</div><div class="mq-section-text">{{hypotheseDiagnostique}}</div>{{/if}}
   {{#if priseEnCharge}}<div class="mq-section-title">Prise en charge</div><div class="mq-section-text">{{priseEnCharge}}</div>{{/if}}
   {{#if suiviConsultation}}<div class="mq-section-title">Suivi / Recommandations</div><div class="mq-section-text">{{suiviConsultation}}</div>{{/if}}
+
+  {{#if ordonnances.length}}
+    <div class="mq-section-title">Ordonnance(s) attachée(s)</div>
+    {{#each ordonnances}}
+      <div class="mq-cat-title">Ordonnance #{{this.id}}{{#if this.date}} — {{this.date}}{{/if}}</div>
+      <table class="mq-table">
+        <thead>
+          <tr>
+            <th style="width:30%">Médicament</th>
+            <th style="width:16%">Forme</th>
+            <th style="width:16%">Dosage</th>
+            <th style="width:16%">Fréquence</th>
+            <th style="width:12%">Durée</th>
+            <th style="width:10%; text-align:right">Qté</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{#each this.medicaments}}
+            <tr>
+              <td>{{this.nom}}{{#if this.dci}}<div class="mq-hospital-sub">{{this.dci}}</div>{{/if}}</td>
+              <td>{{this.forme}}</td>
+              <td>{{this.dosage}}</td>
+              <td>{{this.frequence}}</td>
+              <td>{{this.duree}}</td>
+              <td class="num">{{this.quantite}}</td>
+            </tr>
+          {{/each}}
+        </tbody>
+      </table>
+      {{#if this.remarques}}<div class="mq-section-text"><strong>Remarques :</strong> {{this.remarques}}</div>{{/if}}
+    {{/each}}
+  {{/if}}
+
+  {{#if examensDemandes.length}}
+    <div class="mq-section-title">Examens demandés</div>
+    <table class="mq-table">
+      <thead>
+        <tr>
+          <th style="width:34%">Nature</th>
+          <th style="width:22%">Type</th>
+          <th style="width:14%">Code</th>
+          <th style="width:15%">Statut</th>
+          <th style="width:15%">Prescrit le</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each examensDemandes}}
+          <tr>
+            <td>{{this.nature}}</td>
+            <td>{{this.type}}</td>
+            <td>{{this.code}}</td>
+            <td>{{this.status}}</td>
+            <td>{{this.datePrescription}}</td>
+          </tr>
+        {{/each}}
+      </tbody>
+    </table>
+  {{/if}}
 
   <div class="mq-validation">
     <div class="mq-signature-caption">Compte rendu généré électroniquement</div>

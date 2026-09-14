@@ -1818,7 +1818,12 @@ export class FacturationService {
         const dejaPayeLigne = (facture.paiements || [])
           .filter((p) => p.statut === StatutPaiement.VALIDE && p.ligneFactureId === ligne.id)
           .reduce((s, p) => s + Number(p.montant || 0), 0);
-        const restantLigne = Math.max(0, Number(ligne.montantTTC || 0) - dejaPayeLigne);
+        // ✅ Reste de ligne = TTC − remise ventilée − paiements ciblés.
+        const netLigne = Math.max(
+          0,
+          Number(ligne.montantTTC || 0) - Number(ligne.montantRemise || 0),
+        );
+        const restantLigne = Math.max(0, netLigne - dejaPayeLigne);
         if (restantLigne <= 0) {
           throw new BadRequestException('Cette ligne de facture est deja entierement reglee');
         }
@@ -2099,7 +2104,11 @@ export class FacturationService {
 
     const restants = new Map<number, number>();
     for (const ligne of facture.lignes || []) {
-      const montantLigne = Number(ligne.montantTTC || 0);
+      // ✅ Net de ligne = TTC − remise ventilée sur la ligne.
+      const montantLigne = Math.max(
+        0,
+        Number(ligne.montantTTC || 0) - Number(ligne.montantRemise || 0),
+      );
       let dejaPaye = paiementsParLigne.get(ligne.id) || 0;
       if (restePaiementGlobal > 0 && montantLigne > 0) {
         const aPrendre = Math.min(
@@ -2112,6 +2121,58 @@ export class FacturationService {
       restants.set(ligne.id, Math.max(0, montantLigne - dejaPaye));
     }
     return restants;
+  }
+
+  /**
+   * ✅ Ventile une remise (au niveau facture) sur les lignes de la facture,
+   * proportionnellement au TTC restant de chaque ligne, et persiste la part
+   * par ligne (`ligne.montantRemise`). Chaque ligne garde ainsi son propre
+   * reste dû : elle n'est soldée que lorsqu'il atteint 0.
+   */
+  private async ventilerRemiseSurLignes(
+    manager: EntityManager,
+    facture: Facture,
+    montant: number,
+  ): Promise<void> {
+    const lignes = (facture.lignes || []) as LigneFacture[];
+    if (!lignes.length || montant <= 0) return;
+
+    const bases = lignes.map((l) =>
+      Math.max(0, Number(l.montantTTC || 0) - Number(l.montantRemise || 0)),
+    );
+    const totalBase = bases.reduce((a, b) => a + b, 0);
+    if (totalBase <= 0) return;
+
+    const cible = Math.min(montant, totalBase);
+    const allocs = bases.map(
+      (b) => Math.round(((cible * b) / totalBase) * 100) / 100,
+    );
+    let delta =
+      Math.round(
+        (cible - allocs.reduce((a, b) => a + b, 0)) * 100,
+      ) / 100;
+
+    // Reporter le reliquat d'arrondi sur les lignes ayant encore de la marge.
+    const ordre = lignes
+      .map((_, i) => i)
+      .sort((a, b) => bases[b]! - bases[a]!);
+    for (const i of ordre) {
+      if (Math.abs(delta) < 0.005) break;
+      const marge = bases[i]! - allocs[i]!;
+      const ajust =
+        delta > 0 ? Math.min(marge, delta) : Math.max(-allocs[i]!, delta);
+      allocs[i] = Math.round((allocs[i]! + ajust) * 100) / 100;
+      delta = Math.round((delta - ajust) * 100) / 100;
+    }
+
+    for (let i = 0; i < lignes.length; i += 1) {
+      if (allocs[i]! <= 0) continue;
+      lignes[i]!.montantRemise =
+        Math.round(
+          (Number(lignes[i]!.montantRemise || 0) + allocs[i]!) * 100,
+        ) / 100;
+    }
+    await manager.save(lignes);
   }
 
   /**
@@ -2315,7 +2376,9 @@ export class FacturationService {
   ): Promise<Remise> {
     const facture = await manager.findOne(Facture, {
       where: { id: factureId, userId },
-      relations: ['remises'],
+      // ✅ CRITIQUE : charger `lignes` (sinon calculerMontants() remet le TTC
+      //    à 0 → net 0 → reste 0 → la facture serait marquée « payée » à tort).
+      relations: ['remises', 'lignes', 'paiements', 'assurance'],
     });
 
     if (!facture) {
@@ -2389,6 +2452,10 @@ export class FacturationService {
       });
 
       const savedRemise = await manager.save(remise);
+
+      // ✅ Ventiler la remise sur les lignes (persistée par ligne) : chaque
+      //    ligne voit son reste dû diminuer et ne sera soldée qu'au paiement.
+      await this.ventilerRemiseSurLignes(manager, facture, montant);
 
       // Recalculer les montants
       facture.remises = await manager.find(Remise, {
