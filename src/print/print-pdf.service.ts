@@ -66,10 +66,24 @@ export class PrintPdfService {
    *  - 'frontend' : ancien comportement (page React /print).
    */
   private getRenderMode(): 'server' | 'frontend' {
-    return (process.env.PRINT_RENDER_MODE || 'server').toLowerCase() ===
-      'frontend'
-      ? 'frontend'
-      : 'server';
+    const configured = (process.env.PRINT_RENDER_MODE || 'server').toLowerCase();
+    if (configured !== 'frontend') return 'server';
+
+    // Mode frontend demandé : il exige une URL frontend RÉELLEMENT exploitable.
+    // Sinon (variable oubliée / URL non définie → localhost), on bascule
+    // automatiquement en mode server pour éviter un 503 ERR_CONNECTION_REFUSED.
+    const frontendUrl =
+      process.env.FRONTEND_INTERNAL_URL || process.env.FRONTEND_URL || '';
+    const unreachable =
+      !frontendUrl || /localhost|127\.0\.0\.1/i.test(frontendUrl);
+    if (unreachable && process.env.NODE_ENV === 'production') {
+      this.logger.warn(
+        'PRINT_RENDER_MODE=frontend mais aucune FRONTEND_URL exploitable en production ' +
+          `(valeur: "${frontendUrl || 'non définie'}") → bascule automatique en mode server.`,
+      );
+      return 'server';
+    }
+    return 'frontend';
   }
 
   /** URL interne du backend (loopback) pour le rendu serveur. */
