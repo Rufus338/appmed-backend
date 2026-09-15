@@ -20,6 +20,9 @@ import { Consultation } from '../consultation/consultation.entity';
 import { Hospitalization } from '../hospitalization/hospitalization.entity';
 import { Patient } from '../patient/patient.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { TreatmentProtocol } from '../protocols/entities/treatment-protocol.entity';
+import { AuditService } from '../audit/audit.service';
+import { AuditAction, AuditResourceType } from '../audit/audit.entity';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { Cache } from 'cache-manager';
 import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
@@ -48,6 +51,9 @@ export class OrdonnanceService {
     private readonly membershipRepo: Repository<StaffMembership>,
     @InjectRepository(Hospitalization)
     private readonly hospitalizationRepo: Repository<Hospitalization>,
+    @InjectRepository(TreatmentProtocol)
+    private readonly protocolRepo: Repository<TreatmentProtocol>,
+    private readonly auditService: AuditService,
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
     private readonly cursorPaginationService: CursorPaginationService,
     private readonly dashboardCacheService: DashboardCacheService,
@@ -556,10 +562,25 @@ export class OrdonnanceService {
       );
     }
 
-    const { consultationId, hospitalizationId, ...rest } = createDto as any;
+    const {
+      consultationId,
+      hospitalizationId,
+      protocolId,
+      protocolVersion,
+      protocolSnapshot,
+      ...rest
+    } = createDto as any;
+
+    const protocolFields = await this.resoudreProtocoleApplique(
+      protocolId,
+      userId,
+      protocolVersion,
+      protocolSnapshot,
+    );
 
     const ordonnance = this.ordonnanceRepo.create({
       ...rest,
+      ...protocolFields,
       hospitalizationFollowUp: followUp,
       hospitalizationFollowUpId: followUpId,
       hospitalization: followUp.hospitalization,
@@ -572,6 +593,16 @@ export class OrdonnanceService {
     const saved = (await this.ordonnanceRepo.save(
       ordonnance,
     )) as unknown as Ordonnance;
+
+    if (protocolFields.protocolId) {
+      await this.auditerApplicationProtocole(
+        saved.id,
+        protocolFields,
+        userId,
+        membership.id,
+        { hospitalizationFollowUpId: followUpId },
+      );
+    }
     const reloaded = await this.ordonnanceRepo.findOne({
       where: { id: saved.id },
       relations: [
@@ -605,7 +636,22 @@ export class OrdonnanceService {
     membership: StaffMembership,
     userId: number,
   ): Promise<OrdonnanceResponseDto> {
-    const { consultationId, patientId: dtoPatientId, hospitalizationId, ...rest } = createDto as any;
+    const {
+      consultationId,
+      patientId: dtoPatientId,
+      hospitalizationId,
+      protocolId,
+      protocolVersion,
+      protocolSnapshot,
+      ...rest
+    } = createDto as any;
+
+    const protocolFields = await this.resoudreProtocoleApplique(
+      protocolId,
+      userId,
+      protocolVersion,
+      protocolSnapshot,
+    );
 
     let resolvedPatientId = dtoPatientId || undefined;
 
@@ -630,6 +676,7 @@ export class OrdonnanceService {
 
     const ordonnance = this.ordonnanceRepo.create({
       ...rest,
+      ...protocolFields,
       consultation: consultationId ? ({ id: consultationId } as any) : undefined,
       hospitalization: hospitalizationId ? ({ id: hospitalizationId } as any) : undefined,
       patient: resolvedPatientId ? ({ id: resolvedPatientId } as any) : undefined,
@@ -638,6 +685,16 @@ export class OrdonnanceService {
     } as any);
 
     const saved = (await this.ordonnanceRepo.save(ordonnance)) as unknown as Ordonnance;
+
+    if (protocolFields.protocolId) {
+      await this.auditerApplicationProtocole(
+        saved.id,
+        protocolFields,
+        userId,
+        membership.id,
+        { consultationId, hospitalizationId },
+      );
+    }
     const reloaded = await this.ordonnanceRepo.findOne({
       where: { id: saved.id },
       relations: [
@@ -721,8 +778,44 @@ export class OrdonnanceService {
 
     // ✅ La vérification tenant est déjà faite ci-dessus (belongsToTenant)
     // Le guard vérifie les permissions de rôle, donc on peut procéder à la mise à jour
-    Object.assign(ordonnance, updateDto);
+    const {
+      protocolId: dtoProtocolId,
+      protocolVersion: dtoProtocolVersion,
+      protocolSnapshot: dtoProtocolSnapshot,
+      ...updateRest
+    } = updateDto as any;
+
+    Object.assign(ordonnance, updateRest);
+
+    if (dtoProtocolId) {
+      const protocolFields = await this.resoudreProtocoleApplique(
+        dtoProtocolId,
+        userId,
+        dtoProtocolVersion,
+        dtoProtocolSnapshot,
+      );
+      Object.assign(ordonnance, protocolFields);
+    }
+
     const updated = await this.ordonnanceRepo.save(ordonnance);
+
+    if (dtoProtocolId) {
+      await this.auditerApplicationProtocole(
+        updated.id,
+        {
+          protocolId: updated.protocolId,
+          protocolVersion: updated.protocolVersion,
+          protocolSnapshot: updated.protocolSnapshot,
+        },
+        userId,
+        membership.id,
+        {
+          consultationId: ordonnance.consultationId,
+          hospitalizationId: ordonnance.hospitalizationId,
+          hospitalizationFollowUpId: ordonnance.hospitalizationFollowUpId,
+        },
+      );
+    }
 
     // ✅ Invalider cache après modification
     await this.bumpUserCacheVersion(userId);
@@ -1022,6 +1115,108 @@ export class OrdonnanceService {
       structureName,
       statutDispensation,
     };
+  }
+
+  /**
+   * 🔐 Valide le protocole appliqué, fige la version ET reconstruit le snapshot
+   * côté serveur. Le client ne peut falsifier ni la version ni le contenu.
+   * ⚠️ N'affecte pas les ordonnances sans protocole (comportement inchangé).
+   */
+  private async resoudreProtocoleApplique(
+    protocolId?: number | null,
+    userId?: number,
+    _protocolVersion?: number,
+    _protocolSnapshot?: Record<string, any> | null,
+  ): Promise<{
+    protocolId: number | null;
+    protocolVersion: number | null;
+    protocolSnapshot: Record<string, any> | null;
+  }> {
+    if (!protocolId) {
+      return { protocolId: null, protocolVersion: null, protocolSnapshot: null };
+    }
+
+    const protocol = await this.protocolRepo.findOne({
+      where: { id: protocolId },
+      relations: ['items'],
+    });
+    const accessible =
+      protocol && (protocol.userId == null || protocol.userId === userId);
+
+    if (!accessible) {
+      throw new ForbiddenException(
+        'Protocole introuvable ou inaccessible pour votre structure',
+      );
+    }
+
+    const items = [...(protocol!.items ?? [])].sort(
+      (a, b) => (a.ordre ?? 0) - (b.ordre ?? 0),
+    );
+
+    const snapshot = {
+      protocolId: protocol!.id,
+      protocolVersion: protocol!.version,
+      code: protocol!.code ?? null,
+      nom: protocol!.nom,
+      indication: protocol!.indication ?? null,
+      categorie: protocol!.categorie ?? null,
+      capturedAt: new Date().toISOString(),
+      items: items.map((item, index) => ({
+        ordre: item.ordre ?? index,
+        medicamentId: item.medicamentId ?? null,
+        nom: item.nomMedicamentSnapshot,
+        forme: item.forme ?? null,
+        dose: item.dose ?? null,
+        doseUnite: item.doseUnite ?? null,
+        voieAdministration: item.voieAdministration ?? null,
+        frequence: item.frequence ?? null,
+        duree: item.duree ?? null,
+        dureeUnite: item.dureeUnite ?? null,
+        quantite: item.quantite ?? null,
+        instructions: item.instructions ?? null,
+      })),
+    } as Record<string, any>;
+
+    return {
+      protocolId: protocol!.id,
+      protocolVersion: protocol!.version,
+      protocolSnapshot: snapshot,
+    };
+  }
+
+  /** 📝 Trace l'application d'un protocole (qui, quand, quelle version, quelle ordonnance). */
+  private async auditerApplicationProtocole(
+    ordonnanceId: number,
+    protocolFields: {
+      protocolId?: number | null;
+      protocolVersion?: number | null;
+      protocolSnapshot?: Record<string, any> | null;
+    },
+    userId: number,
+    membershipId: string,
+    context: {
+      consultationId?: number | null;
+      hospitalizationId?: number | null;
+      hospitalizationFollowUpId?: number | null;
+    },
+  ): Promise<void> {
+    await this.auditService.logAsync({
+      userId,
+      membershipId,
+      action: AuditAction.APPLY_PROTOCOL,
+      resourceType: AuditResourceType.ORDONNANCE,
+      resourceId: ordonnanceId,
+      endpoint: '/api/ordonnances',
+      httpMethod: 'POST',
+      metadata: {
+        protocolId: protocolFields.protocolId ?? null,
+        protocolVersion: protocolFields.protocolVersion ?? null,
+        consultationId: context.consultationId ?? null,
+        hospitalizationId: context.hospitalizationId ?? null,
+        hospitalizationFollowUpId: context.hospitalizationFollowUpId ?? null,
+      },
+      success: true,
+    });
   }
 
   private async getUserCacheVersion(userId: number): Promise<number> {

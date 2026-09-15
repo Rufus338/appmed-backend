@@ -555,10 +555,11 @@ export const PATIENT_TRANSFER_ROLES = [
 // 📋 CONSULTATIONS & ORDONNANCES
 // ============================================
 
-export const CONSULTATION_CREATE_ROLES = [
-  ...SENIOR_MEDICAL_ROLES,
-  ...SENIOR_NURSING_ROLES,
-];
+// ⚠️ Set : SENIOR_MEDICAL_ROLES et SENIOR_NURSING_ROLES contiennent tous deux
+// SUPER_ADMIN — on déduplique pour garder des groupes propres (test d'hygiène).
+export const CONSULTATION_CREATE_ROLES = Array.from(
+  new Set([...SENIOR_MEDICAL_ROLES, ...SENIOR_NURSING_ROLES]),
+);
 
 /**
  * Rôles autorisés à LIRE les consultations.
@@ -566,10 +567,9 @@ export const CONSULTATION_CREATE_ROLES = [
  */
 export const CONSULTATION_READ_ROLES = CLINICAL_READ_ROLES;
 
-export const CONSULTATION_UPDATE_ROLES = [
-  ...SENIOR_MEDICAL_ROLES,
-  ...SENIOR_NURSING_ROLES,
-];
+export const CONSULTATION_UPDATE_ROLES = Array.from(
+  new Set([...SENIOR_MEDICAL_ROLES, ...SENIOR_NURSING_ROLES]),
+);
 
 /**
  * Rôles autorisés à VALIDER une consultation.
@@ -623,6 +623,72 @@ export const PRESCRIPTION_UPDATE_ROLES = PRESCRIPTION_CREATE_ROLES;
  * ✅ Réservé à : médecin directeur uniquement.
  */
 export const PRESCRIPTION_DELETE_ROLES = CLINICAL_DELETE_ROLES;
+
+// ============================================
+// 📋 CATALOGUE DES PLAINTES / SYMPTÔMES
+// ============================================
+
+/**
+ * Consultation du catalogue des plaintes (aide à la saisie clinique).
+ * ✅ Tous les rôles cliniques (médecins, infirmiers, etc.).
+ */
+export const COMPLAINT_CATALOG_READ_ROLES = CLINICAL_READ_ROLES;
+
+/**
+ * Création / modification du catalogue des plaintes d'une structure.
+ * ❌ Distinct de la lecture : consulter ne donne pas le droit de modifier.
+ */
+export const COMPLAINT_CATALOG_MANAGE_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.INFIRMIER_CHEF,
+];
+
+/** Désactivation d'une entrée de catalogue. Réservé à la direction/admin. */
+export const COMPLAINT_CATALOG_DELETE_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+];
+
+// ============================================
+// 💊 PROTOCOLES THÉRAPEUTIQUES
+// ============================================
+
+/**
+ * Consultation des protocoles thérapeutiques.
+ * ✅ Tous les rôles cliniques.
+ */
+export const TREATMENT_PROTOCOL_READ_ROLES = CLINICAL_READ_ROLES;
+
+/**
+ * Création / modification d'un protocole.
+ * ❌ Un lecteur n'est pas automatiquement gestionnaire.
+ */
+export const TREATMENT_PROTOCOL_MANAGE_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.ADMIN_PHARMACIE,
+];
+
+/** Désactivation / suppression logique d'un protocole. */
+export const TREATMENT_PROTOCOL_DELETE_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+];
+
+/**
+ * Application d'un protocole à une ordonnance (préremplissage).
+ * ✅ Strictement aligné sur le droit de prescrire existant.
+ */
+export const TREATMENT_PROTOCOL_APPLY_ROLES = PRESCRIPTION_CREATE_ROLES;
 
 // ============================================
 // 🔬 EXAMENS & ACTES

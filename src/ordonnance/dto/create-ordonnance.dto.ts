@@ -3,6 +3,7 @@ import {
   IsNotEmpty,
   ValidateNested,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
 } from 'class-validator';
@@ -38,4 +39,19 @@ export class CreateOrdonnanceDto {
   @IsOptional()
   @IsString()
   sourceExterne?: string;
+
+  // ========================================
+  // Protocole thérapeutique appliqué (préremplissage)
+  // ========================================
+  @IsOptional()
+  @IsNumber()
+  protocolId?: number;
+
+  @IsOptional()
+  @IsNumber()
+  protocolVersion?: number;
+
+  @IsOptional()
+  @IsObject()
+  protocolSnapshot?: Record<string, any>;
 }

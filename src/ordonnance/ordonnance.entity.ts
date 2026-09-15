@@ -45,6 +45,24 @@ export class Ordonnance {
   remarques?: string;
 
   // ========================================
+  // SECTION PROTOCOLE THÉRAPEUTIQUE (snapshot historique)
+  // ========================================
+  /** Protocole appliqué (préremplissage) — null si saisie manuelle. */
+  @Column({ type: 'int', nullable: true, name: 'protocol_id' })
+  protocolId?: number | null;
+
+  /** Version du protocole au moment de l'application. */
+  @Column({ type: 'int', nullable: true, name: 'protocol_version' })
+  protocolVersion?: number | null;
+
+  /**
+   * Snapshot des valeurs appliquées : garantit que l'ordonnance reste
+   * historiquement stable même si le protocole est modifié ensuite.
+   */
+  @Column({ type: 'jsonb', nullable: true, name: 'protocol_snapshot' })
+  protocolSnapshot?: Record<string, any> | null;
+
+  // ========================================
   // SECTION ASSOCIATIONS
   // ========================================
 

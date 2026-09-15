@@ -47,6 +47,8 @@ import { PharmacieModule } from './pharmacie/pharmacie.module';
 import { FacturationModule } from './facturation/facturation.module';
 import { PrintModule } from './print/print.module';
 import { ClinicalContextModule } from './clinical-context/clinical-context.module';
+import { CataloguePlainteModule } from './catalogue-plainte/catalogue-plainte.module';
+import { TreatmentProtocolModule } from './protocols/treatment-protocol.module';
 
 // Modules support et utilitaires
 import { IAModule } from './ia/ia.module';
@@ -468,6 +470,8 @@ try {
     ActeChirurgicalModule,
     HospitalizationModule,
     ClinicalContextModule,
+    CataloguePlainteModule, // ✅ Catalogue des plaintes / symptômes
+    TreatmentProtocolModule, // ✅ Protocoles thérapeutiques
     NurseModule,
     WaitingQueueModule,
     DepartmentModule,

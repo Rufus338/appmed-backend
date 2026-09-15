@@ -24,7 +24,7 @@ import { Paiement } from '../facturation/paiement.entity';
 import { Remise } from '../facturation/remise.entity';
 import { Tarif, TypeTarif } from '../facturation/tarif.entity';
 import { Caution, MouvementCaution } from '../facturation/caution.entity';
-import { Assurance } from '../facturation/assurance.entity';
+import { Assurance, PriseEnCharge } from '../facturation/assurance.entity';
 import { Department } from '../department/department.entity';
 import { Dispensation } from '../pharmacie/dispensation.entity';
 import { Consultation } from '../consultation/consultation.entity';
@@ -94,6 +94,13 @@ describe('Workflow Consultation → Facturation automatique', () => {
           provide: getRepositoryToken(Assurance),
           useValue: {
             findOne: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(PriseEnCharge),
+          useValue: {
+            findOne: jest.fn(),
+            find: jest.fn(),
           },
         },
         {

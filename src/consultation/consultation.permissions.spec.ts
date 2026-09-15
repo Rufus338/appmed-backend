@@ -20,6 +20,7 @@ import { ConsultationService } from './consultation.service';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
 import { AccessDecisionService } from '../security/access-decision.service';
 import { BreakGlassService } from '../security/break-glass.service';
+import { QuotaService } from '../quota/services/quota.service';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { Identity } from '../auth/entities/identity.entity';
 import {
@@ -66,6 +67,7 @@ describe('🔐 ConsultationController — Tests de permissions', () => {
         { provide: 'StaffMembershipRepository', useValue: { findByIdentityId: jest.fn() } },
         { provide: AccessDecisionService, useValue: { canPerform: jest.fn() } },
         { provide: BreakGlassService, useValue: { canBreakGlass: jest.fn() } },
+        { provide: QuotaService, useValue: { checkQuota: jest.fn().mockResolvedValue(undefined) } },
       ],
     }).compile();
 

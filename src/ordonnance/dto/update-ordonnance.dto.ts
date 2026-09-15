@@ -1,4 +1,11 @@
-import { IsOptional, IsString, IsArray, ValidateNested } from 'class-validator';
+import {
+  IsOptional,
+  IsString,
+  IsArray,
+  IsNumber,
+  IsObject,
+  ValidateNested,
+} from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { MedicamentDto } from './medicament.dto';
@@ -21,4 +28,19 @@ export class UpdateOrdonnanceDto {
   @IsOptional()
   @IsString()
   remarques?: string;
+
+  @ApiPropertyOptional({ description: 'Protocole appliqué (préremplissage)' })
+  @IsOptional()
+  @IsNumber()
+  protocolId?: number;
+
+  @ApiPropertyOptional({ description: 'Version du protocole appliqué' })
+  @IsOptional()
+  @IsNumber()
+  protocolVersion?: number;
+
+  @ApiPropertyOptional({ description: 'Snapshot des valeurs appliquées' })
+  @IsOptional()
+  @IsObject()
+  protocolSnapshot?: Record<string, any>;
 }

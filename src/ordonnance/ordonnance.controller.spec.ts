@@ -20,6 +20,7 @@ import { AccessDecisionService } from '../security/access-decision.service';
 import { BreakGlassService } from '../security/break-glass.service';
 import { User } from '../user/user.entity';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 
 describe('OrdonnanceController', () => {
   let controller: OrdonnanceController;
@@ -186,6 +187,10 @@ describe('OrdonnanceController', () => {
             getMigrationStats: jest.fn(),
           },
         },
+        {
+          provide: EventEmitter2,
+          useValue: { emit: jest.fn() },
+        },
       ],
     }).compile();
 
@@ -270,6 +275,7 @@ describe('OrdonnanceController', () => {
       expect(service.getOrdonnancesByConsultationId).toHaveBeenCalledWith(
         consultationId,
         1,
+        expect.anything(),
       ); // userId = 1
       expect(result).toEqual({
         message: 'Ordonnances trouvées',
@@ -378,6 +384,7 @@ describe('OrdonnanceController', () => {
       expect(service.exportCsvByConsultation).toHaveBeenCalledWith(
         consultationId,
         1,
+        expect.anything(),
       );
       expect(stream).toBeDefined();
     });

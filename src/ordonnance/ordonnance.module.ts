@@ -18,6 +18,8 @@ import { DashboardModule } from '../dashboard/dashboard.module';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
+import { TreatmentProtocol } from '../protocols/entities/treatment-protocol.entity';
+import { AuditModule } from '../audit/audit.module';
 
 @Module({
   imports: [
@@ -30,7 +32,9 @@ import { LegacyCompatibilityService } from '../staff/services/legacy-compatibili
       User,
       Identity,
       StaffMembership,
+      TreatmentProtocol,
     ]),
+    AuditModule, // ✅ Audit de l'application d'un protocole
     forwardRef(() => StaffModule), // Injection de StaffGuard (avec JwtService)
     forwardRef(() => SecurityModule), // ✅ Pour AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
     PaginationModule, // ✅ Pagination cursor-based

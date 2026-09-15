@@ -40,6 +40,10 @@ export enum AuditAction {
   // ✅ Validation manuelle des structures (Phase 4)
   APPROVE_STRUCTURE = 'APPROVE_STRUCTURE',
   REJECT_STRUCTURE = 'REJECT_STRUCTURE',
+
+  // ✅ Catalogues cliniques & protocoles thérapeutiques
+  DEACTIVATE = 'DEACTIVATE',
+  APPLY_PROTOCOL = 'APPLY_PROTOCOL',
 }
 
 export enum AuditResourceType {
@@ -60,6 +64,9 @@ export enum AuditResourceType {
   HOSPITALIZATION = 'HOSPITALIZATION',
   HOSPITALIZATION_FOLLOWUP = 'HOSPITALIZATION_FOLLOWUP',
   WAITING_QUEUE = 'WAITING_QUEUE',
+  // Catalogues cliniques & protocoles
+  CLINICAL_CATALOG = 'CLINICAL_CATALOG',
+  TREATMENT_PROTOCOL = 'TREATMENT_PROTOCOL',
   // Pharmacie
   MEDICAMENT = 'MEDICAMENT',
   STOCK = 'STOCK',

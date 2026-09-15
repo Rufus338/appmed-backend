@@ -6,8 +6,10 @@ import { Ordonnance } from './ordonnance.entity';
 import { HospitalizationFollowUp } from '../hospitalization/hospitalization-followup.entity';
 import { Consultation } from '../consultation/consultation.entity';
 import { Patient } from '../patient/patient.entity';
-import { Staff } from '../staff/staff.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { Hospitalization } from '../hospitalization/hospitalization.entity';
+import { TreatmentProtocol } from '../protocols/entities/treatment-protocol.entity';
+import { AuditService } from '../audit/audit.service';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { CursorPaginationService } from '../common/pagination/cursor-pagination.service';
 import { DashboardCacheService } from '../dashboard/dashboard-cache.service';
@@ -53,12 +55,20 @@ describe('OrdonnanceService', () => {
           useValue: mockRepository,
         },
         {
-          provide: getRepositoryToken(Staff),
+          provide: getRepositoryToken(Hospitalization),
           useValue: mockRepository,
         },
         {
           provide: getRepositoryToken(StaffMembership),
           useValue: mockRepository,
+        },
+        {
+          provide: getRepositoryToken(TreatmentProtocol),
+          useValue: mockRepository,
+        },
+        {
+          provide: AuditService,
+          useValue: { logAsync: jest.fn().mockResolvedValue(undefined) },
         },
         {
           provide: CACHE_MANAGER,

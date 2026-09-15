@@ -8,6 +8,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Reflector } from '@nestjs/core';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { OrdonnanceController } from './ordonnance.controller';
 import { OrdonnanceService } from './ordonnance.service';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
@@ -59,6 +60,7 @@ describe('🔐 OrdonnanceController — Tests de permissions', () => {
         { provide: 'StaffMembershipRepository', useValue: { findByIdentityId: jest.fn() } },
         { provide: AccessDecisionService, useValue: { canPerform: jest.fn() } },
         { provide: BreakGlassService, useValue: { canBreakGlass: jest.fn() } },
+        { provide: EventEmitter2, useValue: { emit: jest.fn() } },
       ],
     }).compile();
 
