@@ -710,6 +710,17 @@ export class FacturationService {
       } else if (l.prixUnitaire && Number(l.prixUnitaire) > 0) {
         prix = Number(l.prixUnitaire);
       }
+
+      // ✅ Médicament hors catalogue pharmacie (ou sans tarif) : il ne doit PAS
+      //    apparaître dans la facturation (évite les lignes à 0 qui polluent la
+      //    facture). La ligne reste dispensable/rapprochable côté pharmacie.
+      if (prix <= 0) {
+        this.logger.debug(
+          `Ligne hors catalogue/sans tarif ignorée dans la facture (dispensation #${dispensationId}, ligne #${l.id})`,
+        );
+        continue;
+      }
+
       const montantHT = Math.round(prix * qte * 100) / 100;
 
       lignesData.push({

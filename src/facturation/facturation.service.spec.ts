@@ -18,6 +18,7 @@ import { CursorPaginationService } from '../common/pagination/cursor-pagination.
 import { CurrencyService } from '../common/currency/currency.service';
 import { AuditService } from '../audit/audit.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { BadRequestException } from '@nestjs/common';
 
 let testModule: TestingModule;
 
@@ -479,6 +480,65 @@ describe('FacturationService', () => {
       expect(fakeManager.save).toHaveBeenCalledWith(
         expect.objectContaining({ id: 777, montantHT: 200, montantTTC: 200 }),
       );
+    });
+
+    it('exclut de la facture les médicaments hors catalogue (pas de ligne à 0)', async () => {
+      const qb2 = mockQb({
+        getOne: jest.fn().mockResolvedValue({
+          ...dispensationMock,
+          lignes: [
+            {
+              id: 2001,
+              medicamentId: 50,
+              quantitePrescrite: 2,
+              quantiteDispensée: 2,
+              prixUnitaire: 100,
+              medicament: { id: 50, nom: 'Paracétamol', prixVente: 100 },
+            },
+            {
+              id: 2002,
+              medicamentId: null,
+              quantitePrescrite: 1,
+              quantiteDispensée: 1,
+              medicament: null,
+            },
+          ],
+        }),
+      });
+      dispensationRepo.createQueryBuilder = jest.fn().mockReturnValue(qb2);
+
+      await service.genererFactureDispensation(100, 1, 'mem-1');
+
+      const lignesInserees = fakeManager.insert.mock.calls.filter(
+        (c: any[]) => c[0]?.name === 'LigneFacture',
+      );
+      expect(lignesInserees).toHaveLength(1);
+      expect(lignesInserees[0][1].ligneDispensationId).toBe(2001);
+      expect(fakeManager.save).toHaveBeenCalledWith(
+        expect.objectContaining({ montantHT: 200, montantTTC: 200 }),
+      );
+    });
+
+    it('refuse la facture si toutes les lignes sont hors catalogue', async () => {
+      const qb2 = mockQb({
+        getOne: jest.fn().mockResolvedValue({
+          ...dispensationMock,
+          lignes: [
+            {
+              id: 3001,
+              medicamentId: null,
+              quantitePrescrite: 1,
+              quantiteDispensée: 1,
+              medicament: null,
+            },
+          ],
+        }),
+      });
+      dispensationRepo.createQueryBuilder = jest.fn().mockReturnValue(qb2);
+
+      await expect(
+        service.genererFactureDispensation(100, 1, 'mem-1'),
+      ).rejects.toBeInstanceOf(BadRequestException);
     });
   });
 
