@@ -87,6 +87,20 @@ LIMIT 15;
 - Le `search_index` est calculé en application (minuscules, sans accents) : les
   recherches « ce » / « cé » matchent « Céphalée ».
 
+## 4bis. Modification des entrées système (copie-sur-écriture)
+
+Une entrée système/globale (`userId IS NULL`) n'est **jamais** modifiée en place par
+un hôpital. Lorsqu'un gestionnaire enregistre une modification :
+
+- une **copie propre à la structure** est créée (ou mise à jour si elle existe déjà,
+  repérée par `code` sinon `nom_normalise`/`label_normalise`) ;
+- la copie a `is_system = false` et `userId = <structure>` ; elle écrase la version
+  globale dans le catalogue de cet hôpital (déduplication par `code`) ;
+- le catalogue des autres hôpitaux reste inchangé.
+
+La **désactivation** reste réservée aux entrées propres à la structure (on ne peut pas
+retirer une entrée globale pour tout le monde).
+
 ## 5. Idempotence & multi-réplicas
 
 - Les seeds système (`userId IS NULL`) sont exécutés au démarrage (`OnModuleInit`) et

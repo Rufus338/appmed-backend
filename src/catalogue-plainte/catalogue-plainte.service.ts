@@ -190,15 +190,17 @@ export class CataloguePlainteService implements OnModuleInit {
     }
 
     const labelNormalise = normaliserTexteRecherche(label);
+    // ✅ Contrôle de doublon limité à la STRUCTURE : un hôpital peut créer sa
+    //    propre version d'une plainte système (elle écrase alors la globale).
     const doublon = await this.repo
       .createQueryBuilder('c')
       .where('c.labelNormalise = :labelNormalise', { labelNormalise })
-      .andWhere('(c.userId IS NULL OR c.userId = :userId)', { userId })
+      .andWhere('c.userId = :userId', { userId })
       .andWhere('c.isActive = true')
       .getOne();
     if (doublon) {
       throw new BadRequestException(
-        'Cette plainte existe déjà dans le catalogue',
+        'Cette plainte existe déjà dans le catalogue de votre structure',
       );
     }
 
@@ -228,15 +230,23 @@ export class CataloguePlainteService implements OnModuleInit {
     id: number,
     dto: UpdateCataloguePlainteDto,
     userId: number,
+    membershipId?: string,
   ): Promise<CataloguePlainte> {
     const item = await this.repo.findOne({ where: { id } });
     if (!item) {
       throw new NotFoundException('Plainte introuvable dans le catalogue');
     }
-    if (item.userId == null || item.userId !== userId) {
+    // Une autre structure ne peut jamais modifier nos données.
+    if (item.userId != null && item.userId !== userId) {
       throw new ForbiddenException(
-        'Seules les entrées propres à votre structure peuvent être modifiées',
+        'Accès refusé : cette plainte appartient à une autre structure',
       );
+    }
+
+    // ✅ Entrée système/globale : l'hôpital peut la modifier, on crée (ou met à
+    //    jour) une copie propre à la structure pour ne pas impacter les autres.
+    if (item.userId == null) {
+      return this.forkerEntreeSysteme(item, dto, userId, membershipId);
     }
 
     if (dto.label !== undefined) {
@@ -285,6 +295,68 @@ export class CataloguePlainteService implements OnModuleInit {
     }
     item.isActive = false;
     return this.repo.save(item);
+  }
+
+  /**
+   * ✏️ Copie-sur-écriture : un hôpital qui modifie une plainte système obtient
+   * une version locale (userId = structure) qui écrase la globale dans son
+   * catalogue, sans modifier le catalogue des autres hôpitaux.
+   */
+  private async forkerEntreeSysteme(
+    source: CataloguePlainte,
+    dto: UpdateCataloguePlainteDto,
+    userId: number,
+    membershipId?: string,
+  ): Promise<CataloguePlainte> {
+    const label = dto.label !== undefined ? dto.label.trim() : source.label;
+    if (!label) {
+      throw new BadRequestException('Le libellé est requis');
+    }
+    const labelNormalise = normaliserTexteRecherche(label);
+    const code =
+      dto.code !== undefined
+        ? dto.code
+          ? dto.code.trim().toUpperCase()
+          : null
+        : source.code;
+
+    const qb = this.repo
+      .createQueryBuilder('c')
+      .where('c.userId = :userId', { userId });
+    if (code) {
+      qb.andWhere('c.code = :code', { code });
+    } else {
+      qb.andWhere('c.labelNormalise = :labelNormalise', { labelNormalise });
+    }
+    let cible: CataloguePlainte | null = await qb.getOne();
+
+    if (!cible) {
+      cible = new CataloguePlainte();
+      cible.userId = userId;
+      cible.isSystem = false;
+      cible.usageCount = 0;
+      cible.createdByMembershipId = membershipId ?? null;
+    }
+
+    cible.label = label;
+    cible.labelNormalise = labelNormalise;
+    cible.code = code ?? null;
+    cible.synonymes =
+      dto.synonymes !== undefined ? dto.synonymes ?? [] : source.synonymes ?? [];
+    cible.categorie =
+      dto.categorie !== undefined
+        ? dto.categorie ?? null
+        : source.categorie ?? null;
+    cible.ordre = dto.ordre !== undefined ? dto.ordre : source.ordre ?? 0;
+    cible.isActive = dto.isActive !== undefined ? dto.isActive : true;
+    cible.isSystem = false;
+    cible.searchIndex = construireIndexRecherche(
+      cible.label,
+      cible.synonymes,
+      cible.categorie,
+    );
+
+    return this.repo.save(cible);
   }
 
   /** Incrémente le compteur d'utilisation (télémétrie de pertinence). */

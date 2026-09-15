@@ -277,11 +277,34 @@ describe('TreatmentProtocolService', () => {
       expect(manager.delete).toHaveBeenCalledWith(ProtocolItem, { protocolId: 8 });
     });
 
-    it('interdit de modifier un protocole global', async () => {
+    it('modifie un protocole global en créant une copie propre à la structure', async () => {
       protocolRepo.findOne.mockResolvedValueOnce({
         id: 8,
         version: 1,
         userId: null,
+        nom: 'Paludisme simple',
+        nomNormalise: 'paludisme simple',
+        code: 'PALUDISME_SIMPLE',
+        indication: 'Accès palustre',
+        categorie: 'INFECTIOLOGIE',
+        description: null,
+        isSystem: true,
+      });
+      medQb.getOne.mockResolvedValueOnce(null); // pas encore de copie locale
+      manager.find.mockResolvedValueOnce([]);
+
+      const result = await service.update(8, { nom: 'Paludisme (locale)' } as any, 4, 'mem-1');
+
+      expect(result.userId).toBe(4);
+      expect(result.isSystem).toBe(false);
+      expect(result.nom).toBe('Paludisme (locale)');
+    });
+
+    it('interdit de modifier le protocole d’une autre structure', async () => {
+      protocolRepo.findOne.mockResolvedValueOnce({
+        id: 8,
+        version: 1,
+        userId: 999,
       });
 
       await expect(

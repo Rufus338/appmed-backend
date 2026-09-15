@@ -159,7 +159,7 @@ export class TreatmentProtocolController {
     @GetMembership() membership: StaffMembership,
   ) {
     const userId = await this.resolveUserId(membership);
-    const updated = await this.service.update(id, dto, userId);
+    const updated = await this.service.update(id, dto, userId, membership.id);
 
     await this.auditService.logAsync({
       userId,

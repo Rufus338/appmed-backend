@@ -161,12 +161,26 @@ describe('CataloguePlainteService', () => {
   });
 
   describe('update / désactivation (cloisonnement)', () => {
-    it('interdit de modifier une entrée globale', async () => {
-      repo.findOne.mockResolvedValueOnce({ id: 1, userId: null });
+    it('modifie une entrée globale en créant une copie propre à la structure', async () => {
+      repo.findOne.mockResolvedValueOnce({
+        id: 1,
+        userId: null,
+        code: 'CEPHALEE',
+        label: 'Céphalée',
+        labelNormalise: 'cephalee',
+        synonymes: [],
+        categorie: 'NEUROLOGIQUE',
+        ordre: 10,
+        isSystem: true,
+      });
+      qb.getOne.mockResolvedValueOnce(null); // pas encore de copie locale
 
-      await expect(
-        service.update(1, { label: 'X' }, 7),
-      ).rejects.toBeInstanceOf(ForbiddenException);
+      const result = await service.update(1, { label: 'Céphalée (locale)' }, 7, 'mem-1');
+
+      expect(result.userId).toBe(7);
+      expect(result.isSystem).toBe(false);
+      expect(result.label).toBe('Céphalée (locale)');
+      expect(repo.save).toHaveBeenCalled();
     });
 
     it('interdit de modifier le catalogue d’une autre structure', async () => {

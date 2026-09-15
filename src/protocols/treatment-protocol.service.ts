@@ -283,14 +283,27 @@ export class TreatmentProtocolService implements OnModuleInit {
     id: number,
     dto: UpdateTreatmentProtocolDto,
     userId: number,
+    membershipId?: string,
   ): Promise<TreatmentProtocol> {
     const protocol = await this.protocolRepo.findOne({ where: { id } });
     if (!protocol) {
       throw new NotFoundException('Protocole introuvable');
     }
-    if (protocol.userId == null || protocol.userId !== userId) {
+    // Une autre structure ne peut jamais modifier nos protocoles.
+    if (protocol.userId != null && protocol.userId !== userId) {
       throw new ForbiddenException(
-        'Seuls les protocoles propres à votre structure peuvent être modifiés',
+        'Accès refusé : ce protocole appartient à une autre structure',
+      );
+    }
+
+    // ✅ Protocole système/global : l'hôpital peut le modifier, on crée (ou met
+    //    à jour) une copie propre à la structure, sans impacter les autres.
+    if (protocol.userId == null) {
+      return this.forkerProtocoleSysteme(
+        protocol,
+        dto,
+        userId,
+        membershipId,
       );
     }
 
@@ -329,6 +342,124 @@ export class TreatmentProtocolService implements OnModuleInit {
       }
 
       return protocol;
+    });
+  }
+
+  /**
+   * ✏️ Copie-sur-écriture : un hôpital qui modifie un protocole système obtient
+   * une version locale (userId = structure) avec ses propres lignes, qui écrase
+   * le protocole global dans son périmètre, sans impacter les autres hôpitaux.
+   */
+  private async forkerProtocoleSysteme(
+    source: TreatmentProtocol,
+    dto: UpdateTreatmentProtocolDto,
+    userId: number,
+    membershipId?: string,
+  ): Promise<TreatmentProtocol> {
+    return this.protocolRepo.manager.transaction(async (manager) => {
+      const nom = dto.nom !== undefined ? dto.nom.trim() : source.nom;
+      if (!nom) {
+        throw new BadRequestException('Le nom du protocole est requis');
+      }
+      const nomNormalise = normaliserTexteRecherche(nom);
+      const code =
+        dto.code !== undefined
+          ? dto.code
+            ? dto.code.trim().toUpperCase()
+            : null
+          : source.code;
+
+      const qb = manager
+        .createQueryBuilder(TreatmentProtocol, 'p')
+        .where('p.userId = :userId', { userId });
+      if (code) {
+        qb.andWhere('p.code = :code', { code });
+      } else {
+        qb.andWhere('p.nomNormalise = :nomNormalise', { nomNormalise });
+      }
+      let cible: TreatmentProtocol | null = await qb.getOne();
+      const estNouvelleCopie = !cible;
+
+      if (!cible) {
+        cible = new TreatmentProtocol();
+        cible.userId = userId;
+        cible.isSystem = false;
+        cible.isActive = true;
+        cible.version = 1;
+        cible.createdByMembershipId = membershipId ?? null;
+      }
+
+      cible.nom = nom;
+      cible.nomNormalise = nomNormalise;
+      cible.code = code ?? null;
+      cible.indication =
+        dto.indication !== undefined
+          ? dto.indication ?? null
+          : source.indication ?? null;
+      cible.categorie =
+        dto.categorie !== undefined
+          ? dto.categorie ?? null
+          : source.categorie ?? null;
+      cible.description =
+        dto.description !== undefined
+          ? dto.description ?? null
+          : source.description ?? null;
+      cible.version = dto.version ?? (estNouvelleCopie ? 1 : cible.version + 1);
+      cible.isSystem = false;
+      cible.isActive = true;
+      cible.searchIndex = construireIndexRecherche(
+        cible.nom,
+        cible.indication,
+        cible.categorie,
+      );
+      const saved = await manager.save(cible);
+
+      if (dto.items) {
+        if (!dto.items.length) {
+          throw new BadRequestException('Au moins un médicament est requis');
+        }
+        await manager.delete(ProtocolItem, { protocolId: saved.id });
+        const items = await this.construireItems(
+          manager,
+          saved.id,
+          dto.items,
+          userId,
+        );
+        await manager.save(items);
+        saved.items = items;
+      } else if (estNouvelleCopie) {
+        // Copier les lignes du protocole système dans la copie locale.
+        const sourceItems = await manager.find(ProtocolItem, {
+          where: { protocolId: source.id },
+          order: { ordre: 'ASC' },
+        });
+        const copies = sourceItems.map((it) =>
+          manager.create(ProtocolItem, {
+            protocolId: saved.id,
+            medicamentId: it.medicamentId ?? null,
+            nomMedicamentSnapshot: it.nomMedicamentSnapshot,
+            forme: it.forme ?? null,
+            ordre: it.ordre,
+            dose: it.dose ?? null,
+            doseUnite: it.doseUnite ?? null,
+            voieAdministration: it.voieAdministration ?? null,
+            frequence: it.frequence ?? null,
+            duree: it.duree ?? null,
+            dureeUnite: it.dureeUnite ?? null,
+            quantite: it.quantite ?? null,
+            instructions: it.instructions ?? null,
+          }),
+        );
+        await manager.save(copies);
+        saved.items = copies;
+      } else {
+        saved.items = await manager.find(ProtocolItem, {
+          where: { protocolId: saved.id },
+          order: { ordre: 'ASC' },
+        });
+      }
+
+      return saved;
     });
   }
 
