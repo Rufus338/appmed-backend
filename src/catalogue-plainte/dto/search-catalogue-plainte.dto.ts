@@ -15,11 +15,15 @@ export class SearchCataloguePlainteDto {
   @MaxLength(100)
   categorie?: string;
 
+  /**
+   * Plafond haut (200) pour permettre le listing d'administration ; la
+   * recherche d'autocomplétion est re-clampée à 50 côté service.
+   */
   @ApiPropertyOptional({ description: 'Nombre max de résultats', default: 15 })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(50)
+  @Max(200)
   limit?: number;
 }
