@@ -193,9 +193,21 @@ export class PrintPdfService {
             }`;
 
       if (mode === 'server') {
-        // networkidle0 : le HTML serveur est statique ; on attend aussi le
-        // chargement du logo (URL distante) avant d'imprimer.
-        await page.goto(url, { waitUntil: 'networkidle0', timeout: 25000 });
+        // ⚠️ `networkidle0` ne se déclenche jamais si une ressource distante
+        //    (ex. logo) est lente ou injoignable → timeout → 503.
+        //    On utilise donc `domcontentloaded` puis un court délai, et on
+        //    n'échoue PAS si la navigation traîne : le HTML est déjà rendu.
+        try {
+          await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+        } catch (navErr) {
+          this.logger.warn(
+            `Navigation PDF lente/échouée (${type}/${id}), impression forcée : ${
+              navErr instanceof Error ? navErr.message : String(navErr)
+            }`,
+          );
+        }
+        // Laisser le CSS/polices se stabiliser avant l'impression.
+        await new Promise((resolve) => setTimeout(resolve, 500));
       } else {
         // networkidle2 : moins strict, plus robuste si le frontend maintient
         // des connexions (websocket, polling léger).
@@ -226,12 +238,15 @@ export class PrintPdfService {
 
       return pdfBuffer as Buffer;
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      // ✅ Message complet remonté au client (et loggé) pour diagnostiquer.
       this.logger.error(
-        `Erreur génération PDF (${type}/${id}) : ${
-          err instanceof Error ? err.message : String(err)
-        }`,
+        `Erreur génération PDF (${type}/${id}) : ${message}`,
+        err as Error,
       );
-      throw new ServiceUnavailableException('Échec de la génération du PDF');
+      throw new ServiceUnavailableException(
+        `Échec de la génération du PDF : ${message}`,
+      );
     } finally {
       await page.close().catch(() => undefined);
     }

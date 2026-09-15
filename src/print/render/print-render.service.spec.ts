@@ -88,6 +88,12 @@ describe('PrintRenderService (rendu HTML backend)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    // ✅ Le logo est téléchargé puis inliné en base64 : on stub le fetch.
+    (globalThis as any).fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      headers: { get: () => 'image/png' },
+      arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+    });
     service = new PrintRenderService(printServiceMock);
   });
 
@@ -96,7 +102,8 @@ describe('PrintRenderService (rendu HTML backend)', () => {
 
     // En-tête établissement + logo
     expect(html).toContain('Hôpital Test');
-    expect(html).toContain('https://cdn.example/logo.png');
+    // Logo inliné en base64 (aucun appel réseau pour le PDF).
+    expect(html).toContain('data:image/png;base64,');
     expect(html).toContain('Av. de la Santé, Kinshasa');
 
     // Métadonnées demandées : date, prescripteur, saisie, source

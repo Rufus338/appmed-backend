@@ -80,6 +80,33 @@ export class PrintRenderService {
     return compiled;
   }
 
+  /**
+   * Télécharge le logo et l'inline en base64 (data URI) pour que le rendu PDF
+   * n'ait AUCUN appel réseau externe (source des 503 quand le logo distant est
+   * lent ou injoignable). Retourne null en cas d'échec → le template utilise
+   * le repli « initiales ».
+   */
+  private async inlineLogoUrl(url?: string | null): Promise<string | null> {
+    if (!url) return null;
+    if (url.startsWith('data:')) return url;
+    const doFetch = (globalThis as any).fetch;
+    if (typeof doFetch !== 'function') return null;
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await doFetch(url, { signal: controller.signal });
+      clearTimeout(timer);
+      if (!res?.ok) return null;
+      const contentType = res.headers?.get?.('content-type') || 'image/png';
+      const buffer = Buffer.from(await res.arrayBuffer());
+      // Garde-fou taille (évite d'embarquer un fichier énorme).
+      if (!buffer.length || buffer.length > 2_000_000) return null;
+      return `data:${contentType};base64,${buffer.toString('base64')}`;
+    } catch {
+      return null;
+    }
+  }
+
   private initiales(nom?: string): string {
     if (!nom) return 'M';
     return nom
@@ -226,10 +253,12 @@ export class PrintRenderService {
       query,
     );
 
-    const structure = {
+    const structure: any = {
       ...(data.structure || {}),
       initiales: this.initiales(data.structure?.nom),
     };
+    // ✅ Logo inliné en base64 : aucun appel réseau pendant le rendu PDF.
+    structure.logoUrl = await this.inlineLogoUrl(data.structure?.logoUrl);
 
     const context = {
       ...data,
