@@ -540,6 +540,34 @@ describe('FacturationService', () => {
         service.genererFactureDispensation(100, 1, 'mem-1'),
       ).rejects.toBeInstanceOf(BadRequestException);
     });
+
+    it("facture quand même un médicament du catalogue sans prix (comportement historique)", async () => {
+      const qb2 = mockQb({
+        getOne: jest.fn().mockResolvedValue({
+          ...dispensationMock,
+          lignes: [
+            {
+              id: 4001,
+              medicamentId: 50,
+              quantitePrescrite: 2,
+              quantiteDispensée: 2,
+              medicament: { id: 50, nom: 'Paracétamol', prixVente: null },
+            },
+          ],
+        }),
+      });
+      dispensationRepo.createQueryBuilder = jest.fn().mockReturnValue(qb2);
+
+      const r = await service.genererFactureDispensation(100, 1, 'mem-1');
+
+      expect(r).toBeDefined();
+      const lignesInserees = fakeManager.insert.mock.calls.filter(
+        (c: any[]) => c[0]?.name === 'LigneFacture',
+      );
+      expect(lignesInserees).toHaveLength(1);
+      expect(lignesInserees[0][1].ligneDispensationId).toBe(4001);
+      expect(lignesInserees[0][1].prixUnitaire).toBe(0);
+    });
   });
 
   // ========== PAIEMENTS COMBINÉS ==========

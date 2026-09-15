@@ -701,6 +701,18 @@ export class FacturationService {
       const qte = l.quantiteDispensée || l.quantitePrescrite || 0;
       if (qte <= 0) continue;
 
+      // ✅ Seul le VRAI hors-catalogue (aucun médicament du catalogue lié) est
+      //    exclu de la facturation. Un médicament DU catalogue sans prix reste
+      //    facturé comme avant (ligne à 0 en attendant la tarification).
+      const estHorsCatalogue =
+        !l.medicament && !(l.medicamentId && Number(l.medicamentId) > 0);
+      if (estHorsCatalogue) {
+        this.logger.debug(
+          `Ligne hors catalogue ignorée dans la facture (dispensation #${dispensationId}, ligne #${l.id})`,
+        );
+        continue;
+      }
+
       const medicamentNom = l.medicament?.nom || `Médicament #${l.medicamentId || '?'}`;
       // ✅ Tarif de référence depuis le catalogue (prix de vente du médicament),
       //    fallback sur le prix copié sur la ligne (rétrocompat).
@@ -709,16 +721,6 @@ export class FacturationService {
         prix = Number(l.medicament.prixVente);
       } else if (l.prixUnitaire && Number(l.prixUnitaire) > 0) {
         prix = Number(l.prixUnitaire);
-      }
-
-      // ✅ Médicament hors catalogue pharmacie (ou sans tarif) : il ne doit PAS
-      //    apparaître dans la facturation (évite les lignes à 0 qui polluent la
-      //    facture). La ligne reste dispensable/rapprochable côté pharmacie.
-      if (prix <= 0) {
-        this.logger.debug(
-          `Ligne hors catalogue/sans tarif ignorée dans la facture (dispensation #${dispensationId}, ligne #${l.id})`,
-        );
-        continue;
       }
 
       const montantHT = Math.round(prix * qte * 100) / 100;
