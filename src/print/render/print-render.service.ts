@@ -27,8 +27,31 @@ export class PrintRenderService {
     this.hbs.registerHelper('eq', (a: unknown, b: unknown) => a === b);
   }
 
+  /**
+   * Résout le dossier des templates à tous les emplacements possibles.
+   * ⚠️ `nest build` avec `rootDir: "./"` compile dans `dist/src/...` mais copie
+   * les assets dans `dist/<chemin relatif à sourceRoot>` → les .hbs peuvent
+   * se retrouver à deux endroits différents selon la config de build.
+   * On reprend la même stratégie que le service email (« chasseur infaillible »).
+   */
   private templatesDir(): string {
-    return path.join(__dirname, 'templates');
+    const candidates = [
+      path.join(process.cwd(), 'dist', 'print', 'render', 'templates'),
+      path.join(process.cwd(), 'dist', 'src', 'print', 'render', 'templates'),
+      path.join(__dirname, 'templates'),
+      path.join(process.cwd(), 'src', 'print', 'render', 'templates'),
+    ];
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate)) return candidate;
+      } catch {
+        // ignore
+      }
+    }
+    this.logger.error(
+      `❌ Dossier templates d'impression introuvable. Chemins testés : ${candidates.join(', ')}`,
+    );
+    return candidates[2]!;
   }
 
   private registerPartials(): void {
@@ -45,10 +68,11 @@ export class PrintRenderService {
   private compile(name: string): HandlebarsTemplateDelegate {
     const cached = this.templateCache.get(name);
     if (cached) return cached;
-    const file = path.join(this.templatesDir(), `${name}.hbs`);
+    const dir = this.templatesDir();
+    const file = path.join(dir, `${name}.hbs`);
     if (!fs.existsSync(file)) {
       throw new NotFoundException(
-        `Template d'impression introuvable pour le type "${name}"`,
+        `Template d'impression introuvable pour le type "${name}" (dossier: ${dir})`,
       );
     }
     const compiled = this.hbs.compile(fs.readFileSync(file, 'utf8'));
