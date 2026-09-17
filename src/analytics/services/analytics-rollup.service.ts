@@ -367,6 +367,32 @@ export class AnalyticsRollupService {
     }));
   }
 
+  /** Date de la plus ancienne rencontre (base d'un rebuild historique complet). */
+  async getEarliestEncounterDate(tenantId?: number): Promise<Date | null> {
+    const params: unknown[] = [];
+    let where = 'WHERE "occurred_at" IS NOT NULL';
+    if (tenantId) {
+      where += ` AND "tenant_id" = $${params.push(tenantId)}`;
+    }
+
+    const rows: Array<{ min_date: Date | string | null }> =
+      await this.dataSource.query(
+        `SELECT MIN("occurred_at") AS min_date FROM "analytics"."v_encounter" ${where}`,
+        params,
+      );
+    const value = rows[0]?.min_date;
+    return value ? new Date(value) : null;
+  }
+
+  /** Nombre de lignes de rollup d'un hôpital (contrôle après rebuild). */
+  async countRollupRows(tenantId: number): Promise<number> {
+    const rows: Array<{ count: string }> = await this.dataSource.query(
+      `SELECT COUNT(*)::int AS count FROM "analytics"."analytics_daily_metric" WHERE "tenant_id" = $1`,
+      [tenantId],
+    );
+    return Number(rows[0]?.count ?? 0);
+  }
+
   /** Rafraîchit les vues matérialisées (CONCURRENTLY si demandé). */
   async refreshMaterializedViews(
     concurrently = true,

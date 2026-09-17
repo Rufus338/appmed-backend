@@ -2,12 +2,14 @@
  * 📦 CLI d'exploitation des rollups analytiques (palier 2).
  *
  * Usage :
+ *   ts-node src/analytics/scripts/rebuild-rollups.ts --all-time --refresh-mv
  *   ts-node src/analytics/scripts/rebuild-rollups.ts --from=2026-01-01 --to=2026-07-01
  *   ts-node src/analytics/scripts/rebuild-rollups.ts --tenantId=7 --from=2026-01-01 --to=2026-07-01
- *   ts-node src/analytics/scripts/rebuild-rollups.ts --from=2026-01-01 --to=2026-07-01 --refresh-mv
+ *   ts-node src/analytics/scripts/rebuild-rollups.ts --all-time --refresh-mv
  *   ts-node src/analytics/scripts/rebuild-rollups.ts --status --tenantId=7
  *
  * Options :
+ *   --all-time            Détecte automatiquement la première donnée (recommandé pour l'amorçage)
  *   --from=<YYYY-MM-DD>   Début de fenêtre (défaut : 90 jours avant --to)
  *   --to=<YYYY-MM-DD>     Fin de fenêtre EXCLUE (défaut : demain)
  *   --tenantId=<int>      Limiter à un hôpital (défaut : tous les hôpitaux actifs)
@@ -114,7 +116,29 @@ async function main(): Promise<void> {
     }
 
     const to = readArg('to') ? new Date(readArg('to') as string) : defaultTo();
-    const from = readArg('from') ? new Date(readArg('from') as string) : defaultFrom(to);
+
+    let from: Date;
+    if (hasFlag('all-time')) {
+      const earliest = await service.getEarliestEncounterDate(tenantId);
+      if (!earliest) {
+        logger.error(
+          "Aucune rencontre trouvée dans analytics.v_encounter : rien à agréger (vérifiez que les vues sont créées et que des données existent).",
+        );
+        process.exitCode = 1;
+        return;
+      }
+      // Marge d'un jour pour ne rien perdre au bord de fenêtre.
+      from = new Date(earliest.getTime() - 24 * 3600 * 1000);
+      logger.log(`Première donnée détectée : ${earliest.toISOString()}`);
+    } else {
+      from = readArg('from') ? new Date(readArg('from') as string) : defaultFrom(to);
+    }
+
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
+      logger.error('Dates invalides : utilisez --from=YYYY-MM-DD et --to=YYYY-MM-DD');
+      process.exitCode = 1;
+      return;
+    }
 
     logger.log(
       `Rebuild des rollups de ${from.toISOString()} à ${to.toISOString()} ` +
@@ -131,9 +155,16 @@ async function main(): Promise<void> {
 
     logger.log(`Rollups écrits : ${JSON.stringify(result)}`);
 
+    if (tenantId) {
+      const rows = await service.countRollupRows(tenantId);
+      logger.log(`Contrôle : ${rows} ligne(s) de rollup pour l'hôpital ${tenantId}.`);
+    }
+
     if (hasFlag('refresh-mv')) {
       const refresh = await service.refreshMaterializedViews(true);
-      logger.log(`Vues matérialisées rafraîchies : ${refresh.refreshed.join(', ') || 'aucune'}`);
+      logger.log(
+        `Vues matérialisées rafraîchies : ${refresh.refreshed.join(', ') || 'aucune'}`,
+      );
     }
   } finally {
     await app.close();
