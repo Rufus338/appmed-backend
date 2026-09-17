@@ -109,7 +109,7 @@ import { EmarAdministration } from './emar-administration.entity';
     forwardRef(() => StaffModule),
     forwardRef(() => SecurityModule),
     forwardRef(() => SubscriptionModule),
-    DeploymentModule,
+    forwardRef(() => DeploymentModule),
     forwardRef(() => FacturationModule),
     AuditModule,
     PaginationModule,

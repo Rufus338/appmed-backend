@@ -87,7 +87,7 @@ function defaultFrom(to: Date): Date {
 async function main(): Promise<void> {
   const logger = new Logger('RebuildRollupsCli');
   const app = await NestFactory.createApplicationContext(AppModule, {
-    logger: ['error', 'warn'],
+    logger: ['error', 'warn', 'log'],
   });
 
   try {
@@ -171,8 +171,13 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error) => {
-  // eslint-disable-next-line no-console
-  console.error(error);
-  process.exit(1);
-});
+main()
+  .then(() => {
+    // Les crons et le pool de connexions gardent la boucle active : on sort explicitement.
+    process.exit(process.exitCode ?? 0);
+  })
+  .catch((error) => {
+    // eslint-disable-next-line no-console
+    console.error(error);
+    process.exit(1);
+  });

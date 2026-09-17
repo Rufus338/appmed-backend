@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -46,7 +46,7 @@ import { User } from '../user/user.entity';
     SecurityModule,
     NotificationModule,
     SubscriptionModule,
-    DeploymentModule,
+    forwardRef(() => DeploymentModule),
   ],
   controllers: [StaffMessagingController],
   providers: [

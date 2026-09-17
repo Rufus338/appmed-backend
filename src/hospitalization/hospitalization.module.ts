@@ -56,7 +56,7 @@ import { ClinicalDiagnosisModule } from '../clinical-diagnosis/clinical-diagnosi
     forwardRef(() => NotificationModule), // ✅ Notifications temps réel
     PaginationModule, // ✅ Pagination cursor-based
     SubscriptionModule, // ✅ Vérification limites abonnement
-    DeploymentModule,
+    forwardRef(() => DeploymentModule),
     QuotaModule,
     DashboardModule, // ✅ Pour invalider le cache du dashboard
     forwardRef(() => ClinicalContextModule),

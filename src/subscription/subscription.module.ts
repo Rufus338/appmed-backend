@@ -1,5 +1,5 @@
 // src/subscription/subscription.module.ts
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
@@ -66,7 +66,7 @@ import { PaymentWebhookController } from './controllers/payment-webhook.controll
     AuthModule,
     SecurityModule,
     QuotaModule,
-    DeploymentModule,
+    forwardRef(() => DeploymentModule),
     NotificationModule,
     EmailModule,
     JwtModule.registerAsync({

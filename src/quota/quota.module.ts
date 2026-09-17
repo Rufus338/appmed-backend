@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigModule } from '@nestjs/config';
 import { Subscription } from '../subscription/subscription.entity';
@@ -16,7 +16,9 @@ import { DeploymentModule } from '../deployment/deployment.module';
 @Module({
   imports: [
     ConfigModule,
-    DeploymentModule,
+    // ✅ forwardRef : DeploymentModule dépend de SecurityModule, dont la chaîne
+    // atteint StaffModule -> QuotaModule (cycle explicite).
+    forwardRef(() => DeploymentModule),
     TypeOrmModule.forFeature([
       Subscription,
       QuotaUsage,

@@ -47,7 +47,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     forwardRef(() => ConsultationModule),
     forwardRef(() => SubscriptionModule),
     QuotaModule,
-    DeploymentModule,
+    forwardRef(() => DeploymentModule),
   ],
   controllers: [IAController],
   providers: [IAService, LegacyCompatibilityService],

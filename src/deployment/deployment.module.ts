@@ -1,9 +1,13 @@
 // src/deployment/deployment.module.ts
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Subscription } from '../subscription/subscription.entity';
+import { Identity } from '../auth/entities/identity.entity';
+import { StaffMembership } from '../staff/entities/staff-membership.entity';
+import { SecurityModule } from '../security/security.module';
 import { AiServiceContract } from './entities/ai-service-contract.entity';
 import { AiUsageLog } from './entities/ai-usage-log.entity';
 import { DeploymentLicense } from './entities/deployment-license.entity';
@@ -34,7 +38,31 @@ import { LicenseReadOnlyGuard } from './guards/license-readonly.guard';
       AiServiceContract,
       AiUsageLog,
       Subscription,
+      // ✅ Repositories requis par SecureAuthGuard et MembershipGuard
+      // (InstanceController utilise @UseStaffGuards)
+      Identity,
+      StaffMembership,
     ]),
+    // ✅ SecureAuthGuard (@UseStaffGuards) dépend de JwtService
+    JwtModule.registerAsync({
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => {
+        const secret =
+          configService.get<string>('JWT_SECRET') || process.env.JWT_SECRET;
+        if (!secret) throw new Error('JWT_SECRET is required');
+        return {
+          secret,
+          signOptions: {
+            expiresIn:
+              configService.get<string>('JWT_EXPIRATION') ||
+              process.env.JWT_EXPIRATION ||
+              '3600s',
+          },
+        } as any;
+      },
+    }),
+    // ✅ AccessDecisionService et BreakGlassService utilisés par SecureAuthGuard
+    forwardRef(() => SecurityModule),
   ],
   controllers: [InstanceController],
   providers: [
