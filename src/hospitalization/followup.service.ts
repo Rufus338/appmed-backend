@@ -29,6 +29,18 @@ import { assertDepartmentAccess } from '../staff/utils/department-access.util';
 import { QuotaService } from '../quota/services/quota.service';
 import { QuotaModuleType } from '../quota/quota.types';
 import { ClinicalContextShadowWriteService } from '../clinical-context/services/clinical-context-shadow-write.service';
+import { ClinicalDiagnosisService } from '../clinical-diagnosis/clinical-diagnosis.service';
+import { DiagnosisInputDto } from '../clinical-diagnosis/dto/diagnosis-input.dto';
+import {
+  DiagnosisCertainty,
+  DiagnosisClinicalStatus,
+  DiagnosisEncounterType,
+  DiagnosisRole,
+  DiagnosisSourceType,
+} from '../clinical-diagnosis/enums/clinical-diagnosis.enums';
+import { ClinicalCriticalityLevel } from '../clinical-context/enums/clinical-context.enums';
+import { FeatureFlagService } from '../common/services/feature-flag.service';
+import { EntityManager } from 'typeorm';
 
 @Injectable()
 export class HospitalizationFollowUpService {
@@ -48,7 +60,93 @@ export class HospitalizationFollowUpService {
     @Optional()
     @Inject(forwardRef(() => ClinicalContextShadowWriteService))
     private readonly clinicalContextShadowWriteService?: ClinicalContextShadowWriteService,
+    @Optional()
+    private readonly clinicalDiagnosisService?: ClinicalDiagnosisService,
+    @Optional()
+    private readonly featureFlags?: FeatureFlagService,
   ) {}
+
+  /**
+   * 🧠 Normalisation des diagnostics SOAP du suivi (optionnel, non bloquant).
+   * Derrière `CLINICAL_DIAGNOSIS_ENABLED` (off par défaut).
+   */
+  private async syncFollowUpDiagnoses(params: {
+    tenantId: number;
+    followUp: HospitalizationFollowUp;
+    membershipId: string;
+    manager?: EntityManager;
+  }): Promise<void> {
+    if (!this.featureFlags?.isEnabled('CLINICAL_DIAGNOSIS_ENABLED')) {
+      return;
+    }
+    if (!this.clinicalDiagnosisService) {
+      return;
+    }
+
+    const hospitalization = params.followUp.hospitalization;
+    const diagnostics = params.followUp.soap?.appreciation?.diagnostics ?? [];
+    if (!hospitalization || diagnostics.length === 0) {
+      return;
+    }
+
+    const evolution = params.followUp.soap?.appreciation?.evolution;
+    const defaultCertainty =
+      evolution && evolution !== 'STATIONNAIRE'
+        ? DiagnosisCertainty.CONFIRMED
+        : DiagnosisCertainty.SUSPECTED;
+
+    const diagnoses: DiagnosisInputDto[] = diagnostics
+      .filter((d) => d && typeof d.libelle === 'string' && d.libelle.trim())
+      .map((d) => ({
+        label: d.libelle,
+        dictionaryId: (d as any).dictionaryId,
+        cim10Code: (d as any).cim10Code,
+        role: this.mapDiagnosisRole(d.type),
+        certainty: (d as any).certainty ?? defaultCertainty,
+        clinicalStatus:
+          (d as any).clinicalStatus ?? DiagnosisClinicalStatus.ACTIVE,
+        criticality: (d as any).criticality ?? ClinicalCriticalityLevel.UNKNOWN,
+      }));
+
+    if (diagnoses.length === 0) {
+      return;
+    }
+
+    try {
+      await this.clinicalDiagnosisService.replaceForEncounter({
+        tenantId: params.tenantId,
+        patientId: hospitalization.patient?.id ?? (hospitalization as any).patientId,
+        encounterType: DiagnosisEncounterType.HOSPITALIZATION_FOLLOWUP,
+        encounterId: params.followUp.id,
+        hospitalizationId: hospitalization.id,
+        departmentId: hospitalization.department?.id ?? null,
+        practitionerMembershipId: params.membershipId,
+        diagnosedAt: params.followUp.dateTime ?? params.followUp.createdAt,
+        sourceType: DiagnosisSourceType.FORM_TEXT,
+        diagnoses,
+        manager: params.manager,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Échec de la normalisation diagnostique (suivi #${params.followUp.id}) : ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  private mapDiagnosisRole(
+    type: 'PRINCIPAL' | 'ASSOCIE' | 'COMPLICATION' | undefined,
+  ): DiagnosisRole {
+    switch (type) {
+      case 'ASSOCIE':
+        return DiagnosisRole.ASSOCIE;
+      case 'COMPLICATION':
+        return DiagnosisRole.COMPLICATION;
+      default:
+        return DiagnosisRole.PRINCIPAL;
+    }
+  }
 
   async create(
     createFollowUpDto: CreateFollowUpDto,
@@ -155,10 +253,18 @@ export class HospitalizationFollowUpService {
         const followUp = tx
           .getRepository(HospitalizationFollowUp)
           .create(followUpData);
-        const _saved = await tx
+        const _saved = (await tx
           .getRepository(HospitalizationFollowUp)
-          .save(followUp);
-        return _saved as unknown as HospitalizationFollowUp;
+          .save(followUp)) as unknown as HospitalizationFollowUp;
+
+        await this.syncFollowUpDiagnoses({
+          tenantId: userId,
+          followUp: _saved,
+          membershipId: membership.id,
+          manager: tx,
+        });
+
+        return _saved;
       },
       { bypassLimit: isOwner },
     );
@@ -351,6 +457,13 @@ export class HospitalizationFollowUpService {
     Object.assign(followUp, updateData);
 
     await this.followUpRepository.save(followUp);
+
+    await this.syncFollowUpDiagnoses({
+      tenantId: userId,
+      followUp,
+      membershipId: membership.id,
+    });
+
     this.logger.log(`Suivi ${id} mis à jour`);
 
     // Si l'option "alertDoctor" est activée, notifier le médecin responsable

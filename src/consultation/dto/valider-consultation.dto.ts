@@ -2,6 +2,8 @@ import { ApiProperty } from '@nestjs/swagger';
 import { IsOptional, IsString, IsBoolean, IsEnum, IsNumber, ValidateNested, IsArray } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ScoresCliniquesDto } from './scores-cliniques.dto';
+import { DiagnosisInputDto } from '../../clinical-diagnosis/dto/diagnosis-input.dto';
+import { ComplaintInputDto } from '../../clinical-complaint/dto/complaint-input.dto';
 
 export enum ConsultationOutcome {
   GUERISON = 'GUERISON',
@@ -68,4 +70,18 @@ export class ValiderConsultationDto {
   @IsOptional()
   @IsString()
   suiviConsultation?: string;
+
+  @ApiProperty({ required: false, type: [DiagnosisInputDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => DiagnosisInputDto)
+  diagnoses?: DiagnosisInputDto[];
+
+  @ApiProperty({ required: false, type: [ComplaintInputDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ComplaintInputDto)
+  plaintes?: ComplaintInputDto[];
 }

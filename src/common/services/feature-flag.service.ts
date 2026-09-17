@@ -67,6 +67,29 @@ const KNOWN_FLAGS: Record<string, boolean> = {
 
   // Feature expérimentale — strict WS auth (rejette silencieusement)
   WEBSOCKET_STRICT_AUTH: true,
+
+  // Normalisation diagnostique — écriture structurée (off par défaut au MVP)
+  CLINICAL_DIAGNOSIS_ENABLED: false,
+
+  // Normalisation des plaintes/symptômes/signes (off par défaut au MVP)
+  CLINICAL_COMPLAINT_ENABLED: false,
+
+  // Palier 2 de performance : lecture des rollups journaliers + crons nocturnes.
+  // OFF : le moteur calcule en direct sur les vues. ON : repli automatique si
+  // aucun rollup n'existe pour la période.
+  ANALYTICS_ROLLUPS_ENABLED: false,
+
+  // Palier 3 : lecture des vues matérialisées (service × mois, récence patients).
+  // OFF : ces endpoints sont calculés depuis les vues simples.
+  ANALYTICS_MATERIALIZED_VIEWS_ENABLED: false,
+
+  // Palier 4 : exécution des requêtes analytiques sur un réplica en lecture seule
+  // (rôle applicatif RLS). OFF : tout passe par la connexion OLTP.
+  ANALYTICS_READ_REPLICA_ENABLED: false,
+
+  // 🔒 Recherche : exiger un consentement patient effectif pour inclure un patient
+  // dans une cohorte ou un export. OFF : cohorte = tous les patients de l'hôpital.
+  RESEARCH_REQUIRE_PATIENT_CONSENT: false,
 };
 
 @Injectable()

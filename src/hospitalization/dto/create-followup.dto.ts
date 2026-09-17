@@ -12,6 +12,11 @@ import {
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
+import {
+  DiagnosisCertainty,
+  DiagnosisClinicalStatus,
+} from '../../clinical-diagnosis/enums/clinical-diagnosis.enums';
+import { ClinicalCriticalityLevel } from '../../clinical-context/enums/clinical-context.enums';
 
 // ───────────────────────────────────────────
 // SOAP — Section Subjectif
@@ -108,6 +113,32 @@ export class DiagnosticDto {
   @ApiProperty({ enum: ['PRINCIPAL', 'ASSOCIE', 'COMPLICATION'] })
   @IsEnum(['PRINCIPAL', 'ASSOCIE', 'COMPLICATION'])
   type!: 'PRINCIPAL' | 'ASSOCIE' | 'COMPLICATION';
+
+  /** Enrichissement optionnel : mapping vers le référentiel diagnostique. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  dictionaryId?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  cim10Code?: string;
+
+  @ApiPropertyOptional({ enum: DiagnosisCertainty })
+  @IsOptional()
+  @IsEnum(DiagnosisCertainty)
+  certainty?: DiagnosisCertainty;
+
+  @ApiPropertyOptional({ enum: DiagnosisClinicalStatus })
+  @IsOptional()
+  @IsEnum(DiagnosisClinicalStatus)
+  clinicalStatus?: DiagnosisClinicalStatus;
+
+  @ApiPropertyOptional({ enum: ClinicalCriticalityLevel })
+  @IsOptional()
+  @IsEnum(ClinicalCriticalityLevel)
+  criticality?: ClinicalCriticalityLevel;
 }
 
 export class AppreciationDto {

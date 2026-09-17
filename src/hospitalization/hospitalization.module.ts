@@ -32,6 +32,7 @@ import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { QuotaModule } from '../quota/quota.module';
 import { ClinicalContextModule } from '../clinical-context/clinical-context.module';
+import { ClinicalDiagnosisModule } from '../clinical-diagnosis/clinical-diagnosis.module';
 
 @Module({
   imports: [
@@ -59,6 +60,7 @@ import { ClinicalContextModule } from '../clinical-context/clinical-context.modu
     QuotaModule,
     DashboardModule, // ✅ Pour invalider le cache du dashboard
     forwardRef(() => ClinicalContextModule),
+    ClinicalDiagnosisModule, // ✅ Normalisation diagnostique (feature-flagged)
     ConfigModule,
     EventEmitterModule,
     JwtModule.registerAsync({

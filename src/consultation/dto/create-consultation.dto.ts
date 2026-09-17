@@ -6,6 +6,8 @@ import { SignesVitauxDto } from './signes-vitaux.dto';
 import { ExamenNeurologiqueDto } from './examen-neurologique.dto';
 import { ExamenPsychiatriqueDto } from './examen-psychiatrique.dto';
 import { ScoresCliniquesDto } from './scores-cliniques.dto';
+import { DiagnosisInputDto } from '../../clinical-diagnosis/dto/diagnosis-input.dto';
+import { ComplaintInputDto } from '../../clinical-complaint/dto/complaint-input.dto';
 
 export class CreateConsultationDto {
   // ✅ ID du patient (numérique uniquement - les patients n'ont pas de publicId)
@@ -188,4 +190,28 @@ export class CreateConsultationDto {
   @IsOptional()
   @IsNumber()
   hospitalizationDepartmentId?: number;
+
+  @ApiProperty({
+    required: false,
+    type: [DiagnosisInputDto],
+    description:
+      'Diagnostics structurés (optionnel). Le texte hypotheseDiagnostique reste la référence narrative.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => DiagnosisInputDto)
+  diagnoses?: DiagnosisInputDto[];
+
+  @ApiProperty({
+    required: false,
+    type: [ComplaintInputDto],
+    description:
+      'Plaintes/symptômes/signes structurés (optionnel). Le texte motifEtPlaintes reste la référence narrative.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ComplaintInputDto)
+  plaintes?: ComplaintInputDto[];
 }

@@ -16,6 +16,8 @@ import { HospitalizationFollowUp } from './../hospitalization/hospitalization-fo
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { Patient } from '../patient/patient.entity';
 import { User } from '../user/user.entity';
+import { Department } from '../department/department.entity';
+import { ClinicalDiagnosis } from '../clinical-diagnosis/clinical-diagnosis.entity';
 
 /**
  * Types d'examen simplifiés - 6 types principaux
@@ -457,6 +459,30 @@ export class Examen {
 
   @Column({ type: 'uuid', name: 'createdByMembershipId', nullable: true })
   createdByMembershipId?: string;
+
+  // ========================================
+  // SECTION ANALYTIQUE (crochets non peuplés par défaut)
+  // ========================================
+
+  /** Service demandeur (nullable) — comble l'absence de departmentId direct. */
+  @ManyToOne(() => Department, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'departmentId' })
+  department?: Department | null;
+
+  @Column({ type: 'int', name: 'departmentId', nullable: true })
+  departmentId?: number | null;
+
+  /** Diagnostic d'indication (normalisé) — pont diagnostic → examen. */
+  @ManyToOne(() => ClinicalDiagnosis, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'indicationDiagnosisId' })
+  indicationDiagnosis?: ClinicalDiagnosis | null;
+
+  @Column({ type: 'int', name: 'indicationDiagnosisId', nullable: true })
+  indicationDiagnosisId?: number | null;
+
+  /** Crochet d'interopérabilité LOINC (non peuplé par défaut). */
+  @Column({ type: 'varchar', length: 20, nullable: true, name: 'loincCode' })
+  loincCode?: string | null;
 
   // ========================================
   // SECTION DEMANDE

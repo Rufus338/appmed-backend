@@ -295,6 +295,10 @@ export class HospitalizationController {
       body.summary || '',
       { id: userId } as any,
       body.dischargeDate,
+      {
+        finalDiagnoses: body.finalDiagnoses,
+        causeOfDeath: body.causeOfDeath,
+      },
     );
     return { message: 'Hospitalisation terminée', data: result };
   }

@@ -9,6 +9,7 @@ import {
   Index,
 } from 'typeorm';
 import { User } from '../user/user.entity';
+import { ComplaintNature } from '../clinical-complaint/enums/clinical-complaint.enums';
 
 /**
  * 📋 Catalogue des plaintes / symptômes (aide à la saisie clinique).
@@ -24,6 +25,7 @@ import { User } from '../user/user.entity';
 @Index('IDX_catalogue_plainte_tenant_active', ['userId', 'isActive'])
 @Index('IDX_catalogue_plainte_categorie', ['categorie'])
 @Index('IDX_catalogue_plainte_systeme', ['isSystem', 'isActive'])
+@Index('IDX_catalogue_plainte_nature_active', ['nature', 'isActive'])
 @Index('UQ_catalogue_plainte_global_code', ['code'], {
   unique: true,
   where: '"userId" IS NULL AND code IS NOT NULL',
@@ -55,6 +57,19 @@ export class CataloguePlainte {
   /** Catégorie clinique (ex: NEUROLOGIQUE, DIGESTIF...). */
   @Column({ type: 'varchar', length: 100, nullable: true })
   categorie?: string | null;
+
+  /**
+   * Nature du concept : PLAINTE (ce que le patient rapporte), SYMPTOME
+   * (manifestation clinique) ou SIGNE (constat objectivé). Défaut PLAINTE pour
+   * ne pas modifier le comportement du catalogue historique.
+   */
+  @Column({
+    type: 'enum',
+    enum: ComplaintNature,
+    enumName: 'complaint_nature_enum',
+    default: ComplaintNature.PLAINTE,
+  })
+  nature!: ComplaintNature;
 
   /**
    * Index de recherche normalisé (label + synonymes + catégorie).

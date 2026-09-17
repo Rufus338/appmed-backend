@@ -9,7 +9,7 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, SelectQueryBuilder } from 'typeorm';
+import { Repository, SelectQueryBuilder, EntityManager } from 'typeorm';
 import { Consultation } from './consultation.entity';
 import { CreateConsultationDto } from './dto/create-consultation.dto';
 import { UpdateConsultationDto } from './dto/update-consultation.dto';
@@ -45,6 +45,15 @@ import {
 import { QuotaService } from '../quota/services/quota.service';
 import { QuotaModuleType } from '../quota/quota.types';
 import { ClinicalContextShadowWriteService } from '../clinical-context/services/clinical-context-shadow-write.service';
+import { ClinicalDiagnosisService } from '../clinical-diagnosis/clinical-diagnosis.service';
+import { DiagnosisInputDto } from '../clinical-diagnosis/dto/diagnosis-input.dto';
+import { ClinicalComplaintService } from '../clinical-complaint/clinical-complaint.service';
+import { ComplaintInputDto } from '../clinical-complaint/dto/complaint-input.dto';
+import {
+  DiagnosisEncounterType,
+  DiagnosisSourceType,
+} from '../clinical-diagnosis/enums/clinical-diagnosis.enums';
+import { FeatureFlagService } from '../common/services/feature-flag.service';
 
 @Injectable()
 export class ConsultationService {
@@ -76,7 +85,99 @@ export class ConsultationService {
     private readonly clinicalContextShadowWriteService?: ClinicalContextShadowWriteService,
     @Optional()
     private readonly eventEmitter?: EventEmitter2,
+    @Optional()
+    private readonly clinicalDiagnosisService?: ClinicalDiagnosisService,
+    @Optional()
+    private readonly clinicalComplaintService?: ClinicalComplaintService,
+    @Optional()
+    private readonly featureFlags?: FeatureFlagService,
   ) {}
+
+  /**
+   * 🧠 Normalisation diagnostique optionnelle et non bloquante.
+   *
+   * Derrière `CLINICAL_DIAGNOSIS_ENABLED` (off par défaut). Un échec de
+   * normalisation ne doit JAMAIS empêcher la création/validation d'une
+   * consultation : le champ narratif `hypotheseDiagnostique` reste la référence.
+   */
+  private async syncClinicalDiagnoses(params: {
+    userId: number;
+    patientId: number;
+    encounterId: number;
+    departmentId?: number | null;
+    practitionerMembershipId?: string | null;
+    diagnosedAt: Date;
+    diagnoses?: DiagnosisInputDto[];
+    manager?: EntityManager;
+  }): Promise<void> {
+    if (!this.featureFlags?.isEnabled('CLINICAL_DIAGNOSIS_ENABLED')) {
+      return;
+    }
+    const diagnoses = params.diagnoses ?? [];
+    if (!this.clinicalDiagnosisService || diagnoses.length === 0) {
+      return;
+    }
+
+    try {
+      await this.clinicalDiagnosisService.replaceForEncounter({
+        tenantId: params.userId,
+        patientId: params.patientId,
+        encounterType: DiagnosisEncounterType.CONSULTATION,
+        encounterId: params.encounterId,
+        departmentId: params.departmentId ?? null,
+        practitionerMembershipId: params.practitionerMembershipId ?? null,
+        diagnosedAt: params.diagnosedAt,
+        sourceType: DiagnosisSourceType.FORM_TEXT,
+        diagnoses,
+        manager: params.manager,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Échec de la normalisation diagnostique (consultation #${params.encounterId}) : ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  /**
+   * 💬 Normalisation des plaintes/symptômes/signes (optionnelle, non bloquante).
+   * Derrière `CLINICAL_COMPLAINT_ENABLED` (off par défaut).
+   */
+  private async syncClinicalComplaints(params: {
+    userId: number;
+    patientId: number;
+    encounterId: number;
+    membershipId?: string | null;
+    plaintes?: ComplaintInputDto[];
+    manager?: EntityManager;
+  }): Promise<void> {
+    if (!this.featureFlags?.isEnabled('CLINICAL_COMPLAINT_ENABLED')) {
+      return;
+    }
+    const plaintes = params.plaintes ?? [];
+    if (!this.clinicalComplaintService || plaintes.length === 0) {
+      return;
+    }
+
+    try {
+      await this.clinicalComplaintService.replaceForEncounter({
+        tenantId: params.userId,
+        patientId: params.patientId,
+        encounterType: DiagnosisEncounterType.CONSULTATION,
+        encounterId: params.encounterId,
+        createdByMembershipId: params.membershipId ?? null,
+        complaints: plaintes,
+        manager: params.manager,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Échec de la normalisation des plaintes (consultation #${params.encounterId}) : ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
 
   async create(
     createDto: CreateConsultationDto,
@@ -173,8 +274,9 @@ export class ConsultationService {
 
     // EXECUTE WITH QUOTA — quota check + consultation creation in ONE atomic transaction.
     // Guarantees: no quota consumed without consultation created, no consultation without quota.
+    const { diagnoses: _diagnoses, plaintes: _plaintes, ...createDtoFields } = createDto;
     const consultationData = {
-      ...createDto,
+      ...createDtoFields,
       department: scopedDepartmentId ? { id: scopedDepartmentId } : undefined,
       departmentId: scopedDepartmentId,
       patient: { id: patientId },
@@ -198,7 +300,30 @@ export class ConsultationService {
           .getRepository(Consultation)
           .create(consultationData as any);
         const _saved = await tx.getRepository(Consultation).save(consultation);
-        return Array.isArray(_saved) ? _saved[0] : _saved;
+        const saved = Array.isArray(_saved) ? _saved[0] : _saved;
+
+        // Normalisation diagnostique (optionnelle) dans la MÊME transaction.
+        await this.syncClinicalDiagnoses({
+          userId,
+          patientId,
+          encounterId: (saved as any).id,
+          departmentId: scopedDepartmentId,
+          practitionerMembershipId: medecinMembershipId,
+          diagnosedAt: (saved as any).createdAt ?? new Date(),
+          diagnoses: createDto.diagnoses,
+          manager: tx,
+        });
+
+        await this.syncClinicalComplaints({
+          userId,
+          patientId,
+          encounterId: (saved as any).id,
+          membershipId: medecinMembershipId,
+          plaintes: createDto.plaintes,
+          manager: tx,
+        });
+
+        return saved;
       },
       { bypassLimit: isOwner },
     );
@@ -607,6 +732,25 @@ export class ConsultationService {
     try {
       const updatedConsultation =
         await this.consultationRepo.save(consultation);
+
+      await this.syncClinicalDiagnoses({
+        userId,
+        patientId: consultation.patientId as number,
+        encounterId: updatedConsultation.id,
+        departmentId: consultation.departmentId ?? null,
+        practitionerMembershipId: consultation.medecinMembershipId ?? null,
+        diagnosedAt: consultation.createdAt ?? updatedConsultation.updatedAt,
+        diagnoses: updateDto.diagnoses,
+      });
+
+      await this.syncClinicalComplaints({
+        userId,
+        patientId: consultation.patientId as number,
+        encounterId: updatedConsultation.id,
+        membershipId: consultation.medecinMembershipId ?? null,
+        plaintes: updateDto.plaintes,
+      });
+
       await this.bumpUserCacheVersion(userId);
       await this.dashboardCacheService.invalidateDashboardCache(userId);
 
@@ -741,6 +885,25 @@ export class ConsultationService {
     }
 
     const updatedConsultation = await this.consultationRepo.save(consultation);
+
+    await this.syncClinicalDiagnoses({
+      userId,
+      patientId: consultation.patientId as number,
+      encounterId: updatedConsultation.id,
+      departmentId: consultation.departmentId ?? null,
+      practitionerMembershipId: consultation.medecinMembershipId ?? null,
+      diagnosedAt: consultation.createdAt ?? new Date(),
+      diagnoses: dto.diagnoses,
+    });
+
+    await this.syncClinicalComplaints({
+      userId,
+      patientId: consultation.patientId as number,
+      encounterId: updatedConsultation.id,
+      membershipId: consultation.medecinMembershipId ?? null,
+      plaintes: dto.plaintes,
+    });
+
     await this.bumpUserCacheVersion(userId);
     await this.dashboardCacheService.invalidateDashboardCache(userId);
 

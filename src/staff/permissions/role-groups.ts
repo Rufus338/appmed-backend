@@ -1774,6 +1774,104 @@ export const ALL_HOSPITAL_ROLES = [
 ];
 
 // ============================================
+// 🧾 RÉFÉRENTIEL DIAGNOSTIQUE (normalisation CIM-10)
+// ============================================
+
+/** Lecture/autocomplétion du référentiel diagnostique : tous les rôles cliniques. */
+export const DIAGNOSIS_CATALOG_READ_ROLES = CLINICAL_READ_ROLES;
+
+/** Création/modification d'entrées locales du référentiel (copy-on-write). */
+export const DIAGNOSIS_CATALOG_MANAGE_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+];
+
+/** Désactivation logique d'une entrée locale : direction uniquement. */
+export const DIAGNOSIS_CATALOG_DELETE_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+];
+
+/** File de revue des correspondances automatiques (AUTO_FUZZY / UNMAPPED). */
+export const DIAGNOSIS_REVIEW_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.INFORMATICIEN,
+];
+
+// ============================================
+// 📊 ANALYTIQUE (statistiques, épidémiologie)
+// ============================================
+
+/** Vision globale de l'hôpital (jamais inter-hôpitaux : le tenant reste le périmètre). */
+export const ANALYTICS_GLOBAL_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.ADMIN_HOPITAL,
+  StaffRole.MEDECIN_DIRECTEUR,
+  StaffRole.COMPTABLE,
+];
+
+/** Vision scopée département (les guards appliquent le périmètre service). */
+export const ANALYTICS_DEPARTMENT_ROLES = [
+  ...ANALYTICS_GLOBAL_ROLES,
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+  StaffRole.ADMIN_LABO_IMAGERIE,
+];
+
+export const ANALYTICS_PHARMACY_ROLES = [
+  ...ANALYTICS_GLOBAL_ROLES,
+  StaffRole.PHARMACIEN,
+  StaffRole.ADMIN_PHARMACIE,
+];
+
+export const ANALYTICS_LAB_ROLES = [
+  ...ANALYTICS_GLOBAL_ROLES,
+  StaffRole.LABORANTIN,
+  StaffRole.ADMIN_LABO_IMAGERIE,
+  StaffRole.TECHNICIEN_LABO,
+  StaffRole.TECHNICIEN_IMAGERIE,
+];
+
+/** Export : strictement global (un export sort du périmètre départemental). */
+export const ANALYTICS_EXPORT_ROLES = [...ANALYTICS_GLOBAL_ROLES];
+
+// ============================================
+// 🔬 RECHERCHE (études par hôpital, pseudonymisées, auditées)
+// ============================================
+
+/** Créer/soumettre une étude : directions médicales et encadrement clinique. */
+export const RESEARCH_CREATE_ROLES = [
+  ...ANALYTICS_GLOBAL_ROLES,
+  StaffRole.MEDECIN_CHEF_SERVICE,
+  StaffRole.MEDECIN_SUPERVISEUR,
+];
+
+/** Approuver/refuser : séparation des tâches stricte (jamais le créateur). */
+export const RESEARCH_APPROVE_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.MEDECIN_DIRECTEUR,
+];
+
+/** Lancer une étude approuvée. */
+export const RESEARCH_RUN_ROLES = [
+  ...RESEARCH_CREATE_ROLES,
+  StaffRole.INFORMATICIEN,
+];
+
+/** Exporter (pseudonymisé/agrégé) : le plus restreint. */
+export const RESEARCH_EXPORT_ROLES = [
+  StaffRole.SUPER_ADMIN,
+  StaffRole.MEDECIN_DIRECTEUR,
+];
+
+// ============================================
 // 🔍 UTILITAIRES
 // ============================================
 

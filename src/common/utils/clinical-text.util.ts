@@ -23,6 +23,30 @@ export function normaliserTexteRecherche(value?: string | null): string {
     .trim();
 }
 
+/**
+ * Clé clinique stable (identifiants techniques).
+ *
+ * Miroir exact de `ClinicalTerminologyService.normalizeKey` (clinical-context) :
+ * minuscule sans accents, tout caractère non alphanumérique devient `_`,
+ * bornée à 255 caractères. Utilisée pour regrouper des diagnostics non mappés.
+ *
+ * ⚠️ Ne pas confondre avec `normaliserTexteRecherche` (séparateurs → espaces,
+ * pas de borne) : les deux clés ne sont pas interchangeables.
+ */
+export function normaliserCleClinique(value?: string | null): string {
+  if (!value) {
+    return '';
+  }
+
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 255);
+}
+
 /** Construit l'index de recherche d'une entrée catalogue à partir de ses libellés. */
 export function construireIndexRecherche(
   ...valeurs: Array<string | string[] | null | undefined>
@@ -52,6 +76,25 @@ export function decouperPlaintes(value?: string | null): string[] {
 
   return value
     .split(/\r?\n|;|•|\|/)
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0)
+    .map((item) => item.replace(/^[\-–—*]+\s*/, '').trim())
+    .filter((item) => item.length > 0);
+}
+
+/**
+ * Découpe un texte clinique multi-termes en éléments individuels.
+ * Miroir de `ClinicalTerminologyService.splitClinicalText` : inclut la virgule
+ * (contrairement à `decouperPlaintes`, conservé tel quel pour ne pas changer
+ * le comportement des plaintes existantes).
+ */
+export function decouperTermesCliniques(value?: string | null): string[] {
+  if (!value) {
+    return [];
+  }
+
+  return value
+    .split(/\r?\n|;|,|•|\|/)
     .map((item) => item.trim())
     .filter((item) => item.length > 0)
     .map((item) => item.replace(/^[\-–—*]+\s*/, '').trim())

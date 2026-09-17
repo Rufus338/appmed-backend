@@ -48,6 +48,11 @@ import { FacturationModule } from './facturation/facturation.module';
 import { PrintModule } from './print/print.module';
 import { ClinicalContextModule } from './clinical-context/clinical-context.module';
 import { CataloguePlainteModule } from './catalogue-plainte/catalogue-plainte.module';
+import { DiagnosisModule } from './diagnosis/diagnosis.module';
+import { ClinicalDiagnosisModule } from './clinical-diagnosis/clinical-diagnosis.module';
+import { ClinicalComplaintModule } from './clinical-complaint/clinical-complaint.module';
+import { AnalyticsModule } from './analytics/analytics.module';
+import { ResearchModule } from './research/research.module';
 import { TreatmentProtocolModule } from './protocols/treatment-protocol.module';
 
 // Modules support et utilitaires
@@ -474,6 +479,11 @@ try {
     HospitalizationModule,
     ClinicalContextModule,
     CataloguePlainteModule, // ✅ Catalogue des plaintes / symptômes
+    DiagnosisModule, // ✅ Référentiel diagnostique (CIM-10 hybride global + tenant)
+    ClinicalDiagnosisModule, // ✅ Diagnostics cliniques normalisés (append-only, tenant)
+    ClinicalComplaintModule, // ✅ Plaintes/symptômes/signes (tenant, sans versioning complet)
+    AnalyticsModule, // ✅ Statistiques & épidémiologie scopées hôpital (vues analytics.*)
+    ResearchModule, // ✅ Études de recherche par hôpital (pseudonymisées, auditées)
     TreatmentProtocolModule, // ✅ Protocoles thérapeutiques
     NurseModule,
     WaitingQueueModule,

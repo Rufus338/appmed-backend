@@ -9,7 +9,7 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, EntityManager } from 'typeorm';
 import {
   Hospitalization,
   HospitalizationStatus,
@@ -50,6 +50,15 @@ import {
 } from '../staff/utils/department-access.util';
 import { QuotaService } from '../quota/services/quota.service';
 import { QuotaModuleType } from '../quota/quota.types';
+import { ClinicalDiagnosisService } from '../clinical-diagnosis/clinical-diagnosis.service';
+import { DiagnosisInputDto } from '../clinical-diagnosis/dto/diagnosis-input.dto';
+import {
+  DiagnosisCertainty,
+  DiagnosisEncounterType,
+  DiagnosisRole,
+  DiagnosisSourceType,
+} from '../clinical-diagnosis/enums/clinical-diagnosis.enums';
+import { FeatureFlagService } from '../common/services/feature-flag.service';
 
 @Injectable()
 export class HospitalizationService {
@@ -81,7 +90,61 @@ export class HospitalizationService {
     @Optional()
     @Inject(forwardRef(() => NotificationService))
     private readonly notificationService?: NotificationService,
+    @Optional()
+    private readonly clinicalDiagnosisService?: ClinicalDiagnosisService,
+    @Optional()
+    private readonly featureFlags?: FeatureFlagService,
   ) {}
+
+  /**
+   * 🧠 Normalisation diagnostique optionnelle et non bloquante.
+   * Derrière `CLINICAL_DIAGNOSIS_ENABLED` (off par défaut).
+   */
+  private async syncHospitalizationDiagnoses(params: {
+    tenantId: number;
+    patientId: number;
+    encounterId: number;
+    hospitalizationId: number;
+    departmentId?: number | null;
+    practitionerMembershipId?: string | null;
+    diagnosedAt: Date;
+    diagnoses?: DiagnosisInputDto[];
+    defaultCertainty?: DiagnosisCertainty;
+    manager?: EntityManager;
+  }): Promise<void> {
+    if (!this.featureFlags?.isEnabled('CLINICAL_DIAGNOSIS_ENABLED')) {
+      return;
+    }
+    const diagnoses = (params.diagnoses ?? []).map((diagnosis) => ({
+      ...diagnosis,
+      certainty: diagnosis.certainty ?? params.defaultCertainty,
+    }));
+    if (!this.clinicalDiagnosisService || diagnoses.length === 0) {
+      return;
+    }
+
+    try {
+      await this.clinicalDiagnosisService.replaceForEncounter({
+        tenantId: params.tenantId,
+        patientId: params.patientId,
+        encounterType: DiagnosisEncounterType.HOSPITALIZATION,
+        encounterId: params.encounterId,
+        hospitalizationId: params.hospitalizationId,
+        departmentId: params.departmentId ?? null,
+        practitionerMembershipId: params.practitionerMembershipId ?? null,
+        diagnosedAt: params.diagnosedAt,
+        sourceType: DiagnosisSourceType.FORM_TEXT,
+        diagnoses,
+        manager: params.manager,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Échec de la normalisation diagnostique (hospitalisation #${params.hospitalizationId}) : ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
 
   /**
    * Résout l'identifiant du propriétaire (utilisateur) à partir du payload JWT/staff ou d'un User.
@@ -260,9 +323,25 @@ export class HospitalizationService {
           const _saved = await tx
             .getRepository(Hospitalization)
             .save(hospitalization);
-          return (_saved instanceof Array
+          const saved = (_saved instanceof Array
             ? _saved[0]
             : _saved) as unknown as Hospitalization;
+
+          // Diagnostics d'admission (optionnels) dans la MÊME transaction.
+          await this.syncHospitalizationDiagnoses({
+            tenantId: userId,
+            patientId: patient.id,
+            encounterId: saved.id,
+            hospitalizationId: saved.id,
+            departmentId: department.id,
+            practitionerMembershipId: responsibleDoctorMembership.id,
+            diagnosedAt: saved.admissionDate ?? new Date(),
+            diagnoses: createHospitalizationDto.admissionDiagnoses,
+            defaultCertainty: DiagnosisCertainty.SUSPECTED,
+            manager: tx,
+          });
+
+          return saved;
         },
         { bypassLimit: isOwner },
       );
@@ -718,6 +797,10 @@ export class HospitalizationService {
     summary: string,
     actor: User,
     dischargeDate?: Date,
+    diagnoses?: {
+      finalDiagnoses?: DiagnosisInputDto[];
+      causeOfDeath?: DiagnosisInputDto;
+    },
   ): Promise<Hospitalization> {
     const hospitalization = await this.findOne(id, actor);
 
@@ -750,6 +833,32 @@ export class HospitalizationService {
 
     // ✅ Invalider cache après modification
     const ownerUserId = this.resolveOwnerUserId(actor);
+
+    // Diagnostics de sortie / cause de décès (optionnels), non bloquants.
+    const finalDiagnoses: DiagnosisInputDto[] = [
+      ...(diagnoses?.finalDiagnoses ?? []),
+    ];
+    if (diagnoses?.causeOfDeath) {
+      finalDiagnoses.push({
+        ...diagnoses.causeOfDeath,
+        role: DiagnosisRole.PRINCIPAL,
+      });
+    }
+    await this.syncHospitalizationDiagnoses({
+      tenantId: ownerUserId,
+      patientId: hospitalization.patient.id,
+      encounterId: hospitalization.id,
+      hospitalizationId: hospitalization.id,
+      departmentId: hospitalization.department?.id ?? null,
+      practitionerMembershipId:
+        hospitalization.responsibleDoctorMembership?.id ??
+        hospitalization.responsibleDoctorMembershipId ??
+        null,
+      diagnosedAt: actualDischargeDate,
+      diagnoses: finalDiagnoses,
+      defaultCertainty: DiagnosisCertainty.CONFIRMED,
+    });
+
     await this.bumpUserCacheVersion(ownerUserId);
     await this.dashboardCacheService.invalidateDashboardCache(ownerUserId);
 
@@ -987,6 +1096,24 @@ export class HospitalizationService {
     this.logger.log(
       `✅ Hospitalisation ${id} sauvegardée avec statut: ${updated.status}`,
     );
+
+    // Diagnostics d'admission mis à jour (optionnel), non bloquant.
+    if (updateData.admissionDiagnoses !== undefined) {
+      await this.syncHospitalizationDiagnoses({
+        tenantId: userId,
+        patientId: updated.patient?.id ?? (updated as any).patientId,
+        encounterId: updated.id,
+        hospitalizationId: updated.id,
+        departmentId: updated.department?.id ?? null,
+        practitionerMembershipId:
+          updated.responsibleDoctorMembership?.id ??
+          updated.responsibleDoctorMembershipId ??
+          null,
+        diagnosedAt: updated.admissionDate ?? new Date(),
+        diagnoses: updateData.admissionDiagnoses,
+        defaultCertainty: DiagnosisCertainty.SUSPECTED,
+      });
+    }
 
     // ✅ Invalider cache après modification
     await this.bumpUserCacheVersion(userId);

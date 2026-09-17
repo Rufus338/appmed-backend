@@ -44,6 +44,10 @@ export class CatalogueExamen {
   @Column({ type: 'boolean', default: true })
   isActive!: boolean;
 
+  /** Crochet d'interopérabilité LOINC (non peuplé par défaut). */
+  @Column({ type: 'varchar', length: 20, nullable: true, name: 'loincCode' })
+  loincCode?: string | null;
+
   @ManyToOne(() => User, { nullable: true, onDelete: 'CASCADE' })
   @JoinColumn({ name: 'userId' })
   user?: User;

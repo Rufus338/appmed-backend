@@ -5,10 +5,13 @@ import {
   IsNotEmpty,
   IsInt,
   IsDate,
+  IsArray,
+  ValidateNested,
 } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { RoomType } from '../hospitalization.entity';
+import { DiagnosisInputDto } from '../../clinical-diagnosis/dto/diagnosis-input.dto';
 
 export class CreateHospitalizationDto {
   @ApiProperty()
@@ -71,4 +74,16 @@ export class CreateHospitalizationDto {
   @IsString()
   @IsOptional()
   transferDetails?: string;
+
+  @ApiProperty({
+    required: false,
+    type: [DiagnosisInputDto],
+    description:
+      'Diagnostics d’admission (optionnel). admissionReason reste le motif textuel.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => DiagnosisInputDto)
+  admissionDiagnoses?: DiagnosisInputDto[];
 } 

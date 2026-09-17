@@ -208,6 +208,17 @@ export class Medicament {
   @Column({ type: 'varchar', length: 50, nullable: true })
   voieAdministration?: VoieAdministration;
 
+  /**
+   * 🏷️ Classification ATC (crochet optionnel, non peuplé par défaut).
+   * Renseigné manuellement ou par proposition algorithmique validée par un humain :
+   * aucune transformation automatique massive n'est autorisée.
+   */
+  @Column({ type: 'varchar', length: 10, nullable: true, name: 'atcCode' })
+  atcCode?: string | null;
+
+  @Column({ type: 'varchar', length: 50, nullable: true, name: 'atcClass' })
+  atcClass?: string | null;
+
   // Réglementation
   @Column({ type: 'boolean', default: false })
   prescriptionObligatoire!: boolean;

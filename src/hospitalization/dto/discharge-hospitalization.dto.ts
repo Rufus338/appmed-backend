@@ -3,10 +3,13 @@ import {
   IsOptional,
   IsEnum,
   IsDate,
+  IsArray,
+  ValidateNested,
 } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { DischargeType } from '../hospitalization.entity';
+import { DiagnosisInputDto } from '../../clinical-diagnosis/dto/diagnosis-input.dto';
 
 /**
  * DTO pour l'action de fin d'hospitalisation (sortie, décès, sortie forcée).
@@ -34,4 +37,25 @@ export class DischargeHospitalizationDto {
   @IsDate()
   @IsOptional()
   dischargeDate?: Date;
+
+  @ApiProperty({
+    required: false,
+    type: [DiagnosisInputDto],
+    description: 'Diagnostics de sortie (optionnel)',
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => DiagnosisInputDto)
+  finalDiagnoses?: DiagnosisInputDto[];
+
+  @ApiProperty({
+    required: false,
+    type: DiagnosisInputDto,
+    description: 'Cause du décès (uniquement si dischargeType = DECEASED)',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => DiagnosisInputDto)
+  causeOfDeath?: DiagnosisInputDto;
 }
