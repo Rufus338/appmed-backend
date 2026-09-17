@@ -39,6 +39,9 @@ import {
 } from '../quota/quota.types';
 import { QuotaService } from '../quota/services/quota.service';
 import { SubscriptionBillingCycle } from './subscription.entity';
+import { DeploymentService } from '../deployment/deployment.service';
+import { EntitlementService } from '../deployment/entitlement/entitlement.service';
+import { EntitlementModule } from '../deployment/entitlement/entitlement.types';
 
 const WHATSAPP_CONTACT = '+243981877500';
 
@@ -68,6 +71,10 @@ export class SubscriptionService {
     @Optional()
     @InjectRepository(ActeChirurgical)
     private readonly acteChirurgicalRepo?: Repository<ActeChirurgical>,
+    @Optional()
+    private readonly deploymentService?: DeploymentService,
+    @Optional()
+    private readonly entitlementService?: EntitlementService,
   ) {}
 
   // =============================================================================================
@@ -93,6 +100,14 @@ export class SubscriptionService {
     });
 
     if (!subscription) {
+      // ✅ ON_PREMISE: jamais d'abonnement SaaS FREE/TRIALING — abonnement
+      // transitoire non persisté, les droits venant de la licence.
+      if (
+        this.deploymentService &&
+        (await this.deploymentService.isOnPremise())
+      ) {
+        return this.buildOnPremiseTransientSubscription(userId);
+      }
       subscription = await this.createDefaultTrialSubscription(userId);
     }
 
@@ -587,6 +602,16 @@ export class SubscriptionService {
   }
 
   async canUseIAAnalysis(userId: number): Promise<boolean> {
+    // ✅ ON_PREMISE: l'IA dépend du contrat IA, pas de l'abonnement SaaS.
+    if (
+      this.deploymentService &&
+      this.entitlementService &&
+      (await this.deploymentService.isOnPremise())
+    ) {
+      const allowance = await this.entitlementService.getAiAllowance(userId);
+      return allowance.enabled;
+    }
+
     const subscription = await this.getOrCreateDefaultSubscription(userId);
     return (
       this.isSubscriptionActive(subscription) && subscription.hasIAFeatures
@@ -598,6 +623,29 @@ export class SubscriptionService {
     type: LimitType,
     currentCount: number,
   ): Promise<void> {
+    // ✅ ON_PREMISE: écriture autorisée par la licence ; limites contractuelles
+    // uniquement (absent = illimité). Aucune dépendance au plan SaaS.
+    if (
+      this.deploymentService &&
+      this.entitlementService &&
+      (await this.deploymentService.isOnPremise())
+    ) {
+      const writeAllowed =
+        await this.entitlementService.isWriteAllowed(userId);
+      if (!writeAllowed) {
+        throw new ForbiddenException(SUBSCRIPTION_EXPIRED_MESSAGE);
+      }
+
+      const mapped = this.mapLimitTypeToEntitlementModule(type);
+      if (mapped) {
+        const limit = await this.entitlementService.getLimit(userId, mapped);
+        if (limit !== -1 && currentCount >= limit) {
+          throw new ForbiddenException(QUOTA_REACHED_MESSAGE);
+        }
+      }
+      return;
+    }
+
     if (await this.isQuotaExemptForLegacyUser(userId)) {
       return;
     }
@@ -683,9 +731,33 @@ export class SubscriptionService {
   // INTERNAL HELPERS
   // =============================================================================================
 
+  private buildOnPremiseTransientSubscription(userId: number): Subscription {
+    const now = new Date();
+    const subscription = this.subscriptionRepo.create({
+      userId,
+      status: SubscriptionStatus.ACTIVE,
+      billingCycle: SubscriptionBillingCycle.MONTHLY,
+    });
+    applyPlanConfig(subscription, PlanType.ENTERPRISE);
+    subscription.status = SubscriptionStatus.ACTIVE;
+    subscription.currentPeriodStart = now;
+    subscription.currentPeriodEnd = this.addDays(now, 3650);
+    return subscription;
+  }
+
   private async createDefaultTrialSubscription(
     userId: number,
   ): Promise<Subscription> {
+    // ✅ ON_PREMISE: garde défensive — aucun abonnement SaaS ne doit être créé.
+    if (
+      this.deploymentService &&
+      (await this.deploymentService.isOnPremise())
+    ) {
+      throw new ForbiddenException(
+        "Aucun abonnement SaaS n'est créé pour une installation on-premise.",
+      );
+    }
+
     const userExists = await this.userRepo.findOne({
       where: { id: userId },
       select: ['id'],
@@ -715,6 +787,12 @@ export class SubscriptionService {
   private async normalizeSubscriptionState(
     subscription: Subscription,
   ): Promise<Subscription> {
+    // ✅ ON_PREMISE: abonnement transitoire non persisté (pas d'id) — ne rien écrire.
+    if (!subscription.id) {
+      ensureSubscriptionDefaults(subscription);
+      return subscription;
+    }
+
     const now = new Date();
     ensureSubscriptionDefaults(subscription);
     let changed = false;
@@ -844,6 +922,25 @@ export class SubscriptionService {
             ? ('warning' as const)
             : ('normal' as const),
     };
+  }
+
+  private mapLimitTypeToEntitlementModule(
+    type: LimitType,
+  ): EntitlementModule | null {
+    switch (type) {
+      case 'staff':
+        return EntitlementModule.STAFF;
+      case 'patients':
+        return EntitlementModule.PATIENTS;
+      case 'consultations':
+        return EntitlementModule.CONSULTATIONS;
+      case 'hospitalizations':
+        return EntitlementModule.HOSPITALIZATIONS;
+      case 'surgeries':
+        return EntitlementModule.SURGERIES;
+      default:
+        return null;
+    }
   }
 
   private async resolveActiveStaffCount(

@@ -11,6 +11,7 @@ import { SubscriptionIaQuotaService } from './subscription-ia-quota.service';
 import { SubscriptionIaQuota } from './subscription-ia-quota.entity';
 import { SubscriptionService } from './subscription.service';
 import { TrackingService } from './tracking.service';
+import { QuotaService } from '../quota/services/quota.service';
 import { PlanType, SubscriptionStatus } from './subscription.entity';
 
 describe('SubscriptionIaQuotaService', () => {
@@ -63,6 +64,12 @@ describe('SubscriptionIaQuotaService', () => {
       recordLimitReached: jest.fn(),
     };
 
+    const mockQuotaService = {
+      incrementUsage: jest.fn(),
+      getQuotaState: jest.fn(),
+      resetMonthlyQuota: jest.fn(),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         SubscriptionIaQuotaService,
@@ -77,6 +84,10 @@ describe('SubscriptionIaQuotaService', () => {
         {
           provide: TrackingService,
           useValue: mockTrackingService,
+        },
+        {
+          provide: QuotaService,
+          useValue: mockQuotaService,
         },
       ],
     }).compile();

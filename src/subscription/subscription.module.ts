@@ -33,6 +33,7 @@ import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { AuditLog } from '../audit/audit.entity';
 import { QuotaModule } from '../quota/quota.module';
+import { DeploymentModule } from '../deployment/deployment.module';
 import { NotificationModule } from '../notification/notification.module';
 import { EmailModule } from '../email/email.module';
 import { ActeChirurgical } from '../acte-chirurgical/acte-chirurgical.entity';
@@ -65,6 +66,7 @@ import { PaymentWebhookController } from './controllers/payment-webhook.controll
     AuthModule,
     SecurityModule,
     QuotaModule,
+    DeploymentModule,
     NotificationModule,
     EmailModule,
     JwtModule.registerAsync({

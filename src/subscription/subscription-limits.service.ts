@@ -1,14 +1,22 @@
 // src/subscription/subscription-limits.service.ts
 // Service pour vérifier les limites d'abonnement dans les modules métier
-import { Injectable, ForbiddenException, Logger } from '@nestjs/common';
+import { Injectable, ForbiddenException, Logger, Optional } from '@nestjs/common';
 import { SubscriptionService } from './subscription.service';
 import { SubscriptionStatus } from './subscription.entity';
+import { DeploymentService } from '../deployment/deployment.service';
+import { EntitlementService } from '../deployment/entitlement/entitlement.service';
 
 @Injectable()
 export class SubscriptionLimitsService {
   private readonly logger = new Logger(SubscriptionLimitsService.name);
 
-  constructor(private readonly subscriptionService: SubscriptionService) {}
+  constructor(
+    private readonly subscriptionService: SubscriptionService,
+    @Optional()
+    private readonly deploymentService?: DeploymentService,
+    @Optional()
+    private readonly entitlementService?: EntitlementService,
+  ) {}
 
   /**
    * Vérifier et appliquer la limite d'hospitalisations actives
@@ -72,6 +80,28 @@ export class SubscriptionLimitsService {
    * @param userId - ID de la structure (tenant)
    */
   async requireScheduleAccess(userId: number): Promise<void> {
+    // ✅ ON_PREMISE: l'accès au planning provient de la licence, pas du plan SaaS.
+    if (
+      this.deploymentService &&
+      this.entitlementService &&
+      (await this.deploymentService.isOnPremise())
+    ) {
+      const writeAllowed =
+        await this.entitlementService.isWriteAllowed(userId);
+      if (!writeAllowed) {
+        throw new ForbiddenException(
+          "Votre licence n'autorise plus l'accès au module planning.",
+        );
+      }
+      const canSchedule = await this.entitlementService.can(userId, 'schedule');
+      if (!canSchedule) {
+        throw new ForbiddenException(
+          "Le module planning n'est pas inclus dans votre licence actuelle.",
+        );
+      }
+      return;
+    }
+
     const subscription =
       await this.subscriptionService.getOrCreateDefaultSubscription(userId);
 

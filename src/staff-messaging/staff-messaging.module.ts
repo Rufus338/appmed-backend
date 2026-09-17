@@ -14,6 +14,7 @@ import { StaffMessage } from './staff-message.entity';
 import { StaffMessagingGateway } from './staff-messaging.gateway';
 import { StaffMessagingService } from './staff-messaging.service';
 import { SubscriptionModule } from '../subscription/subscription.module';
+import { DeploymentModule } from '../deployment/deployment.module';
 import { StaffMessagingGuard } from '../subscription/guards/staff-messaging.guard';
 import { User } from '../user/user.entity';
 
@@ -45,6 +46,7 @@ import { User } from '../user/user.entity';
     SecurityModule,
     NotificationModule,
     SubscriptionModule,
+    DeploymentModule,
   ],
   controllers: [StaffMessagingController],
   providers: [

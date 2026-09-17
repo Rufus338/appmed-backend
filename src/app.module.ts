@@ -64,6 +64,9 @@ import { BreakGlassModule } from './break-glass/break-glass.module';
 import { ItModule } from './it/it.module';
 import { DeveloperModule } from './modules/developer/developer.module';
 import { OwnerControlModule } from './modules/owner-control/owner-control.module';
+import { DeploymentModule } from './deployment/deployment.module';
+import { LicenseAuthorityModule } from './license-authority/license-authority.module';
+import { AiGatewayModule } from './ai-gateway/ai-gateway.module';
 import { AuditInterceptor } from './audit/audit.interceptor';
 import { QualityModule } from './quality/quality.module';
 import { PaginationModule } from './common/pagination/pagination.module';
@@ -490,6 +493,9 @@ try {
     QualityModule,
     DeveloperModule,
     OwnerControlModule,
+    DeploymentModule,
+    LicenseAuthorityModule,
+    AiGatewayModule,
 
     // ========================================
     // 12. MODULES COMMUNS (Performance & Architecture)

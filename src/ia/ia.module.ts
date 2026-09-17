@@ -11,6 +11,7 @@ import { ConsultationModule } from '../consultation/consultation.module';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
 import { SubscriptionModule } from '../subscription/subscription.module';
 import { QuotaModule } from '../quota/quota.module';
+import { DeploymentModule } from '../deployment/deployment.module';
 
 // Entités nécessaires
 import { Consultation } from '../consultation/consultation.entity';
@@ -46,6 +47,7 @@ import { StaffMembership } from '../staff/entities/staff-membership.entity';
     forwardRef(() => ConsultationModule),
     forwardRef(() => SubscriptionModule),
     QuotaModule,
+    DeploymentModule,
   ],
   controllers: [IAController],
   providers: [IAService, LegacyCompatibilityService],

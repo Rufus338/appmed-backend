@@ -1,4 +1,4 @@
-import { Injectable, Logger, ForbiddenException } from '@nestjs/common';
+import { Injectable, Logger, ForbiddenException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { HospitalizationFollowUp } from './hospitalization-followup.entity';
@@ -7,6 +7,9 @@ import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 import { SubscriptionLimitsService } from '../subscription/subscription-limits.service';
 import { SubscriptionIaQuotaService } from '../subscription/subscription-ia-quota.service';
+import { DeploymentService } from '../deployment/deployment.service';
+import { AiGatewayClient } from '../deployment/ai/ai-gateway.client';
+import { AiUsageModule } from '../deployment/entities/ai-usage-log.entity';
 
 export interface AnalyseIAContext {
   hospitalizationData: {
@@ -71,8 +74,26 @@ export class FollowUpIAService {
     private readonly configService: ConfigService,
     private readonly subscriptionLimitsService: SubscriptionLimitsService,
     private readonly iaQuotaService: SubscriptionIaQuotaService,
+    @Optional()
+    private readonly deploymentService?: DeploymentService,
+    @Optional()
+    private readonly aiGatewayClient?: AiGatewayClient,
   ) {
     this.initializeIA();
+  }
+
+  /**
+   * ✅ ON_PREMISE: les modèles IA restent côté MediQora ; l'installation utilise
+   * un credential dédié via l'AI Gateway (aucune clé fournisseur locale).
+   */
+  private async isAiGatewayMode(): Promise<boolean> {
+    if (!this.deploymentService || !this.aiGatewayClient) {
+      return false;
+    }
+    if (!(await this.deploymentService.isOnPremise())) {
+      return false;
+    }
+    return this.aiGatewayClient.isConfigured();
   }
 
   /**
@@ -99,15 +120,16 @@ export class FollowUpIAService {
     const baseURL =
       this.configService.get('OPENAI_BASE_URL') || 'https://api.openai.com/v1';
 
-    if (!apiKey) {
+    const useGateway = await this.isAiGatewayMode();
+    if (!useGateway && !apiKey) {
       throw new Error('Clé API OpenAI manquante');
     }
 
-    this.logger.log(`Appel API OpenAI (${model})...`);
+    this.logger.log(`Appel API IA (${model})...`);
     const startTime = Date.now();
 
     try {
-      const client = new OpenAI({ apiKey, baseURL });
+      const client = useGateway ? null : new OpenAI({ apiKey, baseURL });
 
       const isGpt5Model = /^gpt-5/i.test(model);
       const messages = [
@@ -147,10 +169,22 @@ Réponds UNIQUEMENT au format JSON suivant:
 
       let reponse: string | undefined;
 
-      if (isGpt5Model) {
+      if (useGateway) {
+        const gatewayResult = await this.aiGatewayClient!.complete(
+          {
+            model,
+            messages: messages as any,
+            maxTokens: 3000,
+            temperature: 0.3,
+            metadata: { source: 'FollowUpIAService' },
+          },
+          { module: AiUsageModule.IA_FOLLOWUPS },
+        );
+        reponse = gatewayResult.content;
+      } else if (isGpt5Model) {
         // Utiliser Responses API pour gpt-5*
         const input = `SYSTEM:\n${messages[0]?.content || ''}\n\nUSER:\n${prompt}`;
-        const responsesPromise = client.responses.create({
+        const responsesPromise = client!.responses.create({
           model,
           input,
         } as any);
@@ -168,7 +202,7 @@ Réponds UNIQUEMENT au format JSON suivant:
           | undefined;
       } else {
         // Utiliser Chat Completions pour les autres modèles
-        const completion = await client.chat.completions.create({
+        const completion = await client!.chat.completions.create({
           model,
           messages: messages as any,
           temperature: 0.3,
@@ -417,9 +451,9 @@ Réponds UNIQUEMENT au format JSON suivant:
   ): Promise<AnalyseIA> {
     // Vérifier si OpenAI est disponible
     const apiKey = this.configService.get('OPENAI_API_KEY');
-    if (!apiKey) {
+    if (!apiKey && !(await this.isAiGatewayMode())) {
       this.logger.warn(
-        '⚠️ Clé API OpenAI manquante - utilisation du mode de secours',
+        '⚠️ Aucun fournisseur IA disponible - utilisation du mode de secours',
       );
       return this.analyzeWithRules(context, hospitalization);
     }

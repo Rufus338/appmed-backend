@@ -26,6 +26,7 @@ import { ConfigService } from '@nestjs/config';
 import { HospitalizationGateway } from './hospitalization.gateway';
 import { PaginationModule } from '../common/pagination/pagination.module'; // ✅ Pagination cursor-based
 import { SubscriptionModule } from '../subscription/subscription.module'; // ✅ Vérification limites abonnement
+import { DeploymentModule } from '../deployment/deployment.module';
 import { DashboardModule } from '../dashboard/dashboard.module';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
@@ -54,6 +55,7 @@ import { ClinicalContextModule } from '../clinical-context/clinical-context.modu
     forwardRef(() => NotificationModule), // ✅ Notifications temps réel
     PaginationModule, // ✅ Pagination cursor-based
     SubscriptionModule, // ✅ Vérification limites abonnement
+    DeploymentModule,
     QuotaModule,
     DashboardModule, // ✅ Pour invalider le cache du dashboard
     forwardRef(() => ClinicalContextModule),

@@ -9,6 +9,7 @@ import {
   ExecutionContext,
   ForbiddenException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -18,6 +19,8 @@ import { TrackingService } from '../tracking.service';
 import { SubscriptionStatus } from '../subscription.entity';
 import { getPlanConfig } from '../subscription-plan.config';
 import { User } from '../../user/user.entity';
+import { DeploymentService } from '../../deployment/deployment.service';
+import { EntitlementService } from '../../deployment/entitlement/entitlement.service';
 
 export const REQUIRE_STAFF_MESSAGING_ACCESS_KEY = 'requireStaffMessagingAccess';
 
@@ -39,6 +42,10 @@ export class StaffMessagingGuard implements CanActivate {
     private trackingService: TrackingService,
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
+    @Optional()
+    private readonly deploymentService?: DeploymentService,
+    @Optional()
+    private readonly entitlementService?: EntitlementService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -93,6 +100,27 @@ export class StaffMessagingGuard implements CanActivate {
       );
       throw new ForbiddenException('Utilisateur non authentifié');
     }
+
+    // ✅ ON_PREMISE: accès piloté par la licence, jamais par le plan SaaS.
+    if (
+      this.deploymentService &&
+      this.entitlementService &&
+      (await this.deploymentService.isOnPremise())
+    ) {
+      const canMessaging = await this.entitlementService.can(userId, 'messaging');
+      if (canMessaging) {
+        return true;
+      }
+
+      await this.trackingService.recordMessagingAccessBlocked(
+        userId,
+        'Licence on-premise sans module messagerie',
+      );
+      throw new ForbiddenException(
+        "Le module messagerie sécurisée n'est pas inclus dans votre licence actuelle.",
+      );
+    }
+
     const subscription =
       await this.subscriptionService.getOrCreateDefaultSubscription(userId);
 

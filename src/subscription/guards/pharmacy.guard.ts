@@ -19,6 +19,9 @@ import { TrackingService } from '../tracking.service';
 import { SubscriptionStatus } from '../subscription.entity';
 import { getPlanConfig } from '../subscription-plan.config';
 import { User } from '../../user/user.entity';
+import { Optional } from '@nestjs/common';
+import { DeploymentService } from '../../deployment/deployment.service';
+import { EntitlementService } from '../../deployment/entitlement/entitlement.service';
 
 export const REQUIRE_PHARMACY_ACCESS_KEY = 'requirePharmacyAccess';
 
@@ -39,6 +42,10 @@ export class PharmacyGuard implements CanActivate {
     private trackingService: TrackingService,
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
+    @Optional()
+    private readonly deploymentService?: DeploymentService,
+    @Optional()
+    private readonly entitlementService?: EntitlementService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -121,6 +128,27 @@ export class PharmacyGuard implements CanActivate {
       );
       throw new ForbiddenException('Utilisateur non authentifié');
     }
+
+    // ✅ ON_PREMISE: accès piloté par la licence, jamais par le plan SaaS.
+    if (
+      this.deploymentService &&
+      this.entitlementService &&
+      (await this.deploymentService.isOnPremise())
+    ) {
+      const canPharmacy = await this.entitlementService.can(userId, 'pharmacy');
+      if (canPharmacy) {
+        return true;
+      }
+
+      await this.trackingService.recordPharmacyAccessBlocked(
+        userId,
+        'Licence on-premise sans module pharmacie',
+      );
+      throw new ForbiddenException(
+        "Le module pharmacie n'est pas inclus dans votre licence actuelle.",
+      );
+    }
+
     const subscription =
       await this.subscriptionService.getOrCreateDefaultSubscription(userId);
 

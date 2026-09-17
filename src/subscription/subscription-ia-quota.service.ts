@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
@@ -8,6 +8,8 @@ import {
 import { SubscriptionService } from './subscription.service';
 import { TrackingService } from './tracking.service';
 import { QuotaService } from '../quota/services/quota.service';
+import { DeploymentService } from '../deployment/deployment.service';
+import { EntitlementService } from '../deployment/entitlement/entitlement.service';
 import {
   QuotaModuleType,
   QUOTA_REACHED_MESSAGE,
@@ -26,12 +28,42 @@ export class SubscriptionIaQuotaService {
     private readonly subscriptionService: SubscriptionService,
     private readonly trackingService: TrackingService,
     private readonly quotaService: QuotaService,
+    @Optional()
+    private readonly deploymentService?: DeploymentService,
+    @Optional()
+    private readonly entitlementService?: EntitlementService,
   ) {}
 
   async incrementAndCheck(
     userId: number,
     quotaType: IaQuotaType = 'consultation',
   ): Promise<SubscriptionIaQuota> {
+    // ✅ ON_PREMISE: l'IA dépend du contrat IA (SaaS Subscription ≠ AI Contract).
+    if (await this.isOnPremiseMode()) {
+      const allowance = await this.entitlementService!.getAiAllowance(userId);
+      if (!allowance.enabled) {
+        await this.trackingService.recordIaQuotaReached(
+          userId,
+          'ON_PREMISE',
+          0,
+          allowance.includedRequests ?? -1,
+        );
+        throw new ForbiddenException(
+          allowance.reason
+            ? `Le service IA n'est pas actif: ${allowance.reason}.`
+            : "Le service IA n'est pas actif sur cette installation.",
+        );
+      }
+
+      return this.quotaRepo.create({
+        userId,
+        periodMonth: this.formatPeriod(new Date()),
+        quotaType,
+        usedCalls: 0,
+        quotaLimit: allowance.includedRequests ?? -1,
+      });
+    }
+
     if (await this.subscriptionService.isQuotaExemptForLegacyUser(userId)) {
       return this.quotaRepo.create({
         userId,
@@ -121,6 +153,11 @@ export class SubscriptionIaQuotaService {
     userId: number,
     quotaType: IaQuotaType = 'consultation',
   ): Promise<boolean> {
+    if (await this.isOnPremiseMode()) {
+      const allowance = await this.entitlementService!.getAiAllowance(userId);
+      return allowance.enabled;
+    }
+
     if (await this.subscriptionService.isQuotaExemptForLegacyUser(userId)) {
       return true;
     }
@@ -145,6 +182,22 @@ export class SubscriptionIaQuotaService {
     isApproachingLimit: boolean;
     isQuotaExceeded: boolean;
   }> {
+    if (await this.isOnPremiseMode()) {
+      const allowance = await this.entitlementService!.getAiAllowance(userId);
+      const limit = allowance.enabled
+        ? (allowance.includedRequests ?? -1)
+        : 0;
+      return {
+        quotaType,
+        usedCalls: 0,
+        quotaLimit: limit,
+        remainingCalls: limit < 0 ? -1 : Math.max(0, limit),
+        usagePercent: 0,
+        isApproachingLimit: false,
+        isQuotaExceeded: !allowance.enabled,
+      };
+    }
+
     if (await this.subscriptionService.isQuotaExemptForLegacyUser(userId)) {
       return {
         quotaType,
@@ -246,6 +299,13 @@ export class SubscriptionIaQuotaService {
     return quotaType === 'followup'
       ? QuotaModuleType.IA_FOLLOWUPS
       : QuotaModuleType.IA_CONSULTATIONS;
+  }
+
+  private async isOnPremiseMode(): Promise<boolean> {
+    if (!this.deploymentService || !this.entitlementService) {
+      return false;
+    }
+    return this.deploymentService.isOnPremise();
   }
 
   private formatPeriod(date: Date): string {

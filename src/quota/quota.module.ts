@@ -11,10 +11,12 @@ import { QuotaGuard } from './guards/quota.guard';
 import { QuotaResetScheduler } from './quota-reset.scheduler';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { User } from '../user/user.entity';
+import { DeploymentModule } from '../deployment/deployment.module';
 
 @Module({
   imports: [
     ConfigModule,
+    DeploymentModule,
     TypeOrmModule.forFeature([
       Subscription,
       QuotaUsage,

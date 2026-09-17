@@ -25,6 +25,7 @@ import { FacturationModule } from '../facturation/facturation.module';
 import { Identity } from '../auth/entities/identity.entity';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { SubscriptionModule } from '../subscription/subscription.module';
+import { DeploymentModule } from '../deployment/deployment.module';
 import { PharmacyGuard } from '../subscription/guards/pharmacy.guard';
 // Phase 0 — Nouvelles entités
 import { LotMedicament } from './lot-medicament.entity';
@@ -108,6 +109,7 @@ import { EmarAdministration } from './emar-administration.entity';
     forwardRef(() => StaffModule),
     forwardRef(() => SecurityModule),
     forwardRef(() => SubscriptionModule),
+    DeploymentModule,
     forwardRef(() => FacturationModule),
     AuditModule,
     PaginationModule,

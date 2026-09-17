@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Logger,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -15,6 +16,9 @@ import { Patient } from '../patient/patient.entity';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 import { SubscriptionIaQuotaService } from '../subscription/subscription-ia-quota.service';
+import { DeploymentService } from '../deployment/deployment.service';
+import { AiGatewayClient } from '../deployment/ai/ai-gateway.client';
+import { AiUsageModule } from '../deployment/entities/ai-usage-log.entity';
 
 @Injectable()
 export class IAService implements OnModuleInit {
@@ -31,6 +35,10 @@ export class IAService implements OnModuleInit {
     private readonly patientRepo: Repository<Patient>,
     private readonly configService: ConfigService,
     private readonly iaQuotaService: SubscriptionIaQuotaService,
+    @Optional()
+    private readonly deploymentService?: DeploymentService,
+    @Optional()
+    private readonly aiGatewayClient?: AiGatewayClient,
   ) {}
 
   async onModuleInit() {
@@ -58,6 +66,18 @@ export class IAService implements OnModuleInit {
         ? configuredModel
         : 'gpt-5-mini';
     if (!openaiKey) {
+      // ✅ ON_PREMISE: aucune clé fournisseur n'est embarquée. L'IA est déléguée
+      // à l'AI Gateway MediQora (credential d'installation) — voir AiGatewayClient.
+      const gatewayUrl = this.configService.get('MEDIQORA_AI_GATEWAY_URL');
+      const gatewayCredential = this.configService.get(
+        'MEDIQORA_AI_GATEWAY_CREDENTIAL',
+      );
+      if (gatewayUrl && gatewayCredential) {
+        this.logger.log(
+          "IA déléguée à l'AI Gateway MediQora (aucune clé fournisseur locale).",
+        );
+        return;
+      }
       throw new Error('Clé API OpenAI manquante');
     }
     this.logger.log('✅ OpenAI configuré avec succès (MODE OPENAI-ONLY)');
@@ -273,6 +293,20 @@ ${donneesDetaillees}`;
   }
 
   /**
+   * ✅ ON_PREMISE: l'installation ne détient aucune clé fournisseur ; les
+   * requêtes IA passent par l'AI Gateway MediQora avec un credential dédié.
+   */
+  private async isAiGatewayMode(): Promise<boolean> {
+    if (!this.deploymentService || !this.aiGatewayClient) {
+      return false;
+    }
+    if (!(await this.deploymentService.isOnPremise())) {
+      return false;
+    }
+    return this.aiGatewayClient.isConfigured();
+  }
+
+  /**
    * Appelle OpenAI GPT-5-mini (PRIORITÉ - Plus rapide et économique)
    */
   private async appellerOpenAI(prompt: string): Promise<string> {
@@ -286,10 +320,6 @@ ${donneesDetaillees}`;
     const fastMode =
       String(this.configService.get('OPENAI_FAST_MODE') || '').toLowerCase() ===
       'true';
-
-    if (!apiKey) {
-      throw new Error('Clé API OpenAI manquante');
-    }
 
     // ✅ FIX: Vérifier la longueur du prompt pour diagnostiquer les problèmes
     const promptLength = prompt.length;
@@ -348,7 +378,14 @@ ${donneesDetaillees}`;
         );
       }
 
-      const client = new OpenAI(clientConfig);
+      // ✅ CLOUD: OpenAI direct. ON_PREMISE: délégation à l'AI Gateway MediQora
+      // (aucune clé fournisseur n'est présente sur le serveur hospitalier).
+      const useGateway = await this.isAiGatewayMode();
+      if (!useGateway && !apiKey) {
+        throw new Error('Clé API OpenAI manquante');
+      }
+
+      const client = useGateway ? null : new OpenAI(clientConfig);
       const timeoutMs = fastMode ? 20000 : 120000; // 20s en FAST_MODE, 2 min sinon
 
       const messages = [
@@ -432,7 +469,22 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
         );
       }
 
-      const completionPromise = client.chat.completions.create(requestBody);
+      const completionPromise = useGateway
+        ? this.aiGatewayClient!
+            .complete(
+              {
+                model,
+                messages,
+                maxTokens,
+                temperature: requestBody.temperature,
+                metadata: { source: 'IAService' },
+              },
+              { module: AiUsageModule.IA_CONSULTATIONS },
+            )
+            .then((result) => ({
+              choices: [{ message: { content: result.content } }],
+            }))
+        : client!.chat.completions.create(requestBody);
       const completion: any = await Promise.race([
         completionPromise,
         new Promise((_, reject) =>

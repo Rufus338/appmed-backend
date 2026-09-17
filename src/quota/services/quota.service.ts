@@ -4,6 +4,7 @@ import {
   Injectable,
   InternalServerErrorException,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -20,6 +21,7 @@ import {
   PlanType,
   Subscription,
   SubscriptionStatus,
+  SubscriptionBillingCycle,
   SubscriptionModulesEnabled,
   normalizeSubscriptionModulesEnabled,
 } from '../../subscription/subscription.entity';
@@ -42,6 +44,9 @@ import {
   IdempotencyRecord,
   IdempotencyStatus,
 } from '../entities/idempotency-record.entity';
+import { DeploymentService } from '../../deployment/deployment.service';
+import { EntitlementService } from '../../deployment/entitlement/entitlement.service';
+import { EntitlementModule } from '../../deployment/entitlement/entitlement.types';
 
 /** TTL for idempotency records (hours). After this, retries are no longer deduplicated. */
 const IDEMPOTENCY_TTL_HOURS = 24;
@@ -90,6 +95,10 @@ export class QuotaService {
     private readonly idempotencyRepository: Repository<IdempotencyRecord>,
     private readonly dataSource: DataSource,
     private readonly configService: ConfigService,
+    @Optional()
+    private readonly deploymentService?: DeploymentService,
+    @Optional()
+    private readonly entitlementService?: EntitlementService,
   ) {}
 
   /**
@@ -149,7 +158,10 @@ export class QuotaService {
         manager,
       );
 
-      if (!this.isWriteAllowed(subscription)) {
+      if (
+        !this.isWriteAllowed(subscription) ||
+        !(await this.isWriteAllowedForMode(userId, subscription))
+      ) {
         throw new ForbiddenException(SUBSCRIPTION_EXPIRED_MESSAGE);
       }
 
@@ -237,7 +249,10 @@ export class QuotaService {
         manager,
       );
 
-      if (!this.isWriteAllowed(subscription)) {
+      if (
+        !this.isWriteAllowed(subscription) ||
+        !(await this.isWriteAllowedForMode(userId, subscription))
+      ) {
         this.emitQuotaExceededLog(userId, module, 0, 0, 'subscription_expired');
         throw new ForbiddenException(SUBSCRIPTION_EXPIRED_MESSAGE);
       }
@@ -417,7 +432,10 @@ export class QuotaService {
         manager,
       );
 
-      if (!this.isWriteAllowed(subscription)) {
+      if (
+        !this.isWriteAllowed(subscription) ||
+        !(await this.isWriteAllowedForMode(userId, subscription))
+      ) {
         this.emitQuotaExceededLog(
           userId,
           module,
@@ -727,7 +745,10 @@ export class QuotaService {
 
       const used = usage?.usedCount ?? 0;
 
-      if (!this.isWriteAllowed(subscription)) {
+      if (
+        !this.isWriteAllowed(subscription) ||
+        !(await this.isWriteAllowedForMode(userId, subscription))
+      ) {
         return {
           allowed: false,
           userId,
@@ -892,6 +913,21 @@ export class QuotaService {
       return subscription;
     }
 
+    // ✅ ON_PREMISE: aucune création d'abonnement SaaS (pas d'essai FREE).
+    // On retourne un abonnement transitoire non persisté, sans limites SaaS.
+    if (this.deploymentService && (await this.deploymentService.isOnPremise())) {
+      const transient = subscriptionRepo.create({
+        userId,
+        status: SubscriptionStatus.ACTIVE,
+        billingCycle: SubscriptionBillingCycle.MONTHLY,
+      });
+      applyPlanConfig(transient, PlanType.ENTERPRISE);
+      transient.status = SubscriptionStatus.ACTIVE;
+      transient.currentPeriodStart = new Date();
+      transient.currentPeriodEnd = this.addDays(new Date(), 3650);
+      return transient;
+    }
+
     const now = new Date();
     const trialEnd = this.addDays(now, this.getTrialDays());
 
@@ -916,6 +952,12 @@ export class QuotaService {
     subscription: Subscription,
     manager: DataSource['manager'],
   ): Promise<Subscription> {
+    // ✅ ON_PREMISE: abonnement transitoire non persisté (pas d'id) — ne rien écrire.
+    if (!subscription.id) {
+      ensureSubscriptionDefaults(subscription);
+      return subscription;
+    }
+
     const now = new Date();
     const subscriptionRepo = manager.getRepository(Subscription);
     const originalBillingCycle = subscription.billingCycle;
@@ -1033,6 +1075,18 @@ export class QuotaService {
     subscription: Subscription,
     manager: DataSource['manager'],
   ): Promise<number> {
+    // ✅ ON_PREMISE: les limites proviennent de la licence, jamais du plan SaaS.
+    if (this.deploymentService && this.entitlementService) {
+      if (await this.deploymentService.isOnPremise()) {
+        const mapped = this.mapQuotaToEntitlementModule(module);
+        if (!mapped) {
+          // IA (gérée par EntitlementService / contrat IA) → illimité côté SaaS.
+          return -1;
+        }
+        return this.entitlementService.getLimit(userId, mapped);
+      }
+    }
+
     if (subscription.status === SubscriptionStatus.TRIALING) {
       return -1;
     }
@@ -1067,5 +1121,41 @@ export class QuotaService {
       default:
         return -1;
     }
+  }
+
+  private mapQuotaToEntitlementModule(
+    module: QuotaModuleType,
+  ): EntitlementModule | null {
+    switch (module) {
+      case QuotaModuleType.STAFF:
+        return EntitlementModule.STAFF;
+      case QuotaModuleType.PATIENTS:
+        return EntitlementModule.PATIENTS;
+      case QuotaModuleType.CONSULTATIONS:
+        return EntitlementModule.CONSULTATIONS;
+      case QuotaModuleType.HOSPITALIZATIONS:
+        return EntitlementModule.HOSPITALIZATIONS;
+      case QuotaModuleType.FOLLOWUPS:
+        return EntitlementModule.FOLLOWUPS;
+      default:
+        return null;
+    }
+  }
+
+  /**
+   * En ON_PREMISE, l'autorisation d'écriture provient de l'état de licence
+   * (VALID/GRACE) et non de l'abonnement SaaS. En CLOUD, comportement inchangé.
+   */
+  private async isWriteAllowedForMode(
+    userId: number,
+    _subscription: Subscription,
+  ): Promise<boolean> {
+    if (!this.deploymentService || !this.entitlementService) {
+      return true;
+    }
+    if (!(await this.deploymentService.isOnPremise())) {
+      return true;
+    }
+    return this.entitlementService.isWriteAllowed(userId);
   }
 }

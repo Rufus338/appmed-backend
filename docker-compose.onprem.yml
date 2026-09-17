@@ -1,0 +1,69 @@
+# ============================================================
+# MediQora ON-PREMISE — un seul serveur, tout inclus
+# ------------------------------------------------------------
+# Utilisation :
+#   1. Copier .env.onprem.example vers .env et remplir les valeurs
+#   2. docker compose -f docker-compose.onprem.yml up -d
+#   3. docker compose -f docker-compose.onprem.yml exec backend \
+#        npm run migration:run
+# ============================================================
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: mediqora-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mediqora
+      POSTGRES_USER: mediqora
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Definir DB_PASSWORD dans .env}
+    volumes:
+      - mediqora_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U mediqora -d mediqora']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  backend:
+    image: mediqora-backend:1.0
+    container_name: mediqora-backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      # ✅ Mode on-premise : aucune limite SaaS, droits issus de la licence
+      MEDIQORA_DEPLOYMENT_MODE: ON_PREMISE
+      # ✅ Base locale (le service s'appelle "db" dans ce réseau Docker)
+      DATABASE_HOST: db
+      DATABASE_PORT: '5432'
+      DATABASE_NAME: mediqora
+      DATABASE_USERNAME: mediqora
+      DATABASE_PASSWORD: ${DB_PASSWORD}
+      # Pas de sslmode : PostgreSQL local n'utilise pas SSL
+      DATABASE_URL: postgresql://mediqora:${DB_PASSWORD}@db:5432/mediqora
+    volumes:
+      - mediqora_uploads:/app/uploads
+      - mediqora_data:/app/data
+    # Port exposé uniquement pour les tests/diagnostics.
+    # En production, retirer ce bloc : seul le frontend doit être public.
+    ports:
+      - '3000:3000'
+
+  frontend:
+    image: mediqora-frontend:1.0
+    container_name: mediqora-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - '80:80'
+
+volumes:
+  mediqora_db:
+  mediqora_uploads:
+  mediqora_data:
