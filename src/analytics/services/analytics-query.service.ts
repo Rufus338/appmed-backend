@@ -373,6 +373,40 @@ export class AnalyticsQueryService {
     };
   }
 
+  /**
+   * 🔎 Transparence : enregistrements dont la charge utile est chiffrée et qui
+   * sont donc **exclus** de certaines statistiques (lignes d'ordonnance,
+   * paramètres de résultat, signes vitaux). Permet d'afficher une sous-estimation
+   * au lieu de la masquer.
+   */
+  async getDataCoverage(scope: AnalyticsScope) {
+    const rows: Array<{
+      source: string;
+      excluded_count: number | string;
+      last_at: Date | string | null;
+    }> = await this.exec(
+      scope,
+      `SELECT "source" AS source,
+              COUNT(*)::int AS excluded_count,
+              MAX("occurred_at") AS last_at
+         FROM "analytics"."v_encrypted_payload"
+        WHERE "tenant_id" = $1
+        GROUP BY "source"
+        ORDER BY "source"`,
+      [scope.tenantId],
+    );
+
+    return {
+      tenantId: scope.tenantId,
+      sources: rows.map((row) => ({
+        source: row.source,
+        excludedCount: Number(row.excluded_count),
+        lastAt: row.last_at ? new Date(row.last_at).toISOString() : null,
+      })),
+      note: 'Charges utiles chiffrées au niveau champ : opaques en SQL, donc exclues des statistiques correspondantes.',
+    };
+  }
+
   async getPeriods(scope: AnalyticsScope) {
     const params: unknown[] = [];
     const tenantParam = this.bindTenant(scope, params, 'e');

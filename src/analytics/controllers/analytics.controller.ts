@@ -205,6 +205,17 @@ export class AnalyticsController {
     return this.queryService.getPeriods(scope);
   }
 
+  @Get('data-coverage')
+  @RequiredRoles(...ANALYTICS_DEPARTMENT_ROLES)
+  @ApiOperation({
+    summary:
+      'Enregistrements chiffrés donc exclus des statistiques (transparence)',
+  })
+  async dataCoverage(@GetMembership() membership: StaffMembership) {
+    const scope = await this.resolveScope(membership);
+    return this.queryService.getDataCoverage(scope);
+  }
+
   @Post('query')
   @RequiredRoles(...ANALYTICS_GLOBAL_ROLES)
   @ApiOperation({

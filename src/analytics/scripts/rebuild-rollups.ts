@@ -39,10 +39,15 @@ function hasFlag(name: string): boolean {
   return process.argv.includes(`--${name}`);
 }
 
-function parseDimensions(): AnalyticsRollupDimensionType[] | undefined {
+function parseDimensions(): AnalyticsRollupDimensionType[] {
   const raw = readArg('dimensions');
   if (!raw) {
-    return undefined;
+    // Défaut aligné sur le cron nocturne : ALL et DEPARTMENT, sinon les
+    // utilisateurs scopés par service n'auraient jamais de rollup exploitable.
+    return [
+      AnalyticsRollupDimensionType.ALL,
+      AnalyticsRollupDimensionType.DEPARTMENT,
+    ];
   }
   const values = raw
     .split(',')
@@ -54,7 +59,10 @@ function parseDimensions(): AnalyticsRollupDimensionType[] | undefined {
     );
   return values.length > 0
     ? (values as AnalyticsRollupDimensionType[])
-    : undefined;
+    : [
+        AnalyticsRollupDimensionType.ALL,
+        AnalyticsRollupDimensionType.DEPARTMENT,
+      ];
 }
 
 function parseMetrics(): AnalyticsMetric[] | undefined {
