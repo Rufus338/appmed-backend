@@ -53,6 +53,7 @@ import { ClinicalDiagnosisModule } from './clinical-diagnosis/clinical-diagnosis
 import { ClinicalComplaintModule } from './clinical-complaint/clinical-complaint.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { ResearchModule } from './research/research.module';
+import { SearchModule } from './search/search.module';
 import { TreatmentProtocolModule } from './protocols/treatment-protocol.module';
 
 // Modules support et utilitaires
@@ -484,6 +485,7 @@ try {
     ClinicalComplaintModule, // ✅ Plaintes/symptômes/signes (tenant, sans versioning complet)
     AnalyticsModule, // ✅ Statistiques & épidémiologie scopées hôpital (vues analytics.*)
     ResearchModule, // ✅ Études de recherche par hôpital (pseudonymisées, auditées)
+    SearchModule, // ✅ Recherche & Analyse multicritère (moteur médical)
     TreatmentProtocolModule, // ✅ Protocoles thérapeutiques
     NurseModule,
     WaitingQueueModule,
