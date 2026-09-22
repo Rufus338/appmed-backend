@@ -29,7 +29,7 @@ import { MembershipRole } from './entities/membership-role.entity';
 import { AuditService } from '../audit/audit.service'; // ✅ MOYEN #37
 import { Optional, Inject, forwardRef } from '@nestjs/common';
 import { AuditAction, AuditResourceType } from '../audit/audit.entity'; // ✅ MOYEN #37
-import { randomBytes } from 'crypto'; // ✅ NOUVEAU : Pour génération password temporaire et tokens
+import { randomBytes, randomInt } from 'crypto'; // ✅ NOUVEAU : Pour génération password temporaire et tokens
 import { NotificationService } from '../notification/notification.service'; // ✅ NOUVEAU
 import {
   NotificationType,
@@ -466,13 +466,18 @@ export class StaffService {
     ];
     const symbols = ['!', '@', '#', '$', '%'];
 
-    const word1 = words[Math.floor(Math.random() * words.length)];
-    const num1 = Math.floor(Math.random() * 10);
-    const word2 = words[Math.floor(Math.random() * words.length)];
-    const num2 = Math.floor(Math.random() * 10);
-    const symbol = symbols[Math.floor(Math.random() * symbols.length)];
+    const word1 = words[this.secureRandomInt(words.length)];
+    const num1 = this.secureRandomInt(10);
+    const word2 = words[this.secureRandomInt(words.length)];
+    const num2 = this.secureRandomInt(10);
+    const symbol = symbols[this.secureRandomInt(symbols.length)];
 
     return `${word1}${num1}${word2}${num2}${symbol}`;
+  }
+
+  /** ✅ Aléa cryptographique borné [0, max) — jamais Math.random pour un secret. */
+  private secureRandomInt(max: number): number {
+    return randomInt(max);
   }
 
   // ❌ SUPPRIMÉ - Login staff direct non conforme SIH

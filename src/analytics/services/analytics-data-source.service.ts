@@ -142,7 +142,12 @@ export class AnalyticsDataSourceService implements OnModuleInit, OnModuleDestroy
               password: config.password,
               database: config.database,
             }),
-        ssl: (config.ssl ? { rejectUnauthorized: false } : false) as any,
+        ssl: (config.ssl
+          ? {
+              rejectUnauthorized:
+                process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== 'false',
+            }
+          : false) as any,
         entities: [],
         synchronize: false,
         migrationsRun: false,

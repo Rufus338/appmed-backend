@@ -454,7 +454,7 @@ export class AuditInterceptor implements NestInterceptor {
    * Generate unique trace ID
    */
   private generateTraceId(): string {
-    return `trace-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    return `trace-${Date.now()}-${randomBytes(6).toString('hex')}`;
   }
 
   /**

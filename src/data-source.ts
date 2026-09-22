@@ -56,14 +56,24 @@ if (hasLocalConfig) {
     password: process.env.DATABASE_PASSWORD || '',
     database: process.env.DATABASE_NAME || 'mediqora_db',
     // SSL auto-détecté pour Neon / DATABASE_URL avec sslmode=require|prefer
-    ssl: shouldUseSsl ? { rejectUnauthorized: false } : false,
+    ssl: shouldUseSsl
+      ? {
+          rejectUnauthorized:
+            process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== 'false',
+        }
+      : false,
   };
 } else if (parsedDatabaseUrl) {
   // Fallback: Parser l'URL de connexion Neon si aucune variable locale
   console.log('☁️ Utilisation de DATABASE_URL (Neon)');
   dbConfig = {
     url: databaseUrl,
-    ssl: databaseUrlRequiresSsl ? { rejectUnauthorized: false } : false,
+    ssl: databaseUrlRequiresSsl
+      ? {
+          rejectUnauthorized:
+            process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== 'false',
+        }
+      : false,
   } as any;
 } else {
   // Aucune configuration trouvée

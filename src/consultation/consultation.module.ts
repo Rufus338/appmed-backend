@@ -28,6 +28,7 @@ import { QuotaModule } from '../quota/quota.module';
 import { ClinicalContextModule } from '../clinical-context/clinical-context.module';
 import { ClinicalDiagnosisModule } from '../clinical-diagnosis/clinical-diagnosis.module';
 import { ClinicalComplaintModule } from '../clinical-complaint/clinical-complaint.module';
+import { SearchModule } from '../search/search.module';
 
 @Module({
   imports: [
@@ -51,6 +52,7 @@ import { ClinicalComplaintModule } from '../clinical-complaint/clinical-complain
     forwardRef(() => ClinicalContextModule),
     ClinicalDiagnosisModule, // ✅ Normalisation diagnostique (feature-flagged)
     ClinicalComplaintModule, // ✅ Plaintes/symptômes/signes (feature-flagged)
+    SearchModule, // ✅ Alias GET /consultations/search → moteur de recherche
     QuotaModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],

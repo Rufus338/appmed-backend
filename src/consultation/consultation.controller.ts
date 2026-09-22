@@ -45,6 +45,13 @@ import {
   CONSULTATION_VALIDATE_ROLES,
 } from '../staff/permissions/role-groups';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
+import { ANALYTICS_DEPARTMENT_ROLES } from '../staff/permissions/role-groups';
+import { getAccessibleDepartmentIds } from '../staff/utils/department-access.util';
+import {
+  MedicalSearchService,
+  SearchScope,
+} from '../search/services/medical-search.service';
+import { MedicalSearchDto } from '../search/dto/medical-search.dto';
 import { Quota } from '../quota/decorators/quota.decorator';
 import { QuotaGuard } from '../quota/guards/quota.guard';
 import { QuotaModuleType } from '../quota/quota.types';
@@ -57,6 +64,7 @@ export class ConsultationController {
   constructor(
     private readonly consultationService: ConsultationService,
     private readonly legacyService: LegacyCompatibilityService,
+    private readonly medicalSearchService: MedicalSearchService,
   ) {}
 
   // ✅ CRÉATION - MEDECIN_SIMPLE et au-dessus
@@ -141,6 +149,30 @@ export class ConsultationController {
       membership.structureId,
     );
     return this.consultationService.findAllPaginated(userId, query, membership);
+  }
+
+  // 🔎 ALIAS DE COMPATIBILITÉ — le frontend appelle `GET /api/consultations/search`
+  // (endpoint canonique : `GET /api/search/consultations`). Déclaré AVANT `:id`
+  // pour ne pas être capturé comme un identifiant (sinon ParseIntPipe → 400).
+  // Délègue au MÊME service de recherche : comportement identique.
+  @Get('search')
+  @RequiredRoles(...ANALYTICS_DEPARTMENT_ROLES)
+  @ApiOperation({
+    summary:
+      'Recherche médicale multicritère (alias de /api/search/consultations)',
+  })
+  async searchConsultations(
+    @GetMembership() membership: StaffMembership,
+    @Query() dto: MedicalSearchDto,
+  ) {
+    const tenantId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    const scope: SearchScope = {
+      tenantId,
+      allowedDepartmentIds: getAccessibleDepartmentIds(membership),
+    };
+    return this.medicalSearchService.search(scope, dto);
   }
 
   // ✅ LECTURE DÉTAILLÉE - Médecins, infirmiers, pharmaciens et admins locaux

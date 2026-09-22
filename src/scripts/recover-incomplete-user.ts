@@ -40,7 +40,10 @@ function createDataSource(): DataSource {
     logging: false,
     ssl:
       process.env.NODE_ENV === 'production'
-        ? { rejectUnauthorized: false }
+        ? {
+            rejectUnauthorized:
+              process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== 'false',
+          }
         : false,
   };
 
@@ -236,7 +239,8 @@ async function recoverIncompleteUser() {
           pass: smtpPass,
         },
         tls: {
-          rejectUnauthorized: false, // Allow self-signed certificates in development
+          rejectUnauthorized:
+            process.env.SMTP_TLS_REJECT_UNAUTHORIZED !== 'false', // Allow self-signed certificates in development
         },
       });
 

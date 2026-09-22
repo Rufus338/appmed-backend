@@ -18,6 +18,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { ConsultationController } from './consultation.controller';
 import { ConsultationService } from './consultation.service';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
+import { MedicalSearchService } from '../search/services/medical-search.service';
 import { AccessDecisionService } from '../security/access-decision.service';
 import { BreakGlassService } from '../security/break-glass.service';
 import { QuotaService } from '../quota/services/quota.service';
@@ -59,6 +60,14 @@ describe('🔐 ConsultationController — Tests de permissions', () => {
           provide: LegacyCompatibilityService,
           useValue: {
             getUserIdFromStructureId: jest.fn().mockResolvedValue(1),
+          },
+        },
+        {
+          provide: MedicalSearchService,
+          useValue: {
+            search: jest.fn(),
+            listPatients: jest.fn(),
+            facets: jest.fn(),
           },
         },
         { provide: JwtService, useValue: { verifyAsync: jest.fn(), sign: jest.fn() } },

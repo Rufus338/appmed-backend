@@ -13,6 +13,7 @@ import { Identity } from '../auth/entities/identity.entity';
 import { AccessDecisionService } from '../security/access-decision.service';
 import { BreakGlassService } from '../security/break-glass.service';
 import { LegacyCompatibilityService } from '../staff/services/legacy-compatibility.service';
+import { MedicalSearchService } from '../search/services/medical-search.service';
 import { QuotaService } from '../quota/services/quota.service';
 
 describe('ConsultationController', () => {
@@ -89,6 +90,14 @@ describe('ConsultationController', () => {
         { provide: JwtService, useValue: { verify: jest.fn() } },
         { provide: ConfigService, useValue: {} },
         { provide: LegacyCompatibilityService, useValue: { getUserIdFromStructureId: jest.fn().mockResolvedValue(1) } },
+        {
+          provide: MedicalSearchService,
+          useValue: {
+            search: jest.fn(),
+            listPatients: jest.fn(),
+            facets: jest.fn(),
+          },
+        },
         { provide: QuotaService, useValue: { checkQuota: jest.fn().mockResolvedValue({ allowed: true }) } },
       ],
     }).compile();

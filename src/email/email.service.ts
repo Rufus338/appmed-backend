@@ -137,7 +137,8 @@ export class EmailService {
         // Essential for Hostinger to accept the SSL/TLS handshake
         servername: normalizedHost,
         minVersion: 'TLSv1.2',
-        rejectUnauthorized: false,
+        rejectUnauthorized:
+          process.env.SMTP_TLS_REJECT_UNAUTHORIZED !== 'false',
       },
     } as any);
 

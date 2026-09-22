@@ -1,6 +1,7 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CloudflareR2Service } from '../cloudflare-r2/cloudflare-r2.service';
+import { randomBytes } from 'crypto';
 import * as path from 'path';
 
 @Injectable()
@@ -58,7 +59,7 @@ export class UploadService {
    */
   generateFilename(originalName: string): string {
     const timestamp = Date.now();
-    const randomString = Math.random().toString(36).substring(2, 15);
+    const randomString = randomBytes(8).toString('hex');
     const extension = path.extname(originalName);
     return `profile-${timestamp}-${randomString}${extension}`;
   }

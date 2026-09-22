@@ -206,7 +206,7 @@ export class ShadowWriteFoundationService {
     }
 
     const exponentialDelay = Math.pow(2, operation.retryCount) * baseDelayMs;
-    const jitter = Math.random() * 1000; // Random jitter up to 1s
+    const jitter = crypto.randomInt(0, 1000); // Random jitter up to 1s
     const totalDelay = exponentialDelay + jitter;
 
     return { shouldRetry: true, retryAfterMs: totalDelay };

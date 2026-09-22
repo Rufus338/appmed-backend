@@ -338,7 +338,10 @@ async function bootstrap() {
           .replace(/[?&]$/, '');
         const probeClient = new Client({
           connectionString: probeUrl,
-          ssl: { rejectUnauthorized: false },
+          ssl: {
+            rejectUnauthorized:
+              process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== 'false',
+          },
           connectionTimeoutMillis: 30000,
           statement_timeout: 5000,
         });

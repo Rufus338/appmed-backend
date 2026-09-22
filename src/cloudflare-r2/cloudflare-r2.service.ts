@@ -2,6 +2,7 @@ import { Injectable, BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { S3Client, PutObjectCommand, DeleteObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { randomBytes } from 'crypto';
 import * as path from 'path';
 
 @Injectable()
@@ -164,7 +165,7 @@ export class CloudflareR2Service {
    */
   private generateFilename(originalName: string): string {
     const timestamp = Date.now();
-    const randomString = Math.random().toString(36).substring(2, 15);
+    const randomString = randomBytes(8).toString('hex');
     const extension = path.extname(originalName);
     return `${timestamp}-${randomString}${extension}`;
   }

@@ -450,7 +450,8 @@ try {
         // Configuration SSL robuste
         if (dbConfig?.ssl) {
           typeOrmOptions.ssl = {
-            rejectUnauthorized: false, // Nécessaire pour Neon/Railway avec certificats autosignés
+            rejectUnauthorized:
+              process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== 'false',
           };
         }
 

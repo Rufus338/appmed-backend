@@ -1,0 +1,49 @@
+# Durcissement du déploiement — fichier d'override OPT-IN (non destructif).
+#
+# Usage :
+#   docker compose -f docker-compose.yml -f docker-compose.security.yml up -d
+#   (ou avec le fichier on-prem : -f docker-compose.onprem.yml -f docker-compose.security.yml)
+#
+# Ce fichier n'est PAS chargé automatiquement : sans lui, le comportement
+# actuel est strictement inchangé.
+version: '3.8'
+
+services:
+  backend:
+    # Empêche toute élévation de privilèges dans le conteneur.
+    security_opt:
+      - no-new-privileges:true
+
+    # Redémarrage automatique en cas de crash.
+    restart: unless-stopped
+
+    # Système de fichiers temporaire isolé (Chromium/Puppeteer).
+    tmpfs:
+      - /tmp:size=512m
+
+    # Secrets par fichiers montés (Docker/K8s) — prioritaires via le
+    # SecretManagerService (`<NAME>_FILE` ou backend `file`).
+    # Décommenter et créer les fichiers correspondants.
+    # environment:
+    #   - JWT_SECRET_FILE=/run/secrets/jwt_secret
+    #   - ENCRYPTION_KEY_FILE=/run/secrets/encryption_key
+    #   - DATABASE_URL_FILE=/run/secrets/database_url
+    #   - SECRET_MANAGER_BACKEND=file
+    #   - SECRETS_STRICT=true
+    # secrets:
+    #   - jwt_secret
+    #   - encryption_key
+    #   - database_url
+
+    # Durcissement supplémentaire possible (à valider avec Chromium/Puppeteer) :
+    # cap_drop:
+    #   - ALL
+    # read_only: true
+
+# secrets:
+#   jwt_secret:
+#     file: ./secrets/jwt_secret
+#   encryption_key:
+#     file: ./secrets/encryption_key
+#   database_url:
+#     file: ./secrets/database_url

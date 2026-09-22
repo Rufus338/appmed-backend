@@ -257,7 +257,8 @@ export class SecurityHealthIndicator extends HealthIndicator {
         host: hostname,
         port: port,
         servername: hostname,
-        rejectUnauthorized: false,
+        rejectUnauthorized:
+          process.env.REDIS_TLS_REJECT_UNAUTHORIZED !== 'false',
       };
 
       const socket = tls.connect(options, () => {

@@ -1,5 +1,5 @@
 import { Injectable, Logger, ForbiddenException } from '@nestjs/common';
-import { createHmac } from 'crypto';
+import { createHmac, randomBytes } from 'crypto';
 import { AuditService } from '../../audit/audit.service';
 import { AuditAction, AuditResourceType } from '../../audit/audit.entity';
 
@@ -361,7 +361,7 @@ export class AiSecurityService {
       .digest('hex');
 
     const entry: AiAuditEntry = {
-      id: `ai-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
+      id: `ai-${Date.now()}-${randomBytes(6).toString('hex')}`,
       userId,
       membershipId,
       provider,
