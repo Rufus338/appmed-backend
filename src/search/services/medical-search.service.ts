@@ -251,6 +251,13 @@ const PLANS: Record<SearchContext, ContextPlan> = {
 export class MedicalSearchService {
   private readonly logger = new Logger(MedicalSearchService.name);
 
+  /**
+   * Au-delà de cette population, les blocs agrégés (découpage de texte libre,
+   * médicaments) sont ignorés : ils imposeraient un parcours complet de table et
+   * monopoliseraient une connexion. Les comptages restent exacts.
+   */
+  private static readonly MAX_ROWS_FOR_BLOCKS = 20000;
+
   constructor(private readonly dataSource: DataSource) {}
 
   // ---------------------------------------------------------------------------
@@ -266,21 +273,26 @@ export class MedicalSearchService {
     const totals = await this.totals(where, plan);
     const genders = await this.genderDistribution(where, plan);
     const ageBands = await this.ageBandDistribution(where, plan);
-    const topMedications = await this.medicationTop(
-      scope.tenantId,
-      where,
-      plan,
-      topLimit,
-    );
-    const topComplaints = plan.topComplaintsColumn
-      ? await this.freeTextTop(where, plan, plan.topComplaintsColumn, topLimit)
+
+    // Blocs agrégés : calculés uniquement si la population reste bornée.
+    const blocksAllowed =
+      totals.consultations <= MedicalSearchService.MAX_ROWS_FOR_BLOCKS;
+
+    const topMedications = blocksAllowed
+      ? await this.medicationTop(scope.tenantId, where, plan, topLimit)
       : [];
-    const topDiagnoses = plan.topDiagnosesColumn
-      ? await this.freeTextTop(where, plan, plan.topDiagnosesColumn, topLimit)
-      : [];
-    const topManagement = plan.topManagementColumn
-      ? await this.freeTextTop(where, plan, plan.topManagementColumn, topLimit)
-      : [];
+    const topComplaints =
+      blocksAllowed && plan.topComplaintsColumn
+        ? await this.freeTextTop(where, plan, plan.topComplaintsColumn, topLimit)
+        : [];
+    const topDiagnoses =
+      blocksAllowed && plan.topDiagnosesColumn
+        ? await this.freeTextTop(where, plan, plan.topDiagnosesColumn, topLimit)
+        : [];
+    const topManagement =
+      blocksAllowed && plan.topManagementColumn
+        ? await this.freeTextTop(where, plan, plan.topManagementColumn, topLimit)
+        : [];
 
     const notes = this.buildNotes(plan);
 
@@ -316,7 +328,12 @@ export class MedicalSearchService {
             ...notes,
             `Population correspondante inférieure à ${minCellSize} : les effectifs sont masqués (protection contre la ré-identification). Élargissez les critères pour les afficher.`,
           ]
-        : notes,
+        : blocksAllowed
+          ? notes
+          : [
+              ...notes,
+              `Population très large (${totals.consultations}) : les blocs de libellés et de médicaments ne sont pas calculés pour préserver la base. Ajoutez une période, un service ou un critère pour les obtenir.`,
+            ],
     };
   }
 

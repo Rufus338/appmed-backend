@@ -111,6 +111,9 @@ export class AnalyticsDataSourceService implements OnModuleInit, OnModuleDestroy
   }
 
   private async ensureReplica(): Promise<boolean> {
+    if (!this.isEnabled()) {
+      return false;
+    }
     if (this.available) {
       return true;
     }
@@ -173,6 +176,13 @@ export class AnalyticsDataSourceService implements OnModuleInit, OnModuleDestroy
     sql: string,
     params: unknown[] = [],
   ): Promise<T> {
+    // Le réplica n'est sollicité que s'il est EXPLICITEMENT activé : sans ce
+    // garde-fou, la simple présence d'ANALYTICS_DB_* ouvrait un second pool de
+    // connexions alors que le flag était désactivé (saturation des connexions).
+    if (!this.isEnabled()) {
+      return this.primary.query(sql, params) as Promise<T>;
+    }
+
     const useReplica = await this.ensureReplica().catch(() => false);
     if (!useReplica || !this.replica) {
       return this.primary.query(sql, params) as Promise<T>;

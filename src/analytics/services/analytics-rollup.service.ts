@@ -276,7 +276,14 @@ export class AnalyticsRollupService {
       dimensionKey: string | null;
     }>,
   ): Promise<number> {
-    let written = 0;
+    if (rows.length === 0) {
+      return 0;
+    }
+
+    // Un seul INSERT multi-lignes par lot : des milliers d'INSERT unitaires
+    // monopolisaient le pool de connexions (plafond de débit).
+    const params: unknown[] = [];
+    const values: string[] = [];
 
     for (const row of rows) {
       const dimensionJson =
@@ -285,37 +292,36 @@ export class AnalyticsRollupService {
           : {};
       const dimensionHash = this.hashDimension(dimensionJson);
 
-      await this.dataSource.query(
-        `INSERT INTO "analytics"."analytics_daily_metric"
-           ("tenant_id", "date", "metric_code", "dimension_hash", "dimension_json",
-            "dimension_type", "dimension_key", "value", "sample_count", "computed_at")
-         VALUES (
-           $1, $2::date, $3, $4, $5::jsonb, $6, $7, $8::numeric, $9::bigint, now()
-         )
-         ON CONFLICT ("tenant_id", "date", "metric_code", "dimension_hash")
-         DO UPDATE SET
-           "value" = EXCLUDED."value",
-           "sample_count" = EXCLUDED."sample_count",
-           "dimension_json" = EXCLUDED."dimension_json",
-           "dimension_type" = EXCLUDED."dimension_type",
-           "dimension_key" = EXCLUDED."dimension_key",
-           "computed_at" = now()`,
-        [
-          tenantId,
+      values.push(
+        `($${params.push(tenantId)}::int, $${params.push(
           row.day,
-          metricCode,
+        )}::date, $${params.push(metricCode)}, $${params.push(
           dimensionHash,
-          JSON.stringify(dimensionJson),
+        )}, $${params.push(JSON.stringify(dimensionJson))}::jsonb, $${params.push(
           dimensionType,
-          row.dimensionKey,
+        )}, $${params.push(row.dimensionKey)}, $${params.push(
           row.value,
-          row.sampleCount,
-        ],
+        )}::numeric, $${params.push(row.sampleCount)}::bigint, now())`,
       );
-      written += 1;
     }
 
-    return written;
+    await this.dataSource.query(
+      `INSERT INTO "analytics"."analytics_daily_metric"
+         ("tenant_id", "date", "metric_code", "dimension_hash", "dimension_json",
+          "dimension_type", "dimension_key", "value", "sample_count", "computed_at")
+       VALUES ${values.join(', ')}
+       ON CONFLICT ("tenant_id", "date", "metric_code", "dimension_hash")
+       DO UPDATE SET
+         "value" = EXCLUDED."value",
+         "sample_count" = EXCLUDED."sample_count",
+         "dimension_json" = EXCLUDED."dimension_json",
+         "dimension_type" = EXCLUDED."dimension_type",
+         "dimension_key" = EXCLUDED."dimension_key",
+         "computed_at" = now()`,
+      params,
+    );
+
+    return rows.length;
   }
 
   /**

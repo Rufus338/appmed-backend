@@ -364,9 +364,18 @@ try {
           retryAttempts,
           retryDelay: retryDelayMs,
           extra: {
-            // Prod: 2 connexions max vers le pooler Neon (le pooler limite déjà)
-            // Plus de connexions = plus de timeouts sur cold start
-            max: isProduction ? 2 : (dbConfig?.poolSize || 10),
+            // Pool de connexions. ⚠️ `max: 2` en production créait un plafond de
+            // débit : deux requêtes lentes (statistiques, recherche) suffisaient à
+            // saturer le pool et TOUTES les autres routes échouaient en
+            // « timeout exceeded when trying to connect ».
+            // Le pooler Neon multiplexe côté serveur : 10 connexions clientes
+            // restent larges et évitent l'étranglement. Ajustable par DB_POOL_MAX.
+            max: Number(
+              configService.get(
+                'DB_POOL_MAX',
+                isProduction ? 10 : (dbConfig?.poolSize || 10),
+              ),
+            ),
             connectionTimeoutMillis: connectionTimeoutMs,
             // Neon tue les connexions idle après 5 min — on garde 4 min pour marge
             idleTimeoutMillis: isProduction ? 240000 : 30000,
