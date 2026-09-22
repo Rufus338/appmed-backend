@@ -109,8 +109,25 @@ describe('MedicalSearchService — recherche multicritère SQL', () => {
 
     const sql = allSql();
     expect(sql).toContain('"hospitalization_followup" b');
-    // Le contenu SOAP est recherché (colonne jsonb castée en texte).
-    expect(sql).toContain('b."soap"::text');
+    // Les trois sections SOAP réellement exploitées sont présentes.
+    expect(sql).toContain(`'subjectif'`);
+    expect(sql).toContain(`'appreciation'`);
+    expect(sql).toContain(`'programme'`);
+  });
+
+  it('élargit l’hospitalisation à ses suivis (SOAP, examens, ordonnances)', async () => {
+    await service.search(scope, {
+      context: SearchContext.HOSPITALIZATION,
+      medications: ['artemether'],
+      examNatures: ['goutte epaisse'],
+    });
+
+    const sql = allSql();
+    expect(sql).toContain('"hospitalization_followup" f');
+    // Examens du séjour ET de ses suivis.
+    expect(sql).toContain('e."hospitalizationFollowUpId"');
+    // Ordonnances du séjour ET de ses suivis.
+    expect(sql).toContain('o."hospitalizationFollowUpId"');
   });
 
   it('interroge le bon contexte : examens', async () => {
@@ -168,8 +185,8 @@ describe('MedicalSearchService — recherche multicritère SQL', () => {
     });
     const orSql = allSql();
 
-    expect(andSql).toContain('text[]) AND search_normalize(');
-    expect(orSql).toContain('text[]) OR search_normalize(');
+    expect(andSql).toContain(') AND (');
+    expect(orSql).toContain(') OR (');
   });
 
   it('expose les tops textuels calculés en SQL (découpage par regex)', async () => {

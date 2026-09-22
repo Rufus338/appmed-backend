@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { RequiredRoles } from '../../security/guards/role-based.guard';
 import { UseStaffGuards } from '../../staff/decorators/use-staff-guards.decorator';
@@ -37,10 +37,26 @@ export class MedicalSearchController {
   @RequiredRoles(...ANALYTICS_DEPARTMENT_ROLES)
   @ApiOperation({
     summary:
-      'Recherche multicritère dans les consultations (comptages, répartitions, tops)',
+      'Recherche multicritère (comptages, répartitions, tops) — corps JSON',
   })
   async searchConsultations(
     @Body() dto: MedicalSearchDto,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const scope = await this.resolveScope(membership);
+    return this.searchService.search(scope, dto);
+  }
+
+  /**
+   * Même recherche en `GET` : pratique pour tester depuis un navigateur ou
+   * Swagger sans construire de corps JSON. Les tableaux s'écrivent en liste
+   * séparée par des virgules (`complaints=fievre,toux`).
+   */
+  @Get('consultations')
+  @RequiredRoles(...ANALYTICS_DEPARTMENT_ROLES)
+  @ApiOperation({ summary: 'Recherche multicritère (paramètres de requête)' })
+  async searchConsultationsGet(
+    @Query() dto: MedicalSearchDto,
     @GetMembership() membership: StaffMembership,
   ) {
     const scope = await this.resolveScope(membership);
@@ -55,6 +71,17 @@ export class MedicalSearchController {
   })
   async searchPatients(
     @Body() dto: MedicalSearchDto,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    const scope = await this.resolveScope(membership);
+    return this.searchService.listPatients(scope, dto);
+  }
+
+  @Get('consultations/patients')
+  @RequiredRoles(...ANALYTICS_DEPARTMENT_ROLES)
+  @ApiOperation({ summary: 'Patients correspondant aux critères (GET)' })
+  async searchPatientsGet(
+    @Query() dto: MedicalSearchDto,
     @GetMembership() membership: StaffMembership,
   ) {
     const scope = await this.resolveScope(membership);
