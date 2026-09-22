@@ -381,7 +381,16 @@ try {
           synchronize: false,
           migrationsRun: false,
           migrations: [__dirname + '/migrations/*.{ts,js}'],
-          logging: ['error'],
+          // 🧪 Instrumentation benchmark (défaut INCHANGÉ = ['error']).
+          // Activer le comptage SQL avec DB_LOGGING=query,error (voir scripts/benchmark).
+          logging: (process.env.DB_LOGGING
+            ? (process.env.DB_LOGGING.split(',')
+                .map((s) => s.trim())
+                .filter(Boolean) as any)
+            : ['error']),
+          maxQueryExecutionTime: process.env.DB_LOG_MAX_QUERY_MS
+            ? Number(process.env.DB_LOG_MAX_QUERY_MS)
+            : undefined,
           retryAttempts,
           retryDelay: retryDelayMs,
           extra: {

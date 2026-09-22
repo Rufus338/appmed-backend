@@ -81,7 +81,13 @@ const dataSourceOptions: DataSourceOptions = {
   migrationsTransactionMode: 'each',
   entities: [path.join(__dirname, '/**/*.entity.{js,ts}')],
   migrations: [path.join(__dirname, '/migrations/*.{js,ts}')],
-  logging: ['error'], // Only log errors to minimize overhead
+  // 🧪 Instrumentation benchmark (défaut INCHANGÉ = ['error']).
+  // DB_LOGGING=query,error permet de compter/profiler les requêtes SQL.
+  logging: (process.env.DB_LOGGING
+    ? (process.env.DB_LOGGING.split(',')
+        .map((s) => s.trim())
+        .filter(Boolean) as any)
+    : ['error']),
   useUTC: true,
   uuidExtension: 'uuid-ossp',
   extra: {

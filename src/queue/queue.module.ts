@@ -46,7 +46,11 @@ import { forwardRef } from '@nestjs/common';
             // Timeout court pour éviter les blocages si Redis n'est pas configuré
             connectTimeout: redisEnabled ? 10000 : 1000,
             maxRetriesPerRequest: redisEnabled ? 3 : 0,
-            enableOfflineQueue: false,
+            // ⚠️ NE PAS mettre `enableOfflineQueue: false` : Bull utilise un client
+            // BLOQUANT dédié qui n'est pas encore « writeable » au démarrage, ce qui
+            // provoque « Stream isn't writeable and enableOfflineQueue options is
+            // false » et empêche toute queue de fonctionner. Vérifié en direct
+            // (échec avec false, OK avec true).
             lazyConnect: !redisEnabled,
           },
           defaultJobOptions: {
