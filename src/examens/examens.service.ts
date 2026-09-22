@@ -956,7 +956,6 @@ export class ExamenService {
       )
       .leftJoinAndSelect('examen.patient', 'patient')
       .leftJoinAndSelect('patient.user', 'patientUser')
-      .leftJoinAndSelect('examen.user', 'examenUser')
       .where('examen.id = :id', { id })
       .andWhere(
         `(
@@ -1084,17 +1083,13 @@ export class ExamenService {
     // ✅ Utiliser QueryBuilder pour charger l'examen avec createdByStaffId
     const queryBuilder = this.examenRepo
       .createQueryBuilder('examen')
+      // ✅ Jointures objet `department` et `examen.user` retirées : alias jamais
+      // lus (le scoping utilise les colonnes `.departmentId` / `examen.userId`).
       .leftJoinAndSelect('examen.consultation', 'consultation')
-      .leftJoinAndSelect('consultation.department', 'consultationDepartment')
       .leftJoinAndSelect('consultation.user', 'consultationUser')
       .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
-      .leftJoinAndSelect(
-        'hospitalization.department',
-        'hospitalizationDepartment',
-      )
       .leftJoinAndSelect('hospitalization.patient', 'hospPatient')
       .leftJoinAndSelect('hospPatient.user', 'hospPatientUser')
-      .leftJoinAndSelect('examen.user', 'examenUser')
       .where('examen.id = :id', { id })
       .andWhere(
         `(
@@ -1243,17 +1238,13 @@ export class ExamenService {
     // ✅ Utiliser QueryBuilder pour charger l'examen avec createdByStaffId
     const queryBuilder = this.examenRepo
       .createQueryBuilder('examen')
+      // ✅ Jointures objet `department` et `examen.user` retirées : alias jamais
+      // lus (le scoping utilise les colonnes `.departmentId` / `examen.userId`).
       .leftJoinAndSelect('examen.consultation', 'consultation')
-      .leftJoinAndSelect('consultation.department', 'consultationDepartment')
       .leftJoinAndSelect('consultation.user', 'consultationUser')
       .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
-      .leftJoinAndSelect(
-        'hospitalization.department',
-        'hospitalizationDepartment',
-      )
       .leftJoinAndSelect('hospitalization.patient', 'hospPatient')
       .leftJoinAndSelect('hospPatient.user', 'hospPatientUser')
-      .leftJoinAndSelect('examen.user', 'examenUser')
       .where('examen.id = :id', { id })
       .andWhere(
         `(
@@ -1411,16 +1402,12 @@ export class ExamenService {
     } = dto;
     const qb = this.examenRepo
       .createQueryBuilder('examen')
+      // ✅ Jointures `department` retirées (alias non lus ; scoping par colonnes).
       .leftJoinAndSelect('examen.consultation', 'consultation')
       .leftJoinAndSelect('consultation.patient', 'patient')
-      .leftJoinAndSelect('consultation.department', 'consultationDepartment')
       .leftJoinAndSelect('patient.user', 'user')
       .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
       .leftJoinAndSelect('hospitalization.patient', 'hpatient')
-      .leftJoinAndSelect(
-        'hospitalization.department',
-        'hospitalizationDepartment',
-      )
       .leftJoinAndSelect('hpatient.user', 'huser')
       // Filtrer STRICTEMENT par patientId (consultation OU hospitalisation)
       .where(
@@ -1507,20 +1494,11 @@ export class ExamenService {
       .createQueryBuilder('examen')
       .leftJoinAndSelect('examen.consultation', 'consultation')
       .leftJoinAndSelect('consultation.patient', 'patient')
-      .leftJoinAndSelect('consultation.department', 'consultationDepartment')
       .leftJoinAndSelect('patient.user', 'user')
       .leftJoinAndSelect('consultation.medecin', 'medecinMembership')
       .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
       .leftJoinAndSelect('hospitalization.patient', 'hpatient')
-      .leftJoinAndSelect(
-        'hospitalization.department',
-        'hospitalizationDepartment',
-      )
       .leftJoinAndSelect('hpatient.user', 'huser')
-      .leftJoinAndSelect(
-        'hospitalization.responsibleDoctorMembership',
-        'hdocMembership',
-      )
       .leftJoinAndSelect(
         'examen.prescripteurMembership',
         'prescripteurMembership',
@@ -1784,20 +1762,11 @@ export class ExamenService {
       .createQueryBuilder('examen')
       .leftJoinAndSelect('examen.consultation', 'consultation')
       .leftJoinAndSelect('consultation.patient', 'patient')
-      .leftJoinAndSelect('consultation.department', 'consultationDepartment')
       .leftJoinAndSelect('patient.user', 'user')
       .leftJoinAndSelect('consultation.medecin', 'medecinMembership')
       .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
       .leftJoinAndSelect('hospitalization.patient', 'hpatient')
-      .leftJoinAndSelect(
-        'hospitalization.department',
-        'hospitalizationDepartment',
-      )
       .leftJoinAndSelect('hpatient.user', 'huser')
-      .leftJoinAndSelect(
-        'hospitalization.responsibleDoctorMembership',
-        'hdocMembership',
-      )
       .leftJoinAndSelect(
         'examen.prescripteurMembership',
         'prescripteurMembership',
