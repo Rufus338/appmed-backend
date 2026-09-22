@@ -733,23 +733,26 @@ export class ConsultationService {
       const updatedConsultation =
         await this.consultationRepo.save(consultation);
 
-      await this.syncClinicalDiagnoses({
-        userId,
-        patientId: consultation.patientId as number,
-        encounterId: updatedConsultation.id,
-        departmentId: consultation.departmentId ?? null,
-        practitionerMembershipId: consultation.medecinMembershipId ?? null,
-        diagnosedAt: consultation.createdAt ?? updatedConsultation.updatedAt,
-        diagnoses: updateDto.diagnoses,
-      });
-
-      await this.syncClinicalComplaints({
-        userId,
-        patientId: consultation.patientId as number,
-        encounterId: updatedConsultation.id,
-        membershipId: consultation.medecinMembershipId ?? null,
-        plaintes: updateDto.plaintes,
-      });
+      // ✅ Indépendants (tables distinctes, sans manager partagé, erreurs
+      // capturées en interne) → parallélisation sans changer le résultat.
+      await Promise.all([
+        this.syncClinicalDiagnoses({
+          userId,
+          patientId: consultation.patientId as number,
+          encounterId: updatedConsultation.id,
+          departmentId: consultation.departmentId ?? null,
+          practitionerMembershipId: consultation.medecinMembershipId ?? null,
+          diagnosedAt: consultation.createdAt ?? updatedConsultation.updatedAt,
+          diagnoses: updateDto.diagnoses,
+        }),
+        this.syncClinicalComplaints({
+          userId,
+          patientId: consultation.patientId as number,
+          encounterId: updatedConsultation.id,
+          membershipId: consultation.medecinMembershipId ?? null,
+          plaintes: updateDto.plaintes,
+        }),
+      ]);
 
       await this.bumpUserCacheVersion(userId);
       await this.dashboardCacheService.invalidateDashboardCache(userId);
@@ -886,23 +889,25 @@ export class ConsultationService {
 
     const updatedConsultation = await this.consultationRepo.save(consultation);
 
-    await this.syncClinicalDiagnoses({
-      userId,
-      patientId: consultation.patientId as number,
-      encounterId: updatedConsultation.id,
-      departmentId: consultation.departmentId ?? null,
-      practitionerMembershipId: consultation.medecinMembershipId ?? null,
-      diagnosedAt: consultation.createdAt ?? new Date(),
-      diagnoses: dto.diagnoses,
-    });
-
-    await this.syncClinicalComplaints({
-      userId,
-      patientId: consultation.patientId as number,
-      encounterId: updatedConsultation.id,
-      membershipId: consultation.medecinMembershipId ?? null,
-      plaintes: dto.plaintes,
-    });
+    // ✅ Indépendants (tables distinctes, sans manager partagé) → parallèles.
+    await Promise.all([
+      this.syncClinicalDiagnoses({
+        userId,
+        patientId: consultation.patientId as number,
+        encounterId: updatedConsultation.id,
+        departmentId: consultation.departmentId ?? null,
+        practitionerMembershipId: consultation.medecinMembershipId ?? null,
+        diagnosedAt: consultation.createdAt ?? new Date(),
+        diagnoses: dto.diagnoses,
+      }),
+      this.syncClinicalComplaints({
+        userId,
+        patientId: consultation.patientId as number,
+        encounterId: updatedConsultation.id,
+        membershipId: consultation.medecinMembershipId ?? null,
+        plaintes: dto.plaintes,
+      }),
+    ]);
 
     await this.bumpUserCacheVersion(userId);
     await this.dashboardCacheService.invalidateDashboardCache(userId);

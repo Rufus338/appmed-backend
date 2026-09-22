@@ -43,6 +43,19 @@ import { StaffRole } from '../entities/membership-role.entity';
 export class LegacyCompatibilityService {
   private readonly logger = new Logger(LegacyCompatibilityService.name);
 
+  /**
+   * ✅ Mémoïsation du mapping `publicId (UUID) → userId (number)`, immuable pour
+   * un User donné. Évite un SELECT `User.findOne({ publicId })` à CHAQUE requête
+   * authentifiée (appelé en tête de nombreux controllers).
+   * TTL court + cap de taille : jamais de résultat négatif mis en cache.
+   */
+  private readonly structureIdCache = new Map<
+    string,
+    { id: number; expiresAt: number }
+  >();
+  private static readonly STRUCTURE_ID_TTL_MS = 5 * 60 * 1000;
+  private static readonly STRUCTURE_ID_CACHE_MAX = 2000;
+
   constructor(
     @InjectRepository(User)
     private readonly userRepository: Repository<User>,
@@ -73,6 +86,11 @@ export class LegacyCompatibilityService {
       throw new BadRequestException('structureId is required');
     }
 
+    const cached = this.structureIdCache.get(structureId);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.id;
+    }
+
     try {
       const user = await this.userRepository.findOne({
         where: { publicId: structureId },
@@ -87,6 +105,14 @@ export class LegacyCompatibilityService {
           `Structure not found: ${structureId}`,
         );
       }
+
+      if (this.structureIdCache.size >= LegacyCompatibilityService.STRUCTURE_ID_CACHE_MAX) {
+        this.structureIdCache.clear();
+      }
+      this.structureIdCache.set(structureId, {
+        id: user.id,
+        expiresAt: Date.now() + LegacyCompatibilityService.STRUCTURE_ID_TTL_MS,
+      });
 
       return user.id;
     } catch (error) {

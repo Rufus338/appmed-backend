@@ -18,6 +18,8 @@ describe('RedisCacheService', () => {
       get: jest.fn().mockResolvedValue(null),
       del: jest.fn().mockResolvedValue(1),
       keys: jest.fn().mockResolvedValue([]),
+      scan: jest.fn().mockResolvedValue(['0', []]),
+      unlink: jest.fn().mockResolvedValue(1),
       exists: jest.fn().mockResolvedValue(0),
       incr: jest.fn().mockResolvedValue(1),
       expire: jest.fn().mockResolvedValue(1),
@@ -44,9 +46,12 @@ describe('RedisCacheService', () => {
                 REDIS_PORT: 6379,
                 REDIS_PASSWORD: 'password',
                 redis: {
+                  enabled: true,
                   host: 'redis.test.com',
                   port: 6379,
                   password: 'password',
+                  db: 0,
+                  keyPrefix: 'mediqora:cache:',
                 },
               };
               return config[key] || defaultValue;
@@ -71,11 +76,13 @@ describe('RedisCacheService', () => {
         port: 6379,
         password: 'password',
         db: 0,
-        maxRetriesPerRequest: 3,
+        maxRetriesPerRequest: 1,
         lazyConnect: true,
-        keepAlive: 30000,
-        connectTimeout: 10000,
-        commandTimeout: 5000,
+        keepAlive: 10000,
+        connectTimeout: 3000,
+        commandTimeout: 3000,
+        family: 4,
+        retryStrategy: expect.any(Function),
       });
     });
 
@@ -207,32 +214,40 @@ describe('RedisCacheService', () => {
   });
 
   describe('delPattern', () => {
-    it('should delete keys matching pattern', async () => {
+    it('should delete keys matching pattern via SCAN + UNLINK', async () => {
       const pattern = 'test:*';
       const keys = ['appmed:test:1', 'appmed:test:2'];
       const expectedPattern = 'appmed:test:*';
-      mockRedis.keys.mockResolvedValue(keys);
+      mockRedis.scan.mockResolvedValue(['0', keys]);
 
       await service.delPattern(pattern);
 
-      expect(mockRedis.keys).toHaveBeenCalledWith(expectedPattern);
-      expect(mockRedis.del).toHaveBeenCalledWith(...keys);
+      expect(mockRedis.scan).toHaveBeenCalledWith(
+        '0',
+        'MATCH',
+        expectedPattern,
+        'COUNT',
+        200,
+      );
+      expect(mockRedis.unlink).toHaveBeenCalledWith(...keys);
+      // KEYS ne doit plus jamais être utilisé (bloquant).
+      expect(mockRedis.keys).not.toHaveBeenCalled();
     });
 
     it('should handle empty pattern result', async () => {
       const pattern = 'test:*';
-      mockRedis.keys.mockResolvedValue([]);
+      mockRedis.scan.mockResolvedValue(['0', []]);
 
       await service.delPattern(pattern);
 
-      expect(mockRedis.keys).toHaveBeenCalled();
-      expect(mockRedis.del).not.toHaveBeenCalled();
+      expect(mockRedis.scan).toHaveBeenCalled();
+      expect(mockRedis.unlink).not.toHaveBeenCalled();
     });
 
     it('should handle Redis errors', async () => {
       const pattern = 'test:*';
       const error = new Error('Redis error');
-      mockRedis.keys.mockRejectedValue(error);
+      mockRedis.scan.mockRejectedValue(error);
 
       // Le service gère les erreurs gracieusement sans les lancer
       await expect(service.delPattern(pattern)).resolves.toBeUndefined();

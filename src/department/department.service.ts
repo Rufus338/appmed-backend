@@ -113,13 +113,19 @@ export class DepartmentService {
 
   private async invalidateDepartmentCache(): Promise<void> {
     await this.cacheManager.del('departments:all');
+    await this.cacheManager.del('departments:count');
   }
 
   /**
    * Compter le nombre total de départements
    */
   async count(): Promise<number> {
-    return this.departmentRepository.count();
+    const ck = 'departments:count';
+    const cached = await this.cacheManager.get<number>(ck);
+    if (typeof cached === 'number') return cached;
+    const total = await this.departmentRepository.count();
+    await this.cacheManager.set(ck, total, 300_000); // 5 min
+    return total;
   }
 
   /**
@@ -130,9 +136,12 @@ export class DepartmentService {
   }
 
   async findByType(type: DepartmentType): Promise<Department[]> {
+    // ✅ `relations: ['staff']` retiré : aucun appelant (production ou front) ne
+    // consomme `.staff` sur ce résultat ; le référentiel reste léger.
+    // (findByType / findByCode n'ont pas d'appelant de production — pas de cache
+    // artificiel ajouté tant qu'un usage réel n'existe pas.)
     return this.departmentRepository.find({
       where: [{ type }, { type: DepartmentType.BOTH }],
-      relations: ['staff'],
       order: { name: 'ASC' },
     });
   }
@@ -711,54 +720,57 @@ export class DepartmentService {
       dateFilter.createdAt = Between(new Date(startDate), new Date(endDate));
     }
 
-    // Statistiques d'hospitalisation
-    const hospitalizationStats = await this.hospitalizationRepository
-      .createQueryBuilder('h')
-      .select('COUNT(*)', 'totalHospitalizations')
-      .addSelect(
-        'SUM(CASE WHEN h.status IN (:...activeStatuses) THEN 1 ELSE 0 END)',
-        'activeHospitalizations',
-      )
-      .where({ department: { id: departmentId }, ...dateFilter })
-      .setParameters({
-        activeStatuses: [
-          HospitalizationStatus.ADMITTED,
-          HospitalizationStatus.IN_TREATMENT,
-          HospitalizationStatus.PENDING_DISCHARGE,
-        ],
-      })
-      .getRawOne();
-
-    // Statistiques de consultations
-    const consultationStats = await this.consultationRepository
-      .createQueryBuilder('c')
-      .leftJoin('c.medecin', 'm')
-      .leftJoin('m.departments', 'd')
-      .select('COUNT(*)', 'totalConsultations')
-      .addSelect(
-        'SUM(CASE WHEN c.status = :completed THEN 1 ELSE 0 END)',
-        'completedConsultations',
-      )
-      .where({ ...dateFilter })
-      .andWhere('d.id = :departmentId', { departmentId })
-      .setParameters({
-        completed: 'COMPLETED',
-      })
-      .getRawOne();
-
-    // Statistiques de la file d'attente
-    const waitingQueueStats = await this.waitingQueueRepository
-      .createQueryBuilder('wq')
-      .select('COUNT(*)', 'totalPatients')
-      .addSelect(
-        'SUM(CASE WHEN wq.priority = :urgent THEN 1 ELSE 0 END)',
-        'urgentPatients',
-      )
-      .where({ department: { id: departmentId } })
-      .setParameters({
-        urgent: 'URGENT',
-      })
-      .getRawOne();
+    // ✅ Les 3 agrégats sont indépendants : exécution parallèle pour diviser
+    // le temps d'attente par ~3 (mêmes résultats, mêmes requêtes).
+    const [hospitalizationStats, consultationStats, waitingQueueStats] =
+      await Promise.all([
+        // Statistiques d'hospitalisation
+        this.hospitalizationRepository
+          .createQueryBuilder('h')
+          .select('COUNT(*)', 'totalHospitalizations')
+          .addSelect(
+            'SUM(CASE WHEN h.status IN (:...activeStatuses) THEN 1 ELSE 0 END)',
+            'activeHospitalizations',
+          )
+          .where({ department: { id: departmentId }, ...dateFilter })
+          .setParameters({
+            activeStatuses: [
+              HospitalizationStatus.ADMITTED,
+              HospitalizationStatus.IN_TREATMENT,
+              HospitalizationStatus.PENDING_DISCHARGE,
+            ],
+          })
+          .getRawOne(),
+        // Statistiques de consultations
+        this.consultationRepository
+          .createQueryBuilder('c')
+          .leftJoin('c.medecin', 'm')
+          .leftJoin('m.departments', 'd')
+          .select('COUNT(*)', 'totalConsultations')
+          .addSelect(
+            'SUM(CASE WHEN c.status = :completed THEN 1 ELSE 0 END)',
+            'completedConsultations',
+          )
+          .where({ ...dateFilter })
+          .andWhere('d.id = :departmentId', { departmentId })
+          .setParameters({
+            completed: 'COMPLETED',
+          })
+          .getRawOne(),
+        // Statistiques de la file d'attente
+        this.waitingQueueRepository
+          .createQueryBuilder('wq')
+          .select('COUNT(*)', 'totalPatients')
+          .addSelect(
+            'SUM(CASE WHEN wq.priority = :urgent THEN 1 ELSE 0 END)',
+            'urgentPatients',
+          )
+          .where({ department: { id: departmentId } })
+          .setParameters({
+            urgent: 'URGENT',
+          })
+          .getRawOne(),
+      ]);
 
     return {
       message: `Statistiques complètes du département ${department.name}`,

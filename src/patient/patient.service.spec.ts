@@ -130,16 +130,19 @@ describe('PatientService', () => {
   } as unknown as Patient;
 
   const mockQueryBuilder = {
+    select: jest.fn().mockReturnThis(),
     leftJoinAndSelect: jest.fn().mockReturnThis(),
     innerJoin: jest.fn().mockReturnThis(),
     where: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),
     distinct: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
+    addOrderBy: jest.fn().mockReturnThis(),
     skip: jest.fn().mockReturnThis(),
     take: jest.fn().mockReturnThis(),
     getOne: jest.fn(),
     getMany: jest.fn().mockResolvedValue([mockPatient]),
+    getManyAndCount: jest.fn().mockResolvedValue([[mockPatient], 1]),
     getCount: jest.fn().mockResolvedValue(0),
   };
 

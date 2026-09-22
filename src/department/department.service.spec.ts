@@ -186,7 +186,6 @@ describe('DepartmentService', () => {
       expect(result).toEqual(mockDepartments);
       expect(departmentRepo.find).toHaveBeenCalledWith({
         where: [{ type: DepartmentType.BOTH }, { type: DepartmentType.BOTH }],
-        relations: ['staff'],
         order: { name: 'ASC' }
       });
     });

@@ -14,6 +14,10 @@ import { CursorPaginationService } from '../common/pagination/cursor-pagination.
 import { DashboardCacheService } from '../dashboard/dashboard-cache.service';
 import { CloudflareR2Service } from '../cloudflare-r2/cloudflare-r2.service';
 import { NotificationService } from '../notification/notification.service';
+import { LigneFacture } from '../facturation/ligne-facture.entity';
+import { Paiement } from '../facturation/paiement.entity';
+import { CatalogueExamen } from './catalogue-examen.entity';
+import { Patient } from '../patient/patient.entity';
 
 describe('ExamenService - référentiel et validation métier', () => {
   let service: ExamenService;
@@ -77,6 +81,40 @@ describe('ExamenService - référentiel et validation métier', () => {
           useValue: {
             findOne: jest.fn(),
             find: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(LigneFacture),
+          useValue: {
+            find: jest.fn().mockResolvedValue([]),
+            findOne: jest.fn(),
+            createQueryBuilder: jest.fn(() => ({
+              select: jest.fn().mockReturnThis(),
+              addSelect: jest.fn().mockReturnThis(),
+              where: jest.fn().mockReturnThis(),
+              groupBy: jest.fn().mockReturnThis(),
+              getRawMany: jest.fn().mockResolvedValue([]),
+            })),
+          },
+        },
+        {
+          provide: getRepositoryToken(Paiement),
+          useValue: {
+            find: jest.fn().mockResolvedValue([]),
+            findOne: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(CatalogueExamen),
+          useValue: {
+            find: jest.fn().mockResolvedValue([]),
+            findOne: jest.fn(),
+          },
+        },
+        {
+          provide: getRepositoryToken(Patient),
+          useValue: {
+            findOne: jest.fn(),
           },
         },
         {

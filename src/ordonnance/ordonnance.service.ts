@@ -989,16 +989,12 @@ export class OrdonnanceService {
       throw new NotFoundException('Ordonnance introuvable');
     }
 
-    // Récupérer l'ordonnance complète pour accéder aux médicaments
+    // ✅ Projection légère : seule la colonne `medicaments` est nécessaire ici.
+    // Les relations (5 jointures) n'étaient pas utilisées, et l'autorisation /
+    // l'isolation tenant sont déjà validées par getOne() ci-dessus.
     const ordonnanceEntity = await this.ordonnanceRepo.findOne({
       where: { id },
-      relations: [
-        'consultation',
-        'consultation.user',
-        'hospitalization',
-        'hospitalization.patient',
-        'hospitalization.patient.user',
-      ],
+      select: ['id', 'medicaments'],
     });
 
     if (!ordonnanceEntity) {

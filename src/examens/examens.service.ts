@@ -9,7 +9,7 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import {
   Examen,
   ExamenStatus,
@@ -917,23 +917,18 @@ export class ExamenService {
     // ✅ OPTIMISATION SQL: QueryBuilder optimisé pour éviter N+1
     const queryBuilder = this.examenRepo
       .createQueryBuilder('examen')
+      // ✅ Relations réellement consommées uniquement. `consultation.department`,
+      // `hospitalization.department`, `hfuHospitalization.department` et
+      // `hospitalization.responsibleDoctorMembership` n'étaient jamais lues
+      // (le scoping tenant utilise les colonnes `.departmentId`).
       .leftJoinAndSelect('examen.consultation', 'consultation')
       .leftJoinAndSelect('consultation.patient', 'consultationPatient')
-      .leftJoinAndSelect('consultation.department', 'consultationDepartment')
       .leftJoinAndSelect('consultationPatient.user', 'consultationPatientUser')
       .leftJoinAndSelect('consultation.medecin', 'medecinMembership')
       .leftJoinAndSelect('consultation.user', 'consultationUser')
       .leftJoinAndSelect('examen.hospitalization', 'hospitalization')
       .leftJoinAndSelect('hospitalization.patient', 'hospPatient')
-      .leftJoinAndSelect(
-        'hospitalization.department',
-        'hospitalizationDepartment',
-      )
       .leftJoinAndSelect('hospPatient.user', 'hospPatientUser')
-      .leftJoinAndSelect(
-        'hospitalization.responsibleDoctorMembership',
-        'responsibleDoctorMembership',
-      )
       .leftJoinAndSelect(
         'examen.hospitalizationFollowUp',
         'hospitalizationFollowUp',
@@ -942,7 +937,6 @@ export class ExamenService {
         'hospitalizationFollowUp.hospitalization',
         'hfuHospitalization',
       )
-      .leftJoinAndSelect('hfuHospitalization.department', 'hfuDepartment')
       .leftJoinAndSelect('hfuHospitalization.patient', 'hfuPatient')
       .leftJoinAndSelect(
         'examen.prescripteurMembership',
@@ -1156,28 +1150,70 @@ export class ExamenService {
         where: { examenId: id } as any,
         relations: ['facture'],
       });
-      for (const ligne of lignesFacture) {
-        // Vérifier si la ligne a déjà été payée
-        const paiementLie = await this.paiementRepo.findOne({
-          where: { ligneFactureId: ligne.id } as any,
-        });
-        if (!paiementLie) {
-          // Ligne non payée → supprimer
-          const factureId = ligne.factureId;
-          await this.ligneFactureRepo.remove(ligne);
-          this.logger.log(`LigneFacture #${ligne.id} supprimée (examen #${id} supprimé, non payé)`);
 
-          // Vérifier si la facture n'a plus de lignes → la supprimer aussi
-          const lignesRestantes = await this.ligneFactureRepo.count({
-            where: { factureId } as any,
-          });
-          if (lignesRestantes === 0 && ligne.facture) {
-            await this.ligneFactureRepo.manager.remove(ligne.facture);
-            this.logger.log(`Facture #${factureId} supprimée (plus aucune ligne après suppression examen)`);
+      // ✅ Batch : un seul SELECT de paiements liés (au lieu d'un findOne/ligne).
+      const ligneIds = lignesFacture.map((l) => l.id);
+      const paiementsLies = ligneIds.length
+        ? await this.paiementRepo.find({
+            where: { ligneFactureId: In(ligneIds) } as any,
+          })
+        : [];
+      const paidLigneIds = new Set(
+        paiementsLies.map((p) => p.ligneFactureId),
+      );
+
+      const lignesPayees = lignesFacture.filter((l) =>
+        paidLigneIds.has(l.id),
+      );
+      const lignesNonPayees = lignesFacture.filter(
+        (l) => !paidLigneIds.has(l.id),
+      );
+
+      for (const ligne of lignesPayees) {
+        this.logger.warn(
+          `LigneFacture #${ligne.id} conservée (examen #${id} supprimé mais déjà payé — trace comptable)`,
+        );
+      }
+
+      if (lignesNonPayees.length > 0) {
+        const factureIds = [
+          ...new Set(lignesNonPayees.map((l) => l.factureId)),
+        ];
+
+        await this.ligneFactureRepo.remove(lignesNonPayees);
+        for (const ligne of lignesNonPayees) {
+          this.logger.log(
+            `LigneFacture #${ligne.id} supprimée (examen #${id} supprimé, non payé)`,
+          );
+        }
+
+        // ✅ Batch : comptage des lignes restantes par facture en UNE requête
+        // (au lieu d'un count par ligne supprimée).
+        const restantes = await this.ligneFactureRepo
+          .createQueryBuilder('l')
+          .select('l.factureId', 'factureId')
+          .addSelect('COUNT(*)', 'cnt')
+          .where('l.factureId IN (:...factureIds)', { factureIds })
+          .groupBy('l.factureId')
+          .getRawMany<{ factureId: number | string; cnt: string | number }>();
+        const restantesParFacture = new Map<number, number>(
+          restantes.map((r) => [Number(r.factureId), Number(r.cnt)]),
+        );
+
+        const facturesVides = new Map<number, any>();
+        for (const ligne of lignesNonPayees) {
+          const facture = ligne.facture as any;
+          if (
+            facture &&
+            (restantesParFacture.get(ligne.factureId) ?? 0) === 0
+          ) {
+            facturesVides.set(facture.id, facture);
           }
-        } else {
-          this.logger.warn(
-            `LigneFacture #${ligne.id} conservée (examen #${id} supprimé mais déjà payé — trace comptable)`,
+        }
+        for (const facture of facturesVides.values()) {
+          await this.ligneFactureRepo.manager.remove(facture);
+          this.logger.log(
+            `Facture #${facture.id} supprimée (plus aucune ligne après suppression examen)`,
           );
         }
       }
@@ -2481,8 +2517,14 @@ export class ExamenService {
       );
     }
 
+    // ✅ Filtrage SQL : uniquement les paiements des lignes concernées
+    // (au lieu de charger tous les paiements VALIDE de l'utilisateur).
     const paiements = await this.paiementRepo.find({
-      where: { userId, statut: StatutPaiement.VALIDE },
+      where: {
+        userId,
+        statut: StatutPaiement.VALIDE,
+        ligneFactureId: In(lignes.map((l) => l.id)),
+      } as any,
     });
 
     const estPaye = lignes.some((ligne: LigneFacture) => {

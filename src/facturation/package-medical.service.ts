@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { PackageMedical, PackageMedicalLigne } from './package-medical.entity';
 import { Facture, StatutFacture } from './facture.entity';
 import { LigneFacture, TypeLigneFacture } from './ligne-facture.entity';
@@ -69,12 +69,28 @@ export class PackageMedicalService {
 
     const lignesFa: LigneFacture[] = [];
 
+    // ✅ Batch : précharge tous les tarifs référencés en UNE requête
+    // (au lieu d'un findOne par ligne). Mêmes prix, même résultat.
+    const tarifIds = [
+      ...new Set(
+        pkg.lignes
+          .map((l) => l.tarifId)
+          .filter((id): id is number => id != null),
+      ),
+    ];
+    const tarifs = tarifIds.length
+      ? await this.tarifRepo.find({
+          where: { id: In(tarifIds), userId } as any,
+        })
+      : [];
+    const tarifById = new Map(tarifs.map((t) => [t.id, t]));
+
     for (const l of pkg.lignes) {
       let prix = l.prixUnitaire;
 
       // Chercher dans le catalogue si un tarifId est reference
       if (l.tarifId) {
-        const tarif = await this.tarifRepo.findOne({ where: { id: l.tarifId, userId } });
+        const tarif = tarifById.get(l.tarifId) ?? null;
         if (tarif) prix = tarif.prixHT;
       }
 

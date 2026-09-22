@@ -8,11 +8,9 @@ import {
   Body,
   Query,
   ParseIntPipe,
-  UseInterceptors,
   BadRequestException,
   UseGuards,
 } from '@nestjs/common';
-import { CacheInterceptor, CacheKey, CacheTTL } from '@nestjs/cache-manager';
 import { PatientService } from './patient.service';
 import { CreatePatientDto } from './dto/create-patient.dto';
 import { UpdatePatientDto } from './dto/update-patient.dto';
@@ -99,9 +97,6 @@ export class PatientController {
   @Get()
   @RequireDepartmentScope()
   @RequiredRoles(...PATIENT_READ_ROLES)
-  @UseInterceptors(CacheInterceptor)
-  @CacheKey('all_patients_paginated')
-  @CacheTTL(300)
   @ApiOperation({
     summary: 'Lister les patients avec pagination, tri et recherche',
     description:
@@ -444,9 +439,6 @@ export class PatientController {
   // ✅ STATISTIQUES - Tous les rôles sauf stagiaires
   @Get('stats/overview')
   @RequiredRoles(...PATIENT_READ_ROLES)
-  @UseInterceptors(CacheInterceptor)
-  @CacheKey('patient_stats')
-  @CacheTTL(600) // 10 minutes
   @ApiOperation({
     summary: 'Statistiques des patients',
     description:

@@ -87,6 +87,28 @@ export class ClinicalDiagnosisService {
       ? input.manager.getRepository(ClinicalDiagnosis)
       : this.repo;
 
+    // ✅ Batch : précharge tous les dictionnaires référencés par `dictionaryId`
+    // en UNE requête (au lieu d'un findOne par diagnostic).
+    const dictionaryRepo = input.manager
+      ? input.manager.getRepository(DiagnosisDictionary)
+      : this.dictionaryRepository;
+    const dictionaryIds = [
+      ...new Set(
+        diagnoses
+          .map((d) => d.dictionaryId)
+          .filter((id): id is number => id != null),
+      ),
+    ];
+    const dictionaryById = new Map<number, DiagnosisDictionary>();
+    if (dictionaryIds.length > 0) {
+      const rows = await dictionaryRepo.find({
+        where: { id: In(dictionaryIds) },
+      });
+      for (const row of rows) {
+        dictionaryById.set(row.id, row);
+      }
+    }
+
     const existing = await repo.find({
       where: {
         tenantId: input.tenantId,
@@ -114,7 +136,11 @@ export class ClinicalDiagnosisService {
     const toCreate: ClinicalDiagnosis[] = [];
 
     for (const dto of diagnoses) {
-      const resolved = await this.resolveInput(input.tenantId, dto);
+      const resolved = await this.resolveInput(
+        input.tenantId,
+        dto,
+        dictionaryById,
+      );
       const role = dto.role ?? DiagnosisRole.PRINCIPAL;
       const identity = this.identityKeyFrom(role, resolved.dictionaryId, resolved.normalizedKey);
 
@@ -346,11 +372,17 @@ export class ClinicalDiagnosisService {
     return qb.getCount();
   }
 
-  private async resolveInput(tenantId: number, dto: DiagnosisInputDto) {
+  private async resolveInput(
+    tenantId: number,
+    dto: DiagnosisInputDto,
+    dictionaryById?: Map<number, DiagnosisDictionary>,
+  ) {
     if (dto.dictionaryId) {
-      const dictionary = await this.dictionaryRepository.findOne({
-        where: { id: dto.dictionaryId },
-      });
+      const dictionary =
+        dictionaryById?.get(dto.dictionaryId) ??
+        (await this.dictionaryRepository.findOne({
+          where: { id: dto.dictionaryId },
+        }));
       if (!dictionary) {
         throw new BadRequestException(
           `Diagnostic ${dto.dictionaryId} introuvable dans le référentiel`,

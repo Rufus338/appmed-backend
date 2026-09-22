@@ -35,6 +35,9 @@ describe('ClinicalDiagnosisService', () => {
       createQueryBuilder: jest.fn(),
     };
     dictionaryRepository = {
+      // Préchargement batch (In(ids)) : retourne [] par défaut pour laisser les
+      // tests retomber sur le findOne mocké (comportement équivalent).
+      find: jest.fn().mockResolvedValue([]),
       findOne: jest.fn(),
     };
     normalizer = {

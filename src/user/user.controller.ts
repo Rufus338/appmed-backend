@@ -32,7 +32,6 @@ import { CreateUserDto } from './dto/create-user.dto';
 import { UserResponseDto } from './dto/user-response.dto';
 import { UpdateStructureDto } from './dto/update-structure.dto';
 import { GetUser } from '../auth/decorators/get-user.decorator';
-import { CacheInterceptor, CacheKey, CacheTTL } from '@nestjs/cache-manager';
 import { GetUsersDto } from './dto/get-users.dto';
 import { PaginatedResponse } from '../common/dto/pagination-query.dto';
 import { AdminLocalStructureGuard } from './guards/admin-local-structure.guard';
@@ -88,9 +87,6 @@ export class UserController {
 
   @Get()
   @RequiredRoles(...USER_MANAGEMENT_ROLES)
-  @UseInterceptors(CacheInterceptor)
-  @CacheKey('all_users')
-  @CacheTTL(600)
   @ApiBearerAuth()
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Lister les utilisateurs' })

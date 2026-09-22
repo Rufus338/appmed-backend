@@ -1318,7 +1318,26 @@ export class HospitalizationService {
   /**
    * Obtenir le nombre de patients actuellement hospitalisés par département
    */
-  async getCurrentHospitalizedPatientsByDepartment(actor: User) {
+  async getCurrentHospitalizedPatientsByDepartment(
+    actor: User,
+    membership?: StaffMembership,
+  ) {
+    // ✅ CORRECTION: le controller fournit { userId, structureId } (pas `id`).
+    // `actor.id` était undefined ⇒ la requête ne filtrait sur aucun tenant et
+    // renvoyait toujours un résultat vide. On aligne sur les autres méthodes
+    // (resolveOwnerUserId) pour un tenant correct sans mélange inter-structures.
+    const ownerUserId = this.resolveOwnerUserId(actor);
+
+    // ✅ Cache versionnée (invalidée par bumpUserCacheVersion sur tout changement
+    // de statut : admission, transfert, mise en attente, sortie, réouverture…).
+    const cacheVersion = await this.getUserCacheVersion(ownerUserId);
+    const cacheKey = `hospitalizations:v${cacheVersion}:dept-stats:${ownerUserId}:${getDepartmentScopeCacheKey(membership)}`;
+    const cached = await this.cacheManager.get<any>(cacheKey);
+    if (cached) {
+      this.logger.debug(`Cache HIT for hospitalization dept stats: ${cacheKey}`);
+      return cached;
+    }
+
     const activeStatuses = [
       HospitalizationStatus.ADMITTED,
       HospitalizationStatus.IN_TREATMENT,
@@ -1334,7 +1353,7 @@ export class HospitalizationService {
         'COUNT(h.id) as currentPatients',
       ])
       .leftJoin('h.department', 'd')
-      .where('h.user.id = :userId', { userId: actor.id })
+      .where('h.user.id = :userId', { userId: ownerUserId })
       .andWhere('h.status IN (:...activeStatuses)', { activeStatuses })
       .groupBy('d.id, d.name, d.code')
       .orderBy('currentPatients', 'DESC');
@@ -1343,7 +1362,7 @@ export class HospitalizationService {
 
     const stats = await statsQuery.getRawMany();
 
-    return {
+    const result = {
       totalActivePatients: stats.reduce(
         (sum, stat) => sum + parseInt(stat.currentPatients),
         0,
@@ -1355,6 +1374,10 @@ export class HospitalizationService {
         currentPatients: parseInt(stat.currentPatients),
       })),
     };
+
+    // TTL court : agrégat dashboard, la version garantit l'invalidation immédiate.
+    await this.cacheManager.set(cacheKey, result, 30 * 1000);
+    return result;
   }
 
   // ─────────────────────────────────────────────

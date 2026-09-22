@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
+import type { NormalizedRedisConfig } from '../config/redis.config';
 
 export interface CacheOptions {
   ttl?: number;
@@ -18,24 +19,20 @@ export class RedisCacheService implements OnModuleDestroy {
   private lastErrorLogTime = 0; // ✅ Pour éviter le spam de logs
 
   constructor(private readonly configService: ConfigService) {
-    // ✅ DÉSACTIVATION COMPLÈTE DE REDIS - Utilisation uniquement de la base de données locale
-    // Pour réactiver Redis, définir REDIS_ENABLED=true dans les variables d'environnement
-    const redisEnabled = this.configService.get<string>('REDIS_ENABLED') === 'true';
-    
-    if (!redisEnabled) {
-      this.logger.log('ℹ️ Redis désactivé - Utilisation de la base de données locale uniquement');
-      this.enabled = false;
-      // @ts-ignore - keep property defined but null when disabled
-      this.redis = null as any;
-      return;
-    }
+    // ✅ Source de vérité UNIQUE : la config normalisée `redis` (supporte
+    // REDIS_URL ou REDIS_HOST/PORT/PASSWORD, et calcule `enabled`/`tls`).
+    const redisConfig = this.configService.get<NormalizedRedisConfig>('redis');
+    const redisEnabled = redisConfig?.enabled === true;
 
-    // Utiliser la configuration Redis centralisée (supporte REDIS_URL)
-    const redisConfig = this.configService.get('redis');
-    const redisHost = redisConfig?.host || this.configService.get<string>('REDIS_HOST');
-    
-    if (!redisHost || redisHost === 'localhost') {
-      this.logger.warn('⚠️ REDIS_HOST non défini ou localhost - Redis désactivé pour ce service');
+    // Compatibilité avec les anciens mocks/tests qui n'exposent que REDIS_ENABLED.
+    const legacyEnabled =
+      redisConfig === undefined &&
+      this.configService.get<string>('REDIS_ENABLED') === 'true' &&
+      !!this.configService.get<string>('REDIS_HOST') &&
+      this.configService.get<string>('REDIS_HOST') !== 'localhost';
+
+    if (!redisEnabled && !legacyEnabled) {
+      this.logger.log('ℹ️ Redis désactivé - Utilisation de la base de données locale uniquement');
       this.enabled = false;
       // @ts-ignore - keep property defined but null when disabled
       this.redis = null as any;
@@ -44,11 +41,14 @@ export class RedisCacheService implements OnModuleDestroy {
 
     this.enabled = true;
 
-    // ✅ FIX: Prioriser REDIS_URL (plus stable sur Railway)
-    const redisUrl = this.configService.get<string>('REDIS_URL');
-    const redisPort = redisConfig?.port || this.configService.get<number>('REDIS_PORT', 6379);
-    
-    let ioredisConfig: any = {
+    const redisUrl =
+      redisConfig?.url || this.configService.get<string>('REDIS_URL');
+    const redisPort =
+      redisConfig?.port || this.configService.get<number>('REDIS_PORT', 6379);
+    const redisHost =
+      redisConfig?.host || this.configService.get<string>('REDIS_HOST');
+
+    const ioredisConfig: any = {
       maxRetriesPerRequest: 1, // ✅ FAIL FAST: ne pas accumuler les tentatives
       lazyConnect: true,
       keepAlive: 10000,
@@ -61,28 +61,36 @@ export class RedisCacheService implements OnModuleDestroy {
       }
     };
 
+    // TLS identique pour URL et variables individuelles (Upstash, rediss, 6380).
+    if (redisConfig?.tls) {
+      ioredisConfig.tls = redisConfig.tls;
+    }
+
     if (redisUrl) {
       this.logger.log('ℹ️ Connexion Redis via REDIS_URL...');
       this.redis = new Redis(redisUrl, ioredisConfig);
     } else {
       this.logger.log(`ℹ️ Connexion Redis via HOST=${redisHost}:${redisPort}...`);
-      ioredisConfig = {
+      const hostConfig: any = {
         ...ioredisConfig,
         host: redisHost,
         port: redisPort,
-        db: redisConfig?.db || this.configService.get<number>('REDIS_DB', 0),
+        db: redisConfig?.db ?? this.configService.get<number>('REDIS_DB', 0),
       };
 
-      if (redisConfig?.password || this.configService.get<string>('REDIS_PASSWORD')) {
-        ioredisConfig.password = redisConfig?.password || this.configService.get<string>('REDIS_PASSWORD');
+      const password =
+        redisConfig?.password ||
+        this.configService.get<string>('REDIS_PASSWORD');
+      if (password) {
+        hostConfig.password = password;
       }
-      
-      // Activer TLS si le port est 6380 (port TLS standard pour Upstash)
-      if (redisPort === 6380 || redisHost.includes('upstash.io')) {
-        ioredisConfig.tls = { rejectUnauthorized: false };
+
+      // Fallback TLS hérité (mocks / config partielle sans `tls` explicite).
+      if (!hostConfig.tls && (redisPort === 6380 || redisHost?.includes('upstash.io'))) {
+        hostConfig.tls = { rejectUnauthorized: false };
       }
-      
-      this.redis = new Redis(ioredisConfig);
+
+      this.redis = new Redis(hostConfig);
     }
 
     this.redis.on('connect', () => {
@@ -106,6 +114,19 @@ export class RedisCacheService implements OnModuleDestroy {
     if (!this.redis) {
       throw new Error('Redis client non initialisé');
     }
+    return this.redis;
+  }
+
+  /** Vrai si Redis est configuré et actif. */
+  isEnabled(): boolean {
+    return this.enabled;
+  }
+
+  /**
+   * Expose le client ioredis partagé (ou null si Redis désactivé).
+   * Permet de brancher le cache-manager global sur le MÊME Redis.
+   */
+  getClient(): Redis | null {
     return this.redis;
   }
 
@@ -208,10 +229,10 @@ export class RedisCacheService implements OnModuleDestroy {
       const { prefix = this.defaultPrefix } = options;
       const fullPattern = `${prefix}${pattern}`;
 
-      const keys = await this.getRedisClient().keys(fullPattern);
-      if (keys.length > 0) {
-        await this.getRedisClient().del(...keys);
-        this.logger.debug(`Cache DEL PATTERN: ${fullPattern} (${keys.length} clés supprimées)`);
+      // ✅ SCAN + UNLINK : non bloquant pour Redis (jamais KEYS en production).
+      const deleted = await this.deleteByPatternInternal(fullPattern);
+      if (deleted > 0) {
+        this.logger.debug(`Cache DEL PATTERN: ${fullPattern} (${deleted} clés supprimées)`);
       }
     } catch (error) {
       // ✅ Ne pas bloquer l'application si Redis est indisponible
@@ -219,6 +240,30 @@ export class RedisCacheService implements OnModuleDestroy {
       this.logger.warn(`⚠️ Redis indisponible pour DEL PATTERN cache: ${pattern} - ${errorMessage}`);
       // Ne pas throw pour permettre à l'application de continuer
     }
+  }
+
+  /**
+   * Suppression par motif via SCAN + UNLINK (itératif, non bloquant).
+   * @returns le nombre de clés supprimées.
+   */
+  private async deleteByPatternInternal(fullPattern: string): Promise<number> {
+    const client = this.getRedisClient();
+    let cursor = '0';
+    let deleted = 0;
+    do {
+      const [next, keys] = await client.scan(
+        cursor,
+        'MATCH',
+        fullPattern,
+        'COUNT',
+        200,
+      );
+      cursor = next;
+      if (keys.length > 0) {
+        deleted += await client.unlink(...keys);
+      }
+    } while (cursor !== '0');
+    return deleted;
   }
 
   /**

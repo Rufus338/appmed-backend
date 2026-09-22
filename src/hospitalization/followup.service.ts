@@ -382,6 +382,48 @@ export class HospitalizationFollowUpService {
     });
   }
 
+  /**
+   * ✅ Variante légère pour le contexte clinique : uniquement les N suivis les
+   * plus récents + le compte total. Aucune jointure (les colonnes `soap` et
+   * `analyseIA` sont portées par l'entité), là où `findAllByHospitalization`
+   * chargeait tous les suivis avec examens/ordonnances pour n'en garder que 3.
+   */
+  async findRecentByHospitalization(
+    hospitalizationId: number,
+    limit: number,
+    membership?: StaffMembership,
+    userId?: number,
+  ): Promise<{ items: HospitalizationFollowUp[]; total: number }> {
+    const hospitalization = await this.hospitalizationRepository.findOne({
+      where: userId
+        ? { id: hospitalizationId, user: { id: userId } as any }
+        : { id: hospitalizationId },
+      relations: ['department'],
+    });
+
+    if (!hospitalization) {
+      throw new NotFoundException(
+        `Hospitalisation avec l'ID ${hospitalizationId} non trouvée`,
+      );
+    }
+
+    if (membership) {
+      assertDepartmentAccess(
+        membership,
+        hospitalization.department?.id,
+        `l'hospitalisation ${hospitalizationId}`,
+      );
+    }
+
+    const [items, total] = await this.followUpRepository.findAndCount({
+      where: { hospitalization: { id: hospitalizationId } },
+      order: { dateTime: 'DESC' },
+      take: Math.max(1, limit),
+    });
+
+    return { items, total };
+  }
+
   async findOne(
     id: number,
     membership?: StaffMembership,

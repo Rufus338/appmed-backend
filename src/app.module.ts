@@ -90,13 +90,14 @@ import { VersioningModule } from './common/versioning/versioning.module';
 import { AdvancedMetricsModule } from './observability/metrics/advanced-metrics.module';
 import { StructuredLoggerModule } from './common/logger/structured-logger.module';
 import { RedisCacheModule } from './cache/redis-cache.module';
+import { RedisCacheService } from './cache/redis-cache.service';
+import type { NormalizedRedisConfig } from './config/redis.config';
 import { CloudflareR2Module } from './cloudflare-r2/cloudflare-r2.module';
 
 // Modules communs et services
 import { AppLogger } from './common/logger/logger.service';
 import { PermissionsModule } from './common/permissions/permissions.module';
 import { EventEmitterModule } from '@nestjs/event-emitter';
-import { CacheService } from './common/services/cache.service';
 import { LoggerModule } from './common/logger/logger.module';
 import { CommonModule } from './common/common.module'; // ✅ Phase 8 — FeatureFlags + CircuitBreaker + SlowQuerySubscriber
 import { KeepAliveModule } from './keep-alive/keep-alive.module'; // ✅ Empêche Neon scale-to-zero
@@ -248,40 +249,59 @@ try {
     // ========================================
     CacheModule.registerAsync({
       isGlobal: true,
-      imports: [ConfigModule],
-      useFactory: (configService: ConfigService) => {
-        const redisEnabled = configService.get('REDIS_ENABLED') === 'true';
-        const redisHost = configService.get('REDIS_HOST');
+      imports: [ConfigModule, RedisCacheModule],
+      useFactory: async (
+        configService: ConfigService,
+        redisCacheService: RedisCacheService,
+      ) => {
+        const redisConfig =
+          configService.get<NormalizedRedisConfig>('redis');
 
         const baseConfig = {
           ttl: configService.get('CACHE_TTL', 600),
           max: configService.get('CACHE_MAX', 1000),
         };
 
-        // Redis uniquement si REDIS_ENABLED=true ET REDIS_HOST configuré
-        // Sans ces deux conditions, on utilise le cache mémoire local (idéal pour Cloud Run sans Redis)
-        if (redisEnabled && redisHost) {
+        // ✅ Source de vérité unique : si Redis est activé, on branche le
+        // cache-manager global sur le MÊME client ioredis que RedisCacheService
+        // et Bull. Sinon, repli mémoire local (mono-instance).
+        const client = redisCacheService?.getClient?.() ?? null;
+        if (redisConfig?.enabled && client) {
           try {
-            const redisStore = require('cache-manager-redis-store');
+            // Sonde courte : Redis joignable ? Sinon on conserve le cache
+            // mémoire local plutôt que de perdre tout cache (fail-open Keyv).
+            await Promise.race([
+              client.ping(),
+              new Promise((_, reject) =>
+                setTimeout(
+                  () => reject(new Error('redis probe timeout')),
+                  2000,
+                ),
+              ),
+            ]);
+            const { RedisKeyvStore } = await import(
+              './cache/redis-keyv.store'
+            );
+            const store = new RedisKeyvStore(client, redisConfig.keyPrefix);
+            console.log(
+              `[redis] Cache partagé activé (${redisConfig.host}:${redisConfig.port})`,
+            );
             return {
               ...baseConfig,
-              store: redisStore,
-              host: redisHost,
-              port: configService.get('REDIS_PORT', 6379),
-              password: configService.get('REDIS_PASSWORD'),
-              connectTimeout: 5000,
-              maxRetriesPerRequest: 1,
-              socket: { connectTimeout: 5000 },
-            };
+              // NestJS (>= @nestjs/cache-manager v3) encapsule ce store dans Keyv.
+              stores: [store],
+            } as any;
           } catch (error) {
-            console.warn('⚠️ Redis non disponible, utilisation du cache mémoire');
+            console.warn(
+              `⚠️ Redis injoignable (${(error as Error).message}) — cache mémoire local conservé`,
+            );
             return baseConfig;
           }
         }
 
         return baseConfig;
       },
-      inject: [ConfigService],
+      inject: [ConfigService, RedisCacheService],
     }),
 
     // ========================================
@@ -337,13 +357,14 @@ try {
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => {
         const dbConfig = configService.get('database');
-        // Cloud Run / production : timeout par défaut 30s pour les cold starts et handshakes SSL
+        // Cloud Run / production : timeout pour les cold starts et handshakes SSL.
         const isCloudRun = !!(process.env.K_SERVICE || process.env.K_REVISION);
         const isProduction = configService.get('NODE_ENV') === 'production' || isCloudRun;
-        // ⚠️ CRITIQUE Cloud Run : on impose un MINIMUM de 60s pour survivre au
-        // cold start Neon + CPU throttling au démarrage (sinon TypeORM timeout → 503).
+        // ⚠️ Le cold start Neon peut prendre 30-45s. On garde 30s par tentative
+        // (au lieu de 60s) : en cas de saturation du pool, la requête échoue plus
+        // vite au lieu de pendre 60s, et TypeORM réessaie (retryAttempts ci-dessous).
         const connectionTimeoutMs = isProduction
-          ? Math.max(dbConfig?.connectionTimeoutMs || 60000, 60000)
+          ? Math.max(dbConfig?.connectionTimeoutMs || 30000, 30000)
           : (dbConfig?.connectionTimeoutMs || 5000);
         // En prod, on augmente les tentatives : le cold start Neon peut prendre
         // 30-45s, il faut laisser TypeORM réessayer suffisamment longtemps.
@@ -376,9 +397,21 @@ try {
                 isProduction ? 10 : (dbConfig?.poolSize || 10),
               ),
             ),
+            // Une connexion chaude par instance évite un cold connect par requête.
+            min: Number(configService.get('DB_POOL_MIN', 1)),
             connectionTimeoutMillis: connectionTimeoutMs,
             // Neon tue les connexions idle après 5 min — on garde 4 min pour marge
             idleTimeoutMillis: isProduction ? 240000 : 30000,
+            // ✅ Bornes serveur : aucun statement ni transaction ne doit immobiliser
+            // une connexion du pool indéfiniment (requêtes analytiques/verrous).
+            options: [
+              `-c statement_timeout=${Number(
+                configService.get('DB_STATEMENT_TIMEOUT_MS', 30000),
+              )}`,
+              `-c idle_in_transaction_session_timeout=${Number(
+                configService.get('DB_IDLE_TX_TIMEOUT_MS', 30000),
+              )}`,
+            ].join(' '),
             // Identifiant pour Neon monitoring
             application_name: 'mediqora-api',
           },
@@ -551,9 +584,8 @@ try {
     },
     // Services globaux
     AppLogger,
-    CacheService,
   ],
-  exports: [AppLogger, CacheService],
+  exports: [AppLogger],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {

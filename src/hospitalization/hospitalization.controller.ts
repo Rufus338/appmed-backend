@@ -142,9 +142,11 @@ export class HospitalizationController {
       membership.structureId,
     );
     const userContext = { userId, structureId: membership.structureId };
-    const stats = await this.hospitalizationService.getCurrentHospitalizedPatientsByDepartment(
-      userContext as any,
-    );
+    const stats =
+      await this.hospitalizationService.getCurrentHospitalizedPatientsByDepartment(
+        userContext as any,
+        membership,
+      );
     return {
       message: 'Patients hospitalisés récupérés',
       data: stats,
@@ -349,11 +351,13 @@ export class HospitalizationController {
       { id: userId } as any,
       membership,
     );
-    const followups = await this.followupService.findAllByHospitalization(
-      id,
-      membership,
-      userId,
-    );
+    const { items: followups, total: followupsCount } =
+      await this.followupService.findRecentByHospitalization(
+        id,
+        3,
+        membership,
+        userId,
+      );
 
     const originConsultation = hosp.originConsultation;
     const doctorIdentity = hosp.responsibleDoctorMembership?.identity;
@@ -382,7 +386,7 @@ export class HospitalizationController {
         soap: (followups[0] as any).soap,
         analyseIA: (followups[0] as any).analyseIA,
       } : null,
-      followupsCount: followups.length,
+      followupsCount,
       // Les 3 derniers suivis pour le contexte d'évolution
       recentFollowups: followups.slice(0, 3).map((f: any) => ({
         id: f.id,

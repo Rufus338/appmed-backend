@@ -1,6 +1,7 @@
 import { Module, Logger } from '@nestjs/common';
 import { BullModule } from '@nestjs/bull';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import type { NormalizedRedisConfig } from '../config/redis.config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { HttpModule } from '@nestjs/axios';
 import { JwtModule } from '@nestjs/jwt';
@@ -29,13 +30,19 @@ import { forwardRef } from '@nestjs/common';
     BullModule.forRootAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => {
-        const redisHost = configService.get<string>('REDIS_HOST') || 'localhost';
-        const redisEnabled = configService.get('REDIS_ENABLED') === 'true';
+        // ✅ Même source de vérité Redis que CacheModule et RedisCacheService.
+        const redisConfig =
+          configService.get<NormalizedRedisConfig>('redis');
+        const redisEnabled = redisConfig?.enabled === true;
         return {
           redis: {
-            host: redisHost,
-            port: configService.get<number>('REDIS_PORT', 6379),
-            password: configService.get<string | undefined>('REDIS_PASSWORD'),
+            host: redisConfig?.host || 'localhost',
+            port: redisConfig?.port ?? 6379,
+            ...(redisConfig?.password
+              ? { password: redisConfig.password }
+              : {}),
+            db: redisConfig?.db ?? 0,
+            ...(redisConfig?.tls ? { tls: redisConfig.tls } : {}),
             // Timeout court pour éviter les blocages si Redis n'est pas configuré
             connectTimeout: redisEnabled ? 10000 : 1000,
             maxRetriesPerRequest: redisEnabled ? 3 : 0,

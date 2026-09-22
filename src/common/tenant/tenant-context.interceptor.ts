@@ -65,23 +65,31 @@ export class TenantContextInterceptor implements NestInterceptor {
       return next.handle();
     }
 
-    try {
-      // ✅ FIX: SET LOCAL ne supporte PAS les paramètres $1 (code 42601).
-      // tenantId est déjà validé comme entier sûr via parseInt + isNaN ci-dessus.
-      // PostgreSQL accepte uniquement l'interpolation directe pour SET LOCAL.
-      await this.dataSource.query(
-        `SET LOCAL app.current_tenant_id = ${tenantId}`,
-      );
+    // Toujours exposer le tenant sur la requête (consommé en aval).
+    (request as any).tenantId = tenantId;
 
-      this.logger.debug(
-        `[${request.method}] ${request.url} — Tenant context set: ${tenantId}`,
-      );
-    } catch (error) {
-      // Si SET LOCAL échoue (pas de transaction active), log warning mais continue
-      // Les RLS policies vont fail-closed de toute façon
-      this.logger.warn(
-        `Failed to set tenant context for ${request.method} ${request.url}: ${error instanceof Error ? error.message : 'Unknown error'}`,
-      );
+    // ⚠️ PERFORMANCE : `SET LOCAL` n'est utile QUE dans une transaction (hors
+    // transaction PostgreSQL l'ignore). L'exécuter ici coûtait un round-trip par
+    // requête authentifiée sans aucun effet. On le rend donc opt-in via
+    // TENANT_CONTEXT_DB_SESSION=true pour les déploiements qui s'appuient sur des
+    // RLS policies et wrappent leurs requêtes dans une transaction.
+    // L'isolation multi-tenant reste garantie applicativement (scoping userId).
+    if (process.env.TENANT_CONTEXT_DB_SESSION === 'true') {
+      try {
+        // SET LOCAL ne supporte PAS les paramètres $1 (code 42601) : tenantId est
+        // validé comme entier sûr via parseInt + isNaN ci-dessus.
+        await this.dataSource.query(
+          `SET LOCAL app.current_tenant_id = ${tenantId}`,
+        );
+
+        this.logger.debug(
+          `[${request.method}] ${request.url} — Tenant context set: ${tenantId}`,
+        );
+      } catch (error) {
+        this.logger.warn(
+          `Failed to set tenant context for ${request.method} ${request.url}: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        );
+      }
     }
 
     return next.handle().pipe(

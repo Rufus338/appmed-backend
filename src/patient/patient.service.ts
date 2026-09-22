@@ -186,8 +186,10 @@ export class PatientService {
     sex?: string,
     cursor?: string, // ✅ Nouveau paramètre cursor
   ) {
-    // ✅ Cache key basé sur tous les paramètres
-    const cacheKey = `patients:${userId}:${cursor || 'first'}:${limit || 50}:${search || ''}:${gender || ''}:${archived || false}`;
+    // ✅ Cache key basé sur TOUS les paramètres (page, tri, sexe inclus) pour
+    // éviter toute collision entre pages/filtres. Le userId garantit l'isolation
+    // par structure.
+    const cacheKey = `patients:${userId}:page:${page ?? 'none'}:cur:${cursor || 'first'}:lim:${limit || 50}:q:${search || ''}:g:${gender || ''}:sx:${sex || ''}:sort:${sort}:arch:${archived || false}`;
 
     // Vérifier le cache
     const cached = await this.cacheManager.get<any>(cacheKey);
@@ -196,10 +198,36 @@ export class PatientService {
       return cached;
     }
 
-    // ✅ OPTIMISATION SQL: QueryBuilder avec joins optimisés pour éviter N+1
+    // ✅ OPTIMISATION SQL: projection des seules colonnes exposées par
+    // PatientResponseDto. Le join `patient.user` et les JSON volumineux
+    // (vitalsHistory/latestVitals) n'étaient pas utilisés par le DTO.
     const queryBuilder = this.patientRepo
       .createQueryBuilder('patient')
-      .leftJoinAndSelect('patient.user', 'user')
+      .select([
+        'patient.id',
+        'patient.firstName',
+        'patient.lastName',
+        'patient.dateOfBirth',
+        'patient.gender',
+        'patient.phone',
+        'patient.email',
+        'patient.address',
+        'patient.profession',
+        'patient.bloodType',
+        'patient.status',
+        'patient.antecedentsMedicaux',
+        'patient.antecedentsChirurgicaux',
+        'patient.antecedentsFamiliaux',
+        'patient.allergies',
+        'patient.emergencyContactName',
+        'patient.emergencyContactPhone',
+        'patient.emergencyContactRelationship',
+        'patient.notes',
+        'patient.isArchived',
+        'patient.userId',
+        'patient.createdAt',
+        'patient.updatedAt',
+      ])
       .where('patient.userId = :userId', { userId });
 
     // ✅ Filtres avec index
@@ -1154,6 +1182,18 @@ export class PatientService {
   ) {
     const query = this.patientRepo
       .createQueryBuilder('patient')
+      // Projection : uniquement les colonnes réellement renvoyées (payload réduit).
+      .select([
+        'patient.id',
+        'patient.firstName',
+        'patient.lastName',
+        'patient.dateOfBirth',
+        'patient.gender',
+        'patient.phone',
+        'patient.address',
+        'patient.allergies',
+        'patient.createdAt',
+      ])
       .where('patient.userId = :userId AND patient.isArchived = false', {
         userId,
       });
@@ -1245,12 +1285,26 @@ export class PatientService {
       );
     }
 
-    const patients: Patient[] = await query.getMany();
+    // ✅ Respecter page/limit (le controller les whitelist déjà) au lieu de
+    // charger l'intégralité des résultats. Plafond dur à 200 pour borner le payload.
+    const page =
+      Number(searchCriteria.page) > 0 ? Number(searchCriteria.page) : 1;
+    const limitRaw = Number(searchCriteria.limit);
+    const limit = limitRaw > 0 ? Math.min(limitRaw, 200) : 50;
+
+    const [patients, total] = await query
+      .orderBy('patient.createdAt', 'DESC')
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getManyAndCount();
 
     return {
       message: 'Advanced search results',
       criteria: searchCriteria,
-      count: patients.length,
+      count: total,
+      total,
+      page,
+      limit,
       data: patients.map((patient: Patient) => ({
         id: patient.id,
         firstName: patient.firstName,
