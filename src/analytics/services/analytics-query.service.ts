@@ -80,16 +80,18 @@ const DIMENSIONS: Record<AnalyticsDimension, DimensionDescriptor> = {
     extraWhere: "d.cim10_code IS NOT NULL AND d.is_statistically_usable",
   },
   [AnalyticsDimension.AGE_BAND]: {
-    from: 'analytics.v_diagnosis d',
-    key: 'd.age_band',
-    label: 'd.age_band',
-    dateColumn: 'd.diagnosed_at',
+    // Source = rencontres réelles : la répartition par âge ne doit pas dépendre
+    // de la table des diagnostics normalisés (qui peut être vide).
+    from: 'analytics.v_encounter e',
+    key: 'e.age_band',
+    label: 'e.age_band',
+    dateColumn: 'e.occurred_at',
   },
   [AnalyticsDimension.GENDER]: {
-    from: 'analytics.v_diagnosis d',
-    key: 'd.gender',
-    label: 'd.gender',
-    dateColumn: 'd.diagnosed_at',
+    from: 'analytics.v_encounter e',
+    key: 'e.gender',
+    label: 'e.gender',
+    dateColumn: 'e.occurred_at',
   },
   [AnalyticsDimension.DEPARTMENT]: {
     from: 'analytics.v_encounter e',
@@ -123,8 +125,28 @@ const DIMENSIONS: Record<AnalyticsDimension, DimensionDescriptor> = {
   },
 };
 
-const GRANULARITY_UNIT: Record<AnalyticsGranularity, string> = {
-  [AnalyticsGranularity.DAY]: 'day',
+/**
+ * Variantes utilisées **uniquement pour les croisements** : un croisement
+ * diagnostic × âge doit rester dans la même vue (`v_diagnosis`) pour éviter tout
+ * produit cartésien entre deux vues de faits. Les répartitions simples, elles,
+ * s'appuient sur les rencontres réelles.
+ */
+const CROSSTAB_DIMENSION_OVERRIDES: Partial<Record<AnalyticsDimension, DimensionDescriptor>> = {
+  [AnalyticsDimension.AGE_BAND]: {
+    from: 'analytics.v_diagnosis d',
+    key: 'd.age_band',
+    label: 'd.age_band',
+    dateColumn: 'd.diagnosed_at',
+  },
+  [AnalyticsDimension.GENDER]: {
+    from: 'analytics.v_diagnosis d',
+    key: 'd.gender',
+    label: 'd.gender',
+    dateColumn: 'd.diagnosed_at',
+  },
+};
+
+const GRANULARITY_UNIT: Record<AnalyticsGranularity, string> = {  [AnalyticsGranularity.DAY]: 'day',
   [AnalyticsGranularity.WEEK]: 'week',
   [AnalyticsGranularity.MONTH]: 'month',
   [AnalyticsGranularity.QUARTER]: 'quarter',
@@ -222,11 +244,16 @@ export class AnalyticsQueryService {
     const limit = spec.limit ?? 50;
     const minCellSize = spec.minCellSize ?? 5;
 
+    // Regroupement sur la forme normalisée (accents, casse, pluriel) : deux
+    // libellés identiques écrits différemment forment une seule ligne, dont le
+    // libellé affiché est une écriture réellement présente.
     const sql = `
-      SELECT ${descriptor.key} AS key, ${descriptor.label} AS label, COUNT(*)::int AS count
+      SELECT MIN(${descriptor.key}::text) AS key,
+             MIN(${descriptor.label}::text) AS label,
+             COUNT(*)::int AS count
       FROM ${descriptor.from}
       WHERE ${where}
-      GROUP BY 1, 2
+      GROUP BY search_normalize(${descriptor.key}::text)
       ORDER BY count DESC
       LIMIT $${params.push(limit)}
     `;
@@ -270,22 +297,26 @@ export class AnalyticsQueryService {
 
     const primary = this.assertDimension(dimensionA);
     const secondary = this.assertDimension(dimensionB);
+    const primaryCrosstab =
+      CROSSTAB_DIMENSION_OVERRIDES[dimensionA] ?? primary;
+    const secondaryCrosstab =
+      CROSSTAB_DIMENSION_OVERRIDES[dimensionB] ?? secondary;
     // Les deux dimensions doivent provenir de la même vue (anti-JOIN multi-faits).
-    if (primary.from !== secondary.from) {
+    if (primaryCrosstab.from !== secondaryCrosstab.from) {
       throw new BadRequestException(
         'Croisement inter-vues interdit : utilisez des dimensions de la même vue.',
       );
     }
 
     const params: unknown[] = [];
-    const where = this.buildWhere(primary, spec, scope, params);
+    const where = this.buildWhere(primaryCrosstab, spec, scope, params);
     const minCellSize = spec.minCellSize ?? 5;
 
     const sql = `
-      SELECT ${primary.key} AS a, ${secondary.key} AS b, COUNT(*)::int AS count
+      SELECT MIN(${primaryCrosstab.key}::text) AS a, MIN(${secondaryCrosstab.key}::text) AS b, COUNT(*)::int AS count
       FROM ${primary.from}
-      WHERE ${where} AND ${primary.key} IS NOT NULL AND ${secondary.key} IS NOT NULL
-      GROUP BY 1, 2
+      WHERE ${where} AND ${primaryCrosstab.key} IS NOT NULL AND ${secondaryCrosstab.key} IS NOT NULL
+      GROUP BY search_normalize(${primaryCrosstab.key}::text), search_normalize(${secondaryCrosstab.key}::text)
     `;
 
     const rows: Array<{ a: string; b: string; count: number }> =
@@ -795,11 +826,11 @@ export class AnalyticsQueryService {
       const where = this.buildWhere(descriptor, spec, scope, params);
       const limit = spec.limit ?? 20;
       return {
-        sql: `SELECT ${keyExpr} AS label, COUNT(*)::int AS line_count,
+        sql: `SELECT MIN(${keyExpr}::text) AS label, COUNT(*)::int AS line_count,
                      SUM(r.quantite_delivree) AS delivered_quantity
                 FROM analytics.v_prescription_line r
                WHERE ${where}${extraFilter}
-               GROUP BY 1
+               GROUP BY search_normalize(${keyExpr}::text)
                ORDER BY line_count DESC
                LIMIT $${params.push(limit)}`,
         params,
@@ -853,7 +884,7 @@ export class AnalyticsQueryService {
       median_turnaround_hours: string | null;
       abnormal_exams: string;
     }> = await this.exec(scope, 
-      `SELECT x.nature AS nature, MAX(x.type) AS type,
+      `SELECT MIN(x.nature) AS nature, MAX(x.type) AS type,
               COUNT(*)::int AS exam_count,
               ROUND(AVG(x.turnaround_hours)::numeric, 2) AS avg_turnaround_hours,
               ROUND(
@@ -868,7 +899,7 @@ export class AnalyticsQueryService {
               )::int AS abnormal_exams
          FROM analytics.v_exam x
         WHERE ${where}
-        GROUP BY x.nature
+        GROUP BY search_normalize(x.nature::text)
         HAVING COUNT(*) >= $${params.push(minExams)}
         ORDER BY exam_count DESC
         LIMIT $${params.push(spec.limit ?? 50)}`,

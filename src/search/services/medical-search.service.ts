@@ -852,8 +852,10 @@ export class MedicalSearchService {
   }
 
   /**
-   * Normalisation applicative alignée sur `search_normalize()` SQL.
-   * Indispensable : sans cela, « Fièvre » chercherait « fièvre » et échouerait.
+   * Normalisation applicative alignée sur `search_normalize()` SQL :
+   * accents, casse **et pluriel** (le « s » final est neutralisé). Les deux
+   * implémentations doivent rester identiques, sinon un critère ne trouverait
+   * pas les données stockées.
    */
   private normalize(value: string): string {
     return (value ?? '')
@@ -863,6 +865,7 @@ export class MedicalSearchService {
       .replace(/æ/gi, 'ae')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, ' ')
+      .replace(/s\b/g, '')
       .trim();
   }
 
