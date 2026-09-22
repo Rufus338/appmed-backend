@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
 import {
   DataSource,
@@ -140,8 +141,36 @@ export class PhiEncryptionSubscriber implements EntitySubscriberInterface {
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly encryptionService: EncryptionService,
+    @Optional() private readonly configService?: ConfigService,
   ) {
     this.dataSource.subscribers.push(this);
+
+    if (!PhiEncryptionSubscriber.isEncryptionEnabled(this.configService)) {
+      this.logger.warn(
+        '[PHI_ENCRYPTION] Chiffrement DÉSACTIVÉ : les données cliniques sont écrites en clair. ' +
+          'Les valeurs déjà chiffrées restent lisibles (déchiffrées à la lecture) jusqu’au passage de `npm run phi:decrypt`.',
+      );
+    }
+  }
+
+  /**
+   * Le chiffrement au repos est **opt-in** (`PHI_ENCRYPTION_ENABLED=true`).
+   *
+   * Décision d'établissement : les données appartiennent à l'hôpital et les
+   * recherches se font en interne ; le chiffrement de niveau champ empêchait
+   * toute recherche SQL. Le déchiffrement à la lecture reste actif, sinon les
+   * enregistrements déjà chiffrés deviendraient illisibles.
+   */
+  static isEncryptionEnabled(configService?: ConfigService): boolean {
+    const raw =
+      configService?.get<string>('PHI_ENCRYPTION_ENABLED') ??
+      process.env.PHI_ENCRYPTION_ENABLED;
+    return ['1', 'true', 'yes', 'on'].includes(String(raw ?? '').toLowerCase());
+  }
+
+  /** Colonnes chiffrées, exposées pour l'outil de déchiffrement. */
+  getEncryptionTargets(): EntityEncryptionConfig[] {
+    return this.configs;
   }
 
   afterLoad(entity: unknown): void {
@@ -165,6 +194,12 @@ export class PhiEncryptionSubscriber implements EntitySubscriberInterface {
     mode: 'encrypt' | 'decrypt',
   ): void {
     if (!entity) {
+      return;
+    }
+
+    // Chiffrement désactivé (défaut) : on n'écrit plus de chiffré, mais la
+    // lecture reste capable de déchiffrer les données historiques.
+    if (mode === 'encrypt' && !PhiEncryptionSubscriber.isEncryptionEnabled(this.configService)) {
       return;
     }
 

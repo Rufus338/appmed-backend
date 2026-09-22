@@ -14,10 +14,25 @@ import {
 import { Transform, Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
-/** Contexte de recherche. Extension prévue : HOSPITALIZATION, EXAM, PHARMACY. */
+/** Contexte de recherche : chaque contexte correspond à une rencontre réelle. */
 export enum SearchContext {
   CONSULTATION = 'CONSULTATION',
+  HOSPITALIZATION = 'HOSPITALIZATION',
+  HOSPITALIZATION_FOLLOWUP = 'HOSPITALIZATION_FOLLOWUP',
+  EXAM = 'EXAM',
+  PRESCRIPTION = 'PRESCRIPTION',
 }
+
+export const SEARCH_CONTEXTS: Array<{ value: SearchContext; label: string }> = [
+  { value: SearchContext.CONSULTATION, label: 'Consultations' },
+  { value: SearchContext.HOSPITALIZATION, label: 'Hospitalisations' },
+  {
+    value: SearchContext.HOSPITALIZATION_FOLLOWUP,
+    label: 'Suivis d’hospitalisation',
+  },
+  { value: SearchContext.EXAM, label: 'Examens' },
+  { value: SearchContext.PRESCRIPTION, label: 'Ordonnances' },
+];
 
 /** Mode de combinaison des groupes de critères. */
 export enum SearchMatchMode {
@@ -131,6 +146,13 @@ export class MedicalSearchDto {
   @IsArray()
   @IsString({ each: true })
   cim10Codes?: string[];
+
+  @ApiPropertyOptional({ type: [String], description: "Natures d'examen demandées" })
+  @IsOptional()
+  @Transform(({ value }) => toStringArray(value))
+  @IsArray()
+  @IsString({ each: true })
+  examNatures?: string[];
 
   @ApiPropertyOptional({ enum: SearchMatchMode, default: SearchMatchMode.ALL })
   @IsOptional()

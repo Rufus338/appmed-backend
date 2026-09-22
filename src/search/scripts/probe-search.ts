@@ -6,10 +6,11 @@
  */
 import { NestFactory } from '@nestjs/core';
 import { Logger } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+
 import { AppModule } from '../../app.module';
 import { MedicalSearchService } from '../services/medical-search.service';
-import { Consultation } from '../../consultation/consultation.entity';
+import { SearchContext } from '../dto/medical-search.dto';
+
 
 async function main(): Promise<void> {
   const logger = new Logger('SearchProbe');
@@ -18,63 +19,56 @@ async function main(): Promise<void> {
   });
 
   try {
-    const dataSource = app.get(DataSource);
-    const tenant = 1;
-
-    // 1) Le déchiffrement standard fonctionne-t-il ? (chemin TypeORM + subscriber)
-    const repo = dataSource.getRepository(Consultation);
-    const sample = await repo.findOne({
-      where: { userId: tenant },
-      order: { createdAt: 'DESC' },
-    });
-    if (!sample) {
-      logger.warn('Aucune consultation pour ce tenant.');
-    } else {
-      const motif = sample.motifEtPlaintes ?? '';
-      logger.log(
-        `REPOSITORY: consultation #${sample.id} — motif=${JSON.stringify(
-          String(motif).slice(0, 60),
-        )} dechiffre=${!String(motif).startsWith('mediqora:enc')}`,
-      );
-    }
-
     const service = app.get(MedicalSearchService);
-    const scope = { tenantId: tenant, allowedDepartmentIds: null };
+    const tenant = Number(process.env.SEARCH_PROBE_TENANT ?? 1);
+    const scope = {
+      tenantId: tenant,
+      allowedDepartmentIds: null as number[] | null,
+    };
 
     const facets = await service.facets(scope);
     logger.log(
-      `FACETS: ${facets.departments.length} service(s) — ${JSON.stringify(
-        facets.departments.slice(0, 5),
-      )}`,
+      `FACETS: ${facets.contexts.length} contextes, ${facets.departments.length} service(s)`,
     );
 
-    const broad = await service.search(scope, { topLimit: 8 });
-    logger.log(
-      `SANS FILTRE: consultations=${broad.totals.consultations} patients=${broad.totals.patients} textBreakdown=${broad.textBreakdown.performed} encryptedRx=${broad.encryptedPrescriptionsInScope} decryptionFailures=${broad.decryptionFailures}`,
-    );
-    logger.log(`  NOTES=${JSON.stringify(broad.notes)}`);
-    const suspect =
-      broad.topDiagnoses.find((row) => (row.label ?? '').includes('??')) ??
-      broad.topManagement.find((row) => (row.label ?? '').includes('??'));
-    if (suspect?.label) {
+    const contexts: SearchContext[] = [
+      SearchContext.CONSULTATION,
+      SearchContext.HOSPITALIZATION,
+      SearchContext.HOSPITALIZATION_FOLLOWUP,
+      SearchContext.EXAM,
+      SearchContext.PRESCRIPTION,
+    ];
+
+    for (const context of contexts) {
+      const summary = await service.search(scope, { context, topLimit: 5 });
       logger.log(
-        `  CODEPOINTS(label suspect)=${Array.from(suspect.label)
-          .slice(0, 40)
-          .map((char) => char.codePointAt(0))
-          .join(',')}`,
+        `[${context}] enregistrements=${summary.totals.consultations} patients=${summary.totals.patients}`,
       );
+      logger.log(`  genders=${JSON.stringify(summary.demographics.genders)}`);
+      logger.log(`  topDiagnoses=${JSON.stringify(summary.topDiagnoses.slice(0, 3))}`);
+      logger.log(`  topComplaints=${JSON.stringify(summary.topComplaints.slice(0, 3))}`);
+      logger.log(`  topManagement=${JSON.stringify(summary.topManagement.slice(0, 3))}`);
+      logger.log(`  topMedications=${JSON.stringify(summary.topMedications.slice(0, 3))}`);
     }
-    logger.log(`  genders=${JSON.stringify(broad.demographics.genders)}`);
-    logger.log(`  ageBands=${JSON.stringify(broad.demographics.ageBands)}`);
-    logger.log(`  topMedications=${JSON.stringify(broad.topMedications.slice(0, 5))}`);
-    logger.log(`  topDiagnoses=${JSON.stringify(broad.topDiagnoses.slice(0, 5))}`);
-    logger.log(`  topManagement=${JSON.stringify(broad.topManagement.slice(0, 5))}`);
 
-    const patients = await service.listPatients(scope, { limit: 5 });
+    // Recherche insensible aux accents : « fievre » doit trouver « Fièvre ».
+    const accentTest = await service.search(scope, {
+      context: SearchContext.CONSULTATION,
+      text: 'fievre',
+      topLimit: 5,
+    });
+    const accentTestAccented = await service.search(scope, {
+      context: SearchContext.CONSULTATION,
+      text: 'fièvre',
+      topLimit: 5,
+    });
     logger.log(
-      `PATIENTS: total=${patients.total} echantillon=${JSON.stringify(
-        patients.patients.slice(0, 3),
-      )} nomsPresents=${JSON.stringify(patients).includes('firstName')}`,
+      `ACCENTS: sans accent=${accentTest.totals.consultations} avec accent=${accentTestAccented.totals.consultations} (doivent être égaux)`,
+    );
+
+    const patients = await service.listPatients(scope, { limit: 3 });
+    logger.log(
+      `PATIENTS: total=${patients.total} echantillon=${JSON.stringify(patients.patients)} nomsPresents=${JSON.stringify(patients).includes('firstName')}`,
     );
   } finally {
     await app.close();

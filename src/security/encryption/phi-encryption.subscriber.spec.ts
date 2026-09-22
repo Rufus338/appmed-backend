@@ -14,7 +14,7 @@ describe('PhiEncryptionSubscriber', () => {
   let encryptionService: EncryptionService;
   let subscriber: PhiEncryptionSubscriber;
 
-  beforeEach(() => {
+  const buildSubscriber = (encryptionEnabled: boolean) => {
     dataSource = { subscribers: [] } as unknown as DataSource;
 
     const configService = {
@@ -24,6 +24,9 @@ describe('PhiEncryptionSubscriber', () => {
           ENCRYPTION_KEY: 'test-key-32-chars-long-for-aes-and-rotation-ready',
           ENCRYPTION_SALT: 'test-salt-32-chars-long-for-kdf-rotation-ready',
           ENCRYPTION_KEY_VERSION: 'test-v2',
+          // Le chiffrement au repos est opt-in : les tests qui l'exercent
+          // doivent l'activer explicitement.
+          PHI_ENCRYPTION_ENABLED: encryptionEnabled ? 'true' : 'false',
         };
 
         return config[key] ?? defaultValue;
@@ -31,11 +34,32 @@ describe('PhiEncryptionSubscriber', () => {
     } as ConfigService;
 
     encryptionService = new EncryptionService(configService);
-    subscriber = new PhiEncryptionSubscriber(dataSource, encryptionService);
+    return new PhiEncryptionSubscriber(
+      dataSource,
+      encryptionService,
+      configService,
+    );
+  };
+
+  beforeEach(() => {
+    subscriber = buildSubscriber(true);
   });
 
   it('should auto-register itself on the DataSource', () => {
     expect(dataSource.subscribers).toContain(subscriber);
+  });
+
+  it('n’écrit pas de chiffré quand le chiffrement est désactivé (défaut)', () => {
+    const plain = buildSubscriber(false);
+    const consultation = new Consultation();
+    consultation.id = 12;
+    consultation.userId = 42;
+    consultation.createdByMembershipId = 'membership-1';
+    consultation.motifEtPlaintes = 'Fièvre depuis 3 jours';
+
+    plain.beforeInsert({ entity: consultation } as never);
+
+    expect(consultation.motifEtPlaintes).toBe('Fièvre depuis 3 jours');
   });
 
   it('should encrypt and decrypt consultation PHI fields transparently', () => {

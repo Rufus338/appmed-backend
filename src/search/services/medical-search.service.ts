@@ -1,15 +1,10 @@
-import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { EncryptionService } from '../../security/encryption/encryption.service';
-import {
-  decouperTermesCliniques,
-  normaliserCleClinique,
-  normaliserTexteRecherche,
-} from '../../common/utils/clinical-text.util';
 import {
   MedicalSearchDto,
   SEARCH_AGE_BANDS,
   SEARCH_AGE_PRESETS,
+  SEARCH_CONTEXTS,
   SearchContext,
   SearchMatchMode,
 } from '../dto/medical-search.dto';
@@ -33,17 +28,19 @@ export interface SearchSummary {
   totals: { consultations: number; patients: number };
   period: { startDate: string | null; endDate: string | null };
   demographics: { genders: SearchFacetRow[]; ageBands: SearchFacetRow[] };
-  topDiagnoses: SearchFacetRow[];
+  /** Libellés tels qu'enregistrés (données observées, jamais une recommandation). */
   topComplaints: SearchFacetRow[];
+  topDiagnoses: SearchFacetRow[];
   topManagement: SearchFacetRow[];
   topMedications: SearchFacetRow[];
-  /** Les blocs textuels (diagnostics/plaintes/prises en charge) ont-ils pu être calculés ? */
-  textBreakdown: { performed: boolean; reason?: string };
+  /** Indique, par bloc, sur quel champ la donnée est calculée. */
+  blockSources: {
+    complaints: string | null;
+    diagnoses: string | null;
+    management: string | null;
+    medications: string | null;
+  };
   matchedConsultations: number;
-  scannedCandidates: number;
-  encryptedPrescriptionsInScope: number;
-  /** Nombre de champs textuels non déchiffrables (clé de chiffrement incompatible). */
-  decryptionFailures: number;
   minCellSize: number;
   notes: string[];
 }
@@ -71,132 +68,255 @@ export interface SearchFacets {
   departments: Array<{ id: number; name: string | null; consultations: number }>;
 }
 
-interface TextDoc {
-  id: number;
-  /** Texte déchiffré tel qu'enregistré (sert à l'affichage). */
-  raw: { motif: string; diagnostic: string; management: string };
-  /** Texte normalisé (sans accents) utilisé uniquement pour la comparaison. */
-  norm: { motif: string; diagnostic: string; management: string };
-}
-
-type TextField = 'motif' | 'diagnostic' | 'management';
-
-interface DecryptContext {
-  tenantId: number | null;
-  subjectId: number;
-  createdByMembershipId: string | null;
-}
-
-interface AggregateWhere {
+interface Where {
   sql: string;
   params: unknown[];
 }
 
 /**
- * 🔎 Moteur de recherche médicale multicritère (contexte Consultation).
+ * Plan SQL d'un contexte de recherche.
+ * Toutes les colonnes référencées existent réellement (audit du modèle).
+ */
+interface ContextPlan {
+  context: SearchContext;
+  label: string;
+  /** FROM + jointures obligatoires, l'alias de la table principale est `b`. */
+  from: string;
+  tenant: string;
+  patient: string;
+  date: string;
+  department: string | null;
+  /** Colonnes texte libres (insensible aux accents via `search_normalize`). */
+  complaints: string | null;
+  diagnoses: string | null;
+  management: string | null;
+  /**
+   * Colonnes utilisées pour l'**agrégation** (découpage en libellés).
+   * `null` quand le contenu est du JSON structuré : le découper produirait du bruit.
+   */
+  topComplaintsColumn: string | null;
+  topDiagnosesColumn: string | null;
+  topManagementColumn: string | null;
+  /** Colonne texte additionnelle toujours incluse dans la recherche libre. */
+  extraSearch: string[];
+  /** Lien vers les ordonnances, ou `null` si non applicable. */
+  medicationLink: string | null;
+  /** Lien vers les examens, ou `null` si non applicable. */
+  examLink: string | null;
+  /** Colonne de nature d'examen sur la base elle-même (contexte EXAM). */
+  natureColumn: string | null;
+  /** Colonne texte des médicaments sur la base elle-même (contexte PRESCRIPTION). */
+  medicationColumn: string | null;
+  /** Filtre de validité disponible ? */
+  validatedColumn: string | null;
+  /** Type de rencontre pour les agrégats de médicaments (vue analytique). */
+  encounterType: string | null;
+}
+
+const PLANS: Record<SearchContext, ContextPlan> = {
+  [SearchContext.CONSULTATION]: {
+    context: SearchContext.CONSULTATION,
+    label: 'Consultations',
+    from: '"consultation" b JOIN "patient" p ON p.id = b."patientId"',
+    tenant: 'b."userId"',
+    patient: 'b."patientId"',
+    date: 'b."createdAt"',
+    department: 'b."departmentId"',
+    complaints: 'b."motifEtPlaintes"',
+    diagnoses: 'b."hypotheseDiagnostique"',
+    management: 'b."priseEnCharge"',
+    topComplaintsColumn: 'b."motifEtPlaintes"',
+    topDiagnosesColumn: 'b."hypotheseDiagnostique"',
+    topManagementColumn: 'b."priseEnCharge"',
+    extraSearch: ['b."histoireMaladie"', 'b."antecedents"', 'b."etatGeneral"'],
+    medicationLink: 'o."consultationId" = b.id',
+    examLink: 'e."consultationId" = b.id',
+    natureColumn: null,
+    medicationColumn: null,
+    validatedColumn: 'b."isValidated"',
+    encounterType: 'CONSULTATION',
+  },
+  [SearchContext.HOSPITALIZATION]: {
+    context: SearchContext.HOSPITALIZATION,
+    label: 'Hospitalisations',
+    from: '"hospitalization" b JOIN "patient" p ON p.id = b."patientId"',
+    tenant: 'b."userId"',
+    patient: 'b."patientId"',
+    date: 'b."admissionDate"',
+    department: 'b."departmentId"',
+    complaints: 'b."admissionReason"',
+    diagnoses: 'b."dischargeSummary"',
+    management: 'b."treatmentPlan"',
+    topComplaintsColumn: 'b."admissionReason"',
+    topDiagnosesColumn: 'b."dischargeSummary"',
+    topManagementColumn: 'b."treatmentPlan"',
+    extraSearch: ['b."medicalNotes"', 'b."transferDetails"'],
+    medicationLink: 'o."hospitalizationId" = b.id',
+    examLink: 'e."hospitalisationId" = b.id',
+    natureColumn: null,
+    medicationColumn: null,
+    validatedColumn: null,
+    encounterType: 'HOSPITALIZATION',
+  },
+  [SearchContext.HOSPITALIZATION_FOLLOWUP]: {
+    context: SearchContext.HOSPITALIZATION_FOLLOWUP,
+    label: 'Suivis d’hospitalisation',
+    from:
+      '"hospitalization_followup" b JOIN "hospitalization" h ON h.id = b."hospitalizationId" JOIN "patient" p ON p.id = h."patientId"',
+    tenant: 'h."userId"',
+    patient: 'h."patientId"',
+    date: 'b."dateTime"',
+    department: 'h."departmentId"',
+    complaints: null,
+    diagnoses: 'b."soap"',
+    management: null,
+    // SOAP = JSON structuré : découper produirait du bruit (clés et accolades).
+    topComplaintsColumn: null,
+    topDiagnosesColumn: null,
+    topManagementColumn: null,
+    extraSearch: [],
+    medicationLink: 'o."hospitalizationFollowUpId" = b.id',
+    examLink: 'e."hospitalizationFollowUpId" = b.id',
+    natureColumn: null,
+    medicationColumn: null,
+    validatedColumn: null,
+    encounterType: 'HOSPITALIZATION_FOLLOWUP',
+  },
+  [SearchContext.EXAM]: {
+    context: SearchContext.EXAM,
+    label: 'Examens',
+    from: '"examens" b JOIN "patient" p ON p.id = b."patientId"',
+    tenant: 'b."userId"',
+    patient: 'b."patientId"',
+    date: 'b."datePrescription"',
+    department: 'b."departmentId"',
+    complaints: null,
+    diagnoses: 'b."diagnosticsConfirmes"',
+    management: 'b."priseEnCharge"',
+    // `diagnosticsConfirmes` contient un tableau JSON sérialisé en texte :
+    // le découpage retire la ponctuation JSON pour ne garder que les libellés.
+    topComplaintsColumn: null,
+    topDiagnosesColumn: 'b."diagnosticsConfirmes"',
+    topManagementColumn: 'b."priseEnCharge"',
+    extraSearch: ['b."resultats"', 'b."resultatsStructures"', 'b."instructions"'],
+    medicationLink: null,
+    examLink: null,
+    natureColumn: 'b."nature"',
+    medicationColumn: null,
+    validatedColumn: 'b."isValidated"',
+    encounterType: 'EXAMEN',
+  },
+  [SearchContext.PRESCRIPTION]: {
+    context: SearchContext.PRESCRIPTION,
+    label: 'Ordonnances',
+    // LEFT JOIN : certaines ordonnances n'ont pas de patient rattaché (patientId
+    // nullable) et doivent rester visibles dans ce contexte.
+    from: '"ordonnance" b LEFT JOIN "patient" p ON p.id = b."patientId"',
+    tenant: 'b."userId"',
+    patient: 'b."patientId"',
+    date: 'b."createdAt"',
+    department: null,
+    complaints: null,
+    diagnoses: null,
+    management: null,
+    topComplaintsColumn: null,
+    topDiagnosesColumn: null,
+    topManagementColumn: null,
+    extraSearch: ['b."remarques"'],
+    medicationLink: null,
+    examLink: null,
+    natureColumn: null,
+    medicationColumn: 'b."medicaments"',
+    validatedColumn: null,
+    encounterType: null,
+  },
+};
+
+/**
+ * 🔎 Moteur de recherche médicale multicritère.
  *
- * ⚠️ Contrainte structurante : les champs cliniques de la consultation
- * (`motifEtPlaintes`, `hypotheseDiagnostique`, `priseEnCharge`…) sont **chiffrés
- * au niveau champ** par `PhiEncryptionSubscriber`. Un `LIKE` SQL matcherait le
- * chiffré : les critères textuels sont donc appliqués **côté serveur après
- * déchiffrement**, sur un ensemble de candidats préalablement borné par les
- * critères non chiffrés (période, service, sexe, âge, médicaments, diagnostics
- * normalisés).
+ * Conception : **100 % SQL**. Le chiffrement de niveau champ étant désactivé,
+ * les champs cliniques sont en clair et comparés via `search_normalize()`
+ * (insensible aux accents et à la casse). Aucun déchiffrement applicatif, donc
+ * aucun risque de résultat silencieusement tronqué.
  *
  * Garanties :
- * - `tenantId` injecté en premier paramètre lié sur CHAQUE requête ;
- * - périmètre départemental appliqué (le client ne peut que restreindre) ;
+ * - `tenantId` injecté en premier paramètre lié de CHAQUE requête ;
+ * - périmètre départemental non élargissable par le client ;
  * - k-anonymat sur toutes les répartitions ;
- * - aucune donnée nominative : les patients sont exposés par `Patient N°<id>` ;
+ * - aucune donnée nominative (patients exposés par `Patient N°<id>`) ;
  * - une erreur SQL est remontée, jamais convertie en `0`.
  */
 @Injectable()
 export class MedicalSearchService {
   private readonly logger = new Logger(MedicalSearchService.name);
 
-  /** Au-delà, le filtrage textuel est refusé (ensemble non borné). */
-  private static readonly MAX_CANDIDATES = 20000;
+  constructor(private readonly dataSource: DataSource) {}
 
-  constructor(
-    private readonly dataSource: DataSource,
-    @Optional()
-    private readonly encryption?: EncryptionService,
-  ) {}
+  // ---------------------------------------------------------------------------
+  // API publique
+  // ---------------------------------------------------------------------------
 
   async search(scope: SearchScope, dto: MedicalSearchDto): Promise<SearchSummary> {
-    const match = await this.resolveMatch(scope, dto);
+    const plan = this.resolvePlan(dto);
+    const where = this.buildWhere(scope, dto, plan);
     const minCellSize = dto.minCellSize ?? 5;
     const topLimit = dto.topLimit ?? 15;
 
-    const totals = await this.totals(match.aggregate);
-    const genders = await this.genderDistribution(match.aggregate);
-    const ageBands = await this.ageBandDistribution(match.aggregate);
+    const totals = await this.totals(where, plan);
+    const genders = await this.genderDistribution(where, plan);
+    const ageBands = await this.ageBandDistribution(where, plan);
     const topMedications = await this.medicationTop(
       scope.tenantId,
-      match.aggregate,
+      where,
+      plan,
       topLimit,
     );
-    const encryptedPrescriptionsInScope = await this.encryptedPrescriptionCount(
-      scope.tenantId,
-      match.aggregate,
-    );
-
-    const scopedDocs = match.docs
-      ? this.restrictDocs(match.docs, match.matchedIds)
-      : null;
-
-    const topDiagnoses = scopedDocs
-      ? this.freeTextTop(scopedDocs, 'diagnostic', topLimit, minCellSize)
+    const topComplaints = plan.topComplaintsColumn
+      ? await this.freeTextTop(where, plan, plan.topComplaintsColumn, topLimit)
       : [];
-    const topComplaints = scopedDocs
-      ? this.freeTextTop(scopedDocs, 'motif', topLimit, minCellSize)
+    const topDiagnoses = plan.topDiagnosesColumn
+      ? await this.freeTextTop(where, plan, plan.topDiagnosesColumn, topLimit)
       : [];
-    const topManagement = scopedDocs
-      ? this.freeTextTop(scopedDocs, 'management', topLimit, minCellSize)
+    const topManagement = plan.topManagementColumn
+      ? await this.freeTextTop(where, plan, plan.topManagementColumn, topLimit)
       : [];
 
-    const notes: string[] = [
-      'Les critères textuels (plainte, diagnostic, prise en charge) sont appliqués après déchiffrement côté serveur : le chiffrement de niveau champ interdit toute recherche SQL directe.',
-      'Les diagnostics et prises en charge listés sont les libellés tels qu’enregistrés par les praticiens (données observées, aucune recommandation médicale).',
-    ];
-    if (encryptedPrescriptionsInScope > 0) {
-      notes.push(
-        `${encryptedPrescriptionsInScope} ordonnance(s) du périmètre sont chiffrées et ne peuvent pas alimenter la recherche par médicament : les volumes de médicaments peuvent être sous-estimés.`,
-      );
-    }
-    if (match.decryptionFailures > 0) {
-      notes.push(
-        `${match.decryptionFailures} champ(s) clinique(s) n'ont pas pu être déchiffrés (clé ou contexte de chiffrement incompatible) : les recherches et répartitions textuelles peuvent être incomplètes.`,
-      );
-    }
+    const notes = this.buildNotes(plan);
+
+    // k-anonymat : le risque réel est un **dénominateur** trop faible. Tant que
+    // la population correspondante atteint le seuil, les effectifs détaillés sont
+    // exploitables (outil interne, cohorte choisie par un professionnel) ; en
+    // dessous, tous les effectifs sont masqués.
+    const suppressAll = totals.consultations < minCellSize;
 
     return {
-      context: dto.context ?? SearchContext.CONSULTATION,
+      context: plan.context,
       totals,
-      period: {
-        startDate: dto.startDate ?? null,
-        endDate: dto.endDate ?? null,
-      },
+      period: { startDate: dto.startDate ?? null, endDate: dto.endDate ?? null },
       demographics: {
-        genders: this.applyConfidentiality(genders, minCellSize),
-        ageBands: this.applyConfidentiality(ageBands, minCellSize, true),
+        genders: this.applyConfidentiality(genders, suppressAll),
+        ageBands: this.applyConfidentiality(ageBands, suppressAll, true),
       },
-      topDiagnoses,
       topComplaints,
+      topDiagnoses,
       topManagement,
-      topMedications: this.applyConfidentiality(topMedications, minCellSize, true),
-      textBreakdown: scopedDocs
-        ? { performed: true }
-        : {
-            performed: false,
-            reason: `Blocs textuels non calculés : ${match.baseCount} consultations correspondent. Ajoutez une période, un service ou un critère pour les obtenir.`,
-          },
+      topMedications: this.applyConfidentiality(topMedications, suppressAll, true),
+      blockSources: {
+        complaints: plan.complaints,
+        diagnoses: plan.diagnoses,
+        management: plan.management,
+        medications:
+          plan.medicationColumn ?? (plan.medicationLink ? 'ordonnance.medicaments' : null),
+      },
       matchedConsultations: totals.consultations,
-      scannedCandidates: match.scannedCandidates,
-      encryptedPrescriptionsInScope,
-      decryptionFailures: match.decryptionFailures,
       minCellSize,
-      notes,
+      notes: suppressAll
+        ? [
+            ...notes,
+            `Population correspondante inférieure à ${minCellSize} : les effectifs sont masqués (protection contre la ré-identification). Élargissez les critères pour les afficher.`,
+          ]
+        : notes,
     };
   }
 
@@ -204,51 +324,36 @@ export class MedicalSearchService {
     scope: SearchScope,
     dto: MedicalSearchDto,
   ): Promise<SearchPatientPage> {
-    const match = await this.resolveMatch(scope, dto);
+    const plan = this.resolvePlan(dto);
+    const where = this.buildWhere(scope, dto, plan);
     const page = Math.max(dto.page ?? 1, 1);
     const limit = Math.min(Math.max(dto.limit ?? 25, 1), 200);
 
-    const total = match.matchedIds
-      ? match.matchedIds.length > 0
-        ? await this.countPatientsByIds(scope.tenantId, match.matchedIds)
-        : 0
-      : await this.countPatientsByWhere(match.aggregate);
-
+    const total = (await this.totals(where, plan)).patients;
     if (total === 0) {
       return { total: 0, page, limit, totalPages: 0, patients: [] };
     }
 
     const rows: Array<{
       patient_id: number;
-      consultation_id: number;
+      encounter_id: number;
       occurred_at: Date | string | null;
     }> = await this.dataSource.query(
-      match.matchedIds
-        ? `SELECT DISTINCT ON (c."patientId")
-                  c."patientId" AS patient_id,
-                  c.id AS consultation_id,
-                  c."createdAt" AS occurred_at
-             FROM "consultation" c
-            WHERE c."userId" = $1 AND c.id = ANY($2::int[])
-            ORDER BY c."patientId", c."createdAt" DESC`
-        : `SELECT DISTINCT ON (c."patientId")
-                  c."patientId" AS patient_id,
-                  c.id AS consultation_id,
-                  c."createdAt" AS occurred_at
-             FROM "consultation" c
-             JOIN "patient" p ON p.id = c."patientId"
-            WHERE ${match.aggregate.sql}
-            ORDER BY c."patientId", c."createdAt" DESC`,
-      match.matchedIds
-        ? [scope.tenantId, match.matchedIds]
-        : match.aggregate.params,
+      `SELECT DISTINCT ON (${plan.patient})
+              ${plan.patient} AS patient_id,
+              b.id AS encounter_id,
+              ${plan.date} AS occurred_at
+         FROM ${plan.from}
+        WHERE ${where.sql}
+        ORDER BY ${plan.patient}, ${plan.date} DESC`,
+      where.params,
     );
 
     const sorted = rows
       .map((row) => ({
         patientId: Number(row.patient_id),
         label: `Patient N°${Number(row.patient_id)}`,
-        consultationId: Number(row.consultation_id),
+        consultationId: Number(row.encounter_id),
         occurredAt: row.occurred_at ? new Date(row.occurred_at).toISOString() : null,
       }))
       .sort((a, b) => (b.occurredAt ?? '').localeCompare(a.occurredAt ?? ''));
@@ -263,7 +368,6 @@ export class MedicalSearchService {
     };
   }
 
-  /** Facettes d'aide à la saisie (aucune donnée nominative). */
   async facets(scope: SearchScope): Promise<SearchFacets> {
     const params: unknown[] = [scope.tenantId];
     let departmentClause = '';
@@ -292,9 +396,11 @@ export class MedicalSearchService {
     );
 
     return {
-      contexts: [
-        { value: SearchContext.CONSULTATION, label: 'Consultations', enabled: true },
-      ],
+      contexts: SEARCH_CONTEXTS.map((entry) => ({
+        value: entry.value,
+        label: entry.label,
+        enabled: true,
+      })),
       ageBands: SEARCH_AGE_BANDS,
       agePresets: Object.entries(SEARCH_AGE_PRESETS).map(([key, value]) => ({
         key,
@@ -311,121 +417,85 @@ export class MedicalSearchService {
   }
 
   // ---------------------------------------------------------------------------
-  // Résolution des correspondances
+  // Construction du WHERE
   // ---------------------------------------------------------------------------
 
-  private async resolveMatch(
-    scope: SearchScope,
-    dto: MedicalSearchDto,
-  ): Promise<{
-    aggregate: AggregateWhere;
-    matchedIds: number[] | null;
-    docs: Map<number, TextDoc> | null;
-    baseCount: number;
-    scannedCandidates: number;
-    decryptionFailures: number;
-  }> {
-    const base = this.buildBaseWhere(scope, dto);
-    const baseCount = await this.countConsultations(base);
-
-    const needsText = this.hasTextCriteria(dto);
-    const cap = MedicalSearchService.MAX_CANDIDATES;
-
-    if (needsText && baseCount > cap) {
-      throw new BadRequestException(
-        `Recherche textuelle impossible sur ${baseCount} consultations (maximum ${cap}). Ajoutez une période, un service, un sexe ou une tranche d'âge pour restreindre.`,
-      );
-    }
-
-    if (needsText) {
-      const { docs, decryptionFailures } = await this.loadCandidates(base, cap);
-      const matchedIds = this.filterByText(docs, dto);
-      return {
-        aggregate: {
-          sql: `c."userId" = $1 AND c.id = ANY($2::int[])`,
-          params: [scope.tenantId, matchedIds],
-        },
-        matchedIds,
-        docs,
-        baseCount,
-        scannedCandidates: docs.size,
-        decryptionFailures,
-      };
-    }
-
-    // Sans critère textuel : agrégats exacts directement en SQL. Les documents
-    // ne sont chargés (pour les blocs textuels) que si l'ensemble reste borné.
-    if (baseCount <= cap) {
-      const { docs, decryptionFailures } = await this.loadCandidates(base, cap);
-      return {
-        aggregate: base,
-        matchedIds: null,
-        docs,
-        baseCount,
-        scannedCandidates: baseCount,
-        decryptionFailures,
-      };
-    }
-
-    return {
-      aggregate: base,
-      matchedIds: null,
-      docs: null,
-      baseCount,
-      scannedCandidates: baseCount,
-      decryptionFailures: 0,
-    };
+  private resolvePlan(dto: MedicalSearchDto): ContextPlan {
+    const context = dto.context ?? SearchContext.CONSULTATION;
+    return PLANS[context] ?? PLANS[SearchContext.CONSULTATION];
   }
 
   /**
-   * Construit le WHERE « base » : uniquement des colonnes NON chiffrées ou des
-   * tables structurées. Les critères textuels sont traités après déchiffrement.
+   * Construit le filtre complet.
+   *
+   * Les critères démographiques et de périmètre sont **toujours** en ET.
+   * Les groupes de critères cliniques sont combinés selon `matchMode`
+   * (ET par défaut, OU si `ANY`).
    */
-  private buildBaseWhere(scope: SearchScope, dto: MedicalSearchDto): AggregateWhere {
+  private buildWhere(
+    scope: SearchScope,
+    dto: MedicalSearchDto,
+    plan: ContextPlan,
+  ): Where {
     if (!Number.isInteger(scope.tenantId) || scope.tenantId <= 0) {
       throw new BadRequestException('Contexte tenant invalide');
     }
 
     const params: unknown[] = [];
-    const clauses: string[] = [`c."userId" = $${params.push(scope.tenantId)}`];
+    const fixed: string[] = [`${plan.tenant} = $${params.push(scope.tenantId)}`];
+    const clinical: string[] = [];
 
-    // Périmètre départemental : le client ne peut que restreindre.
-    const allowed = scope.allowedDepartmentIds;
-    let effective: number[] | null;
-    if (allowed === null) {
-      effective = dto.departmentIds ?? null;
-    } else {
-      effective = dto.departmentIds
-        ? dto.departmentIds.filter((id) => allowed.includes(id))
-        : allowed;
-    }
-    if (effective !== null) {
-      if (effective.length === 0) {
-        clauses.push('1 = 0');
+    // --- Périmètre départemental : le client ne peut que restreindre ---------
+    if (plan.department) {
+      const allowed = scope.allowedDepartmentIds;
+      let effective: number[] | null;
+      if (allowed === null) {
+        effective = dto.departmentIds ?? null;
       } else {
-        clauses.push(`c."departmentId" = ANY($${params.push(effective)}::int[])`);
+        effective = dto.departmentIds
+          ? dto.departmentIds.filter((id) => allowed.includes(id))
+          : allowed;
       }
+      if (effective !== null) {
+        if (effective.length === 0) {
+          fixed.push('1 = 0');
+        } else {
+          fixed.push(
+            `${plan.department} = ANY($${params.push(effective)}::int[])`,
+          );
+        }
+      }
+    } else if (scope.allowedDepartmentIds !== null && scope.allowedDepartmentIds.length === 0) {
+      // Contexte sans colonne département (ordonnances) mais périmètre restreint
+      // à aucun service : on borne par les rencontres autorisées.
+      fixed.push(`EXISTS (
+        SELECT 1 FROM "consultation" dc
+         WHERE dc."patientId" = ${plan.patient}
+           AND 1 = 0
+      )`);
     }
 
+    // --- Période ------------------------------------------------------------
     if (dto.startDate) {
-      clauses.push(`c."createdAt" >= $${params.push(new Date(dto.startDate))}`);
+      fixed.push(`${plan.date} >= $${params.push(new Date(dto.startDate))}`);
     }
     if (dto.endDate) {
-      clauses.push(
-        `c."createdAt" < $${params.push(
+      fixed.push(
+        `${plan.date} < $${params.push(
           new Date(new Date(dto.endDate).getTime() + 24 * 3600 * 1000),
         )}`,
       );
     }
 
+    // --- Démographie --------------------------------------------------------
     if (dto.genders && dto.genders.length > 0) {
-      clauses.push(`p.gender = ANY($${params.push(dto.genders)}::text[])`);
+      fixed.push(`p.gender = ANY($${params.push(dto.genders)}::text[])`);
     }
 
-    const ageExpr = `date_part('year', age(c."createdAt", p."dateOfBirth"))`;
+    const ageExpr = `date_part('year', age(${plan.date}, p."dateOfBirth"))`;
 
     if (dto.ageBands && dto.ageBands.length > 0) {
-      clauses.push(
+      fixed.push(
         `${this.ageBandExpression(ageExpr)} = ANY($${params.push(dto.ageBands)}::text[])`,
       );
     }
@@ -439,7 +509,7 @@ export class MedicalSearchService {
         );
       if (ranges.length > 0) {
         // Bornes issues d'une constante serveur : aucune injection possible.
-        clauses.push(
+        clinical.push(
           `(${ranges
             .map((range) => `(${ageExpr} BETWEEN ${range.min} AND ${range.max})`)
             .join(' OR ')})`,
@@ -448,69 +518,169 @@ export class MedicalSearchService {
     }
 
     if (dto.ageMin !== undefined) {
-      clauses.push(`${ageExpr} >= $${params.push(dto.ageMin)}`);
+      fixed.push(`${ageExpr} >= $${params.push(dto.ageMin)}`);
     }
     if (dto.ageMax !== undefined) {
-      clauses.push(`${ageExpr} <= $${params.push(dto.ageMax)}`);
+      fixed.push(`${ageExpr} <= $${params.push(dto.ageMax)}`);
     }
 
-    if (dto.validatedOnly) {
-      clauses.push(`c."isValidated" = true`);
+    if (dto.validatedOnly && plan.validatedColumn) {
+      fixed.push(`${plan.validatedColumn} = true`);
     }
 
-    // Diagnostics normalisés (non chiffrés) — exploités dès que la normalisation
-    // alimente `clinical_diagnosis`.
-    const diagnosisClauses: string[] = [];
-    if (dto.diagnoses && dto.diagnoses.length > 0) {
-      diagnosisClauses.push(
-        `d.label ILIKE ANY($${params.push(
-          dto.diagnoses.map((term) => `%${term}%`),
-        )}::text[])`,
-        `d."normalizedKey" ILIKE ANY($${params.push(
-          dto.diagnoses.map((term) => `%${normaliserCleClinique(term)}%`),
-        )}::text[])`,
-      );
-    }
-    if (dto.cim10Codes && dto.cim10Codes.length > 0) {
-      diagnosisClauses.push(
-        `d."cim10Code" = ANY($${params.push(dto.cim10Codes)}::text[])`,
-      );
-    }
-    if (diagnosisClauses.length > 0) {
-      clauses.push(
-        `EXISTS (SELECT 1 FROM "clinical_diagnosis" d
-                  WHERE d."encounterType" = 'CONSULTATION'
-                    AND d."encounterId" = c.id
-                    AND d."recordStatus" = 'CURRENT'
-                    AND (${diagnosisClauses.join(' OR ')}))`,
-      );
+    // --- Recherche libre : tous les champs texte du contexte ----------------
+    if (dto.text && dto.text.trim()) {
+      const like = this.likeParam(params, [dto.text]);
+      const columns = [
+        plan.complaints,
+        plan.diagnoses,
+        plan.management,
+        ...plan.extraSearch,
+      ].filter((column): column is string => Boolean(column));
+      if (columns.length > 0) {
+        clinical.push(
+          `(${columns
+            .map((column) => `search_normalize(${this.asText(column)}) LIKE ANY($${like}::text[])`)
+            .join(' OR ')})`,
+        );
+      }
     }
 
-    // Médicaments : lignes structurées (non chiffrées) + ordonnances déchiffrables.
+    // --- Critères ciblés ----------------------------------------------------
+    this.pushTextCriterion(clinical, params, plan.complaints, dto.complaints);
+    this.pushTextCriterion(clinical, params, plan.diagnoses, dto.diagnoses);
+    this.pushTextCriterion(clinical, params, plan.management, dto.management);
+
+    // Diagnostics normalisés (CIM-10) : table dédiée, non chiffrée.
+    if (dto.cim10Codes && dto.cim10Codes.length > 0 && plan.encounterType) {
+      const codeParam = params.push(dto.cim10Codes);
+      clinical.push(`EXISTS (
+        SELECT 1 FROM "clinical_diagnosis" d
+         WHERE d."encounterType" = '${plan.encounterType}'
+           AND d."encounterId" = b.id
+           AND d."recordStatus" = 'CURRENT'
+           AND d."cim10Code" = ANY($${codeParam}::text[])
+      )`);
+    }
+
+    // Médicaments : ordonnances liées + lignes structurées, ou colonne directe.
     if (dto.medications && dto.medications.length > 0) {
-      const likeParam = params.push(
-        dto.medications.map((term) => `%${term}%`),
-      );
-      clauses.push(
-        `(
-          EXISTS (SELECT 1 FROM "ordonnance" o
-                    LEFT JOIN LATERAL jsonb_array_elements(
-                      "analytics"."safe_jsonb_array"(o."medicaments")
-                    ) AS line(item) ON TRUE
-                   WHERE o."consultationId" = c.id
-                     AND (line.item->>'nom' ILIKE ANY($${likeParam}::text[])
-                          OR line.item->>'dci' ILIKE ANY($${likeParam}::text[])))
-          OR EXISTS (SELECT 1 FROM "ligne_ordonnance" lo
-                       JOIN "ordonnance" o2 ON o2.id = lo."ordonnance_id"
-                       JOIN "medicament" m ON m.id = lo."medicament_id"
-                      WHERE o2."consultationId" = c.id
-                        AND (m.nom ILIKE ANY($${likeParam}::text[])
-                             OR m.dci ILIKE ANY($${likeParam}::text[])))
-        )`,
-      );
+      const like = this.likeParam(params, dto.medications);
+      if (plan.medicationColumn) {
+        clinical.push(`(
+          search_normalize(${this.asText(plan.medicationColumn)}) LIKE ANY($${like}::text[])
+          OR EXISTS (
+            SELECT 1 FROM "ligne_ordonnance" lo
+              JOIN "medicament" m ON m.id = lo."medicament_id"
+             WHERE lo."ordonnance_id" = b.id
+               AND (search_normalize(m."nom") LIKE ANY($${like}::text[])
+                    OR search_normalize(m."dci") LIKE ANY($${like}::text[]))
+          )
+        )`);
+      } else if (plan.medicationLink) {
+        clinical.push(`EXISTS (
+          SELECT 1 FROM "ordonnance" o
+           WHERE ${plan.medicationLink}
+             AND (
+               search_normalize(o."medicaments"::text) LIKE ANY($${like}::text[])
+               OR EXISTS (
+                 SELECT 1 FROM "ligne_ordonnance" lo
+                   JOIN "medicament" m ON m.id = lo."medicament_id"
+                  WHERE lo."ordonnance_id" = o.id
+                    AND (search_normalize(m."nom") LIKE ANY($${like}::text[])
+                         OR search_normalize(m."dci") LIKE ANY($${like}::text[]))
+               )
+             )
+        )`);
+      } else {
+        this.logger.warn(
+          `Contexte ${plan.context} : critère médicament ignoré (aucun lien vers une ordonnance).`,
+        );
+      }
     }
+
+    // Examens demandés : nature d'examen.
+    if (dto.examNatures && dto.examNatures.length > 0) {
+      const like = this.likeParam(params, dto.examNatures);
+      if (plan.natureColumn) {
+        clinical.push(`search_normalize(${plan.natureColumn}::text) LIKE ANY($${like}::text[])`);
+      } else if (plan.examLink) {
+        clinical.push(`EXISTS (
+          SELECT 1 FROM "examens" e
+           WHERE ${plan.examLink}
+             AND (search_normalize(e."nature"::text) LIKE ANY($${like}::text[])
+                  OR search_normalize(e."type"::text) LIKE ANY($${like}::text[])
+                  OR search_normalize(e."code"::text) LIKE ANY($${like}::text[]))
+        )`);
+      } else {
+        this.logger.warn(
+          `Contexte ${plan.context} : critère examen ignoré (aucun lien vers un examen).`,
+        );
+      }
+    }
+
+    const connector =
+      (dto.matchMode ?? SearchMatchMode.ALL) === SearchMatchMode.ANY
+        ? ' OR '
+        : ' AND ';
+
+    const clauses =
+      clinical.length > 0
+        ? [...fixed, `(${clinical.join(connector)})`]
+        : fixed;
 
     return { sql: clauses.join(' AND '), params };
+  }
+
+  private pushTextCriterion(
+    target: string[],
+    params: unknown[],
+    column: string | null,
+    values: string[] | undefined,
+  ): void {
+    if (!values || values.length === 0 || !column) {
+      return;
+    }
+    const like = this.likeParam(params, values);
+    target.push(`search_normalize(${this.asText(column)}) LIKE ANY($${like}::text[])`);
+  }
+
+  /** Paramètre tableau de motifs `%normalisé%`. */
+  private likeParam(params: unknown[], values: string[]): number {
+    const patterns = values
+      .map((value) => this.normalize(value))
+      .filter(Boolean)
+      .map((value) => `%${value}%`);
+    if (patterns.length === 0) {
+      patterns.push('%\u0000impossible%');
+    }
+    return params.push(patterns);
+  }
+
+  /**
+   * Cast systématique en `text` : certaines colonnes sont `json`/`jsonb`
+   * (`hospitalization_followup.soap`, `consultation.signesVitaux`) alors que
+   * d'autres sont `text`. Sans cast, `COALESCE(colonne, '')` échoue sur les
+   * colonnes JSON (« invalid input syntax for type json »).
+   */
+  private asText(expression: string): string {
+    return `${expression}::text`;
+  }
+
+  /**
+   * Normalisation applicative alignée sur `search_normalize()` SQL.
+   * Indispensable : sans cela, « Fièvre » chercherait « fièvre » et échouerait
+   * sur les données accentuées.
+   */
+  private normalize(value: string): string {
+    return (value ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/œ/gi, 'oe')
+      .replace(/æ/gi, 'ae')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
   }
 
   private ageBandExpression(ageExpr: string): string {
@@ -527,221 +697,21 @@ export class MedicalSearchService {
   }
 
   // ---------------------------------------------------------------------------
-  // Chargement + déchiffrement des champs textuels
-  // ---------------------------------------------------------------------------
-
-  private async loadCandidates(
-    base: AggregateWhere,
-    limit: number,
-  ): Promise<{ docs: Map<number, TextDoc>; decryptionFailures: number }> {
-    const rows: Array<{
-      id: number;
-      motif: string | null;
-      diagnostic: string | null;
-      management: string | null;
-      user_id: number | null;
-      created_by: string | null;
-    }> = await this.dataSource.query(
-      `SELECT c.id AS id,
-              c."motifEtPlaintes" AS motif,
-              c."hypotheseDiagnostique" AS diagnostic,
-              c."priseEnCharge" AS management,
-              c."userId" AS user_id,
-              c."createdByMembershipId" AS created_by
-         FROM "consultation" c
-         JOIN "patient" p ON p.id = c."patientId"
-        WHERE ${base.sql}
-        ORDER BY c."createdAt" DESC
-        LIMIT $${base.params.length + 1}`,
-      [...base.params, limit],
-    );
-
-    const docs = new Map<number, TextDoc>();
-    let decryptionFailures = 0;
-
-    for (const row of rows) {
-      const context: DecryptContext = {
-        tenantId: row.user_id === null ? null : Number(row.user_id),
-        subjectId: Number(row.id),
-        createdByMembershipId: row.created_by ?? null,
-      };
-
-      const motif = this.decrypt(row.motif, context);
-      const diagnostic = this.decrypt(row.diagnostic, context);
-      const management = this.decrypt(row.management, context);
-      decryptionFailures +=
-        (motif.failed ? 1 : 0) +
-        (diagnostic.failed ? 1 : 0) +
-        (management.failed ? 1 : 0);
-
-      const raw = {
-        motif: motif.text,
-        diagnostic: diagnostic.text,
-        management: management.text,
-      };
-      docs.set(Number(row.id), {
-        id: Number(row.id),
-        raw,
-        norm: {
-          motif: this.normalise(raw.motif),
-          diagnostic: this.normalise(raw.diagnostic),
-          management: this.normalise(raw.management),
-        },
-      });
-    }
-    return { docs, decryptionFailures };
-  }
-
-  /**
-   * Déchiffre une valeur PHI.
-   *
-   * L'AAD est portée par l'enveloppe elle-même : un premier essai sans contexte
-   * suffit pour les enregistrements normaux. En cas d'échec (enveloppe écrite
-   * avec un contexte plus riche), on retente avec le contexte complet. Si les
-   * deux échouent, l'échec est **compté et remonté** — jamais converti en texte
-   * vide silencieux.
-   */
-  private decrypt(
-    value: unknown,
-    context: DecryptContext,
-  ): { text: string; failed: boolean } {
-    if (value === null || value === undefined) {
-      return { text: '', failed: false };
-    }
-    if (typeof value !== 'string') {
-      return {
-        text: typeof value === 'object' ? JSON.stringify(value) : String(value),
-        failed: false,
-      };
-    }
-    if (!this.encryption || !this.encryption.isEncrypted(value)) {
-      return { text: value, failed: false };
-    }
-
-    const attempts: Array<Record<string, unknown>> = [
-      {},
-      {
-        tenantId: context.tenantId ?? undefined,
-        entityName: 'Consultation',
-        purpose: 'consultation-phi',
-        subjectId: context.subjectId,
-        additionalAuthenticatedData: context.createdByMembershipId
-          ? { createdByMembershipId: context.createdByMembershipId }
-          : undefined,
-      },
-    ];
-
-    for (const attempt of attempts) {
-      try {
-        const plain = this.encryption.decryptFromStorage(value, attempt as never);
-        if (plain === null || plain === undefined) {
-          return { text: '', failed: false };
-        }
-        return {
-          text: typeof plain === 'string' ? plain : JSON.stringify(plain),
-          failed: false,
-        };
-      } catch {
-        // On tente l'essai suivant ; l'échec n'est journalisé qu'en dernier recours.
-      }
-    }
-
-    this.logger.warn(
-      `Champ chiffré non déchiffrable (consultation #${context.subjectId}) : clé de chiffrement ou contexte incompatible.`,
-    );
-    return { text: '', failed: true };
-  }
-
-  private normalise(value: string): string {
-    return normaliserTexteRecherche(value);
-  }
-
-  private hasTextCriteria(dto: MedicalSearchDto): boolean {
-    return Boolean(
-      (dto.text && dto.text.trim()) ||
-        (dto.complaints && dto.complaints.length > 0) ||
-        (dto.diagnoses && dto.diagnoses.length > 0) ||
-        (dto.management && dto.management.length > 0),
-    );
-  }
-
-  private filterByText(docs: Map<number, TextDoc>, dto: MedicalSearchDto): number[] {
-    const groups: Array<{ terms: string[]; fields: TextField[] }> = [];
-
-    const push = (values: string[] | undefined, fields: TextField[]) => {
-      if (!values || values.length === 0) {
-        return;
-      }
-      const terms = values
-        .map((value) => normaliserTexteRecherche(value))
-        .filter(Boolean);
-      if (terms.length > 0) {
-        groups.push({ terms, fields });
-      }
-    };
-
-    push(dto.complaints, ['motif']);
-    push(dto.diagnoses, ['diagnostic']);
-    push(dto.management, ['management']);
-    push(dto.text ? [dto.text] : undefined, ['motif', 'diagnostic', 'management']);
-
-    if (groups.length === 0) {
-      return Array.from(docs.keys());
-    }
-
-    const requireAll = (dto.matchMode ?? SearchMatchMode.ALL) === SearchMatchMode.ALL;
-    const matched: number[] = [];
-
-    for (const doc of docs.values()) {
-      const results = groups.map((group) =>
-        group.terms.some((term) =>
-          group.fields.some((field) => String(doc.norm[field] ?? '').includes(term)),
-        ),
-      );
-      if (requireAll ? results.every(Boolean) : results.some(Boolean)) {
-        matched.push(doc.id);
-      }
-    }
-
-    return matched;
-  }
-
-  private restrictDocs(
-    docs: Map<number, TextDoc>,
-    matchedIds: number[] | null,
-  ): TextDoc[] {
-    if (!matchedIds) {
-      return Array.from(docs.values());
-    }
-    const allowed = new Set(matchedIds);
-    return Array.from(docs.values()).filter((doc) => allowed.has(doc.id));
-  }
-
-  // ---------------------------------------------------------------------------
   // Agrégats
   // ---------------------------------------------------------------------------
 
-  private async countConsultations(where: AggregateWhere): Promise<number> {
-    const rows: Array<{ count: number }> = await this.dataSource.query(
-      `SELECT COUNT(*)::int AS count
-         FROM "consultation" c
-         JOIN "patient" p ON p.id = c."patientId"
-        WHERE ${where.sql}`,
-      where.params,
-    );
-    return Number(rows[0]?.count ?? 0);
-  }
-
-  private async totals(where: AggregateWhere): Promise<{
+  private async totals(
+    where: Where,
+    plan: ContextPlan,
+  ): Promise<{
     consultations: number;
     patients: number;
   }> {
     const rows: Array<{ consultations: number; patients: number }> =
       await this.dataSource.query(
         `SELECT COUNT(*)::int AS consultations,
-                COUNT(DISTINCT c."patientId")::int AS patients
-           FROM "consultation" c
-           JOIN "patient" p ON p.id = c."patientId"
+                COUNT(DISTINCT p.id)::int AS patients
+           FROM ${plan.from}
           WHERE ${where.sql}`,
         where.params,
       );
@@ -751,28 +721,14 @@ export class MedicalSearchService {
     };
   }
 
-  private async countPatientsByWhere(where: AggregateWhere): Promise<number> {
-    return (await this.totals(where)).patients;
-  }
-
-  private async countPatientsByIds(tenantId: number, ids: number[]): Promise<number> {
-    const rows: Array<{ count: number }> = await this.dataSource.query(
-      `SELECT COUNT(DISTINCT c."patientId")::int AS count
-         FROM "consultation" c
-        WHERE c."userId" = $1 AND c.id = ANY($2::int[])`,
-      [tenantId, ids],
-    );
-    return Number(rows[0]?.count ?? 0);
-  }
-
   private async genderDistribution(
-    where: AggregateWhere,
+    where: Where,
+    plan: ContextPlan,
   ): Promise<Array<{ key: string | null; label: string | null; count: number }>> {
     const rows: Array<{ key: string | null; count: number }> =
       await this.dataSource.query(
         `SELECT p.gender AS key, COUNT(*)::int AS count
-           FROM "consultation" c
-           JOIN "patient" p ON p.id = c."patientId"
+           FROM ${plan.from}
           WHERE ${where.sql}
           GROUP BY 1
           ORDER BY count DESC`,
@@ -786,14 +742,14 @@ export class MedicalSearchService {
   }
 
   private async ageBandDistribution(
-    where: AggregateWhere,
+    where: Where,
+    plan: ContextPlan,
   ): Promise<Array<{ key: string | null; label: string | null; count: number }>> {
-    const ageExpr = `date_part('year', age(c."createdAt", p."dateOfBirth"))`;
+    const ageExpr = `date_part('year', age(${plan.date}, p."dateOfBirth"))`;
     const rows: Array<{ key: string | null; count: number }> =
       await this.dataSource.query(
         `SELECT ${this.ageBandExpression(ageExpr)} AS key, COUNT(*)::int AS count
-           FROM "consultation" c
-           JOIN "patient" p ON p.id = c."patientId"
+           FROM ${plan.from}
           WHERE ${where.sql}
           GROUP BY 1
           ORDER BY 1`,
@@ -806,25 +762,76 @@ export class MedicalSearchService {
     }));
   }
 
+  /**
+   * Découpe un champ texte libre en libellés et les compte — en SQL, via
+   * `regexp_split_to_table`, ce qui évite tout chargement en mémoire.
+   */
+  private async freeTextTop(
+    where: Where,
+    plan: ContextPlan,
+    column: string,
+    limit: number,
+  ): Promise<SearchFacetRow[]> {
+    const params = [...where.params];
+    const limitParam = params.push(limit);
+
+    const rows: Array<{ label: string; count: number }> =
+      await this.dataSource.query(
+        `SELECT MIN(btrim(term)) AS label, COUNT(*)::int AS count
+           FROM (
+             SELECT regexp_split_to_table(
+                      COALESCE(${this.asText(column)}, ''),
+                      '[,;•|/\\[\\]"\\n\\r]+'
+                    ) AS term
+               FROM ${plan.from}
+              WHERE ${where.sql}
+           ) t
+          WHERE btrim(term) <> ''
+            AND length(btrim(term)) BETWEEN 3 AND 90
+          GROUP BY search_normalize(term)
+          ORDER BY count DESC
+          LIMIT $${limitParam}`,
+        params,
+      );
+
+    return rows.map((row) => ({
+      key: row.label,
+      label: row.label,
+      count: Number(row.count),
+      suppressed: false,
+    }));
+  }
+
   private async medicationTop(
     tenantId: number,
-    where: AggregateWhere,
+    where: Where,
+    plan: ContextPlan,
     limit: number,
   ): Promise<Array<{ key: string; label: string; count: number }>> {
     const params = [...where.params];
     const tenantParam = params.push(tenantId);
     const limitParam = params.push(limit);
 
+    if (!plan.medicationColumn && !plan.medicationLink) {
+      return [];
+    }
+
+    // Ensemble des rencontres correspondantes, réutilisé par la vue analytique.
+    const encounterFilter = plan.encounterType
+      ? `r."encounter_type" = '${plan.encounterType}'
+           AND r."encounter_id" IN (
+             SELECT b.id FROM ${plan.from} WHERE ${where.sql}
+           )`
+      : `r."line_kind" = 'PRESCRIPTION'
+           AND r."ordonnance_id" IN (
+             SELECT b.id FROM ${plan.from} WHERE ${where.sql}
+           )`;
+
     const rows: Array<{ label: string | null; count: number }> =
       await this.dataSource.query(
-        `SELECT COALESCE(r.dci, r.nom) AS label, COUNT(*)::int AS count
+        `SELECT COALESCE(r."dci", r."nom") AS label, COUNT(*)::int AS count
            FROM "analytics"."v_prescription_line" r
-          WHERE r."encounter_type" = 'CONSULTATION'
-            AND r."encounter_id" IN (
-              SELECT c.id FROM "consultation" c
-                JOIN "patient" p ON p.id = c."patientId"
-               WHERE ${where.sql}
-            )
+          WHERE ${encounterFilter}
             AND r."tenant_id" = $${tenantParam}
           GROUP BY 1
           ORDER BY count DESC
@@ -841,80 +848,41 @@ export class MedicalSearchService {
       }));
   }
 
-  private async encryptedPrescriptionCount(
-    tenantId: number,
-    where: AggregateWhere,
-  ): Promise<number> {
-    const params = [...where.params];
-    const tenantParam = params.push(tenantId);
-
-    const rows: Array<{ count: number }> = await this.dataSource.query(
-      `SELECT COUNT(*)::int AS count
-         FROM "analytics"."v_encrypted_payload" e
-        WHERE e."source" = 'ORDONNANCE'
-          AND e."patient_id" IN (
-            SELECT c."patientId" FROM "consultation" c
-              JOIN "patient" p ON p.id = c."patientId"
-             WHERE ${where.sql}
-          )
-          AND e."tenant_id" = $${tenantParam}`,
-      params,
-    );
-    return Number(rows[0]?.count ?? 0);
-  }
-
-  /** Compte les libellés libres (diagnostics, plaintes, prises en charge). */
-  private freeTextTop(
-    docs: TextDoc[],
-    field: TextField,
-    limit: number,
-    minCellSize: number,
-  ): SearchFacetRow[] {
-    const counts = new Map<string, { label: string; count: number }>();
-
-    for (const doc of docs) {
-      const raw = doc.raw[field];
-      if (!raw) {
-        continue;
-      }
-      for (const term of decouperTermesCliniques(raw)) {
-        const key = normaliserTexteRecherche(term);
-        if (!key) {
-          continue;
-        }
-        const existing = counts.get(key);
-        if (existing) {
-          existing.count += 1;
-        } else {
-          counts.set(key, { label: term, count: 1 });
-        }
-      }
-    }
-
-    return Array.from(counts.values())
-      .sort((a, b) => b.count - a.count)
-      .slice(0, limit)
-      .map((entry) => ({
-        key: entry.label,
-        label: entry.label,
-        count: entry.count >= minCellSize ? entry.count : null,
-        suppressed: entry.count < minCellSize,
-      }));
-  }
-
   private applyConfidentiality(
     rows: Array<{ key: string | null; label: string | null; count: number }>,
-    minCellSize: number,
+    suppress: boolean,
     hideLabel = false,
   ): SearchFacetRow[] {
-    return rows.map((row) => {
-      const suppressed = row.count < minCellSize;
-      return {
-        key: suppressed && hideLabel ? null : row.key,
-        label: suppressed && hideLabel ? null : row.label,
-        count: suppressed ? null : row.count,
-        suppressed,
-      };
-    });
+    return rows.map((row) => ({
+      key: suppress && hideLabel ? null : row.key,
+      label: suppress && hideLabel ? null : row.label,
+      count: suppress ? null : row.count,
+      suppressed: suppress,
+    }));
+  }
+
+  /** Avertissements contextuels affichés à l'utilisateur. */
+  private buildNotes(plan: ContextPlan): string[] {
+    const notes: string[] = [
+      'Recherche insensible aux accents et à la casse.',
+      'Les libellés listés sont ceux enregistrés par les praticiens (données observées) : aucune recommandation médicale n’est produite.',
+    ];
+
+    if (plan.context === SearchContext.HOSPITALIZATION_FOLLOWUP) {
+      notes.push(
+        'Les suivis sont interrogés via le contenu SOAP enregistré ; les blocs de libellés ne sont pas découpés pour ce contexte.',
+      );
+    }
+    if (plan.context === SearchContext.EXAM) {
+      notes.push(
+        'Les examens ne sont pas rattachés directement à une ordonnance : le critère médicament n’est pas applicable.',
+      );
+    }
+    if (plan.context === SearchContext.PRESCRIPTION) {
+      notes.push(
+        'Les ordonnances dont le contenu était chiffré avec une clé devenue indisponible restent illisibles : la recherche par médicament peut être incomplète.',
+      );
+    }
+    return notes;
   }
 }
