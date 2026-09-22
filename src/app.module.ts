@@ -411,16 +411,10 @@ try {
             connectionTimeoutMillis: connectionTimeoutMs,
             // Neon tue les connexions idle après 5 min — on garde 4 min pour marge
             idleTimeoutMillis: isProduction ? 240000 : 30000,
-            // ✅ Bornes serveur : aucun statement ni transaction ne doit immobiliser
-            // une connexion du pool indéfiniment (requêtes analytiques/verrous).
-            options: [
-              `-c statement_timeout=${Number(
-                configService.get('DB_STATEMENT_TIMEOUT_MS', 30000),
-              )}`,
-              `-c idle_in_transaction_session_timeout=${Number(
-                configService.get('DB_IDLE_TX_TIMEOUT_MS', 30000),
-              )}`,
-            ].join(' '),
+            // ⚠️ NE PAS passer `statement_timeout` / `idle_in_transaction_session_timeout`
+            // via `options` : le pooler Neon (PgBouncer) rejette ces paramètres de
+            // démarrage → « unsupported startup parameter in options: statement_timeout ».
+            // (Sur Neon, ces bornes se règlent au niveau rôle/base, pas au handshake.)
             // Identifiant pour Neon monitoring
             application_name: 'mediqora-api',
           },
