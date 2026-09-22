@@ -10,6 +10,7 @@ import { tap, catchError } from 'rxjs/operators';
 import { AuditService } from './audit.service';
 import { AuditAction, AuditResourceType } from './audit.entity';
 import { Reflector } from '@nestjs/core';
+import { randomBytes } from 'crypto';
 import 'reflect-metadata';
 import 'reflect-metadata';
 
@@ -460,27 +461,40 @@ export class AuditInterceptor implements NestInterceptor {
    * Generate unique correlation ID
    */
   private generateCorrelationId(): string {
-    return `corr-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    // ✅ Longueur bornée (colonne varchar(36)) + aléa cryptographique.
+    return `corr-${Date.now()}-${randomBytes(6).toString('hex')}`;
   }
 
   /**
-   * Sanitize request body to exclude sensitive information
+   * Sanitize request body to exclude sensitive information (récursif).
    */
   private sanitizeRequestBody(body: any): any {
     if (body === undefined || body === null) {
       return undefined;
     }
+    return this.maskSensitive(body);
+  }
 
-    const sanitizedBody = { ...body };
+  private static readonly SENSITIVE_KEY_PATTERN =
+    /(password|passwd|token|refreshtoken|accesstoken|authorization|secret|apikey|api_key|otp|mfa|code|cvv|cardnumber|iban)/i;
 
-    // Remove sensitive fields if they exist
-    const sensitiveFields = ['password', 'token', 'refreshToken'];
-    for (const field of sensitiveFields) {
-      if (sanitizedBody.hasOwnProperty(field)) {
-        sanitizedBody[field] = '***';
-      }
+  private maskSensitive(value: any, depth = 0): any {
+    if (depth > 6 || value === null || value === undefined) {
+      return value;
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => this.maskSensitive(item, depth + 1));
+    }
+    if (typeof value !== 'object') {
+      return value;
     }
 
-    return sanitizedBody;
+    const result: Record<string, any> = {};
+    for (const [key, nested] of Object.entries(value)) {
+      result[key] = AuditInterceptor.SENSITIVE_KEY_PATTERN.test(key)
+        ? '***'
+        : this.maskSensitive(nested, depth + 1);
+    }
+    return result;
   }
 }

@@ -200,8 +200,17 @@ async function bootstrap() {
     let appReady = false;
     let lastInitError: string | null = null;
     // ✅ MED-03: Trust Cloudflare (hop 1) + Railway (hop 2) proxies
-    // 2 hops ensures req.ip returns the real client IP for rate-limiting
-    expressApp.set('trust proxy', 2);
+    // 2 hops ensures req.ip returns the real client IP for rate-limiting.
+    // ✅ SÉCURITÉ: configurable via TRUST_PROXY (nombre exact de proxys ou
+    // valeur Express). Défaut inchangé (2) → aucune régression.
+    const trustProxyEnv = process.env.TRUST_PROXY;
+    const trustProxyValue =
+      trustProxyEnv === undefined || trustProxyEnv.trim() === ''
+        ? 2
+        : /^\d+$/.test(trustProxyEnv.trim())
+          ? Number(trustProxyEnv.trim())
+          : trustProxyEnv.trim();
+    expressApp.set('trust proxy', trustProxyValue);
     console.error(`[BOOTSTRAP] Express instance created`);
 
     // ✅ Register health endpoints BEFORE anything else
@@ -420,6 +429,19 @@ async function bootstrap() {
       // from a custom origin (http://tauri.localhost on Windows).
       'http://tauri.localhost',
       'https://tauri.localhost',
+      // ✅ Applications natives (Tauri / Capacitor Android & iOS)
+      // Le WebView expose une origine « localhost » qu'il faut autoriser
+      // explicitement (et uniquement elle), sans réouvrir tout le LAN.
+      'http://localhost',
+      'https://localhost',
+      'http://localhost:*',
+      'https://localhost:*',
+      'http://127.0.0.1',
+      'https://127.0.0.1',
+      'http://127.0.0.1:*',
+      'https://127.0.0.1:*',
+      'capacitor://localhost',
+      'ionic://localhost',
     ];
 
     const devOrigins = [

@@ -655,6 +655,17 @@ export class OrdonnanceService {
 
     let resolvedPatientId = dtoPatientId || undefined;
 
+    // ✅ SÉCURITÉ: si un patientId est fourni directement, il doit appartenir
+    // à la structure de l'appelant (anti-IDOR inter-tenant).
+    if (dtoPatientId) {
+      const ownedPatient = await this.patientRepo.findOne({
+        where: { id: dtoPatientId, user: { id: userId } },
+      });
+      if (!ownedPatient) {
+        throw new NotFoundException('Patient non trouvé ou accès refusé');
+      }
+    }
+
     if (consultationId) {
       const consultation = await this.consultationRepo.findOne({
         where: { id: consultationId, user: { id: userId } },

@@ -451,24 +451,11 @@ export class SecureAuthGuard implements CanActivate {
       throw new UnauthorizedException('Membership invalide ou inactif');
     }
 
-    // ✅ Debug: Log membership details
-    console.log(
-      `[SecureAuthGuard] Loaded membership ${membership.id.substring(0, 8)}...`,
+    // ✅ SÉCURITÉ: logs via le logger applicatif (jamais console.log),
+    // et sans exposer le détail des rôles/périmètres.
+    this.logger.debug(
+      `[SecureAuthGuard] Membership chargé: ${membership.id.substring(0, 8)}… (status=${membership.status}, roles=${membership.roles?.length ?? 0})`,
     );
-    console.log(
-      `[SecureAuthGuard] Membership status: ${membership.status}, roles array length: ${membership.roles?.length || 'undefined'}`,
-    );
-    if (membership.roles && membership.roles.length > 0) {
-      membership.roles.forEach((r, idx) => {
-        console.log(
-          `[SecureAuthGuard] Role ${idx}: ${r.role}, validFrom: ${r.validFrom}, validTo: ${r.validTo}`,
-        );
-      });
-    } else {
-      console.log(`[SecureAuthGuard] ⚠️ No roles in membership!`);
-    }
-    const maxAuthLevel = membership.getMaxAuthorizationLevel();
-    console.log(`[SecureAuthGuard] Max authorization level: ${maxAuthLevel}`);
 
     // ✅ Vérifier l'accès aux données sensibles avec contexte du membership
     const canAccess = this.canAccessSensitiveDataWithContext(

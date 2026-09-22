@@ -60,7 +60,12 @@ export default registerAs('redis', (): NormalizedRedisConfig => {
         port,
         password: url.password || process.env.REDIS_PASSWORD || undefined,
         db: parseInt(url.pathname.slice(1) || '0', 10),
-        tls: useTls ? { rejectUnauthorized: false } : undefined,
+        tls: useTls
+          ? {
+              rejectUnauthorized:
+                process.env.REDIS_TLS_REJECT_UNAUTHORIZED !== 'false',
+            }
+          : undefined,
         keyPrefix,
         ttl,
         max,
@@ -86,7 +91,12 @@ export default registerAs('redis', (): NormalizedRedisConfig => {
     port,
     password: process.env.REDIS_PASSWORD || undefined,
     db: parseInt(process.env.REDIS_DB || '0', 10),
-    tls: useTls ? { rejectUnauthorized: false } : undefined,
+    tls: useTls
+      ? {
+          rejectUnauthorized:
+            process.env.REDIS_TLS_REJECT_UNAUTHORIZED !== 'false',
+        }
+      : undefined,
     keyPrefix,
     ttl,
     max,

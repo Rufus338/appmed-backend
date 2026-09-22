@@ -101,8 +101,14 @@ export class MessageInterStructureController {
 
   @Get('patient/:patientId/medical-summary')
   @RequireTransferPermission(TransferAction.CREATE_MESSAGE)
-  async getMedicalSummary(@Param('patientId', ParseIntPipe) patientId: number) {
-    return this.service.generateMedicalSummary(patientId);
+  async getMedicalSummary(
+    @GetMembership() membership: StaffMembership,
+    @Param('patientId', ParseIntPipe) patientId: number,
+  ) {
+    const userId = await this.legacyService.getUserIdFromStructureId(
+      membership.structureId,
+    );
+    return this.service.generateMedicalSummary(patientId, userId);
   }
 
   @Post(':id/respond-avis')

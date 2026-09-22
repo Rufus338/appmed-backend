@@ -89,7 +89,6 @@ export function isAllowedCorsOrigin(
   if (matchesAnyConfiguredOrigin(origin, allowedOrigins)) return true;
 
   // In non-production only: allow dev origins and private LAN
-  // ✅ CRIT-01: Never allow LAN/private ranges in production (cloud multi-tenant risk)
   if (nodeEnv !== 'production') {
     return (
       matchesAnyConfiguredOrigin(origin, devOrigins) ||
@@ -97,10 +96,14 @@ export function isAllowedCorsOrigin(
     );
   }
 
-  // ✅ En production, on autorise aussi les devOrigins (localhost) pour
-  // permettre aux développeurs de connecter leur frontend local au backend Cloud Run.
-  // La sécu repose sur l'authentification, pas sur CORS.
-  if (matchesAnyConfiguredOrigin(origin, devOrigins) || isPrivateLanOrigin(origin)) {
+  // ✅ SÉCURITÉ (production) : on n'autorise plus localhost/IP privées ni les
+  // origines de développement par défaut (risque multi-tenant cloud).
+  // Exception volontaire : déploiement ON_PREMISE, où les clients accèdent
+  // au serveur via une adresse LAN légitime.
+  const deploymentMode = (process.env.MEDIQORA_DEPLOYMENT_MODE || '')
+    .trim()
+    .toUpperCase();
+  if (deploymentMode === 'ON_PREMISE' && isPrivateLanOrigin(origin)) {
     return true;
   }
 

@@ -542,7 +542,7 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
       );
 
       const consultation = await this.consultationRepo.findOne({
-        where: { id: consultationId },
+        where: { id: consultationId, userId },
         relations: ['patient', 'medecin', 'department'],
       });
 
@@ -637,7 +637,7 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
       );
 
       const consultation = await this.consultationRepo.findOne({
-        where: { id: consultationId },
+        where: { id: consultationId, userId },
         relations: ['patient', 'medecin', 'department'],
       });
 

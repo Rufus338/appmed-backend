@@ -43,9 +43,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     // Gestion propre des erreurs JWT
     const exceptionName = exception?.name || (exception?.response && exception.response.name);
-    const exceptionMessage: string = (typeof message === 'string'
-      ? message
-      : (message?.message || '')).toString();
+    // ✅ SÉCURITÉ: ne jamais exposer les objets ValidationError bruts (target/value).
+    // On ne conserve que le nom du champ + les contraintes violées.
+    const exceptionMessage: string = this.toSafeMessage(message);
 
     const isJwtError =
       exceptionName === 'JsonWebTokenError' ||
@@ -62,9 +62,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
       statusCode: status,
       timestamp: new Date().toISOString(),
       path: request.url,
-      message: this.nodeEnv === 'production'
-        ? (status >= 500 ? 'Une erreur est survenue' : (typeof message === 'string' ? message : (message.message || 'Erreur')))
-        : (typeof message === 'string' ? message : (message.message || message)),
+      // ✅ SÉCURITÉ: message toujours assaini (jamais de DTO brut / mot de passe / PHI).
+      message:
+        status >= 500 && this.nodeEnv === 'production'
+          ? 'Une erreur est survenue'
+          : this.toSafeMessage(message),
     };
 
     // Stack trace uniquement en développement
@@ -92,5 +94,62 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
 
     response.status(status).json(errorResponse);
+  }
+
+  /**
+   * Convertit un message d'exception (string, objet HttpException, ou tableau de
+   * ValidationError) en chaîne sûre, sans jamais inclure `target`/`value`
+   * (donc sans refléter les secrets/PHI envoyés par le client).
+   */
+  private toSafeMessage(message: unknown): string {
+    if (typeof message === 'string') {
+      return message;
+    }
+
+    if (Array.isArray(message)) {
+      const described = message
+        .map((entry) => this.describeValidationError(entry))
+        .filter((value): value is string => Boolean(value));
+      return described.length > 0 ? described.join('; ') : 'Données invalides';
+    }
+
+    if (message && typeof message === 'object') {
+      const nested = (message as { message?: unknown }).message;
+      if (nested !== undefined && nested !== message) {
+        return this.toSafeMessage(nested);
+      }
+      return 'Erreur';
+    }
+
+    return 'Erreur';
+  }
+
+  /**
+   * Décrit une ValidationError en n'exposant que le champ et les contraintes.
+   */
+  private describeValidationError(error: unknown): string {
+    if (typeof error === 'string') {
+      return error;
+    }
+
+    if (!error || typeof error !== 'object') {
+      return '';
+    }
+
+    const { property, constraints, message } = error as {
+      property?: unknown;
+      constraints?: unknown;
+      message?: unknown;
+    };
+
+    if (constraints && typeof constraints === 'object') {
+      const messages = Object.values(constraints).filter(
+        (value): value is string => typeof value === 'string',
+      );
+      const field = typeof property === 'string' ? property : 'champ';
+      return messages.length > 0 ? `${field}: ${messages.join(', ')}` : field;
+    }
+
+    return typeof message === 'string' ? message : '';
   }
 }

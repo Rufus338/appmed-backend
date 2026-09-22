@@ -57,7 +57,21 @@ export class CapabilityService {
     @Optional() private readonly auditService?: AuditService,
   ) {}
 
-  async getActiveGrants(membershipId: string): Promise<MembershipCapability[]> {
+  async getActiveGrants(
+    membershipId: string,
+    structureId?: string,
+  ): Promise<MembershipCapability[]> {
+    // ✅ SÉCURITÉ: vérifier l'appartenance à la structure quand fournie.
+    if (structureId) {
+      const owner = await this.membershipRepo.findOne({
+        where: { id: membershipId, deletedAt: IsNull() },
+      });
+      if (!owner || owner.structureId !== structureId) {
+        throw new ForbiddenException(
+          "Vous ne pouvez consulter que les habilitations de votre structure",
+        );
+      }
+    }
     const now = new Date();
     const grants = await this.capabilityRepo.find({
       where: { membershipId, isRevoked: false },
@@ -173,12 +187,24 @@ export class CapabilityService {
     capabilityId: string,
     revokedBy: string,
     reason?: string,
+    structureId?: string,
   ): Promise<MembershipCapability> {
     const capability = await this.capabilityRepo.findOne({
       where: { id: capabilityId },
     });
     if (!capability) {
       throw new NotFoundException(`Capacité ${capabilityId} introuvable`);
+    }
+    // ✅ SÉCURITÉ: on ne révoque que dans SA structure.
+    if (structureId) {
+      const owner = await this.membershipRepo.findOne({
+        where: { id: capability.membershipId, deletedAt: IsNull() },
+      });
+      if (!owner || owner.structureId !== structureId) {
+        throw new ForbiddenException(
+          "Vous ne pouvez révoquer que les habilitations de votre structure",
+        );
+      }
     }
     capability.isRevoked = true;
     capability.revokedBy = revokedBy;

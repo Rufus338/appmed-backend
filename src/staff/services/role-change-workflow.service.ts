@@ -197,6 +197,12 @@ export class RoleChangeWorkflowService {
     approverIdentityId: string,
   ): Promise<RoleChangeRequest> {
     const request = await this.getRequest(requestId);
+    // ✅ SÉCURITÉ: un approbateur ne peut traiter que les demandes de SA structure.
+    if (approverMembership.structureId !== request.structureId) {
+      throw new ForbiddenException(
+        'Vous ne pouvez approuver que les demandes de votre propre structure',
+      );
+    }
     if (request.status !== RoleChangeStatus.PENDING) {
       throw new BadRequestException(
         `Demande non approuvable (statut ${request.status})`,
@@ -228,8 +234,15 @@ export class RoleChangeWorkflowService {
     requestId: string,
     cancelledBy: string,
     reason?: string,
+    structureId?: string,
   ): Promise<RoleChangeRequest> {
     const request = await this.getRequest(requestId);
+    // ✅ SÉCURITÉ: un annulateur ne peut traiter que les demandes de SA structure.
+    if (structureId && request.structureId !== structureId) {
+      throw new ForbiddenException(
+        'Vous ne pouvez annuler que les demandes de votre propre structure',
+      );
+    }
     if (request.status !== RoleChangeStatus.PENDING) {
       throw new BadRequestException(
         `Demande non annulable (statut ${request.status})`,

@@ -92,9 +92,9 @@ export class AppointmentService {
     userId: number,
     membership: StaffMembership,
   ): Promise<Appointment> {
-    // Vérifier que le patient existe
+    // Vérifier que le patient existe ET appartient à la structure de l'appelant
     const patient = await this.patientRepo.findOne({
-      where: { id: dto.patientId },
+      where: { id: dto.patientId, user: { id: userId } },
       relations: ['user'],
     });
     if (!patient) {
@@ -361,6 +361,21 @@ export class AppointmentService {
       }
     }
     */
+
+    // ✅ SÉCURITÉ: empêcher le repointage vers un patient d'une autre structure.
+    if (
+      (dto as any).patientId !== undefined &&
+      (dto as any).patientId !== apt.patientId
+    ) {
+      const ownedPatient = await this.patientRepo.findOne({
+        where: { id: (dto as any).patientId, user: { id: userId } },
+      });
+      if (!ownedPatient) {
+        throw new NotFoundException(
+          `Patient #${(dto as any).patientId} non trouvé`,
+        );
+      }
+    }
 
     Object.assign(apt, dto);
     await this.appointmentRepo.save(apt);

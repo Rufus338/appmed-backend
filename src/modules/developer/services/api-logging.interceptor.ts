@@ -50,8 +50,33 @@ export class ApiLoggingInterceptor implements NestInterceptor {
     return 'authenticated';
   }
 
-  private resolveActorId(req: any): string | undefined {
-    const user = req?.user;
+  private static readonly SENSITIVE_KEY_PATTERN =
+    /(password|passwd|token|refreshtoken|accesstoken|authorization|secret|apikey|api_key|otp|mfa|cvv|cardnumber|iban|diagnostic|diagnosis|observation|allergies|antecedent)/i;
+
+  /**
+   * ✅ SÉCURITÉ: masque récursivement les champs sensibles/PHI avant stockage
+   * du corps de requête/réponse (la fonctionnalité de logs reste inchangée).
+   */
+  private maskSensitive(value: any, depth = 0): any {
+    if (depth > 6 || value === null || value === undefined) {
+      return value;
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => this.maskSensitive(item, depth + 1));
+    }
+    if (typeof value !== 'object') {
+      return value;
+    }
+    const result: Record<string, any> = {};
+    for (const [key, nested] of Object.entries(value)) {
+      result[key] = ApiLoggingInterceptor.SENSITIVE_KEY_PATTERN.test(key)
+        ? '***'
+        : this.maskSensitive(nested, depth + 1);
+    }
+    return result;
+  }
+
+  private resolveActorId(req: any): string | undefined {    const user = req?.user;
     if (!user) return undefined;
 
     const rawActorId =
@@ -118,8 +143,10 @@ export class ApiLoggingInterceptor implements NestInterceptor {
         apiKeyId,
         ipAddress: req.ip,
         userAgent: req.headers['user-agent'],
-        requestBody: req.body,
-        responseBody: responseBody as Record<string, any> | undefined,
+        requestBody: this.maskSensitive(req.body),
+        responseBody: this.maskSensitive(
+          responseBody as Record<string, any> | undefined,
+        ),
         environment,
         metadata: {
           authSystem,

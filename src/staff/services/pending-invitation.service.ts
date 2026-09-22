@@ -380,9 +380,8 @@ export class PendingInvitationService {
     const consentGDPR =
       dto.consentGDPR !== undefined ? dto.consentGDPR : dto.acceptGDPR;
 
-    this.logger.log(
-      `🔍 VERIFY_AND_CONSENT - Token: ${verificationToken?.substring(0, 16)}... | Raw DTO: ${JSON.stringify(dto)}`,
-    );
+    // ✅ SÉCURITÉ: ne jamais journaliser le token ni le DTO brut (PII).
+    this.logger.debug('🔍 VERIFY_AND_CONSENT - démarrage');
 
     if (!acceptTerms || !consentGDPR) {
       this.logger.warn(
@@ -397,7 +396,7 @@ export class PendingInvitationService {
 
     if (!storedInvitation) {
       this.logger.error(
-        `❌ TOKEN NOT FOUND IN REDIS - Token: ${verificationToken?.substring(0, 16)}... | Invitations may have expired (TTL: 7 days)`,
+        `❌ TOKEN NOT FOUND IN REDIS | Invitations may have expired (TTL: 7 days)`,
       );
       throw new BadRequestException('Verification link expired or invalid');
     }
@@ -409,7 +408,7 @@ export class PendingInvitationService {
     // ✅ SECURITY: Check token expiration
     if (storedInvitation.expiresAt && storedInvitation.expiresAt < Date.now()) {
       this.logger.warn(
-        `❌ TOKEN EXPIRED IN REDIS - Token: ${verificationToken?.substring(0, 16)}... | Expired at: ${new Date(storedInvitation.expiresAt)} | Now: ${new Date(Date.now())}`,
+        `❌ TOKEN EXPIRED IN REDIS - InvitationId: ${storedInvitation.id} | Expired at: ${new Date(storedInvitation.expiresAt)} | Now: ${new Date(Date.now())}`,
       );
       throw new BadRequestException('Verification link expired');
     }

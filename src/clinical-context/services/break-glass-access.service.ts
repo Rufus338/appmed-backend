@@ -2,6 +2,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { randomBytes } from 'crypto';
 import { BreakGlassSessionEntity, BreakGlassReason } from '../entities/break-glass-session.entity';
 
 export interface BreakGlassSession {
@@ -69,7 +70,7 @@ export class BreakGlassAccessService {
     authorizedBy?: string,
   ): Promise<{ sessionId: string; expiresAt: Date }> {
     try {
-      const sessionId = `bg_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+      const sessionId = `bg_${Date.now()}_${randomBytes(6).toString('hex')}`;
 
       // Duration depends on reason
       const durationMs = this.getDurationForReason(reason);

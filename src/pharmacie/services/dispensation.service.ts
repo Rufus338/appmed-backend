@@ -35,7 +35,10 @@ export class DispensationService {
     if (dto.ordonnanceId) {
       const ordo = await this.ordonnanceRepo.createQueryBuilder('o')
         .leftJoinAndSelect('o.consultation', 'c').leftJoinAndSelect('o.hospitalization', 'h')
-        .where('o.id = :id', { id: dto.ordonnanceId }).getOne();
+        .where('o.id = :id', { id: dto.ordonnanceId })
+        // ✅ SÉCURITÉ: l'ordonnance doit appartenir à la structure de l'appelant.
+        .andWhere('o.userId = :userId', { userId })
+        .getOne();
       if (!ordo) throw new NotFoundException('Ordonnance non trouvée');
 
       lignes = (ordo.medicaments || []).map((m: any) =>
@@ -43,6 +46,16 @@ export class DispensationService {
     } else {
       lignes = (dto.lignes || []).map(l =>
         this.ligneRepo.create({ medicamentId: l.medicamentId, quantitePrescrite: l.quantitePrescrite, quantiteDispensée: 0, quantiteEnAttente: 0, posologie: l.posologie, duree: l.duree }));
+    }
+
+    // ✅ SÉCURITÉ: un patientId fourni doit appartenir à la structure de l'appelant.
+    if (dto.patientId) {
+      const ownedPatient = await this.patientRepo.findOne({
+        where: { id: dto.patientId, user: { id: userId } },
+      });
+      if (!ownedPatient) {
+        throw new NotFoundException('Patient non trouvé ou accès refusé');
+      }
     }
 
     const d = this.dispensationRepo.create({

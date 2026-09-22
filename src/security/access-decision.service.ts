@@ -302,7 +302,7 @@ export class AccessDecisionService {
 
     // ✅ Pour STRUCTURE_SWITCH, générer un session ID basique si manquant
     if (!clientInfo.sessionId && isStructureSwitch) {
-      clientInfo.sessionId = `session_${Date.now()}_${Math.random().toString(36).substring(7)}`;
+      clientInfo.sessionId = `session_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
       this.logger.debug(
         `[ACCESS-DECISION] Session ID généré pour STRUCTURE_SWITCH: ${clientInfo.sessionId}`,
       );
@@ -880,7 +880,8 @@ export class AccessDecisionService {
    * 🚨 SECURITY HELPERS
    */
   private async detectSuspiciousIP(context: AccessContext): Promise<boolean> {
-    // Implémentation détection IP suspecte
+    // Heuristique non bloquante (alerte uniquement). Un vrai scoring IP
+    // nécessite une source de télémétrie externe ; on ne bloque donc jamais ici.
     return false;
   }
 
@@ -888,15 +889,34 @@ export class AccessDecisionService {
     context: AccessContext,
     alert: string,
   ): Promise<void> {
-    // Implémentation alerte équipe sécurité
+    this.logger.warn(
+      `[SECURITY-ALERT] ${alert} | identity=${context?.identity?.id ?? 'unknown'} action=${context?.action ?? 'unknown'}`,
+    );
   }
+
+  /** Fenêtres de rate limiting en mémoire (fallback sans Redis, fail-open). */
+  private readonly rateLimitWindows = new Map<string, number[]>();
 
   private async isRateLimited(
     key: string,
     limit: { max: number; window: number },
   ): Promise<boolean> {
-    // Implémentation rate limiting
-    return false;
+    try {
+      const now = Date.now();
+      const windowMs = Math.max(1, limit.window) * 1000;
+      const hits = (this.rateLimitWindows.get(key) ?? []).filter(
+        (timestamp) => now - timestamp < windowMs,
+      );
+      hits.push(now);
+      this.rateLimitWindows.set(key, hits);
+      return hits.length > limit.max;
+    } catch (error) {
+      // ✅ Dégradation gracieuse : ne jamais bloquer sur une erreur interne.
+      this.logger.warn(
+        `Rate limit indisponible (fail-open): ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return false;
+    }
   }
 
   /**

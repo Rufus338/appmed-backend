@@ -16,6 +16,7 @@ import { StaffRole } from '../staff/entities/membership-role.entity';
 import { AuditAction, AuditResourceType } from '../audit/audit.entity';
 import { AuditService } from '../audit/audit.service';
 import { ClientInfo } from './access-decision.service';
+import { randomBytes } from 'crypto';
 
 /**
  * Niveaux d'accès break-glass
@@ -501,7 +502,8 @@ export class BreakGlassService {
   }
 
   private generateSessionId(): string {
-    return `bg_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    // ✅ Longueur bornée (compat colonnes varchar(36)) + aléa cryptographique.
+    return `bg_${Date.now()}_${randomBytes(6).toString('hex')}`;
   }
 
   /**

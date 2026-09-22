@@ -148,7 +148,10 @@ export class AuthController {
     this.logger.warn(
       `Login attempt from IP: ${ipHash}... for email: ${emailHash}...`,
     );
-    return this.auth.login(dto);
+    return this.auth.login(dto, {
+      ipAddress: ip || undefined,
+      deviceFingerprint: req.get('X-Device-Fingerprint') || undefined,
+    });
   }
 
   // ✅ CONNEXION UNIFIÉE - Détection automatique User/Staff
@@ -245,7 +248,10 @@ export class AuthController {
 
       // 2. Utiliser AuthService.login() pour les users (pas de staff legacy)
       try {
-        const tokens = await this.auth.login(dto);
+        const tokens = await this.auth.login(dto, {
+          ipAddress: ip || undefined,
+          deviceFingerprint: clientInfo.deviceFingerprint || undefined,
+        });
 
         // Si 2FA requis, retourner l'info
         if (tokens && 'twoFactorRequired' in tokens) {
@@ -599,6 +605,7 @@ export class AuthController {
   }
 
   // ✅ CONNEXION 2FA - Authentification à deux facteurs
+  @Throttle({ default: { limit: 10, ttl: 600000 } }) // ✅ SÉCURITÉ: 10 tentatives / 10 min (anti-brute-force TOTP)
   @Post('2fa/login')
   @ApiOperation({
     summary: 'Connexion avec 2FA',
@@ -620,8 +627,11 @@ export class AuthController {
     },
   })
   @ApiResponse({ status: 401, description: 'Code 2FA invalide' })
-  async login2fa(@Body() dto: Login2faDto) {
-    return this.auth.loginWith2fa(dto.userId, dto.code);
+  async login2fa(@Body() dto: Login2faDto, @Req() req: ExpressRequest) {
+    return this.auth.loginWith2fa(dto.userId, dto.code, {
+      ipAddress: req.ip,
+      deviceFingerprint: req.get('X-Device-Fingerprint') || undefined,
+    });
   }
 
   // ✅ MOT DE PASSE OUBLIÉ - Demande de réinitialisation

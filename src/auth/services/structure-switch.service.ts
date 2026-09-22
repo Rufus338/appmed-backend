@@ -6,6 +6,7 @@ import {
   HttpStatus,
   ForbiddenException,
 } from '@nestjs/common';
+import { randomBytes } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Identity } from '../entities/identity.entity';
@@ -531,7 +532,8 @@ export class StructureSwitchService {
    * 🔧 UTILITAIRES
    */
   private generateSwitchId(): string {
-    return `switch_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    // ✅ Longueur bornée (compat colonnes varchar(36)) + aléa cryptographique.
+    return `switch_${Date.now()}_${randomBytes(6).toString('hex')}`;
   }
 }
 

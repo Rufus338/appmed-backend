@@ -19,7 +19,12 @@ export const typeOrmConfig = (
       autoLoadEntities: true, // ✅ CRITIQUE: Charge auto EmailToken, User, etc.
       synchronize: false,
       ssl: {
-        rejectUnauthorized: false, // ✅ INDISPENSABLE pour Neon/Railway
+        // ✅ SÉCURITÉ: vérification TLS par défaut. Mettre
+        // DATABASE_SSL_REJECT_UNAUTHORIZED=false uniquement pour un certificat
+        // auto-signé maîtrisé.
+        rejectUnauthorized:
+          configService.get<string>('DATABASE_SSL_REJECT_UNAUTHORIZED') !==
+          'false',
       },
       // ✅ Fail-fast : 3 tentatives × 5s = 15s max au lieu de 150s
       retryAttempts: 3,

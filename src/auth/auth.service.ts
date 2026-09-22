@@ -28,9 +28,30 @@ import {
   NotificationPriority,
 } from '../notification/notification.entity';
 import { AuditAction, AuditResourceType } from '../audit/audit.entity';
+import { RedisCacheService } from '../cache/redis-cache.service';
+
+/**
+ * Contexte minimal de la requête, utilisé pour lier le challenge 2FA à son
+ * émetteur (sans modifier le contrat des endpoints).
+ */
+export interface MfaRequestContext {
+  ipAddress?: string;
+  deviceFingerprint?: string;
+}
+
+interface MfaChallenge {
+  ipHash?: string;
+  deviceHash?: string;
+  exp: number;
+  attempts: number;
+}
 
 @Injectable()
 export class AuthService {
+  private static readonly MFA_CHALLENGE_TTL_SECONDS = 600; // 10 minutes
+  private static readonly MFA_MAX_ATTEMPTS = 5;
+  private readonly mfaChallenges = new Map<number, MfaChallenge>();
+
   constructor(
     private readonly userService: UserService,
     private readonly hashService: HashService,
@@ -45,6 +66,8 @@ export class AuthService {
     @Optional()
     @Inject(forwardRef(() => AuditService))
     private readonly auditService?: AuditService, // Optionnel
+    @Optional()
+    private readonly redisCache?: RedisCacheService, // Optionnel (fallback mémoire si absent)
   ) {}
 
   async signup(dto: CreateUserDto) {
@@ -203,7 +226,7 @@ export class AuthService {
     return { accessToken, refreshToken };
   }
 
-  async login(dto: LoginDto) {
+  async login(dto: LoginDto, request?: MfaRequestContext) {
     const user = await this.validateUser(dto.email, dto.password);
 
     // ✅ Vérifier d'abord la suppression logique
@@ -255,16 +278,58 @@ export class AuthService {
     }
 
     if (user.isTwoFactorEnabled) {
+      // ✅ SÉCURITÉ: le mot de passe vient d'être validé → on crée un challenge
+      // 2FA éphémère (lié à l'émetteur). /auth/2fa/login n'accepte plus un
+      // simple userId : il faut un challenge actif issu d'un vrai login.
+      await this.createMfaChallenge(user.id, request);
       return { twoFactorRequired: true, userId: user.id };
     }
 
     return this.issueTokens(user);
   }
 
-  async loginWith2fa(userId: number, twoFactorCode: string) {
+  async loginWith2fa(
+    userId: number,
+    twoFactorCode: string,
+    request?: MfaRequestContext,
+  ) {
     this.logger.log(
       `Tentative de connexion 2FA pour l'utilisateur ID: ${userId}`,
     );
+
+    // ✅ SÉCURITÉ: exiger un challenge 2FA actif (créé uniquement après un
+    // login mot de passe réussi). Empêche le brute-force du code TOTP.
+    const challenge = await this.getMfaChallenge(userId);
+    if (!challenge) {
+      this.logger.warn(
+        `2FA refusé: aucun challenge actif pour l'utilisateur: ${userId}`,
+      );
+      throw new UnauthorizedException(
+        'Session 2FA invalide ou expirée. Veuillez vous reconnecter.',
+      );
+    }
+
+    // Liaison légère : si un device fingerprint est présent des deux côtés,
+    // il doit correspondre (aucune régression si le header est absent).
+    const providedDeviceHash = this.hashMfaValue(request?.deviceFingerprint);
+    if (
+      challenge.deviceHash &&
+      providedDeviceHash &&
+      challenge.deviceHash !== providedDeviceHash
+    ) {
+      await this.clearMfaChallenge(userId);
+      throw new UnauthorizedException(
+        'Session 2FA invalide ou expirée. Veuillez vous reconnecter.',
+      );
+    }
+
+    if (challenge.attempts >= AuthService.MFA_MAX_ATTEMPTS) {
+      await this.clearMfaChallenge(userId);
+      throw new UnauthorizedException(
+        'Trop de tentatives 2FA. Veuillez vous reconnecter.',
+      );
+    }
+
     const user = await this.userService.findUserById(userId);
 
     if (!user || !user.isActive || user.isDeleted) {
@@ -291,10 +356,17 @@ export class AuthService {
     );
 
     if (!isCodeValid) {
+      challenge.attempts += 1;
+      if (challenge.attempts >= AuthService.MFA_MAX_ATTEMPTS) {
+        await this.clearMfaChallenge(userId);
+      } else {
+        await this.saveMfaChallenge(userId, challenge);
+      }
       this.logger.warn(`Code 2FA invalide pour l'utilisateur: ${userId}`);
       throw new UnauthorizedException('Code 2FA invalide ou expiré.');
     }
 
+    await this.clearMfaChallenge(userId);
     this.logger.log(`Connexion 2FA réussie pour l'utilisateur: ${userId}`);
     return this.issueTokens(user);
   }
@@ -348,6 +420,118 @@ export class AuthService {
       revokedRefreshTokenJtis: user.revokedRefreshTokenJtis,
     });
     return { revoked: true };
+  }
+
+  /**
+   * ✅ SÉCURITÉ 2FA: gestion des challenges éphémères liés au login mot de passe.
+   * Stockage Redis si disponible (multi-instances), sinon fallback mémoire.
+   */
+  private mfaChallengeKey(userId: number): string {
+    return `mfa:challenge:${userId}`;
+  }
+
+  private hashMfaValue(value?: string): string | undefined {
+    if (!value) {
+      return undefined;
+    }
+    return crypto.createHash('sha256').update(value).digest('hex');
+  }
+
+  private async createMfaChallenge(
+    userId: number,
+    request?: MfaRequestContext,
+  ): Promise<void> {
+    const challenge: MfaChallenge = {
+      ipHash: this.hashMfaValue(request?.ipAddress),
+      deviceHash: this.hashMfaValue(request?.deviceFingerprint),
+      exp: Date.now() + AuthService.MFA_CHALLENGE_TTL_SECONDS * 1000,
+      attempts: 0,
+    };
+
+    this.mfaChallenges.set(userId, challenge);
+
+    if (this.redisCache) {
+      try {
+        await this.redisCache.set(this.mfaChallengeKey(userId), challenge, {
+          ttl: AuthService.MFA_CHALLENGE_TTL_SECONDS,
+          prefix: 'auth:',
+          serialize: true,
+        });
+      } catch (error) {
+        this.logger.warn(
+          `Challenge 2FA non persisté (Redis): ${
+            error instanceof Error ? error.message : 'erreur inconnue'
+          }`,
+        );
+      }
+    }
+  }
+
+  private async saveMfaChallenge(
+    userId: number,
+    challenge: MfaChallenge,
+  ): Promise<void> {
+    this.mfaChallenges.set(userId, challenge);
+    if (this.redisCache) {
+      try {
+        const ttlSeconds = Math.max(
+          1,
+          Math.ceil((challenge.exp - Date.now()) / 1000),
+        );
+        await this.redisCache.set(this.mfaChallengeKey(userId), challenge, {
+          ttl: ttlSeconds,
+          prefix: 'auth:',
+          serialize: true,
+        });
+      } catch {
+        // fallback mémoire conservé
+      }
+    }
+  }
+
+  private async getMfaChallenge(
+    userId: number,
+  ): Promise<MfaChallenge | null> {
+    if (this.redisCache) {
+      try {
+        const stored = await this.redisCache.get<MfaChallenge>(
+          this.mfaChallengeKey(userId),
+          { prefix: 'auth:', serialize: true },
+        );
+        if (stored) {
+          if (stored.exp <= Date.now()) {
+            await this.clearMfaChallenge(userId);
+            return null;
+          }
+          return stored;
+        }
+      } catch {
+        // Redis indisponible → fallback mémoire
+      }
+    }
+
+    const local = this.mfaChallenges.get(userId);
+    if (!local) {
+      return null;
+    }
+    if (local.exp <= Date.now()) {
+      this.mfaChallenges.delete(userId);
+      return null;
+    }
+    return local;
+  }
+
+  private async clearMfaChallenge(userId: number): Promise<void> {
+    this.mfaChallenges.delete(userId);
+    if (this.redisCache) {
+      try {
+        await this.redisCache.del(this.mfaChallengeKey(userId), {
+          prefix: 'auth:',
+        });
+      } catch {
+        // la suppression mémoire suffit en secours
+      }
+    }
   }
 
   /**

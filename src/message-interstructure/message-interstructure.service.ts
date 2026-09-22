@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   BadRequestException,
+  ForbiddenException,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
@@ -110,7 +111,10 @@ export class MessageInterStructureService {
 
     // ✅ Si c'est un AVIS, générer automatiquement le résumé médical
     if (dto.type === MessageType.AVIS) {
-      const medicalSummary = await this.generateMedicalSummary(dto.patientId);
+      const medicalSummary = await this.generateMedicalSummary(
+        dto.patientId,
+        senderUserId,
+      );
       message.sharedMedicalData = medicalSummary as any;
     }
 
@@ -206,6 +210,32 @@ export class MessageInterStructureService {
       ],
     });
     if (!message) throw new NotFoundException('Message introuvable');
+
+    // ✅ SÉCURITÉ: seul le destinataire (membership ciblé ou structure receveuse)
+    // peut faire évoluer le statut d'un message (anti cross-tenant).
+    const callerMembership = await this.membershipRepo.findOne({
+      where: { id: staffMembershipId },
+      select: ['id', 'structureId'],
+    });
+    if (!callerMembership) {
+      throw new ForbiddenException('Membership appelant introuvable');
+    }
+    if (
+      message.receiverStaffMembership &&
+      message.receiverStaffMembership.id !== staffMembershipId
+    ) {
+      throw new ForbiddenException(
+        'Seul le destinataire désigné peut répondre à ce message',
+      );
+    }
+    if (
+      message.receiverUser &&
+      callerMembership.structureId !== message.receiverUser.publicId
+    ) {
+      throw new ForbiddenException(
+        "Vous n'êtes pas le destinataire de ce message",
+      );
+    }
 
     message.status = dto.status;
 
@@ -331,10 +361,15 @@ export class MessageInterStructureService {
   }
 
   // ✅ GÉNÉRER LE RÉSUMÉ MÉDICAL (pour AVIS)
-  async generateMedicalSummary(patientId: number): Promise<MedicalSummaryDto> {
+  async generateMedicalSummary(
+    patientId: number,
+    ownerUserId?: number,
+  ): Promise<MedicalSummaryDto> {
     try {
       const patient = await this.patientRepo.findOne({
-        where: { id: patientId },
+        where: ownerUserId
+          ? { id: patientId, user: { id: ownerUserId } }
+          : { id: patientId },
         select: [
           'id',
           'dateOfBirth',

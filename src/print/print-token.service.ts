@@ -52,8 +52,17 @@ export class PrintTokenService {
   ) {}
 
   private get TTL_SECONDS(): number {
-    const sec = Number(process.env.PRINT_TOKEN_TTL_SECONDS || 120);
+    const sec = Number(process.env.PRINT_TOKEN_TTL_SECONDS || 60);
     return Math.max(30, Math.min(900, sec));
+  }
+
+  /**
+   * ✅ SÉCURITÉ: usage unique opt-in. Le rendu PDF charge la page une seule
+   * fois → activable sans effet de bord. Les endpoints de données passent
+   * explicitement `false` et conservent donc leur comportement actuel.
+   */
+  private get defaultSingleUse(): boolean {
+    return process.env.PRINT_TOKEN_SINGLE_USE === 'true';
   }
 
   /** Crée un jeton opaque lié à une structure + userId. */
@@ -136,9 +145,10 @@ export class PrintTokenService {
   /** Valide et lève une exception si le jeton est invalide. */
   async requireToken(
     token?: string,
-    singleUse = false,
+    singleUse?: boolean,
   ): Promise<{ structureId: string; userId: number }> {
-    const resolved = await this.consumeToken(token, singleUse);
+    const effectiveSingleUse = singleUse ?? this.defaultSingleUse;
+    const resolved = await this.consumeToken(token, effectiveSingleUse);
     if (!resolved) {
       throw new UnauthorizedException(
         'Jeton d\'impression invalide ou expiré',

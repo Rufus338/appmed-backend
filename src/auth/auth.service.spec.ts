@@ -19,6 +19,7 @@ describe('AuthService', () => {
   let notificationService: jest.Mocked<NotificationService>;
   let auditService: jest.Mocked<AuditService>;
   let configService: jest.Mocked<ConfigService>;
+  let twoFactorAuthService: jest.Mocked<TwoFactorAuthService>;
 
   const mockUser = {
     id: 1,
@@ -120,6 +121,9 @@ describe('AuthService', () => {
     ) as jest.Mocked<NotificationService>;
     auditService = module.get(AuditService) as jest.Mocked<AuditService>;
     configService = module.get(ConfigService) as jest.Mocked<ConfigService>;
+    twoFactorAuthService = module.get(
+      TwoFactorAuthService,
+    ) as jest.Mocked<TwoFactorAuthService>;
   });
 
   it('should be defined', () => {
@@ -333,6 +337,67 @@ describe('AuthService', () => {
         email,
       );
       expect(emailService.sendPasswordResetEmail).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('2FA challenge (sécurité)', () => {
+    const twoFaUser = {
+      ...mockUser,
+      id: 1,
+      isTwoFactorEnabled: true,
+      twoFactorSecret: 'TOTP-SECRET',
+    };
+
+    it('refuse /2fa/login sans challenge actif (anti-brute-force)', async () => {
+      await expect(
+        service.loginWith2fa(999, '123456'),
+      ).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('autorise après un login mot de passe lorsque le 2FA est activé', async () => {
+      const twoFactorService = twoFactorAuthService;
+      twoFactorService.verifyCode.mockReturnValue(true);
+      userService.findByEmail.mockResolvedValue(twoFaUser as any);
+      userService.findUserById.mockResolvedValue(twoFaUser as any);
+      userService.updateRefreshTokens.mockResolvedValue(undefined);
+      hashService.compare.mockResolvedValue(true);
+
+      const step1 = await service.login({
+        email: 'test@example.com',
+        password: 'password123',
+      });
+
+      expect(step1).toEqual({ twoFactorRequired: true, userId: 1 });
+
+      const result = await service.loginWith2fa(1, '123456');
+      expect(result).toHaveProperty('accessToken');
+      expect(result).toHaveProperty('refreshToken');
+    });
+
+    it('invalide le challenge après trop de codes 2FA invalides', async () => {
+      const twoFactorService = twoFactorAuthService;
+      twoFactorService.verifyCode.mockReturnValue(false);
+      userService.findByEmail.mockResolvedValue(twoFaUser as any);
+      userService.findUserById.mockResolvedValue(twoFaUser as any);
+      userService.updateRefreshTokens.mockResolvedValue(undefined);
+      hashService.compare.mockResolvedValue(true);
+
+      await service.login({
+        email: 'test@example.com',
+        password: 'password123',
+      });
+
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        await expect(service.loginWith2fa(1, '000000')).rejects.toThrow(
+          UnauthorizedException,
+        );
+      }
+
+      // Le challenge est détruit : même un code correct ne passe plus.
+      twoFactorService.verifyCode.mockReturnValue(true);
+      await expect(service.loginWith2fa(1, '123456')).rejects.toThrow(
+        UnauthorizedException,
+      );
     });
   });
 });

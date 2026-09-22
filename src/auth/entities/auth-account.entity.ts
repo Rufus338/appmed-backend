@@ -11,6 +11,7 @@ import {
   BeforeUpdate,
 } from 'typeorm';
 import { Identity } from './identity.entity';
+import { EncryptionTransformer } from '../../security/encryption/encryption.service';
 import { IsEmail, IsOptional, IsBoolean, IsDateString, IsNumber, Min, Max, Matches } from 'class-validator';
 
 /**
@@ -105,10 +106,11 @@ export class AuthAccount {
 
   // ✅ MFA SETTINGS
   @Column({ 
-    type: 'varchar', 
-    length: 255, 
+    type: 'text', 
     nullable: true,
-    name: 'mfa_secret'
+    name: 'mfa_secret',
+    // ✅ SÉCURITÉ: chiffrement au repos avec lecture duale.
+    transformer: new EncryptionTransformer(),
   })
   mfaSecret?: string;
 

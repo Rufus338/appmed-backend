@@ -390,8 +390,14 @@ export class StaffController {
     @Param('id') id: string,
     @Body() body: { reason?: string },
     @GetIdentity() identity: Identity,
+    @GetMembership() membership: StaffMembership,
   ) {
-    return this.roleChangeWorkflow.cancel(id, identity.id, body?.reason);
+    return this.roleChangeWorkflow.cancel(
+      id,
+      identity.id,
+      body?.reason,
+      membership.structureId,
+    );
   }
 
   @Post('role-change/:id/force')
@@ -424,8 +430,14 @@ export class StaffController {
   @Get(':membershipId/capabilities')
   @RequiredRoles(...ADMIN_ONLY_ROLES)
   @ApiOperation({ summary: "Lister les habilitations actives d'un membre" })
-  async listCapabilities(@Param('membershipId') membershipId: string) {
-    return this.capabilityService.getActiveGrants(membershipId);
+  async listCapabilities(
+    @Param('membershipId') membershipId: string,
+    @GetMembership() membership: StaffMembership,
+  ) {
+    return this.capabilityService.getActiveGrants(
+      membershipId,
+      membership.structureId,
+    );
   }
 
   @Post(':membershipId/capabilities')
@@ -477,8 +489,14 @@ export class StaffController {
     @Param('id') id: string,
     @Body() body: { reason?: string },
     @GetIdentity() identity: Identity,
+    @GetMembership() membership: StaffMembership,
   ) {
-    return this.capabilityService.revoke(id, identity.id, body?.reason);
+    return this.capabilityService.revoke(
+      id,
+      identity.id,
+      body?.reason,
+      membership.structureId,
+    );
   }
 
   private toActor(
@@ -573,7 +591,11 @@ export class StaffController {
     @Param('invitationId') invitationId: string,
     @GetMembership() membership: StaffMembership,
   ) {
-    return this.staffService.resendInvitation(invitationId, membership.id);
+    return this.staffService.resendInvitation(
+      invitationId,
+      membership.id,
+      membership.structureId,
+    );
   }
 
   // ❌ SUPPRIMÉ - Login staff direct non conforme SIH
@@ -855,7 +877,11 @@ export class StaffController {
   ) {
     // Vérifier que l'administrateur ne se modifie pas lui-même (intégrité)
     // Les modifications doivent se faire par la structure administrative
-    return this.staffService.updateMembership(membershipId, dto);
+    return this.staffService.updateMembership(
+      membershipId,
+      dto,
+      membership.structureId,
+    );
   }
 
   /**

@@ -108,7 +108,10 @@ export class HealthController {
    */
   @Get('database')
   @HealthCheck()
-  @ApiOperation({ summary: 'Health check de la base de données' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Health check de la base de données (admin)' })
   checkDatabase() {
     return this.health.check([
       () => this.typeOrm.pingCheck('database'),
@@ -122,7 +125,10 @@ export class HealthController {
    */
   @Get('redis')
   @HealthCheck()
-  @ApiOperation({ summary: 'Health check de Redis' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Health check de Redis (admin)' })
   checkRedis() {
     return this.health.check([
       () => this.redis.checkRedisConnection('redis'),
@@ -136,7 +142,10 @@ export class HealthController {
    */
   @Get('system')
   @HealthCheck()
-  @ApiOperation({ summary: 'Health check du système' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Health check du système (admin)' })
   checkSystem() {
     return this.health.check([
       () => this.disk.checkDiskUsage('disk-usage'),

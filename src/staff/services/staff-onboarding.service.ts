@@ -155,7 +155,12 @@ export class StaffOnboardingService {
     await this.rateLimiter.checkAndIncrement('direct-create', actor.identityId);
     this.assertCanAssignRole(actor.roles, [dto.role]);
 
-    const structureId = dto.structureId ?? actor.membership.structureId;
+    // ✅ SÉCURITÉ: un acteur non-SUPER_ADMIN ne peut créer que dans SA structure,
+    // même si le client fournit un autre `structureId` (anti cross-tenant).
+    const structureId =
+      actor.roles.includes(StaffRole.SUPER_ADMIN) && dto.structureId
+        ? dto.structureId
+        : actor.membership.structureId;
     const defaultCountry = await this.getStructureCountry(structureId);
 
     const email = this.resolver.normalizeEmail(dto.email);
@@ -366,7 +371,12 @@ export class StaffOnboardingService {
       );
     }
 
-    const structureId = dto.structureId ?? actor.membership.structureId;
+    // ✅ SÉCURITÉ: un acteur non-SUPER_ADMIN ne peut rattacher que dans SA structure,
+    // même si le client fournit un autre `structureId` (anti cross-tenant).
+    const structureId =
+      actor.roles.includes(StaffRole.SUPER_ADMIN) && dto.structureId
+        ? dto.structureId
+        : actor.membership.structureId;
     const defaultCountry = await this.getStructureCountry(structureId);
 
     const identity = await this.resolveIdentityForAttach(dto, defaultCountry);

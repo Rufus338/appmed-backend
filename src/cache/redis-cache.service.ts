@@ -87,7 +87,10 @@ export class RedisCacheService implements OnModuleDestroy {
 
       // Fallback TLS hérité (mocks / config partielle sans `tls` explicite).
       if (!hostConfig.tls && (redisPort === 6380 || redisHost?.includes('upstash.io'))) {
-        hostConfig.tls = { rejectUnauthorized: false };
+        hostConfig.tls = {
+          rejectUnauthorized:
+            process.env.REDIS_TLS_REJECT_UNAUTHORIZED !== 'false',
+        };
       }
 
       this.redis = new Redis(hostConfig);

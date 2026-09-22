@@ -1,5 +1,6 @@
 import { Module, forwardRef } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuditModule } from '../audit/audit.module';
 import { RedisCacheModule } from '../cache/redis-cache.module';
@@ -43,6 +44,18 @@ import { ClinicalContextWebSocketGateway } from './gateways/clinical-context-web
   imports: [
     ConfigModule,
     RedisCacheModule,
+    JwtModule.registerAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => ({
+        secret:
+          configService.get('JWT_SECRET') ??
+          (() => {
+            throw new Error('JWT_SECRET is required');
+          })(),
+        signOptions: { expiresIn: '1h' },
+      }),
+    }),
     TypeOrmModule.forFeature([
       PatientClinicalFact,
       ClinicalObservation,

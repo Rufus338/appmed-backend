@@ -28,6 +28,12 @@ export interface StoredInvitation {
   identityId?: string;
   phoneE164?: string;
   channel?: 'EMAIL' | 'SMS' | 'CODE' | 'NONE';
+  /**
+   * ✅ SÉCURITÉ: provenance de l'invitation. Une invitation 'RESUME' est émise
+   * par un endpoint public (sans preuve de possession de l'email) et ne doit
+   * donc jamais permettre la création d'un compte.
+   */
+  origin?: 'ADMIN' | 'RESUME' | 'ATTACH' | 'SELF';
 }
 
 /**
@@ -96,7 +102,7 @@ export class RedisInvitationStore {
       );
 
       this.logger.log(
-        `✅ Invitation créée et stockée: ${id} | Token: ${invitation.token.substring(0, 16)}... | TTL: ${this.EXPIRATION_SECONDS}s`,
+        `✅ Invitation créée et stockée: ${id} | TTL: ${this.EXPIRATION_SECONDS}s`,
       );
       return id;
     } catch (error) {
@@ -129,23 +135,19 @@ export class RedisInvitationStore {
     try {
       const tokenKey = `${this.TOKEN_INDEX}${token}`;
 
-      // ✅ DEBUG: Log token lookup attempt
-      this.logger.debug(
-        `🔍 Searching for token: ${token.substring(0, 16)}... with key: ${tokenKey}`,
-      );
+      // ✅ SÉCURITÉ: ne jamais journaliser le token (secret d'invitation).
+      this.logger.debug(`🔍 Searching invitation by token index`);
 
       const id = await this.cacheManager.get<string>(tokenKey);
 
       if (!id) {
         this.logger.warn(
-          `⚠️  TOKEN INDEX NOT FOUND - Token: ${token.substring(0, 16)}... | Key: ${tokenKey}`,
+          `⚠️  TOKEN INDEX NOT FOUND - invitation introuvable ou expirée`,
         );
         return null;
       }
 
-      this.logger.debug(
-        `✅ Found invitation ID: ${id} for token: ${token.substring(0, 16)}...`,
-      );
+      this.logger.debug(`✅ Found invitation ID: ${id}`);
 
       const invitation = await this.getById(id);
 

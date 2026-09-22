@@ -932,7 +932,9 @@ export class AuthSecureService {
 
     // Générer token reset sécurisé
     const resetToken = this.generateSecureToken();
-    authAccount.resetToken = resetToken;
+    // ✅ SÉCURITÉ: seul le HASH est stocké au repos. Le token en clair n'est
+    // envoyé que par email (jamais persisté).
+    authAccount.resetToken = this.hashToken(resetToken);
     authAccount.resetTokenExpires = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24h
 
     await this.authAccountRepository.save(authAccount);
@@ -1011,11 +1013,20 @@ export class AuthSecureService {
     resetToken: string,
     newPassword: string,
   ): Promise<{ message: string }> {
+    const hashedResetToken = this.hashToken(resetToken);
     const authAccount = await this.authAccountRepository.findOne({
-      where: {
-        resetToken,
-        resetTokenExpires: MoreThan(new Date()),
-      },
+      // ✅ SÉCURITÉ: on cherche le hash, avec compatibilité pour les anciens
+      // tokens encore stockés en clair (migration transparente au reset).
+      where: [
+        {
+          resetToken: hashedResetToken,
+          resetTokenExpires: MoreThan(new Date()),
+        },
+        {
+          resetToken,
+          resetTokenExpires: MoreThan(new Date()),
+        },
+      ],
       relations: ['identity', 'identity.memberships'],
     });
 

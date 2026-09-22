@@ -321,6 +321,22 @@ export class InvitationService {
       throw new BadRequestException('Cette invitation a expiré');
     }
 
+    // ✅ SÉCURITÉ: une invitation émise par l'endpoint public `resume-invitation`
+    // (sans preuve de possession de l'email) ne peut JAMAIS servir à créer un
+    // compte ou activer un membership. Le flux légitime passe d'abord par le
+    // lien email (verify-and-consent) qui renseigne `acceptedAt`.
+    if (
+      (invitation as any).origin === 'RESUME' &&
+      !invitation.acceptedAt
+    ) {
+      this.logger.warn(
+        `Tentative d'acceptation d'une invitation RESUME non vérifiée: ${invitation.id}`,
+      );
+      throw new ForbiddenException(
+        "Veuillez d'abord vérifier votre adresse email (lien reçu) avant de définir un mot de passe.",
+      );
+    }
+
     try {
       // 2. Vérifier si identity existe
       let identity = await this.findIdentityByEmail(invitation.email);
@@ -656,6 +672,7 @@ export class InvitationService {
   async resendInvitation(
     invitationId: string,
     adminMembershipId: string,
+    structureId?: string,
   ): Promise<{
     message: string;
     token: string;
@@ -667,6 +684,16 @@ export class InvitationService {
       const stored = await this.redisStore.getById(invitationId);
       if (!stored) {
         throw new NotFoundException('Invitation non trouvée');
+      }
+
+      // ✅ SÉCURITÉ: un admin ne peut renvoyer que les invitations de SA structure.
+      if (structureId && stored.structureId !== structureId) {
+        this.logger.warn(
+          `Tentative de renvoi cross-tenant: membership ${adminMembershipId} → invitation ${invitationId}`,
+        );
+        throw new ForbiddenException(
+          'Vous ne pouvez renvoyer que les invitations de votre propre structure',
+        );
       }
 
       const invitation = this.mapStoredToStaffInvitation(stored);
@@ -702,7 +729,7 @@ export class InvitationService {
       });
 
       this.logger.log(
-        `✅ Invitation renvoyée: ${invitationId} à ${invitation.email} | Nouveau token: ${newToken.substring(0, 16)}... | Renvois: ${(stored.resendCount || 0) + 1}`,
+        `✅ Invitation renvoyée: ${invitationId} à ${invitation.email} | Renvois: ${(stored.resendCount || 0) + 1}`,
       );
 
       return {
@@ -766,6 +793,7 @@ export class InvitationService {
         invitedBy: 'system',
         token,
         expiresAt: expiresAt.getTime(),
+        origin: 'RESUME',
       });
 
       let status = 'incomplete_identity';

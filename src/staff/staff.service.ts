@@ -1874,7 +1874,11 @@ export class StaffService {
    * @param dto UpdateMembershipDto (positionTitle, matricule, departmentId, status, startDate, endDate)
    * @returns StaffMembership + Identity
    */
-  async updateMembership(membershipId: string, dto: UpdateMembershipDto) {
+  async updateMembership(
+    membershipId: string,
+    dto: UpdateMembershipDto,
+    structureId?: string,
+  ) {
     // Charger le membership avec l'identity associée
     // ⚠️ IMPORTANT: ne pas charger/modifier `roles` ici,
     // sinon TypeORM peut tenter de détacher des rôles existants et mettre membership_id à NULL
@@ -1884,6 +1888,13 @@ export class StaffService {
     });
     if (!membership) {
       throw new NotFoundException('Membership non trouvé');
+    }
+
+    // ✅ SÉCURITÉ: un admin ne peut modifier que les membres de SA structure.
+    if (structureId && membership.structureId !== structureId) {
+      throw new ForbiddenException(
+        'Vous ne pouvez modifier que les membres de votre propre structure',
+      );
     }
 
     // Sauvegarder les anciennes valeurs pour l'audit
@@ -2389,6 +2400,19 @@ export class StaffService {
 
       const identity = membership.identity;
 
+      // ✅ SÉCURITÉ: ne jamais pouvoir (re)vérifier une identité déjà vérifiée,
+      // ni modifier l'identité d'un membre déjà actif via cet endpoint public.
+      if (identity.verified) {
+        throw new ConflictException(
+          'Cette identité est déjà vérifiée. Utilisez la mise à jour de profil.',
+        );
+      }
+      if (membership.status === MembershipStatus.ACTIVE) {
+        throw new ConflictException(
+          "Ce membre est déjà actif. Utilisez la mise à jour de profil.",
+        );
+      }
+
       // 2. Valider consentement RGPD
       if (!dto.acceptDataProcessing) {
         throw new BadRequestException(
@@ -2458,6 +2482,7 @@ export class StaffService {
   async resendInvitation(
     invitationId: string,
     adminMembershipId: string,
+    structureId?: string,
   ): Promise<{
     message: string;
     expiresAt: Date;
@@ -2472,6 +2497,7 @@ export class StaffService {
       return this.invitationService.resendInvitation(
         invitationId,
         adminMembershipId,
+        structureId,
       );
     } catch (error) {
       this.logger.error(

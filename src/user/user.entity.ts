@@ -8,6 +8,7 @@ import {
   BeforeInsert,
 } from 'typeorm';
 import { randomUUID } from 'crypto';
+import { EncryptionTransformer } from '../security/encryption/encryption.service';
 import { PasswordHistory } from './password-history.entity';
 import { Patient } from '../patient/patient.entity';
 import { ActeChirurgical } from '../acte-chirurgical/acte-chirurgical.entity';
@@ -171,7 +172,13 @@ export class User {
   @Column({ name: 'token_rotated_at', type: 'timestamp', nullable: true })
   tokenRotatedAt?: Date; // ✅ CRITIQUE #2: Date de rotation des tokens
 
-  @Column({ type: 'varchar', nullable: true })
+  @Column({
+    type: 'varchar',
+    nullable: true,
+    // ✅ SÉCURITÉ: chiffrement au repos avec lecture duale (les valeurs en clair
+    // existantes restent lisibles et sont migrées au prochain écrit).
+    transformer: new EncryptionTransformer(),
+  })
   twoFactorSecret?: string;
 
   @Column({ type: 'boolean', default: false })

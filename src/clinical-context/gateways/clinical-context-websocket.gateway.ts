@@ -10,8 +10,13 @@ import {
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { Logger, Injectable } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
 import { CacheInvalidationEventDto } from '../dtos/error-response.dto';
 import { RedisCacheService } from '../../cache/redis-cache.service';
+import { User } from '../../user/user.entity';
 
 /**
  * Clinical Context WebSocket Gateway
@@ -38,6 +43,13 @@ import { RedisCacheService } from '../../cache/redis-cache.service';
         .map((s) => s.trim()),
       'http://tauri.localhost', // ✅ Tauri desktop (WebView2)
       'https://tauri.localhost',
+      // ✅ Applications natives (Tauri / Capacitor Android & iOS)
+      'http://localhost',
+      'https://localhost',
+      'http://127.0.0.1',
+      'https://127.0.0.1',
+      'capacitor://localhost',
+      'ionic://localhost',
     ],
     credentials: true,
   },
@@ -61,7 +73,13 @@ export class ClinicalContextWebSocketGateway
     { patientId: string; tenantId: string; userId: string }
   >();
 
-  constructor(private readonly cacheService: RedisCacheService) {}
+  constructor(
+    private readonly cacheService: RedisCacheService,
+    private readonly jwtService: JwtService,
+    private readonly configService: ConfigService,
+    @InjectRepository(User)
+    private readonly userRepository: Repository<User>,
+  ) {}
 
   /**
    * Initialize WebSocket gateway
@@ -72,10 +90,45 @@ export class ClinicalContextWebSocketGateway
 
   /**
    * Handle client connection
+   *
+   * ✅ SÉCURITÉ: le JWT est vérifié dès la connexion (comme les autres
+   * gateways). Une connexion sans token valide est conservée mais ne peut
+   * ni rejoindre de room ni recevoir de données cliniques.
    */
-  handleConnection(client: Socket) {
+  async handleConnection(client: Socket) {
     this.logger.log(`Client connected: ${client.id}`);
-    client.emit('connected', { message: 'Connected to Clinical Context updates' });
+    try {
+      const bearer = client.handshake.headers?.authorization;
+      const token =
+        (client.handshake.auth?.token as string | undefined) ||
+        (typeof bearer === 'string' && bearer.startsWith('Bearer ')
+          ? bearer.slice(7)
+          : undefined);
+
+      if (!token) {
+        this.logger.warn(`Client ${client.id} sans token - non authentifié`);
+      } else {
+        const jwtSecret = this.configService.get<string>('JWT_SECRET');
+        if (!jwtSecret) {
+          this.logger.error(
+            'JWT_SECRET non défini - WebSocket clinique non authentifiable',
+          );
+        } else {
+          const payload = await this.jwtService.verifyAsync(token, {
+            secret: jwtSecret,
+          });
+          client.data.user = payload;
+        }
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Auth WS clinique échouée pour ${client.id}: ${error instanceof Error ? error.message : 'inconnue'}`,
+      );
+    }
+
+    client.emit('connected', {
+      message: 'Connected to Clinical Context updates',
+    });
   }
 
   /**
@@ -93,26 +146,52 @@ export class ClinicalContextWebSocketGateway
    * @param client - Connected socket
    */
   @SubscribeMessage('subscribe_clinical_context')
-  handleSubscribe(
+  async handleSubscribe(
     @MessageBody() data: { patientId: string; tenantId: string; userId: string },
     @ConnectedSocket() client: Socket,
   ) {
     try {
-      const { patientId, tenantId, userId } = data;
-
-      if (!patientId || !tenantId || !userId) {
-        client.emit('error', { message: 'Missing required fields: patientId, tenantId, userId' });
+      const authUser = (client.data as any)?.user;
+      if (!authUser) {
+        client.emit('error', { message: 'Non authentifié' });
         return;
       }
 
-      // Store subscription
-      this.clientSubscriptions.set(client.id, { patientId, tenantId, userId });
+      const patientId = data?.patientId ? String(data.patientId) : '';
+      if (!patientId) {
+        client.emit('error', { message: 'Missing required field: patientId' });
+        return;
+      }
 
-      // Join room for broadcasts
-      const roomId = `clinical-context-${tenantId}-${patientId}`;
+      // ✅ SÉCURITÉ: le tenantId est validé contre les structures autorisées
+      // du token (jamais fait confiance au client pour le cloisonnement).
+      const authorizedTenantIds =
+        await this.resolveAuthorizedTenantIds(authUser);
+      const requestedTenantId = String(data?.tenantId ?? '');
+      if (
+        !requestedTenantId ||
+        !authorizedTenantIds.has(requestedTenantId)
+      ) {
+        this.logger.warn(
+          `Client ${client.id} abonnement refusé au tenant ${requestedTenantId}`,
+        );
+        client.emit('error', { message: 'Accès refusé à cette structure' });
+        return;
+      }
+
+      const userId = String(authUser.sub ?? '');
+      this.clientSubscriptions.set(client.id, {
+        patientId,
+        tenantId: requestedTenantId,
+        userId,
+      });
+
+      const roomId = `clinical-context-${requestedTenantId}-${patientId}`;
       client.join(roomId);
 
-      this.logger.log(`Client ${client.id} subscribed to clinical context: ${roomId}`);
+      this.logger.log(
+        `Client ${client.id} subscribed to clinical context: ${roomId}`,
+      );
 
       client.emit('subscribed', {
         roomId,
@@ -123,6 +202,34 @@ export class ClinicalContextWebSocketGateway
       this.logger.error(`Subscription error: ${errorMessage}`);
       client.emit('error', { message: 'Failed to subscribe' });
     }
+  }
+
+  /**
+   * ✅ SÉCURITÉ: calcule les identifiants de structure autorisés pour un token
+   * (id numérique du propriétaire + publicId), sans jamais se fier au client.
+   */
+  private async resolveAuthorizedTenantIds(
+    authUser: any,
+  ): Promise<Set<string>> {
+    const ids = new Set<string>();
+    if (authUser?.sub !== undefined && authUser?.sub !== null) {
+      ids.add(String(authUser.sub));
+    }
+    if (authUser?.structureId) {
+      ids.add(String(authUser.structureId));
+      try {
+        const structure = await this.userRepository.findOne({
+          where: { publicId: String(authUser.structureId) },
+          select: ['id'],
+        });
+        if (structure?.id !== undefined && structure?.id !== null) {
+          ids.add(String(structure.id));
+        }
+      } catch {
+        // structure non résolue → publicId reste seul autorisé
+      }
+    }
+    return ids;
   }
 
   /**

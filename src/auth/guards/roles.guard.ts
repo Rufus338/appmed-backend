@@ -26,8 +26,13 @@ export class RolesGuard implements CanActivate {
     const hasRequiredRole = requiredRoles.some((role) => {
       if (user.role === role) return true;
 
-      // Hiérarchie des rôles staff
-      if (user.role === StaffRole.ADMIN_LOCAL) return true;
+      // Hiérarchie des rôles staff.
+      // ✅ SÉCURITÉ: ADMIN_LOCAL ne doit jamais satisfaire un rôle SUPER_ADMIN.
+      if (
+        user.role === StaffRole.ADMIN_LOCAL &&
+        role !== StaffRole.ADMIN_GLOBAL
+      )
+        return true;
       if (
         user.role === StaffRole.MEDECIN &&
         this.isStaffRole(role) &&
@@ -41,8 +46,9 @@ export class RolesGuard implements CanActivate {
       )
         return true;
 
-      // Support des rôles utilisateur
-      if (user.role === UserRole.ADMIN) return true;
+      // Support des rôles utilisateur (jamais un admin global staff).
+      if (user.role === UserRole.ADMIN && role !== StaffRole.ADMIN_GLOBAL)
+        return true;
 
       return false;
     });
