@@ -26,6 +26,7 @@ import { Inventaire } from './inventaire.entity';
 import { LigneInventaire } from './ligne-inventaire.entity';
 import { LotMedicament, StatutLot } from './lot-medicament.entity';
 import { Ordonnance } from '../ordonnance/ordonnance.entity';
+import { Patient } from '../patient/patient.entity';
 import { Facture } from '../facturation/facture.entity';
 import { Paiement } from '../facturation/paiement.entity';
 import { LigneFacture } from '../facturation/ligne-facture.entity';
@@ -151,6 +152,7 @@ describe('PharmacieService', () => {
         { provide: getRepositoryToken(Inventaire), useValue: {} },
         { provide: getRepositoryToken(LigneInventaire), useValue: {} },
         { provide: getRepositoryToken(Ordonnance), useValue: { findOne: jest.fn(), createQueryBuilder: jest.fn().mockReturnValue({ where: jest.fn().mockReturnThis(), getOne: jest.fn() }) } },
+        { provide: getRepositoryToken(Patient), useValue: { create: jest.fn().mockImplementation((dto) => dto), save: jest.fn().mockImplementation((e) => Promise.resolve({ ...e, id: 999 })), findOne: jest.fn(), find: jest.fn().mockResolvedValue([]) } },
         { provide: getRepositoryToken(Facture), useValue: { findOne: jest.fn(), count: jest.fn().mockResolvedValue(0), createQueryBuilder: jest.fn().mockReturnValue({ where: jest.fn().mockReturnThis(), getMany: jest.fn().mockResolvedValue([]) }) } },
         { provide: getRepositoryToken(Paiement), useValue: { find: jest.fn().mockResolvedValue([]) } },
         { provide: getRepositoryToken(LigneFacture), useValue: { createQueryBuilder: jest.fn().mockReturnValue({ where: jest.fn().mockReturnThis(), getMany: jest.fn().mockResolvedValue([]) }) } },

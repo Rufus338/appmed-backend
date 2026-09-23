@@ -116,6 +116,7 @@ export class FacturationController {
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'cursor', required: false, type: String })
   @ApiQuery({ name: 'patientId', required: false, type: Number })
+  @ApiQuery({ name: 'nomClient', required: false, type: String })
   @ApiQuery({ name: 'statut', required: false, enum: StatutFacture })
   @ApiQuery({
     name: 'onlyUnpaid',
@@ -129,6 +130,7 @@ export class FacturationController {
     @Query('limit') limit: string = '10',
     @Query('cursor') cursor?: string,
     @Query('patientId') patientId?: string,
+    @Query('nomClient') nomClient?: string,
     @Query('statut') statut?: StatutFacture,
     @Query('onlyUnpaid') onlyUnpaid?: string,
     @GetMembership() membership?: StaffMembership,
@@ -146,6 +148,7 @@ export class FacturationController {
       statut,
       cursor,
       onlyUnpaid === 'true' || onlyUnpaid === '1',
+      nomClient,
     );
   }
 

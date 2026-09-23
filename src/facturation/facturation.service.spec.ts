@@ -446,6 +446,36 @@ describe('FacturationService', () => {
       );
     });
 
+    it("utilise le membership prescripteur quand l'appel ne fournit pas de membership (jamais '')", async () => {
+      const qb2 = mockQb({
+        getOne: jest.fn().mockResolvedValue({
+          ...dispensationMock,
+          prescripteurMembershipId: 'presc-123',
+          dispensateurMembershipId: null,
+        }),
+      });
+      dispensationRepo.createQueryBuilder = jest.fn().mockReturnValue(qb2);
+
+      await service.genererFactureDispensation(100, 1, '');
+
+      const factureCreate = fakeManager.create.mock.calls.find(
+        (c: any[]) => (c[1] as any)?.dispensationId === 100,
+      );
+      expect(factureCreate).toBeDefined();
+      expect(factureCreate![1].creeParMembershipId).toBe('presc-123');
+      expect(factureCreate![1].creeParMembershipId).not.toBe('');
+    });
+
+    it("ne persiste jamais une chaîne vide pour creeParMembershipId (colonne uuid)", async () => {
+      await service.genererFactureDispensation(100, 1, '');
+
+      const factureCreate = fakeManager.create.mock.calls.find(
+        (c: any[]) => (c[1] as any)?.dispensationId === 100,
+      );
+      expect(factureCreate).toBeDefined();
+      expect(factureCreate![1].creeParMembershipId).toBeUndefined();
+    });
+
     it('calcule les montants depuis le tarif du catalogue (prixVente)', async () => {
       await service.genererFactureDispensation(100, 1, 'mem-1');
       // fakeManager.insert est appelé avec la ligne facturée

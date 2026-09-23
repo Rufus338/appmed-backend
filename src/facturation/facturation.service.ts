@@ -264,9 +264,10 @@ export class FacturationService {
     statut?: StatutFacture,
     cursor?: string,
     onlyUnpaid = false,
+    nomClient?: string,
   ) {
     // ✅ Cache key basé sur les paramètres
-    const filters = `${patientId || ''}:${statut || ''}:${onlyUnpaid ? 'unpaid' : 'all'}`;
+    const filters = `${patientId || ''}:${statut || ''}:${onlyUnpaid ? 'unpaid' : 'all'}:${nomClient || ''}`;
     const cacheVersion = await this.getFacturationCacheVersion(userId);
     const cacheKey = `${this.cacheKeys.factures(userId, filters)}:v${cacheVersion}:${page || 'cursor'}:${limit}:${cursor || 'first'}`;
 
@@ -285,6 +286,13 @@ export class FacturationService {
 
     if (patientId) {
       query.andWhere('facture.patientId = :patientId', { patientId });
+    }
+
+    // ✅ Factures d'un client externe (sans dossier patient) : filtrées par nom.
+    if (nomClient) {
+      query
+        .andWhere('facture.nomClient = :nomClient', { nomClient })
+        .andWhere('facture.patientId IS NULL');
     }
 
     if (statut) {
@@ -354,30 +362,28 @@ export class FacturationService {
     page = 1,
     limit = 20,
   ) {
-    const applyFilters = (qb: any) => {
-      qb.where('f.userId = :userId', { userId })
+    const trimmedSearch = search?.trim();
+
+    // ════════════════════════════════════════════════
+    // 1) Patients avec dossier (patientId renseigné)
+    // ════════════════════════════════════════════════
+    const patientQb = () => {
+      const qb = this.factureRepo
+        .createQueryBuilder('f')
+        .innerJoin('f.patient', 'p')
+        .where('f.userId = :userId', { userId })
         .andWhere('f.statut <> :annulee', { annulee: StatutFacture.ANNULEE })
         .andWhere('f.patientId IS NOT NULL');
-      if (search && search.trim()) {
+      if (trimmedSearch) {
         qb.andWhere(
           '(p.firstName ILIKE :search OR p.lastName ILIKE :search OR p.phone ILIKE :search)',
-          { search: `%${search.trim()}%` },
+          { search: `%${trimmedSearch}%` },
         );
       }
       return qb;
     };
 
-    const totalRow = await applyFilters(
-      this.factureRepo.createQueryBuilder('f').innerJoin('f.patient', 'p'),
-    )
-      .select('COUNT(DISTINCT f.patientId)', 'total')
-      .getRawOne();
-    const total = Number(totalRow?.total || 0);
-
-    const skip = (Math.max(1, page) - 1) * limit;
-    const rows = await applyFilters(
-      this.factureRepo.createQueryBuilder('f').innerJoin('f.patient', 'p'),
-    )
+    const patientRows = await patientQb()
       .select('f.patientId', 'patientId')
       .addSelect('p.firstName', 'firstName')
       .addSelect('p.lastName', 'lastName')
@@ -393,15 +399,46 @@ export class FacturationService {
       .addGroupBy('p.firstName')
       .addGroupBy('p.lastName')
       .addGroupBy('p.phone')
-      .orderBy('p.lastName', 'ASC')
-      .addOrderBy('p.firstName', 'ASC')
-      .offset(skip)
-      .limit(limit)
       .getRawMany();
 
-    return {
-      items: rows.map((r: any) => ({
+    // ════════════════════════════════════════════════
+    // 2) Clients externes : factures sans dossier patient (nomClient).
+    //    Permet de rendre visibles les factures déjà générées avant la
+    //    création automatique de la fiche patient.
+    // ════════════════════════════════════════════════
+    const externeQb = () => {
+      const qb = this.factureRepo
+        .createQueryBuilder('f')
+        .where('f.userId = :userId', { userId })
+        .andWhere('f.statut <> :annulee', { annulee: StatutFacture.ANNULEE })
+        .andWhere('f.patientId IS NULL')
+        .andWhere('f.nomClient IS NOT NULL')
+        .andWhere("f.nomClient <> ''");
+      if (trimmedSearch) {
+        qb.andWhere('f.nomClient ILIKE :search', {
+          search: `%${trimmedSearch}%`,
+        });
+      }
+      return qb;
+    };
+
+    const externeRows = await externeQb()
+      .select('f.nomClient', 'nomClient')
+      .addSelect('COUNT(f.id)', 'nbFactures')
+      .addSelect(
+        `SUM(CASE WHEN f.montantRestant > 0 THEN 1 ELSE 0 END)`,
+        'nbImpayees',
+      )
+      .addSelect('COALESCE(SUM(f.montantTTC),0)', 'montantTotal')
+      .addSelect('COALESCE(SUM(f.montantRestant),0)', 'montantRestant')
+      .groupBy('f.nomClient')
+      .getRawMany();
+
+    const items = [
+      ...patientRows.map((r: any) => ({
+        kind: 'PATIENT' as const,
         patientId: Number(r.patientId),
+        nomClient: null,
         firstName: r.firstName || '',
         lastName: r.lastName || '',
         phone: r.phone || null,
@@ -410,6 +447,33 @@ export class FacturationService {
         montantTotal: Number(r.montantTotal || 0),
         montantRestant: Number(r.montantRestant || 0),
       })),
+      ...externeRows.map((r: any) => ({
+        kind: 'EXTERNE' as const,
+        patientId: null,
+        nomClient: r.nomClient || '',
+        firstName: r.nomClient || '',
+        lastName: '',
+        phone: null,
+        nbFactures: Number(r.nbFactures || 0),
+        nbImpayees: Number(r.nbImpayees || 0),
+        montantTotal: Number(r.montantTotal || 0),
+        montantRestant: Number(r.montantRestant || 0),
+      })),
+    ];
+
+    // Tri alphabétique unifié (patients et clients externes mêlés).
+    items.sort((a, b) => {
+      const nomA = `${a.lastName} ${a.firstName}`.trim().toLowerCase();
+      const nomB = `${b.lastName} ${b.firstName}`.trim().toLowerCase();
+      return nomA.localeCompare(nomB);
+    });
+
+    const total = items.length;
+    const skip = (Math.max(1, page) - 1) * limit;
+    const paged = items.slice(skip, skip + limit);
+
+    return {
+      items: paged,
       total,
       page,
       limit,
@@ -675,7 +739,7 @@ export class FacturationService {
   async genererFactureDispensation(
     dispensationId: number,
     userId: number,
-    membershipId: string,
+    membershipId?: string | null,
     consultationId?: number,
     hospitalizationId?: number,
   ): Promise<Facture> {
@@ -692,6 +756,15 @@ export class FacturationService {
     if (!dispensation) {
       throw new NotFoundException('Dispensation non trouvée');
     }
+
+    // ✅ Renseigner le membership à l'origine de la facture.
+    //    Priorité : membership explicite (appel manuel) → dispensateur → prescripteur.
+    //    Jamais de chaîne vide : une colonne uuid n'accepte pas ''.
+    const resolvedMembershipId =
+      (membershipId && String(membershipId).trim()) ||
+      dispensation.dispensateurMembershipId ||
+      dispensation.prescripteurMembershipId ||
+      null;
 
     // ════════════════════════════════════════════════
     // Calcul des lignes : tarif depuis le catalogue
@@ -865,7 +938,7 @@ export class FacturationService {
         type: TypeFacture.PHARMACIE,
         sourceRevenu: SourceRevenu.PHARMACIE,
         statut: StatutFacture.BROUILLON,
-        creeParMembershipId: membershipId,
+        creeParMembershipId: resolvedMembershipId ?? undefined,
       }) as any;
 
       const savedFacture = await manager.save(facture);

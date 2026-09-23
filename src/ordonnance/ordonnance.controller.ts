@@ -203,6 +203,7 @@ export class OrdonnanceController {
           createDto.hospitalizationId,
           createDto.medicaments,
           userId,
+          membership.id,
         ),
       );
     }
@@ -251,6 +252,7 @@ export class OrdonnanceController {
           (created as any).hospitalizationId,
           createDto.medicaments,
           userId,
+          membership.id,
         ),
       );
     }

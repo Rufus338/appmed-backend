@@ -23,6 +23,7 @@ import { LigneSortie } from './ligne-sortie.entity';
 import { Inventaire, StatutInventaire } from './inventaire.entity';
 import { LigneInventaire } from './ligne-inventaire.entity';
 import { LotMedicament, StatutLot } from './lot-medicament.entity';
+import { Patient, PatientStatus } from '../patient/patient.entity';
 import { DepotService } from './services/depot.service';
 import { CreateMedicamentDto } from './dto/create-medicament.dto';
 import { CreateDispensationDto } from './dto/create-dispensation.dto';
@@ -71,6 +72,8 @@ export class PharmacieService {
     private ligneInventaireRepo: Repository<LigneInventaire>,
     @InjectRepository(Ordonnance)
     private ordonnanceRepo: Repository<Ordonnance>,
+    @InjectRepository(Patient)
+    private patientRepo: Repository<Patient>,
     @InjectRepository(Facture)
     private factureRepo: Repository<Facture>,
     @InjectRepository(Paiement)
@@ -638,6 +641,8 @@ export class PharmacieService {
   ): Promise<Dispensation> {
     // Si ordonnanceId fourni, récupérer les médicaments de l'ordonnance
     let lignes: LigneDispensation[] = [];
+    // ✅ Membership de l'auteur de l'ordonnance (pour renseigner la facture)
+    let prescripteurMembershipId: string | undefined;
 
     if (dto.ordonnanceId) {
       // ✅ CORRECTION SÉCURITÉ: Vérifier que l'ordonnance appartient au bon tenant
@@ -670,6 +675,10 @@ export class PharmacieService {
       if (!isFromConsultation && !isFromHospitalization) {
         throw new NotFoundException('Ordonnance non trouvée');
       }
+
+      // ✅ Tirer le membership de l'auteur de l'ordonnance pour le
+      //    renseigner sur la dispensation et la facture (là où il manque).
+      prescripteurMembershipId = ordonnance.createdByMembershipId || undefined;
 
       // ✅ Récupérer automatiquement le patient depuis l'ordonnance
       //    (via consultation ou hospitalisation) si non fourni dans le DTO.
@@ -758,10 +767,39 @@ export class PharmacieService {
       telephoneClient: dto.telephoneClient,
       estOrdonnanceExterne: dto.estOrdonnanceExterne ?? false,
       sourceExterne: dto.sourceExterne,
+      // ✅ Renseigner le membership prescripteur quand il est connu
+      prescripteurMembershipId,
       lignes,
     });
 
     const saved = await this.dispensationRepo.save(dispensation);
+
+    // ✅ Client externe : auto-créer une fiche patient minimale afin que la
+    //    facture soit rattachée à un patient (et donc visible dans le tableau
+    //    de facturation, qui regroupe par patient).
+    if (!saved.patientId && dto.nomClient) {
+      try {
+        const extPatient = new Patient();
+        extPatient.firstName = dto.nomClient;
+        extPatient.lastName = 'Externe';
+        extPatient.dateOfBirth = new Date('1900-01-01');
+        extPatient.phone = dto.telephoneClient;
+        extPatient.user = { id: userId } as any;
+        extPatient.status = PatientStatus.ACTIVE;
+        const savedPatient = await this.patientRepo.save(extPatient);
+        saved.patientId = savedPatient.id;
+        await this.dispensationRepo.update(saved.id, {
+          patientId: savedPatient.id,
+        });
+        this.logger.log(
+          `Patient externe créé #${savedPatient.id} pour ${dto.nomClient}`,
+        );
+      } catch (err: any) {
+        this.logger.error(
+          `Erreur création patient externe pour dispensation #${saved.id}: ${err.message}`,
+        );
+      }
+    }
 
     // ✅ Invalider cache après création (version bump)
     await this.bumpUserCacheVersion(userId);
@@ -773,13 +811,15 @@ export class PharmacieService {
         const facture = await this.facturationService.genererFactureDispensation(
           saved.id,
           userId,
-          staffMembershipId,
+          staffMembershipId || prescripteurMembershipId || null,
           saved.consultationId || dto.consultationId,
           saved.hospitalizationId || dto.hospitalizationId,
         );
         this.logger.log(`Facture BROUILLON #${facture.id} générée pour dispensation #${saved.id}`);
       } catch (err: any) {
-        this.logger.error(`Erreur facturation dispensation #${saved.id}: ${err.message}`);
+        this.logger.error(
+          `Erreur facturation dispensation #${saved.id}: ${err?.message}${err?.stack ? `\n${err.stack}` : ''}`,
+        );
       }
     }
 
@@ -1832,6 +1872,8 @@ export class PharmacieService {
         dateDispensation: new Date(),
         statut: StatutDispensation.EN_ATTENTE,
         estOrdonnanceExterne: false,
+        // ✅ Renseigner le membership de l'auteur de l'ordonnance
+        prescripteurMembershipId: event.membershipId || undefined,
         lignes: event.medicaments.map((med: any) => {
           // Résoudre medicamentId: ID direct ou fallback par nom
           // ⚠️ RÉTROCOMPATIBILITÉ TEMPORAIRE — le Frontend doit toujours envoyer
@@ -1866,13 +1908,16 @@ export class PharmacieService {
           const facture = await this.facturationService.genererFactureDispensation(
             dispensation.id,
             event.userId,
-            '', // pas de membershipId pour l'auto-dispensation
+            // ✅ Membership de l'auteur de l'ordonnance (jamais '' : uuid invalide)
+            event.membershipId || null,
             event.consultationId,
             event.hospitalizationId,
           );
           this.logger.log(`Facture BROUILLON #${facture.id} générée pour auto-dispensation #${dispensation.id}`);
         } catch (factureErr: any) {
-          this.logger.error(`Erreur facturation auto-dispensation #${dispensation.id}: ${factureErr.message}`);
+          this.logger.error(
+            `Erreur facturation auto-dispensation #${dispensation.id}: ${factureErr?.message}${factureErr?.stack ? `\n${factureErr.stack}` : ''}`,
+          );
         }
       } else {
         this.logger.warn(`FacturationService non disponible, facture non générée pour dispensation #${dispensation.id}`);

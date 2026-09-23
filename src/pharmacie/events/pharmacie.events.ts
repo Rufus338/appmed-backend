@@ -23,6 +23,12 @@ export class OrdonnanceCreeeEvent {
       quantite?: number;
     }> = [],
     public readonly userId: number = 0,
+    /**
+     * Membership de l'auteur de l'ordonnance (prescripteur).
+     * Sert à renseigner `creeParMembershipId` sur la facture auto-générée,
+     * à la place d'un identifiant vide (invalide pour une colonne uuid).
+     */
+    public readonly membershipId?: string,
   ) {}
 }
 
