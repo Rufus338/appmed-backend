@@ -175,8 +175,15 @@ function checkWeakRandomness() {
 function checkConsole() {
   const files = walk(SRC);
   const hits = [];
+  // Les points d'entrée bootstrap (avant l'initialisation du logger Nest) et
+  // les scripts CLI écrivent légitimement sur stdout/stderr.
+  const bootstrap = /src[\\/](main|app\.module|data-source|data-source-cli)\.ts$/;
   for (const file of files) {
     if (file.includes('.spec.') || file.includes('scripts')) continue;
+    if (file.includes('migrations')) continue; // sorties de migration (CLI)
+    if (file.includes('seeds')) continue; // scripts de seed (CLI)
+    if (file.includes('sqlite-data-source')) continue; // bootstrap datasource
+    if (bootstrap.test(file)) continue;
     const content = read(file);
     const matches = content.match(/\bconsole\.(log|warn|error|debug)\(/g);
     if (matches) {

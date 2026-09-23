@@ -10,6 +10,7 @@ import {
   UseGuards,
   Request,
   ParseIntPipe,
+  Logger,
   HttpCode,
   HttpStatus,
   Inject,
@@ -98,7 +99,7 @@ export class AppointmentController {
       try {
         await this.appointmentService.notifyTodayAppointments(userId, effectiveMembershipId);
       } catch (error) {
-        console.error(`[APPOINTMENT] Erreur dans notifyTodayAppointments:`, error);
+        Logger.error(`[APPOINTMENT] Erreur dans notifyTodayAppointments:`, error);
       }
     }
     

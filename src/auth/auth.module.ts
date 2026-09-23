@@ -1,5 +1,5 @@
 // ---------- src/auth/auth.module.ts ----------
-import { Module } from '@nestjs/common';
+import { Module, Logger } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtModule } from '@nestjs/jwt';
@@ -48,7 +48,7 @@ import { UploadModule } from '../upload/upload.module';
             throw new Error('JWT_SECRET is required in production');
           }
           // En développement uniquement, utiliser un secret par défaut (mais logger un avertissement)
-          console.warn(
+          new Logger('AuthModule').warn(
             "⚠️ JWT_SECRET non défini - utilisation d'un secret de développement. NE PAS UTILISER EN PRODUCTION!",
           );
         }

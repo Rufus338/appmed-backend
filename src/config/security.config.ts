@@ -1,4 +1,5 @@
 import { registerAs } from '@nestjs/config';
+import { Logger } from '@nestjs/common';
 import * as crypto from 'crypto';
 
 const getDatabasePasswordFromUrl = (
@@ -93,7 +94,7 @@ export const securityConfig = registerAs('security', () => {
             throw new Error('JWT_SECRET is required in production');
           }
           const devSecret = generateDevSecret();
-          console.warn(
+          Logger.warn(
             '⚠️ Using auto-generated JWT_SECRET in development. Change in production!',
           );
           return devSecret;
@@ -105,7 +106,7 @@ export const securityConfig = registerAs('security', () => {
             throw new Error('JWT_REFRESH_SECRET is required in production');
           }
           const devSecret = generateDevSecret();
-          console.warn(
+          Logger.warn(
             '⚠️ Using auto-generated JWT_REFRESH_SECRET in development. Change in production!',
           );
           return devSecret;

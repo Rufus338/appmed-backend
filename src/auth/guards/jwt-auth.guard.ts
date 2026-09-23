@@ -3,6 +3,7 @@ import {
   ExecutionContext,
   UnauthorizedException,
   Optional,
+  Logger,
 } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { AppLogger } from '../../common/logger/logger.service';
@@ -17,12 +18,12 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     if (err || !user) {
       const request = context.switchToHttp().getRequest();
       const ip = request.ip;
-      // Utiliser le logger s'il est disponible, sinon utiliser console
+      // Utiliser le logger s'il est disponible, sinon le logger statique
       if (this.logger) {
         this.logger.warn(`Access denied. IP: ${ip}, Error: ${err || info}`);
       } else {
         // Fallback si le logger n'est pas disponible (cas où le guard est utilisé sans injection)
-        console.warn(`Access denied. IP: ${ip}, Error: ${err || info}`);
+        Logger.warn(`Access denied. IP: ${ip}, Error: ${err || info}`);
       }
       throw err || new UnauthorizedException();
     }

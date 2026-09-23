@@ -399,7 +399,7 @@ export class UnifiedAuthUsageExample {
         };
       }
     } catch (error) {
-      console.error('Erreur de connexion:', error);
+      Logger.error('Erreur de connexion:', error);
       throw error;
     }
   }

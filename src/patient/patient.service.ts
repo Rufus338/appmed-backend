@@ -268,12 +268,12 @@ export class PatientService {
 
       // ✅ Log de debug pour comprendre pourquoi les patients sont vides
       if (process.env.NODE_ENV === 'development') {
-        console.log(
+        this.logger.debug(
           `[PatientService] findAllPaginated - userId: ${userId}, patients trouvés: ${result.data.length}, cursor: ${cursor || 'first'}`,
         );
         const first = result.data[0];
         if (first) {
-          console.log(`[PatientService] Premier patient:`, {
+          this.logger.debug(`[PatientService] Premier patient:`, {
             id: first.id,
             firstName: first.firstName,
             lastName: first.lastName,
@@ -295,12 +295,12 @@ export class PatientService {
 
       // ✅ Log de debug pour voir si la transformation filtre des données
       if (process.env.NODE_ENV === 'development') {
-        console.log(
+        this.logger.debug(
           `[PatientService] Après transformation - patients: ${transformedData.length}`,
         );
         const firstTransformed = transformedData[0];
         if (firstTransformed) {
-          console.log(`[PatientService] Premier patient transformé:`, {
+          this.logger.debug(`[PatientService] Premier patient transformé:`, {
             id: firstTransformed.id,
             firstName: firstTransformed.firstName,
             lastName: firstTransformed.lastName,
@@ -340,7 +340,7 @@ export class PatientService {
 
       // ✅ Log de debug pour voir si la transformation filtre des données
       if (process.env.NODE_ENV === 'development') {
-        console.log(
+        this.logger.debug(
           `[PatientService] findAllPaginated (page) - userId: ${userId}, patients trouvés: ${patients.length}, après transformation: ${transformedData.length}`,
         );
       }

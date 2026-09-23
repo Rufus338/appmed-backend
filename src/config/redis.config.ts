@@ -1,4 +1,5 @@
 import { registerAs } from '@nestjs/config';
+import { Logger } from '@nestjs/common';
 
 export interface NormalizedRedisConfig {
   /** Redis usable (REDIS_ENABLED=true + une cible explicite non-localhost). */
@@ -72,7 +73,7 @@ export default registerAs('redis', (): NormalizedRedisConfig => {
       };
     } catch {
       // URL invalide : on retombe sur les variables individuelles ci-dessous.
-      console.warn('⚠️ REDIS_URL invalide, utilisation des variables REDIS_*');
+      Logger.warn('⚠️ REDIS_URL invalide, utilisation des variables REDIS_*');
     }
   }
 

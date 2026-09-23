@@ -59,6 +59,16 @@ export class TransferPermissionGuard implements CanActivate {
     const activeRoles = membership.getActiveRoles();
     const userRoles = activeRoles.map((role) => role.role as StaffRole);
 
+    // ✅ Bypass système : SUPER_ADMIN dispose de tout (cf. capabilities.ts,
+    // `hasCapability`). Sans ce bypass, un SUPER_ADMIN était refusé (403) sur
+    // toutes les routes de transfert inter-structures.
+    if (userRoles.includes(StaffRole.SUPER_ADMIN)) {
+      this.logger.log(
+        '[TransferPermissionGuard] ✅ SUPER_ADMIN BYPASS - accès système total',
+      );
+      return true;
+    }
+
     const allowedRoles = TRANSFER_PERMISSIONS[requiredAction];
 
     // ✅ Vérifier si l'utilisateur a au moins un des rôles autorisés

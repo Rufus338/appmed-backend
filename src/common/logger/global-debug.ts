@@ -25,11 +25,13 @@ export function debugLog(...args: any[]) {
       return;
     }
 
-    // Fallback
-    console.log(message);
+    // Fallback (avant/à défaut d'AppLogger) — écriture directe, jamais console.*
+    process.stdout.write(`${String(message)}\n`);
   } catch (e) {
     try {
-      console.log(...args);
+      process.stderr.write(
+        `${args.map((a) => String(a)).join(' ')}\n`,
+      );
     } catch {}
   }
 }

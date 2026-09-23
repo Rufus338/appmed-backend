@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { Injectable, NotFoundException, OnModuleInit, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { EventRegistry } from '../entities/event-registry.entity';
@@ -16,7 +16,7 @@ export class EventsService implements OnModuleInit {
     // ✅ Les seeds d'événements ne doivent pas retarder le démarrage global.
     void this.seedDefaultEvents().catch((error) => {
       // eslint-disable-next-line no-console
-      console.warn(
+      Logger.warn(
         `[EventsService] Default event seeding skipped during bootstrap: ${error instanceof Error ? error.message : String(error)}`,
       );
     });

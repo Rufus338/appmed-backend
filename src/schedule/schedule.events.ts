@@ -2,7 +2,7 @@
 // Événements du module Schedule pour les notifications asynchrones
 // UN SEUL SYSTÈME : PeriodicSchedule
 
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -67,7 +67,7 @@ export class ScheduleEventListener {
    */
   @OnEvent('schedule.created')
   async handleScheduleCreated(event: ScheduleCreatedEvent) {
-    console.log(`[Schedule] Programme créé: ${event.scheduleId} du ${event.startDate} au ${event.endDate}`);
+    Logger.log(`[Schedule] Programme créé: ${event.scheduleId} du ${event.startDate} au ${event.endDate}`);
     
     const schedule = await this.scheduleRepository.findOne({
       where: { id: event.scheduleId },
@@ -86,7 +86,7 @@ export class ScheduleEventListener {
    */
   @OnEvent('schedule.confirmed')
   async handleScheduleConfirmed(event: ScheduleConfirmedEvent) {
-    console.log(`[Schedule] Programme confirmé: ${event.scheduleId}`);
+    Logger.log(`[Schedule] Programme confirmé: ${event.scheduleId}`);
 
     const schedule = await this.scheduleRepository.findOne({
       where: { id: event.scheduleId },
@@ -144,7 +144,7 @@ export class ScheduleEventListener {
       const email = m.identity?.email;
       if (!email) continue;
       // TODO: Utiliser NotificationService
-      console.log(
+      Logger.log(
         `[Schedule] Notification envoyée à ${email}: ` +
         `Assignation au programme ${schedule.type} du ${schedule.startDate} au ${schedule.endDate}`,
       );
@@ -157,7 +157,7 @@ export class ScheduleEventListener {
    */
   @OnEvent('schedule.activated')
   async handleScheduleActivated(event: ScheduleActivatedEvent) {
-    console.log(`[Schedule] Programme activé: ${event.scheduleId}`);
+    Logger.log(`[Schedule] Programme activé: ${event.scheduleId}`);
     
     const schedule = await this.scheduleRepository.findOne({
       where: { id: event.scheduleId },
@@ -177,7 +177,7 @@ export class ScheduleEventListener {
    */
   @OnEvent('schedule.cancelled')
   async handleScheduleCancelled(event: ScheduleCancelledEvent) {
-    console.log(`[Schedule] Programme annulé: ${event.scheduleId}`);
+    Logger.log(`[Schedule] Programme annulé: ${event.scheduleId}`);
 
     const schedule = await this.scheduleRepository.findOne({
       where: { id: event.scheduleId },
@@ -232,7 +232,7 @@ export class ScheduleEventListener {
     for (const m of memberships) {
       const email = m.identity?.email;
       if (!email) continue;
-      console.log(`[Schedule] Notification d'annulation envoyée à ${email}`);
+      Logger.log(`[Schedule] Notification d'annulation envoyée à ${email}`);
     }
   }
 
@@ -241,7 +241,7 @@ export class ScheduleEventListener {
    */
   @OnEvent('staff.assigned')
   async handleStaffAssigned(event: StaffAssignedEvent) {
-    console.log(`[Schedule] Staff (membership) assigné: ${event.staffMembershipId} au programme ${event.scheduleId}`);
+    Logger.log(`[Schedule] Staff (membership) assigné: ${event.staffMembershipId} au programme ${event.scheduleId}`);
 
     const membership = await this.membershipRepository.findOne({
       where: { id: event.staffMembershipId },

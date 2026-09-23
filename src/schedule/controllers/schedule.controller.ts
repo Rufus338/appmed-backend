@@ -2,6 +2,7 @@
 // Controller unifié pour la gestion des programmes hospitaliers
 // UN SEUL SYSTÈME : PeriodicSchedule (hebdomadaire/mensuel)
 
+import { Logger } from '@nestjs/common';
 import {
   Controller,
   Post,
@@ -118,7 +119,7 @@ export class ScheduleController {
       membership,
     );
     // Log pour debug
-    console.log('[ScheduleController] findAll result:', {
+    Logger.log('[ScheduleController] findAll result:', {
       userId,
       page,
       limit,

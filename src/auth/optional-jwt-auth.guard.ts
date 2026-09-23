@@ -1,4 +1,4 @@
-import { ExecutionContext, Injectable } from '@nestjs/common';
+import { ExecutionContext, Injectable, Logger } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { ConfigService } from '@nestjs/config';
 
@@ -11,7 +11,7 @@ export class OptionalJwtAuthGuard extends AuthGuard('jwt') {
   canActivate(context: ExecutionContext) {
     const env = this.configService.get<string>('NODE_ENV');
     if (env === 'development') {
-      console.log('🚧 [DEV MODE] Authentification désactivée pour les tests.');
+      Logger.log('🚧 [DEV MODE] Authentification désactivée pour les tests.');
       return true; // Bypass l'auth en DEV
     }
     return super.canActivate(context); // Auth classique en PROD

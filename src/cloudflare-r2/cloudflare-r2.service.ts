@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { S3Client, PutObjectCommand, DeleteObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
@@ -7,6 +7,7 @@ import * as path from 'path';
 
 @Injectable()
 export class CloudflareR2Service {
+  private readonly logger = new Logger(CloudflareR2Service.name);
   private readonly s3Client: S3Client;
   private readonly bucketName: string;
   private readonly publicUrl: string;
@@ -27,10 +28,10 @@ export class CloudflareR2Service {
     const customPublicUrl = this.configService.get<string>('CLOUDFLARE_R2_PUBLIC_URL');
     if (customPublicUrl) {
       this.publicUrl = customPublicUrl;
-      console.log(`✅ Utilisation de l'URL personnalisée Cloudflare R2: ${customPublicUrl}`);
+      this.logger.log(`✅ Utilisation de l'URL personnalisée Cloudflare R2: ${customPublicUrl}`);
     } else {
       this.publicUrl = `https://${accountId}.r2.cloudflarestorage.com/${this.bucketName}`;
-      console.warn(`⚠️ Attention: Aucune URL personnalisée configurée. Les fichiers ne seront pas publiquement accessibles.`);
+      this.logger.warn(`⚠️ Attention: Aucune URL personnalisée configurée. Les fichiers ne seront pas publiquement accessibles.`);
     }
 
     this.s3Client = new S3Client({
@@ -86,7 +87,7 @@ export class CloudflareR2Service {
       // Retourner l'URL publique
       return `${this.publicUrl}/${key}`;
     } catch (error) {
-      console.error('Erreur upload R2:', error);
+      this.logger.error('Erreur upload R2:', error);
       throw new BadRequestException('Erreur lors de l\'upload du fichier');
     }
   }
@@ -109,9 +110,9 @@ export class CloudflareR2Service {
       });
 
       await this.s3Client.send(command);
-      console.log(`🗑️ Fichier supprimé de R2: ${key}`);
+      this.logger.log(`🗑️ Fichier supprimé de R2: ${key}`);
     } catch (error) {
-      console.error('Erreur suppression R2:', error);
+      this.logger.error('Erreur suppression R2:', error);
       // Ne pas lancer d'erreur pour éviter de casser le flux
     }
   }
@@ -155,7 +156,7 @@ export class CloudflareR2Service {
 
       return await getSignedUrl(this.s3Client, command, { expiresIn });
     } catch (error) {
-      console.error('Erreur génération signed URL:', error);
+      this.logger.error('Erreur génération signed URL:', error);
       throw new BadRequestException('Erreur génération URL sécurisée');
     }
   }
@@ -195,7 +196,7 @@ export class CloudflareR2Service {
       await this.s3Client.send(command);
       return `${this.publicUrl}/${key}`;
     } catch (error) {
-      console.error('Erreur migration R2:', error);
+      this.logger.error('Erreur migration R2:', error);
       throw new BadRequestException('Erreur lors de la migration du fichier');
     }
   }

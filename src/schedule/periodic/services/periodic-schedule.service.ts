@@ -1,6 +1,7 @@
 // 📁 src/schedule/periodic/services/periodic-schedule.service.ts
 // Service pour la gestion des programmes hospitaliers périodiques
 
+import { Logger } from '@nestjs/common';
 import {
   Injectable,
   NotFoundException,
@@ -128,7 +129,7 @@ export class PeriodicScheduleService {
         'Seuls les administrateurs, médecins directeurs, chefs de service et infirmiers chefs peuvent créer des programmes',
       );
     }
-    console.log(
+    Logger.log(
       '[PeriodicScheduleService] create - userId:',
       userId,
       'membership.id:',
@@ -181,7 +182,7 @@ export class PeriodicScheduleService {
     });
 
     const savedSchedule = await this.periodicScheduleRepository.save(schedule);
-    console.log('[PeriodicScheduleService] create - Programme sauvegardé:', {
+    Logger.log('[PeriodicScheduleService] create - Programme sauvegardé:', {
       id: savedSchedule.id,
       userId: savedSchedule.userId,
       status: savedSchedule.status,
@@ -206,7 +207,7 @@ export class PeriodicScheduleService {
   ) {
     await this.subscriptionLimitsService.requireScheduleAccess(userId);
 
-    console.log(
+    Logger.log(
       '[PeriodicScheduleService] findAll - userId:',
       userId,
       'page:',
@@ -220,7 +221,7 @@ export class PeriodicScheduleService {
       select: ['id', 'userId', 'status', 'startDate', 'createdByMembershipId'],
       take: 10,
     });
-    console.log(
+    Logger.log(
       '[PeriodicScheduleService] findAll - Tous les programmes (premiers 10):',
       allSchedules,
     );
@@ -230,7 +231,7 @@ export class PeriodicScheduleService {
       where: { userId },
       take: 5,
     });
-    console.log(
+    Logger.log(
       '[PeriodicScheduleService] findAll - Test avec seulement userId:',
       {
         total: testByUserId[1],
@@ -246,7 +247,7 @@ export class PeriodicScheduleService {
       },
       take: 5,
     });
-    console.log(
+    Logger.log(
       '[PeriodicScheduleService] findAll - Test avec seulement Not(ARCHIVED):',
       {
         total: testByStatus[1],
@@ -263,7 +264,7 @@ export class PeriodicScheduleService {
       },
       take: 5,
     });
-    console.log(
+    Logger.log(
       '[PeriodicScheduleService] findAll - Test combiné (sans relations):',
       {
         total: testCombined[1],
@@ -307,7 +308,7 @@ export class PeriodicScheduleService {
       take: limit,
     });
 
-    console.log('[PeriodicScheduleService] findAll - Résultat filtré final:', {
+    Logger.log('[PeriodicScheduleService] findAll - Résultat filtré final:', {
       userId,
       total,
       dataCount: data.length,
@@ -599,7 +600,7 @@ export class PeriodicScheduleService {
     monthEnd.setDate(0); // Dernier jour du mois
     monthEnd.setHours(23, 59, 59, 999);
 
-    console.log('[PeriodicScheduleService] getMonthSchedule appelé avec:', {
+    Logger.log('[PeriodicScheduleService] getMonthSchedule appelé avec:', {
       userId,
       monthStart: monthStart.toISOString(),
       monthEnd: monthEnd.toISOString(),
@@ -629,7 +630,7 @@ export class PeriodicScheduleService {
       relations: ['department'],
     });
 
-    console.log(
+    Logger.log(
       '[PeriodicScheduleService] getMonthSchedule - Programmes trouvés:',
       activeSchedules.length,
     );
@@ -666,13 +667,13 @@ export class PeriodicScheduleService {
       },
     });
 
-    console.log(
+    Logger.log(
       '[PeriodicScheduleService] getMonthSchedule - Assignations trouvées:',
       dailyAssignments.length,
     );
     const firstAssignment = dailyAssignments[0];
     if (firstAssignment) {
-      console.log(
+      Logger.log(
         '[PeriodicScheduleService] getMonthSchedule - Première assignation:',
         {
           id: firstAssignment.id,
@@ -984,7 +985,7 @@ export class PeriodicScheduleService {
 
       // Afficher les warnings si présents
       if (finalValidation.warnings.length > 0) {
-        console.warn('Warnings de charge humaine :', finalValidation.warnings);
+        Logger.warn('Warnings de charge humaine :', finalValidation.warnings);
       }
     }
 

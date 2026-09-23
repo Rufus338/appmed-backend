@@ -6,6 +6,7 @@ import {
   Param,
   Query,
   ParseIntPipe,
+  Logger,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -51,7 +52,7 @@ export class NotificationController {
     const userId = await this.legacyService.getUserIdFromStructureId(
       membership.structureId,
     );
-    console.log(
+    Logger.log(
       `[NOTIFICATION CONTROLLER] getNotifications appelé avec userId=${userId}, membershipId=${membership.id}`,
     );
     const notifications = await this.notificationService.getNotifications(
@@ -62,7 +63,7 @@ export class NotificationController {
         unreadOnly: unreadOnly === true || String(unreadOnly) === 'true',
       },
     );
-    console.log(
+    Logger.log(
       `[NOTIFICATION CONTROLLER] ${notifications.length} notifications trouvées pour userId=${userId}, membershipId=${membership.id}`,
     );
 
@@ -82,14 +83,14 @@ export class NotificationController {
     const userId = await this.legacyService.getUserIdFromStructureId(
       membership.structureId,
     );
-    console.log(
+    Logger.log(
       `[NOTIFICATION CONTROLLER] getUnreadCount appelé avec userId=${userId}, membershipId=${membership.id}`,
     );
     const count = await this.notificationService.countUnread(
       userId,
       membership.id,
     );
-    console.log(
+    Logger.log(
       `[NOTIFICATION CONTROLLER] ${count} notifications non lues pour userId=${userId}, membershipId=${membership.id}`,
     );
     return {

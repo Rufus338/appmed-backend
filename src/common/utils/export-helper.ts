@@ -1,5 +1,6 @@
 // src/common/utils/export-helper.ts
 import * as fastCsv from 'fast-csv';
+import { Logger } from '@nestjs/common';
 import { Writable } from 'stream';
 import PDFDocument from 'pdfkit';
 
@@ -61,7 +62,7 @@ export class ExportHelper {
 
       return Buffer.from(csvContent, 'utf-8');
     } catch (error) {
-      console.error('Erreur dans ExportHelper.toCsv:', error);
+      Logger.error('Erreur dans ExportHelper.toCsv:', error);
 
       // Retourner un CSV minimal en cas d'erreur
       try {
@@ -71,7 +72,7 @@ export class ExportHelper {
             : 'Données';
         return Buffer.from(headerLine + '\n', 'utf-8');
       } catch (fallbackError) {
-        console.error('Erreur de fallback dans toCsv:', fallbackError);
+        Logger.error('Erreur de fallback dans toCsv:', fallbackError);
         return Buffer.from(
           'Erreur,Export\nErreur,Données non disponibles\n',
           'utf-8',
