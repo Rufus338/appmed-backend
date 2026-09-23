@@ -25,7 +25,17 @@ export class CatalogueActeService implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    await this.seedCatalogue();
+    // ✅ ROBUSTESSE: une erreur DB transitoire au démarrage (Neon/PgBouncer,
+    // coupure de connexion) ne doit PAS bloquer le bootstrap de l'application.
+    try {
+      await this.seedCatalogue();
+    } catch (error) {
+      this.logger.error(
+        `Initialisation du catalogue impossible (non bloquant): ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
   }
 
   /** Insère les actes par défaut si le catalogue global est vide. */

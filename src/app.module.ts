@@ -13,6 +13,7 @@ import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Reflector } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { buildPostgresSslOptions } from './config/ssl';
 import { CacheModule } from '@nestjs/cache-manager';
 import { ScheduleModule as NestScheduleModule } from '@nestjs/schedule';
 import Joi from 'joi';
@@ -447,12 +448,11 @@ try {
           console.error(`[DB-CONFIG] Using DATABASE_* vars → host=${typeOrmOptions.host}:${typeOrmOptions.port}, db=${typeOrmOptions.database}, ssl=${dbConfig?.ssl ? 'yes' : 'no'}, timeout=${connectionTimeoutMs}ms`);
         }
 
-        // Configuration SSL robuste
+        // Configuration SSL robuste (vérification par défaut + CA optionnel)
         if (dbConfig?.ssl) {
-          typeOrmOptions.ssl = {
-            rejectUnauthorized:
-              process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== 'false',
-          };
+          typeOrmOptions.ssl = buildPostgresSslOptions(
+            process.env.DATABASE_SSL_REJECT_UNAUTHORIZED,
+          );
         }
 
         return typeOrmOptions;

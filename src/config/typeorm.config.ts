@@ -2,6 +2,7 @@
 
 import { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import { ConfigService } from '@nestjs/config';
+import { buildPostgresSslOptions } from './ssl';
 import { User } from '../user/user.entity';
 import { Patient } from '../patient/patient.entity';
 import { Consultation } from '../consultation/consultation.entity';
@@ -18,14 +19,9 @@ export const typeOrmConfig = (
       url: dbUrl,
       autoLoadEntities: true, // ✅ CRITIQUE: Charge auto EmailToken, User, etc.
       synchronize: false,
-      ssl: {
-        // ✅ SÉCURITÉ: vérification TLS par défaut. Mettre
-        // DATABASE_SSL_REJECT_UNAUTHORIZED=false uniquement pour un certificat
-        // auto-signé maîtrisé.
-        rejectUnauthorized:
-          configService.get<string>('DATABASE_SSL_REJECT_UNAUTHORIZED') !==
-          'false',
-      },
+      ssl: buildPostgresSslOptions(
+        configService.get<string>('DATABASE_SSL_REJECT_UNAUTHORIZED'),
+      ),
       // ✅ Fail-fast : 3 tentatives × 5s = 15s max au lieu de 150s
       retryAttempts: 3,
       retryDelay: 3000,
