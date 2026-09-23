@@ -327,6 +327,26 @@ export class SecureAuthGuard implements CanActivate {
       return await this.jwtService.verify(token);
     } catch (error) {
       const err = error as any;
+
+      // ✅ Diagnostic (hors production) : nom de l'erreur + header décodé.
+      // Jamais la signature, jamais le payload complet.
+      if (process.env.NODE_ENV !== 'production') {
+        try {
+          const header = JSON.parse(
+            Buffer.from(token.split('.')[0] ?? '', 'base64url').toString(
+              'utf8',
+            ),
+          );
+          this.logger.debug(
+            `[SecureAuthGuard] Échec vérification JWT (${err?.name ?? 'inconnu'}) - header=${JSON.stringify(header)}`,
+          );
+        } catch {
+          this.logger.debug(
+            `[SecureAuthGuard] Échec vérification JWT (${err?.name ?? 'inconnu'}) - token non décodable`,
+          );
+        }
+      }
+
       if (err?.name === 'TokenExpiredError') {
         throw new UnauthorizedException('Token expiré');
       } else if (err?.name === 'JsonWebTokenError') {
