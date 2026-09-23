@@ -464,7 +464,7 @@ export class AuthController {
     description: 'Refresh token invalide, expiré ou révoqué',
   })
   async refresh(
-    @Body() body: { refresh_token: string },
+    @Body() body: any,
     @Req() req: ExpressRequest,
   ) {
     const clientInfo = {
@@ -475,6 +475,20 @@ export class AuthController {
       timestamp: new Date(),
     };
 
+    // ✅ COMPATIBILITÉ (sans affaiblir la sécurité) : accepter le refresh token
+    // sous plusieurs formes selon le client — corps snake_case, camelCase,
+    // en-tête dédié ou cookie. La vérification cryptographique reste identique.
+    const refreshToken: string | undefined =
+      (typeof body?.refresh_token === 'string' && body.refresh_token) ||
+      (typeof body?.refreshToken === 'string' && body.refreshToken) ||
+      req.get('X-Refresh-Token') ||
+      (req as any)?.cookies?.refresh_token ||
+      undefined;
+
+    if (!refreshToken) {
+      throw new UnauthorizedException('Refresh token manquant');
+    }
+
     try {
       // Détecter le type de token (staff nouveau système vs user)
       // ✅ SÉCURITÉ: Vérifier avec JWT_REFRESH_SECRET, pas le secret des access tokens
@@ -483,7 +497,7 @@ export class AuthController {
       if (!refreshSecret) {
         throw new UnauthorizedException('Configuration serveur invalide');
       }
-      const payload = this.jwtService.verify(body.refresh_token, {
+      const payload = this.jwtService.verify(refreshToken, {
         secret: refreshSecret,
       }) as any;
 
@@ -493,7 +507,7 @@ export class AuthController {
           `[REFRESH] Staff (nouveau système) - membershipId: ${payload.membershipId}`,
         );
         const result = await this.authSecure.refreshTokens(
-          body.refresh_token,
+          refreshToken,
           clientInfo,
         );
         return {
@@ -507,7 +521,7 @@ export class AuthController {
       // Sinon, c'est un user (pas de membershipId, pas de type 'staff')
       if (payload.sub && !payload.membershipId && payload.type !== 'staff') {
         this.logger.log(`[REFRESH] User - userId: ${payload.sub}`);
-        const tokens = await this.auth.refreshTokens(body.refresh_token);
+        const tokens = await this.auth.refreshTokens(refreshToken);
         return {
           access_token: tokens.accessToken,
           refresh_token: tokens.refreshToken,
@@ -527,7 +541,7 @@ export class AuthController {
         `[REFRESH] Vérification échouée, tentative avec AuthService (User)`,
       );
       try {
-        const tokens = await this.auth.refreshTokens(body.refresh_token);
+        const tokens = await this.auth.refreshTokens(refreshToken);
         return {
           access_token: tokens.accessToken,
           refresh_token: tokens.refreshToken,
