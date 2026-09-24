@@ -26,7 +26,6 @@ import { Inventaire } from './inventaire.entity';
 import { LigneInventaire } from './ligne-inventaire.entity';
 import { LotMedicament, StatutLot } from './lot-medicament.entity';
 import { Ordonnance } from '../ordonnance/ordonnance.entity';
-import { Patient } from '../patient/patient.entity';
 import { Facture } from '../facturation/facture.entity';
 import { Paiement } from '../facturation/paiement.entity';
 import { LigneFacture } from '../facturation/ligne-facture.entity';
@@ -76,6 +75,7 @@ describe('PharmacieService', () => {
       create: jest.fn().mockImplementation((dto) => dto),
       save: jest.fn().mockImplementation((e) => Promise.resolve(e)),
       findOne: jest.fn(),
+      find: jest.fn().mockResolvedValue([]),
       createQueryBuilder: jest.fn().mockReturnValue({
         where: jest.fn().mockReturnThis(),
         andWhere: jest.fn().mockReturnThis(),
@@ -152,7 +152,6 @@ describe('PharmacieService', () => {
         { provide: getRepositoryToken(Inventaire), useValue: {} },
         { provide: getRepositoryToken(LigneInventaire), useValue: {} },
         { provide: getRepositoryToken(Ordonnance), useValue: { findOne: jest.fn(), createQueryBuilder: jest.fn().mockReturnValue({ where: jest.fn().mockReturnThis(), getOne: jest.fn() }) } },
-        { provide: getRepositoryToken(Patient), useValue: { create: jest.fn().mockImplementation((dto) => dto), save: jest.fn().mockImplementation((e) => Promise.resolve({ ...e, id: 999 })), findOne: jest.fn(), find: jest.fn().mockResolvedValue([]) } },
         { provide: getRepositoryToken(Facture), useValue: { findOne: jest.fn(), count: jest.fn().mockResolvedValue(0), createQueryBuilder: jest.fn().mockReturnValue({ where: jest.fn().mockReturnThis(), getMany: jest.fn().mockResolvedValue([]) }) } },
         { provide: getRepositoryToken(Paiement), useValue: { find: jest.fn().mockResolvedValue([]) } },
         { provide: getRepositoryToken(LigneFacture), useValue: { createQueryBuilder: jest.fn().mockReturnValue({ where: jest.fn().mockReturnThis(), getMany: jest.fn().mockResolvedValue([]) }) } },
@@ -290,6 +289,26 @@ describe('PharmacieService', () => {
   // AUTO-DISPENSATION (ordonnance.creee)
   // =====================================================
   describe('handleOrdonnanceCreee (auto-dispensation)', () => {
+    // Catalogue de test : résolu par nom (fallback) avec stock disponible.
+    const catalogue = [
+      { id: 10, nom: 'Paracétamol', prixVente: 100 },
+      { id: 20, nom: 'Amoxicilline', prixVente: 200 },
+      { id: 30, nom: 'Ibuprofène', prixVente: 50 },
+      { id: 40, nom: 'Ceftriaxone', prixVente: 300 },
+    ];
+
+    beforeEach(() => {
+      (medicamentRepo.createQueryBuilder as jest.Mock).mockReturnValue({
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getMany: jest.fn().mockResolvedValue(catalogue),
+      });
+      medicamentRepo.findBy = jest.fn().mockResolvedValue(catalogue);
+      (stockRepo.find as jest.Mock).mockResolvedValue(
+        catalogue.map((m) => ({ medicamentId: m.id, quantiteDisponible: 100 })),
+      );
+    });
+
     it('devrait créer une dispensation EN_ATTENTE à partir d\'une ordonnance', async () => {
       const event = {
         ordonnanceId: 42,
@@ -316,17 +335,15 @@ describe('PharmacieService', () => {
       expect(createCall.lignes[0].duree).toBe('7 jours');
     });
 
-    it('ne devrait pas crasher si l\'ordonnance n\'a pas de médicaments', async () => {
+    it('ne crée aucune dispensation si l\'ordonnance n\'a pas de médicaments', async () => {
       const event = { ordonnanceId: 1, patientId: 1, userId: 1, medicaments: [] };
       await expect(service.handleOrdonnanceCreee(event as any)).resolves.not.toThrow();
-      expect(dispensationRepo.create).toHaveBeenCalled();
-      const createCall = (dispensationRepo.create as jest.Mock).mock.calls[0][0];
-      expect(createCall.lignes).toHaveLength(0);
+      expect(dispensationRepo.create).not.toHaveBeenCalled();
     });
 
     it('ne devrait pas crasher si la sauvegarde échoue', async () => {
       dispensationRepo.save.mockRejectedValueOnce(new Error('DB error'));
-      const event = { ordonnanceId: 1, patientId: 1, userId: 1, medicaments: [{ nom: 'X', forme: 'Y', frequence: 'Z' }] };
+      const event = { ordonnanceId: 1, patientId: 1, userId: 1, medicaments: [{ nom: 'Paracétamol', forme: 'Y', frequence: 'Z' }] };
       // Ne doit pas throw — l'auto-dispensation échoue silencieusement
       await expect(service.handleOrdonnanceCreee(event as any)).resolves.not.toThrow();
     });
@@ -384,6 +401,9 @@ describe('PharmacieService', () => {
         ]),
       };
       (medicamentRepo.createQueryBuilder as jest.Mock).mockReturnValue(qbResolved);
+      (stockRepo.find as jest.Mock).mockResolvedValue([
+        { medicamentId: 55, quantiteDisponible: 50 },
+      ]);
 
       (dispensationRepo.create as jest.Mock).mockClear();
       const event = {
@@ -400,6 +420,49 @@ describe('PharmacieService', () => {
       expect(createCall.lignes[0].medicamentId).toBe(55);
       expect(createCall.lignes[0].prixUnitaire).toBe(100);
       expect(createCall.lignes[0].prixTotal).toBe(200);
+    });
+
+    it("exclut les médicaments hors catalogue et épuisés en stock", async () => {
+      // Paracétamol en stock, Amoxicilline épuisée.
+      (stockRepo.find as jest.Mock).mockResolvedValue([
+        { medicamentId: 10, quantiteDisponible: 100 },
+        { medicamentId: 20, quantiteDisponible: 0 },
+      ]);
+
+      const event = {
+        ordonnanceId: 200,
+        patientId: 7,
+        userId: 1,
+        medicaments: [
+          { nom: 'Paracétamol', forme: 'COMPRIME', frequence: '2x/jour', quantite: 1 },
+          { nom: 'Amoxicilline', forme: 'GELULE', frequence: '2x/jour', quantite: 1 },
+          { nom: 'Médicament Inconnu', forme: 'X', frequence: 'Y', quantite: 1 },
+        ],
+      };
+
+      await service.handleOrdonnanceCreee(event as any);
+
+      const createCall = (dispensationRepo.create as jest.Mock).mock.calls[0][0];
+      expect(createCall.lignes).toHaveLength(1);
+      expect(createCall.lignes[0].medicamentId).toBe(10);
+    });
+
+    it("ne crée ni dispensation ni facture si aucun médicament n'est dispensable", async () => {
+      (stockRepo.find as jest.Mock).mockResolvedValue([]); // tout épuisé
+
+      const event = {
+        ordonnanceId: 201,
+        patientId: 7,
+        userId: 1,
+        medicaments: [
+          { nom: 'Paracétamol', forme: 'COMPRIME', frequence: '2x/jour' },
+        ],
+      };
+
+      await service.handleOrdonnanceCreee(event as any);
+
+      expect(dispensationRepo.create).not.toHaveBeenCalled();
+      expect(dispensationRepo.save).not.toHaveBeenCalled();
     });
   });
 

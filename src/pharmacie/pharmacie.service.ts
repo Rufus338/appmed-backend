@@ -23,7 +23,6 @@ import { LigneSortie } from './ligne-sortie.entity';
 import { Inventaire, StatutInventaire } from './inventaire.entity';
 import { LigneInventaire } from './ligne-inventaire.entity';
 import { LotMedicament, StatutLot } from './lot-medicament.entity';
-import { Patient, PatientStatus } from '../patient/patient.entity';
 import { DepotService } from './services/depot.service';
 import { CreateMedicamentDto } from './dto/create-medicament.dto';
 import { CreateDispensationDto } from './dto/create-dispensation.dto';
@@ -72,8 +71,6 @@ export class PharmacieService {
     private ligneInventaireRepo: Repository<LigneInventaire>,
     @InjectRepository(Ordonnance)
     private ordonnanceRepo: Repository<Ordonnance>,
-    @InjectRepository(Patient)
-    private patientRepo: Repository<Patient>,
     @InjectRepository(Facture)
     private factureRepo: Repository<Facture>,
     @InjectRepository(Paiement)
@@ -774,32 +771,9 @@ export class PharmacieService {
 
     const saved = await this.dispensationRepo.save(dispensation);
 
-    // ✅ Client externe : auto-créer une fiche patient minimale afin que la
-    //    facture soit rattachée à un patient (et donc visible dans le tableau
-    //    de facturation, qui regroupe par patient).
-    if (!saved.patientId && dto.nomClient) {
-      try {
-        const extPatient = new Patient();
-        extPatient.firstName = dto.nomClient;
-        extPatient.lastName = 'Externe';
-        extPatient.dateOfBirth = new Date('1900-01-01');
-        extPatient.phone = dto.telephoneClient;
-        extPatient.user = { id: userId } as any;
-        extPatient.status = PatientStatus.ACTIVE;
-        const savedPatient = await this.patientRepo.save(extPatient);
-        saved.patientId = savedPatient.id;
-        await this.dispensationRepo.update(saved.id, {
-          patientId: savedPatient.id,
-        });
-        this.logger.log(
-          `Patient externe créé #${savedPatient.id} pour ${dto.nomClient}`,
-        );
-      } catch (err: any) {
-        this.logger.error(
-          `Erreur création patient externe pour dispensation #${saved.id}: ${err.message}`,
-        );
-      }
-    }
+    // ⚠️ Client externe : AUCUNE fiche patient n'est créée.
+    //    La dispensation/facture reste rattachée au `nomClient` (patientId null)
+    //    et apparaît dans la section « clients externes » du tableau de facturation.
 
     // ✅ Invalider cache après création (version bump)
     await this.bumpUserCacheVersion(userId);
@@ -1859,10 +1833,75 @@ export class PharmacieService {
         : [];
 
       const allMedicaments = [...byId, ...resolvedByName];
+      const catalogueIds = new Set(allMedicaments.map((m) => m.id));
       const prixMap = new Map(allMedicaments.map((m) => [m.id, m.prixVente]));
       const nomMap = new Map(allMedicaments.filter(m => m.nom).map((m) => [m.nom!.toLowerCase(), m.id]));
 
+      // ✅ Résoudre chaque médicament vers le catalogue (ID direct ou fallback par nom).
+      //    ⚠️ RÉTROCOMPATIBILITÉ TEMPORAIRE — le Frontend doit toujours envoyer le
+      //    medicamentId. Ce fallback par nom pourra être supprimé une fois migré.
+      const resolved = event.medicaments.map((med: any) => {
+        let resolvedId: number | null = med.medicamentId ?? null;
+        if (!resolvedId && med.nom) {
+          resolvedId = nomMap.get(String(med.nom).toLowerCase()) ?? null;
+        }
+        const enCatalogue = resolvedId != null && catalogueIds.has(resolvedId);
+        return { med, resolvedId, enCatalogue };
+      });
+
+      // ✅ Stock disponible par médicament du catalogue
+      const resolvedIds = [
+        ...new Set(
+          resolved
+            .filter((r) => r.enCatalogue)
+            .map((r) => r.resolvedId as number),
+        ),
+      ];
+      const stockMap = new Map<number, number>();
+      if (resolvedIds.length > 0) {
+        const stocks = await this.stockRepo.find({
+          where: { medicamentId: In(resolvedIds), userId: event.userId },
+        });
+        for (const s of stocks) {
+          stockMap.set(
+            s.medicamentId,
+            (stockMap.get(s.medicamentId) || 0) + Number(s.quantiteDisponible || 0),
+          );
+        }
+      }
+
+      // ✅ Exclure les médicaments hors catalogue et ceux épuisés en stock :
+      //    ils restent imprimés sur l'ordonnance du patient mais ne génèrent
+      //    ni dispensation ni facturation.
+      const exclus: string[] = [];
+      const aDispenser = resolved.filter(({ med, resolvedId, enCatalogue }) => {
+        if (!enCatalogue || resolvedId == null) {
+          exclus.push(`${med.nom || 'Médicament inconnu'} (hors catalogue)`);
+          return false;
+        }
+        const dispo = stockMap.get(resolvedId) ?? 0;
+        if (dispo <= 0) {
+          exclus.push(`${med.nom || `#${resolvedId}`} (stock épuisé)`);
+          return false;
+        }
+        return true;
+      });
+
+      if (exclus.length > 0) {
+        this.logger.warn(
+          `Ordonnance #${event.ordonnanceId} : ${exclus.length} médicament(s) exclu(s) de la dispensation/facturation → ${exclus.join(', ')}`,
+        );
+      }
+
+      if (aDispenser.length === 0) {
+        this.logger.warn(
+          `Ordonnance #${event.ordonnanceId} : aucun médicament disponible au catalogue/stock — aucune dispensation ni facture créée`,
+        );
+        return;
+      }
+
       // Créer une dispensation EN_ATTENTE avec prix estimés
+      // (uniquement les médicaments au catalogue et en stock)
       const dispensation = this.dispensationRepo.create({
         patientId: effectivePatientId,
         ordonnanceId: event.ordonnanceId,
@@ -1874,17 +1913,8 @@ export class PharmacieService {
         estOrdonnanceExterne: false,
         // ✅ Renseigner le membership de l'auteur de l'ordonnance
         prescripteurMembershipId: event.membershipId || undefined,
-        lignes: event.medicaments.map((med: any) => {
-          // Résoudre medicamentId: ID direct ou fallback par nom
-          // ⚠️ RÉTROCOMPATIBILITÉ TEMPORAIRE — le Frontend doit toujours envoyer
-          //    le medicamentId. Ce fallback par nom pourra être supprimé une fois
-          //    le Frontend entièrement migré.
-          let resolvedId: number | null = med.medicamentId ?? null;
-          if (!resolvedId && med.nom) {
-            resolvedId = nomMap.get(String(med.nom).toLowerCase()) ?? null;
-          }
-
-          const prixUnitaire = resolvedId ? prixMap.get(resolvedId) || undefined : undefined;
+        lignes: aDispenser.map(({ med, resolvedId }) => {
+          const prixUnitaire = prixMap.get(resolvedId as number) || undefined;
           const qte = med.quantite || 1;
           return this.ligneDispensationRepo.create({
             medicamentId: resolvedId ?? undefined,
@@ -1924,7 +1954,7 @@ export class PharmacieService {
       }
 
       this.logger.log(
-        `✅ Dispensation auto-créée #${dispensation.id} pour ordonnance #${event.ordonnanceId} (${event.medicaments.length} lignes, patient #${effectivePatientId})`,
+        `✅ Dispensation auto-créée #${dispensation.id} pour ordonnance #${event.ordonnanceId} (${aDispenser.length} ligne(s) dispensable(s), patient #${effectivePatientId})`,
       );
     } catch (error) {
       this.logger.error(

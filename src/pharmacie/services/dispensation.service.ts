@@ -8,7 +8,7 @@ import { Stock } from '../stock.entity';
 import { CreateDispensationDto } from '../dto/create-dispensation.dto';
 import { DispenserDto } from '../dto/dispenser.dto';
 import { Ordonnance } from '../../ordonnance/ordonnance.entity';
-import { Patient, PatientStatus } from '../../patient/patient.entity';
+import { Patient } from '../../patient/patient.entity';
 import { FacturationService } from '../../facturation/facturation.service';
 
 @Injectable()
@@ -66,26 +66,8 @@ export class DispensationService {
     });
     const saved = await this.dispensationRepo.save(d);
 
-    // ✅ Client externe : auto-créer un patient minimal
-    let effectivePatientId = saved.patientId;
-    if (!effectivePatientId && dto.nomClient) {
-      try {
-        const extPatient = new Patient();
-        extPatient.firstName = dto.nomClient;
-        extPatient.lastName = 'Externe';
-        extPatient.dateOfBirth = new Date('1900-01-01');
-        extPatient.phone = dto.telephoneClient;
-        extPatient.user = { id: userId } as any;
-        extPatient.status = PatientStatus.ACTIVE;
-        const savedPatient = await this.patientRepo.save(extPatient);
-        effectivePatientId = savedPatient.id;
-        saved.patientId = effectivePatientId;
-        await this.dispensationRepo.update(saved.id, { patientId: effectivePatientId });
-        this.logger.log(`Patient externe créé #${effectivePatientId} pour ${dto.nomClient}`);
-      } catch (err: any) {
-        this.logger.error(`Erreur création patient externe: ${err.message}`);
-      }
-    }
+    // ⚠️ Client externe : AUCUNE fiche patient n'est créée.
+    //    La facture reste rattachée au `nomClient` (patientId null).
 
     // ✅ Facturation automatique
     if (this.facturationService) {
