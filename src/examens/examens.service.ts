@@ -36,6 +36,7 @@ import * as ExcelJS from 'exceljs';
 import * as fs from 'fs';
 import * as path from 'path';
 import { UpdateExamenResultatsDto } from './dto/update-examen-resultats.dto';
+import { normalizeExamResultats } from './utils/normalize-resultats';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { OnEvent } from '@nestjs/event-emitter';
 import { AuditService } from '../audit/audit.service';
@@ -1446,10 +1447,12 @@ export class ExamenService {
 
     const [items, total] = await qb.getManyAndCount();
     const mapped = items.map((e: any) =>
-      this.attachPatientInfo({
-        ...e,
-        origin: e.consultationId ? 'consultation' : 'hospitalisation',
-      }),
+      normalizeExamResultats(
+        this.attachPatientInfo({
+          ...e,
+          origin: e.consultationId ? 'consultation' : 'hospitalisation',
+        }),
+      ),
     );
     return {
       items: plainToInstance(ExamensResponseDto, mapped, {
@@ -1893,7 +1896,7 @@ export class ExamenService {
       order: { createdAt: 'DESC' },
     });
 
-    return examens.map((e) => this.attachPatientInfo(e));
+    return examens.map((e) => normalizeExamResultats(this.attachPatientInfo(e)));
   }
 
   async exportExamensParSuivi(
@@ -2021,11 +2024,11 @@ export class ExamenService {
     );
     const mappedData = result.data.map((examen: any) => {
       const ps = paymentStatuses.get(examen.id);
-      return {
+      return normalizeExamResultats({
         ...this.attachPatientInfo(examen),
         isPayee: ps?.isPayee ?? false,
         statutPaiement: ps?.statutPaiement ?? 'NON_PAYE',
-      };
+      });
     });
 
     const response = {

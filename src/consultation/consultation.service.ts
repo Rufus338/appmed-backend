@@ -21,6 +21,7 @@ import { User } from '../user/user.entity';
 import { GetConsultationsDto } from './dto/get-consultations.dto';
 import { AuditService } from '../audit/audit.service';
 import { Examen } from '../examens/examens.entity';
+import { normalizeExamResultats } from '../examens/utils/normalize-resultats';
 import { Ordonnance } from '../ordonnance/ordonnance.entity';
 import { AuditAction, AuditResourceType } from '../audit/audit.entity';
 import { PublicIdConverter } from '../common/utils/public-id-converter.helper';
@@ -1030,7 +1031,7 @@ export class ConsultationService {
 
     return {
       message: 'Examens liés à la consultation',
-      data: examens || [],
+      data: (examens || []).map((examen) => normalizeExamResultats(examen)),
     };
   }
 

@@ -19,6 +19,7 @@ import {
   HospitalizationStatus,
 } from './hospitalization.entity';
 import { CreateFollowUpDto } from './dto/create-followup.dto';
+import { normalizeExamResultats } from '../examens/utils/normalize-resultats';
 import { StaffMembership } from '../staff/entities/staff-membership.entity';
 import { StaffRole } from '../staff/entities/membership-role.entity';
 import { User } from '../user/user.entity';
@@ -369,7 +370,7 @@ export class HospitalizationFollowUpService {
       );
     }
 
-    return this.followUpRepository.find({
+    const followUps = await this.followUpRepository.find({
       where: { hospitalization: { id: hospitalizationId } },
       relations: [
         'staffMembership',
@@ -380,6 +381,17 @@ export class HospitalizationFollowUpService {
       ],
       order: { dateTime: 'DESC' },
     });
+
+    // ✅ Exposer les résultats d'examen dans la source (suivi d'hospitalisation)
+    for (const followUp of followUps) {
+      if (Array.isArray(followUp.examens) && followUp.examens.length > 0) {
+        followUp.examens = followUp.examens.map((examen) =>
+          normalizeExamResultats(examen),
+        );
+      }
+    }
+
+    return followUps;
   }
 
   /**
@@ -457,6 +469,13 @@ export class HospitalizationFollowUpService {
         membership,
         followUp.hospitalization?.department?.id,
         `le suivi ${id}`,
+      );
+    }
+
+    // ✅ Exposer les résultats d'examen dans la source (suivi d'hospitalisation)
+    if (Array.isArray(followUp.examens) && followUp.examens.length > 0) {
+      followUp.examens = followUp.examens.map((examen) =>
+        normalizeExamResultats(examen),
       );
     }
 

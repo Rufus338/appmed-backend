@@ -468,7 +468,10 @@ describe('ConsultationService', () => {
     examenRepo.find.mockResolvedValue(mockExamens);
 
     const result = await service.getExamensByConsultationId(1, 2);
-    expect(result.data).toEqual(mockExamens);
+    const data: any[] = result.data as any;
+    expect(data).toHaveLength(2);
+    expect(data[0]).toMatchObject(mockExamens[0] ?? {});
+    expect(data[0].resultatsDisponibles).toBe(false);
     expect(result.message).toMatch(/Examens liés/);
     expect(examenRepo.find).toHaveBeenCalledWith({
       where: { consultationId: 1 },

@@ -16,6 +16,7 @@ import {
   DischargeType,
 } from './hospitalization.entity';
 import { HospitalizationFollowUp } from './hospitalization-followup.entity';
+import { normalizeExamResultats } from '../examens/utils/normalize-resultats';
 import { CreateHospitalizationDto } from './dto/create-hospitalization.dto';
 import { Patient } from '../patient/patient.entity';
 import {
@@ -644,6 +645,7 @@ export class HospitalizationService {
       .leftJoinAndSelect('h.originConsultation', 'originConsultation')
       .leftJoinAndSelect('h.department', 'department')
       .leftJoinAndSelect('h.user', 'user')
+      .leftJoinAndSelect('h.examens', 'examens')
       .where('h.id = :id', { id })
       .andWhere('h.userId = :userId', { userId: ownerUserId });
 
@@ -654,6 +656,13 @@ export class HospitalizationService {
     if (!hospitalization) {
       throw new NotFoundException(
         `Hospitalisation avec l'ID ${id} non trouvée ou accès refusé`,
+      );
+    }
+
+    // ✅ Exposer les résultats des examens rattachés à l'hospitalisation
+    if (Array.isArray(hospitalization.examens) && hospitalization.examens.length > 0) {
+      hospitalization.examens = hospitalization.examens.map((examen) =>
+        normalizeExamResultats(examen),
       );
     }
 

@@ -127,6 +127,13 @@ export class ExamensResponseDto {
   @Expose()
   resultats?: string;
 
+  @ApiProperty({
+    required: false,
+    description: 'Indique que des résultats (structurés, texte ou fichiers) sont disponibles',
+  })
+  @Expose()
+  resultatsDisponibles?: boolean;
+
   @ApiProperty({ required: false, description: 'Fichier associé' })
   @Expose()
   fichier?: string;
