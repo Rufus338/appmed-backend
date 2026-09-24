@@ -135,14 +135,14 @@ export class ExamenService {
     type: string,
     nature: string,
     code?: string,
-  ): Promise<{ code: string; prix: number; nom: string } | null> {
+  ): Promise<{ code: string; prix: number; nom: string; disponible: boolean } | null> {
     // 1. Recherche par code exact si fourni
     if (code) {
       const byCode = await this.catalogueExamenRepo.findOne({
         where: [{ code, userId }, { code, userId: undefined as any }],
       });
       if (byCode) {
-        return { code: byCode.code, prix: Number(byCode.prix), nom: byCode.nom };
+        return { code: byCode.code, prix: Number(byCode.prix), nom: byCode.nom, disponible: byCode.disponible };
       }
     }
 
@@ -154,7 +154,7 @@ export class ExamenService {
       ],
     });
     if (byTypeNature) {
-      return { code: byTypeNature.code, prix: Number(byTypeNature.prix), nom: byTypeNature.nom };
+      return { code: byTypeNature.code, prix: Number(byTypeNature.prix), nom: byTypeNature.nom, disponible: byTypeNature.disponible };
     }
 
     // 3. Fallback : recherche par nature seule
@@ -162,7 +162,7 @@ export class ExamenService {
       where: [{ nature, userId }, { nature, userId: undefined as any }],
     });
     if (byNature) {
-      return { code: byNature.code, prix: Number(byNature.prix), nom: byNature.nom };
+      return { code: byNature.code, prix: Number(byNature.prix), nom: byNature.nom, disponible: byNature.disponible };
     }
 
     this.logger.warn(`Aucun catalogue trouvé pour type=${type} nature=${nature}`);
@@ -356,26 +356,31 @@ export class ExamenService {
 
     // ✅ Émettre l'événement de facturation (comme pour le flux consultation)
     try {
-      // Résoudre le prix depuis le catalogue
+      // Résoudre le prix depuis le catalogue + disponibilité
       let prix = dto.prix;
       let code = dto.code;
-      if (!prix || !code) {
-        const catalogue = await this.resolveCatalogueInfo(userId, dto.type, dto.nature, dto.code);
-        if (catalogue) { code = code || catalogue.code; prix = prix || catalogue.prix; }
-      }
+      const catalogue = await this.resolveCatalogueInfo(userId, dto.type, dto.nature, dto.code);
+      if (catalogue) { code = code || catalogue.code; prix = prix || catalogue.prix; }
 
-      this.eventEmitter?.emit('examen.facturable', {
-        examenId: savedExamen.id,
-        patientId: followUp.hospitalization?.patient?.id,
-        codeExamen: code || dto.nature,
-        typeExamen: dto.type === 'IMAGERIE' ? 'IMAGERIE' : 'LABO',
-        userId,
-        membershipId: membership.id,
-        consultationId: undefined,
-        hospitalizationId: followUp.hospitalization?.id,
-        prixUnitaire: prix,
-        quantite: 1,
-      });
+      // ✅ Un examen hors catalogue ou indisponible ne génère aucune facturation
+      if (!catalogue) {
+        this.logger.warn(`Examen hors catalogue (type=${dto.type}, nature=${dto.nature}) — facturation non générée`);
+      } else if (catalogue.disponible === false) {
+        this.logger.warn(`Examen ${catalogue.code} indisponible au catalogue — facturation non générée`);
+      } else {
+        this.eventEmitter?.emit('examen.facturable', {
+          examenId: savedExamen.id,
+          patientId: followUp.hospitalization?.patient?.id,
+          codeExamen: code || dto.nature,
+          typeExamen: dto.type === 'IMAGERIE' ? 'IMAGERIE' : 'LABO',
+          userId,
+          membershipId: membership.id,
+          consultationId: undefined,
+          hospitalizationId: followUp.hospitalization?.id,
+          prixUnitaire: prix,
+          quantite: 1,
+        });
+      }
     } catch (eventErr: any) {
       this.logger.error(`Erreur emission evenement facturation examen follow-up: ${eventErr.message}`);
     }
@@ -563,43 +568,48 @@ export class ExamenService {
       throw new Error("Erreur lors de la sauvegarde de l'examen");
     }
 
-    // Résoudre le prix depuis le catalogue des examens
+    // Résoudre le prix depuis le catalogue des examens (+ disponibilité)
     let resolvedPrix: number | undefined = dto.prix;
     let resolvedCode: string | undefined = dto.code;
-    if (!resolvedPrix || !resolvedCode) {
-      const catalogue = await this.resolveCatalogueInfo(
-        userId,
-        dto.type,
-        dto.nature,
-        dto.code,
-      );
-      if (catalogue) {
-        resolvedCode = resolvedCode || catalogue.code;
-        resolvedPrix = resolvedPrix || catalogue.prix;
-        // Mettre à jour l'entité avec les infos résolues
-        if (!savedExamen.code || !savedExamen.prix) {
-          savedExamen.code = resolvedCode;
-          savedExamen.prix = resolvedPrix;
-          await this.examenRepo.save(savedExamen);
-        }
+    const catalogue = await this.resolveCatalogueInfo(
+      userId,
+      dto.type,
+      dto.nature,
+      dto.code,
+    );
+    if (catalogue) {
+      resolvedCode = resolvedCode || catalogue.code;
+      resolvedPrix = resolvedPrix || catalogue.prix;
+      // Mettre à jour l'entité avec les infos résolues
+      if (!savedExamen.code || !savedExamen.prix) {
+        savedExamen.code = resolvedCode;
+        savedExamen.prix = resolvedPrix;
+        await this.examenRepo.save(savedExamen);
       }
     }
 
     // Emission evenement de facturation (patient interne ou externe)
+    // ✅ Un examen hors catalogue ou indisponible ne génère aucune facturation
     try {
-      this.eventEmitter?.emit('examen.facturable', {
-        examenId: savedExamen.id,
-        patientId: patientId, // ✅ auto-créé pour client externe
-        codeExamen: resolvedCode || savedExamen.code || dto.nature,
-        typeExamen: dto.type === 'IMAGERIE' ? 'IMAGERIE' : 'LABO',
-        userId,
-        membershipId: membership.id,
-        consultationId: dto.consultationId,
-        hospitalizationId: (dto as any).hospitalisationId,
-        hospitalizationFollowUpId: dto.hospitalizationFollowUpId,
-        prixUnitaire: resolvedPrix,
-        quantite: 1,
-      });
+      if (!catalogue) {
+        this.logger.warn(`Examen hors catalogue (type=${dto.type}, nature=${dto.nature}) — facturation non générée`);
+      } else if (catalogue.disponible === false) {
+        this.logger.warn(`Examen ${catalogue.code} indisponible au catalogue — facturation non générée`);
+      } else {
+        this.eventEmitter?.emit('examen.facturable', {
+          examenId: savedExamen.id,
+          patientId: patientId, // ✅ auto-créé pour client externe
+          codeExamen: resolvedCode || savedExamen.code || dto.nature,
+          typeExamen: dto.type === 'IMAGERIE' ? 'IMAGERIE' : 'LABO',
+          userId,
+          membershipId: membership.id,
+          consultationId: dto.consultationId,
+          hospitalizationId: (dto as any).hospitalisationId,
+          hospitalizationFollowUpId: dto.hospitalizationFollowUpId,
+          prixUnitaire: resolvedPrix,
+          quantite: 1,
+        });
+      }
     } catch (eventErr: any) {
       this.logger.error(`Erreur emission evenement facturation examen: ${eventErr.message}`);
     }

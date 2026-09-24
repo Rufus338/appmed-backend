@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { ExamenService } from './examens.service';
@@ -24,6 +25,8 @@ describe('ExamenService - référentiel et validation métier', () => {
   let examenRepo: any;
   let consultationRepo: any;
   let followUpRepo: any;
+  let catalogueRepo: any;
+  let eventEmitter: any;
 
   const membership = {
     id: 'membership-1',
@@ -47,6 +50,13 @@ describe('ExamenService - référentiel et validation métier', () => {
     followUpRepo = {
       findOne: jest.fn(),
     };
+
+    catalogueRepo = {
+      find: jest.fn().mockResolvedValue([]),
+      findOne: jest.fn(),
+    };
+
+    eventEmitter = { emit: jest.fn() };
 
     const queryBuilder = {
       leftJoinAndSelect: jest.fn().mockReturnThis(),
@@ -106,10 +116,7 @@ describe('ExamenService - référentiel et validation métier', () => {
         },
         {
           provide: getRepositoryToken(CatalogueExamen),
-          useValue: {
-            find: jest.fn().mockResolvedValue([]),
-            findOne: jest.fn(),
-          },
+          useValue: catalogueRepo,
         },
         {
           provide: getRepositoryToken(Patient),
@@ -161,6 +168,10 @@ describe('ExamenService - référentiel et validation métier', () => {
             uploadFile: jest.fn(),
             deleteFile: jest.fn(),
           },
+        },
+        {
+          provide: EventEmitter2,
+          useValue: eventEmitter,
         },
       ],
     }).compile();
@@ -285,5 +296,89 @@ describe('ExamenService - référentiel et validation métier', () => {
     ).rejects.toThrow(BadRequestException);
 
     expect(examenRepo.create).not.toHaveBeenCalled();
+  });
+
+  describe('facturation conditionnée au catalogue', () => {
+    const validConsultation = {
+      id: 1,
+      departmentId: 10,
+      createdByMembershipId: membership.id,
+      createdByMembership: { id: membership.id },
+      patient: { id: 7 },
+    };
+
+    beforeEach(() => {
+      consultationRepo.findOne.mockResolvedValue(validConsultation);
+      eventEmitter.emit.mockClear();
+    });
+
+    it('ne génère aucune facturation pour un examen hors catalogue', async () => {
+      catalogueRepo.findOne.mockResolvedValue(null);
+
+      await service.create(
+        {
+          consultationId: 1,
+          type: ExamenType.BIOLOGIE,
+          nature: ExamenNature.NFS,
+        } as any,
+        membership,
+        1,
+      );
+
+      expect(eventEmitter.emit).not.toHaveBeenCalledWith(
+        'examen.facturable',
+        expect.anything(),
+      );
+    });
+
+    it('ne génère aucune facturation pour un examen indisponible', async () => {
+      catalogueRepo.findOne.mockResolvedValue({
+        id: 1,
+        code: 'NFS',
+        nom: 'NFS',
+        prix: 100,
+        disponible: false,
+      });
+
+      await service.create(
+        {
+          consultationId: 1,
+          type: ExamenType.BIOLOGIE,
+          nature: ExamenNature.NFS,
+        } as any,
+        membership,
+        1,
+      );
+
+      expect(eventEmitter.emit).not.toHaveBeenCalledWith(
+        'examen.facturable',
+        expect.anything(),
+      );
+    });
+
+    it('génère la facturation pour un examen disponible au catalogue', async () => {
+      catalogueRepo.findOne.mockResolvedValue({
+        id: 1,
+        code: 'NFS',
+        nom: 'NFS',
+        prix: 100,
+        disponible: true,
+      });
+
+      await service.create(
+        {
+          consultationId: 1,
+          type: ExamenType.BIOLOGIE,
+          nature: ExamenNature.NFS,
+        } as any,
+        membership,
+        1,
+      );
+
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        'examen.facturable',
+        expect.objectContaining({ codeExamen: 'NFS' }),
+      );
+    });
   });
 });
