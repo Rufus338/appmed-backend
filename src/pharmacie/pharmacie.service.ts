@@ -815,7 +815,7 @@ export class PharmacieService {
       throw new BadRequestException('Cette dispensation est déjà complète');
 
     // ✅ v5.8.3 : Récupérer la facture et déterminer quelles lignes sont payées
-    const lignesFacture = await this.ligneFactureRepo
+    let lignesFacture = await this.ligneFactureRepo
       .createQueryBuilder('l')
       .leftJoinAndSelect('l.facture', 'f')
       .leftJoinAndSelect('f.paiements', 'p')
@@ -824,6 +824,24 @@ export class PharmacieService {
       // ✅ v6.1.2 : ordre stable pour la répartition FIFO du paiement global
       .orderBy('l.id', 'ASC')
       .getMany();
+
+    // ✅ Fallback : certaines factures n'ont pas le `dispensationId` au niveau ligne
+    //    mais au niveau facture. On récupère alors les lignes via la facture.
+    if (lignesFacture.length === 0) {
+      const factureLiee = await this.factureRepo.findOne({
+        where: { dispensationId: id, userId } as any,
+      });
+      if (factureLiee) {
+        lignesFacture = await this.ligneFactureRepo
+          .createQueryBuilder('l')
+          .leftJoinAndSelect('l.facture', 'f')
+          .leftJoinAndSelect('f.paiements', 'p')
+          .where('l.factureId = :factureId', { factureId: factureLiee.id })
+          .andWhere('f.userId = :userId', { userId })
+          .orderBy('l.id', 'ASC')
+          .getMany();
+      }
+    }
 
     const facture = lignesFacture.length > 0 ? (lignesFacture[0] as any).facture : null;
     const montantPayeTotal = facture ? Number((facture as any).montantPaye || 0) : 0;
@@ -1240,6 +1258,30 @@ export class PharmacieService {
     const factureMap = new Map<number, any>();
     for (const f of factures) {
       if (f.dispensationId != null) factureMap.set(f.dispensationId, f);
+    }
+
+    // ✅ Fallback : factures liées uniquement via `ligne_facture.dispensation_id`
+    //    (facture.dispensation_id absent). Garantit la cohérence avec `dispenser()`.
+    const dispIdsSansFacture = dispIds.filter(
+      (id: number) => !factureMap.has(id),
+    );
+    if (dispIdsSansFacture.length > 0) {
+      const facturesViaLignes = await this.factureRepo
+        .createQueryBuilder('f')
+        .leftJoinAndSelect('f.lignes', 'lignes')
+        .where('lignes.dispensationId IN (:...ids)', {
+          ids: dispIdsSansFacture,
+        })
+        .andWhere('f.userId = :userId', { userId })
+        .orderBy('lignes.id', 'ASC')
+        .getMany();
+      for (const f of facturesViaLignes) {
+        for (const l of (f.lignes || []) as any[]) {
+          if (l.dispensationId != null && !factureMap.has(l.dispensationId)) {
+            factureMap.set(l.dispensationId, f);
+          }
+        }
+      }
     }
 
     // Récupérer les paiements VALIDE pour ces factures
