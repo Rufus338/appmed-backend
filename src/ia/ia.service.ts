@@ -330,10 +330,12 @@ ${donneesDetaillees}`;
   private async appellerOpenAI(prompt: string): Promise<string> {
     const aiConfig = resolveAiProviderConfig(this.configService);
     const { apiKey, model, provider } = aiConfig;
-    const maxCompletionTokensEnv = this.configService.get(
-      'OPENAI_MAX_COMPLETION_TOKENS',
-    );
-    const maxTokensEnv = this.configService.get('OPENAI_MAX_TOKENS');
+    const maxCompletionTokensEnv =
+      this.configService.get('AI_MAX_COMPLETION_TOKENS') ||
+      this.configService.get('OPENAI_MAX_COMPLETION_TOKENS');
+    const maxTokensEnv =
+      this.configService.get('AI_MAX_TOKENS') ||
+      this.configService.get('OPENAI_MAX_TOKENS');
     const fastMode =
       String(this.configService.get('OPENAI_FAST_MODE') || '').toLowerCase() ===
       'true';
@@ -524,17 +526,113 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
         ),
       ]);
 
-      const reponse = completion?.choices?.[0]?.message?.content as
+      let reponse = completion?.choices?.[0]?.message?.content as
         | string
         | undefined;
+      let finishReason = completion?.choices?.[0]?.finish_reason as
+        | string
+        | undefined;
+
+      /*
+       * Certains fournisseurs/modèles coupent la génération à leur propre
+       * limite de sortie (finish_reason = "length") ou s'arrêtent avant la
+       * dernière section. On poursuit alors la réponse exactement là où elle
+       * s'est arrêtée, jusqu'à obtenir la section 8 (SCORE DE GRAVITÉ).
+       */
+      const isCompleteResponse = (text?: string): boolean => {
+        if (!text) return false;
+        const normalized = text
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toUpperCase();
+        return (
+          /\b8[\.\)]\s*SCORE\s+DE\s+GRAVITE/.test(normalized) ||
+          normalized.lastIndexOf('SCORE DE GRAVITE') >
+            normalized.length * 0.6
+        );
+      };
+      const configuredContinuations = Number(
+        this.configService.get('AI_MAX_CONTINUATIONS') ??
+          this.configService.get('OPENAI_MAX_CONTINUATIONS') ??
+          3,
+      );
+      const maxContinuations = Number.isFinite(configuredContinuations)
+        ? Math.min(8, Math.max(0, configuredContinuations))
+        : 3;
+      const configuredTotalTimeout = Number(
+        this.configService.get('AI_TOTAL_TIMEOUT_MS') ?? 0,
+      );
+      const totalBudgetMs =
+        Number.isFinite(configuredTotalTimeout) && configuredTotalTimeout > 0
+          ? configuredTotalTimeout
+          : Math.max(timeoutMs * 2, 120000);
+      const totalDeadline = startTime + totalBudgetMs;
+      let continuations = 0;
+
+      while (
+        !useGateway &&
+        client &&
+        reponse &&
+        reponse.trim().length > 0 &&
+        (finishReason === 'length' || !isCompleteResponse(reponse)) &&
+        continuations < maxContinuations &&
+        Date.now() < totalDeadline
+      ) {
+        continuations += 1;
+        const remainingMs = Math.max(15000, totalDeadline - Date.now());
+        this.logger.warn(
+          `⚠️ Réponse IA incomplète (finish_reason=${finishReason ?? 'n/a'}) — continuation ${continuations}/${maxContinuations}`,
+        );
+
+        const continuationMessages = [
+          ...messages,
+          { role: 'assistant', content: reponse },
+          {
+            role: 'user',
+            content:
+              "Continue EXACTEMENT où tu t'es arrêté, sans rien répéter ni résumer. Reprends la phrase en cours et termine toutes les sections restantes.",
+          },
+        ];
+
+        const continuation: any = await Promise.race([
+          client.chat.completions.create({
+            ...requestBody,
+            messages: continuationMessages,
+          } as any),
+          new Promise((_, reject) =>
+            setTimeout(
+              () =>
+                reject(
+                  new Error(
+                    `Timeout IA (continuation ${continuations}) après ${remainingMs}ms`,
+                  ),
+                ),
+              remainingMs,
+            ),
+          ),
+        ]);
+
+        const chunk = continuation?.choices?.[0]?.message?.content as
+          | string
+          | undefined;
+        finishReason = continuation?.choices?.[0]?.finish_reason;
+        if (!chunk || !chunk.trim()) break;
+        reponse += chunk;
+      }
 
       if (!reponse) {
         throw new Error("Réponse vide de l'API IA");
       }
 
+      if (!isCompleteResponse(reponse)) {
+        this.logger.error(
+          `Réponse IA toujours incomplète après ${continuations} continuation(s) — augmentez AI_MAX_TOKENS ou AI_MAX_CONTINUATIONS.`,
+        );
+      }
+
       const responseTime = Date.now() - startTime;
       this.logger.debug(
-        `Réponse IA (${provider}/${model}) reçue en ${responseTime}ms (${reponse.length} caractères, ${Math.ceil(reponse.length / 4)} tokens estimés)`,
+        `Réponse IA (${provider}/${model}) reçue en ${responseTime}ms (${reponse.length} caractères, ${Math.ceil(reponse.length / 4)} tokens estimés, finish_reason=${finishReason ?? 'n/a'}, continuations=${continuations})`,
       );
 
       // Vérifier si la réponse semble tronquée (se termine par des points de suspension ou est incomplète)
