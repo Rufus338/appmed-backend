@@ -19,6 +19,12 @@ import { SubscriptionIaQuotaService } from '../subscription/subscription-ia-quot
 import { DeploymentService } from '../deployment/deployment.service';
 import { AiGatewayClient } from '../deployment/ai/ai-gateway.client';
 import { AiUsageModule } from '../deployment/entities/ai-usage-log.entity';
+import {
+  describeAiError,
+  isValidAiBaseUrl,
+  normalizeAiBaseUrl,
+  resolveAiProviderConfig,
+} from '../common/ai/ai-provider.config';
 
 @Injectable()
 export class IAService implements OnModuleInit {
@@ -56,16 +62,16 @@ export class IAService implements OnModuleInit {
   }
 
   /**
-   * Initialise la configuration IA - PRIORITÉ À OPENAI GPT-5-mini
+   * Initialise la configuration IA.
+   *
+   * Le provider et le modèle sont résolus de façon unifiée (AI_* / OPENAI_* /
+   * DEEPSEEK_* / GROQ_*) afin que les changements de fournisseur soient
+   * réellement pris en compte.
    */
   private initializeIA(): void {
-    const openaiKey = this.configService.get('OPENAI_API_KEY');
-    const configuredModel = this.configService.get('OPENAI_MODEL');
-    const model =
-      configuredModel && configuredModel.trim() !== ''
-        ? configuredModel
-        : 'gpt-5-mini';
-    if (!openaiKey) {
+    const aiConfig = resolveAiProviderConfig(this.configService);
+
+    if (!aiConfig.apiKey) {
       // ✅ ON_PREMISE: aucune clé fournisseur n'est embarquée. L'IA est déléguée
       // à l'AI Gateway MediQora (credential d'installation) — voir AiGatewayClient.
       const gatewayUrl = this.configService.get('MEDIQORA_AI_GATEWAY_URL');
@@ -78,10 +84,15 @@ export class IAService implements OnModuleInit {
         );
         return;
       }
-      throw new Error('Clé API OpenAI manquante');
+      throw new Error(
+        'Clé API OpenAI manquante (OPENAI_API_KEY / AI_API_KEY / DEEPSEEK_API_KEY / GROQ_API_KEY)',
+      );
     }
-    this.logger.log('✅ OpenAI configuré avec succès (MODE OPENAI-ONLY)');
-    this.logger.log(`  - Modèle: ${model}`);
+
+    this.logger.log(
+      `✅ IA configurée: provider=${aiConfig.provider}, modèle=${aiConfig.model}`,
+    );
+    this.logger.log(`  - baseURL: ${aiConfig.baseURL} (${aiConfig.source})`);
   }
 
   /**
@@ -250,15 +261,21 @@ ${donneesDetaillees}`;
   }
 
   /**
-   * Appelle l'API IA pour générer une interprétation médicale
-   * OpenAI uniquement (gpt-5-mini par défaut)
+   * Appelle l'API IA pour générer une interprétation médicale.
+   * Compatible OpenAI (Chat Completions / gpt-5) et endpoints compatibles
+   * OpenAI (DeepSeek, Groq, proxy interne).
    */
   private async appellerAPIIA(prompt: string): Promise<string> {
-    const hasOpenAIKey = !!this.configService.get('OPENAI_API_KEY');
-    if (!hasOpenAIKey) {
-      throw new Error('Clé API OpenAI manquante');
+    const useGateway = await this.isAiGatewayMode();
+    const aiConfig = resolveAiProviderConfig(this.configService);
+    if (!useGateway && !aiConfig.apiKey) {
+      throw new Error(
+        'Clé API OpenAI manquante (OPENAI_API_KEY / AI_API_KEY / DEEPSEEK_API_KEY / GROQ_API_KEY)',
+      );
     }
-    this.logger.debug('Provider forcé: OpenAI');
+    this.logger.debug(
+      `Provider IA: ${aiConfig.provider} (${aiConfig.model})`,
+    );
     const rawResponse = await this.appellerOpenAI(prompt);
     return this.sanitizeAIResponse(rawResponse);
   }
@@ -307,12 +324,12 @@ ${donneesDetaillees}`;
   }
 
   /**
-   * Appelle OpenAI GPT-5-mini (PRIORITÉ - Plus rapide et économique)
+   * Appelle le fournisseur IA configuré (OpenAI, DeepSeek, Groq ou proxy
+   * compatible OpenAI).
    */
   private async appellerOpenAI(prompt: string): Promise<string> {
-    const apiKey = this.configService.get('OPENAI_API_KEY');
-    const model = this.configService.get('OPENAI_MODEL');
-    const baseURL = this.configService.get('OPENAI_BASE_URL');
+    const aiConfig = resolveAiProviderConfig(this.configService);
+    const { apiKey, model, provider } = aiConfig;
     const maxCompletionTokensEnv = this.configService.get(
       'OPENAI_MAX_COMPLETION_TOKENS',
     );
@@ -325,7 +342,7 @@ ${donneesDetaillees}`;
     const promptLength = prompt.length;
     const estimatedTokens = Math.ceil(promptLength / 4);
     this.logger.debug(
-      `Appel API OpenAI (${model}) - Prompt: ${promptLength} caractères (~${estimatedTokens} tokens estimés)`,
+      `Appel API IA (${provider}/${model}) - Prompt: ${promptLength} caractères (~${estimatedTokens} tokens estimés)`,
     );
 
     // ✅ FIX: Avertir si le prompt est très long (peut causer des timeouts)
@@ -338,52 +355,63 @@ ${donneesDetaillees}`;
     const startTime = Date.now();
 
     try {
-      // ✅ SÉCURITÉ: Whitelist des baseURL pour prévenir SSRF
-      // Priorité: variable d'env ALLOWED_AI_PROVIDERS (JSON array), sinon fallback codé en dur
-      const allowedProvidersEnv = this.configService.get<string>('ALLOWED_AI_PROVIDERS');
-      const DEFAULT_ALLOWED_PROVIDERS = [
-        'https://api.openai.com/v1',
-        'https://api.deepseek.com/v1',
-      ];
-      let ALLOWED_OPENAI_BASE_URLS: string[] = DEFAULT_ALLOWED_PROVIDERS;
-      
-      if (allowedProvidersEnv) {
-        try {
-          const parsed = JSON.parse(allowedProvidersEnv);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            ALLOWED_OPENAI_BASE_URLS = parsed.map((url: string) =>
-              String(url).trim().replace(/\/+$/, ''),
-            );
-          }
-        } catch {
-          this.logger.warn('ALLOWED_AI_PROVIDERS invalide, utilisation des providers par défaut');
-        }
-      }
-
-      const clientConfig: any = { apiKey };
-      if (baseURL && baseURL.trim() !== '') {
-        const normalizedBaseURL = baseURL.trim().replace(/\/+$/, '');
-        const isAllowed = ALLOWED_OPENAI_BASE_URLS.some(
-          (allowed) => normalizedBaseURL === allowed,
-        );
-        if (!isAllowed) {
-          this.logger.error(`OPENAI_BASE_URL non autorisée: ${baseURL}`);
-          throw new Error('Configuration IA invalide: baseURL non autorisée');
-        }
-        clientConfig.baseURL = baseURL;
-        this.logger.debug(`Utilisation baseURL autorisée: ${baseURL}`);
-      } else {
-        this.logger.debug(
-          'Utilisation baseURL par défaut OpenAI (https://api.openai.com/v1)',
-        );
-      }
-
-      // ✅ CLOUD: OpenAI direct. ON_PREMISE: délégation à l'AI Gateway MediQora
+      // ✅ CLOUD: fournisseur direct. ON_PREMISE: délégation à l'AI Gateway MediQora
       // (aucune clé fournisseur n'est présente sur le serveur hospitalier).
       const useGateway = await this.isAiGatewayMode();
       if (!useGateway && !apiKey) {
         throw new Error('Clé API OpenAI manquante');
       }
+
+      const normalizedBaseURL = normalizeAiBaseUrl(aiConfig.baseURL);
+
+      // ✅ SÉCURITÉ: l'URL provient de la configuration serveur (pas d'entrée
+      // utilisateur). On valide le format, puis on n'applique une liste blanche
+      // que si l'exploitant l'a explicitement demandée via ALLOWED_AI_PROVIDERS.
+      // Par défaut, toute URL compatible OpenAI est donc acceptée (OpenAI,
+      // DeepSeek, Groq, Entropy, proxy interne...).
+      if (!useGateway) {
+        if (!isValidAiBaseUrl(normalizedBaseURL)) {
+          this.logger.error(
+            `baseURL IA invalide: ${aiConfig.baseURL} (provider=${provider})`,
+          );
+          throw new Error(
+            'Configuration IA invalide: AI_BASE_URL doit être une URL http(s) valide.',
+          );
+        }
+
+        const allowedProvidersEnv = this.configService.get<string>(
+          'ALLOWED_AI_PROVIDERS',
+        );
+        if (allowedProvidersEnv) {
+          try {
+            const parsed = JSON.parse(allowedProvidersEnv);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+              const allowedBaseURLs = parsed.map((url: string) =>
+                normalizeAiBaseUrl(url),
+              );
+              if (!allowedBaseURLs.includes(normalizedBaseURL)) {
+                this.logger.error(
+                  `baseURL IA non autorisée: ${normalizedBaseURL} (provider=${provider})`,
+                );
+                throw new Error(
+                  'Configuration IA invalide: baseURL non autorisée. Ajoutez-la à ALLOWED_AI_PROVIDERS.',
+                );
+              }
+            }
+          } catch (error) {
+            if (error instanceof Error && error.message.includes('non autorisée')) {
+              throw error;
+            }
+            this.logger.warn(
+              'ALLOWED_AI_PROVIDERS invalide (JSON attendu), restriction ignorée',
+            );
+          }
+        }
+
+        this.logger.debug(`Utilisation baseURL autorisée: ${normalizedBaseURL}`);
+      }
+
+      const clientConfig: any = { apiKey, baseURL: normalizedBaseURL };
 
       const client = useGateway ? null : new OpenAI(clientConfig);
       const timeoutMs = fastMode ? 20000 : 120000; // 20s en FAST_MODE, 2 min sinon
@@ -436,8 +464,9 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
       };
 
       // temperature=0 : décodage déterministe (plus rapide, cohérence maximale)
-      // gpt-5* ne supporte pas temperature/top_p — uniquement max_completion_tokens
-      if (!isGpt5Model) {
+      // gpt-5* et les modèles de raisonnement (deepseek-reasoner, o1/o3...) ne
+      // supportent pas temperature/top_p.
+      if (!isGpt5Model && !aiConfig.isReasoningModel) {
         requestBody.temperature = 0;
       }
 
@@ -460,12 +489,12 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
         if (maxCompletionTokens)
           requestBody.max_completion_tokens = maxCompletionTokens;
         this.logger.debug(
-          `Envoi requête OpenAI (${model}), timeout ${timeoutMs}ms, max_completion_tokens: ${maxCompletionTokens}`,
+          `Envoi requête IA (${provider}/${model}), timeout ${timeoutMs}ms, max_completion_tokens: ${maxCompletionTokens}`,
         );
       } else {
         if (maxTokens) requestBody.max_tokens = maxTokens;
         this.logger.debug(
-          `Envoi requête OpenAI (${model}), timeout ${timeoutMs}ms, max_tokens: ${maxTokens}, temperature: 0`,
+          `Envoi requête IA (${provider}/${model}), timeout ${timeoutMs}ms, max_tokens: ${maxTokens}, temperature: ${requestBody.temperature ?? 'non envoyée'}`,
         );
       }
 
@@ -489,7 +518,7 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
         completionPromise,
         new Promise((_, reject) =>
           setTimeout(
-            () => reject(new Error(`Timeout OpenAI après ${timeoutMs}ms`)),
+            () => reject(new Error(`Timeout IA après ${timeoutMs}ms`)),
             timeoutMs,
           ),
         ),
@@ -500,12 +529,12 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
         | undefined;
 
       if (!reponse) {
-        throw new Error("Réponse vide de l'API OpenAI");
+        throw new Error("Réponse vide de l'API IA");
       }
 
       const responseTime = Date.now() - startTime;
       this.logger.debug(
-        `Réponse OpenAI (${model}) reçue en ${responseTime}ms (${reponse.length} caractères, ${Math.ceil(reponse.length / 4)} tokens estimés)`,
+        `Réponse IA (${provider}/${model}) reçue en ${responseTime}ms (${reponse.length} caractères, ${Math.ceil(reponse.length / 4)} tokens estimés)`,
       );
 
       // Vérifier si la réponse semble tronquée (se termine par des points de suspension ou est incomplète)
@@ -518,7 +547,7 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
       return reponse;
     } catch (error) {
       this.logger.error(
-        `Erreur appel OpenAI gpt-5-mini: ${error instanceof Error ? error.message : String(error)}`,
+        `Erreur appel IA (${provider}/${model}): ${describeAiError(error)}`,
       );
       throw error;
     }

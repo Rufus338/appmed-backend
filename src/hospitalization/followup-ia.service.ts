@@ -10,6 +10,11 @@ import { SubscriptionIaQuotaService } from '../subscription/subscription-ia-quot
 import { DeploymentService } from '../deployment/deployment.service';
 import { AiGatewayClient } from '../deployment/ai/ai-gateway.client';
 import { AiUsageModule } from '../deployment/entities/ai-usage-log.entity';
+import {
+  describeAiError,
+  resolveAiProviderConfig,
+  supportsOpenAiResponsesApi,
+} from '../common/ai/ai-provider.config';
 
 export interface AnalyseIAContext {
   hospitalizationData: {
@@ -100,38 +105,43 @@ export class FollowUpIAService {
    * Initialise la configuration IA - COMME LA CONSULTATION
    */
   private initializeIA(): void {
-    const openaiKey = this.configService.get('OPENAI_API_KEY');
-    const model = this.configService.get('OPENAI_MODEL') || 'gpt-4o-mini';
+    const aiConfig = resolveAiProviderConfig(this.configService);
 
-    if (!openaiKey) {
-      this.logger.warn('⚠️ Clé API OpenAI manquante - mode de secours activé');
+    if (!aiConfig.apiKey) {
+      this.logger.warn(
+        '⚠️ Clé API IA manquante (OPENAI_API_KEY / AI_API_KEY / DEEPSEEK_API_KEY / GROQ_API_KEY) - mode de secours activé',
+      );
     } else {
-      this.logger.log(`✅ OpenAI configuré avec succès pour les suivis`);
-      this.logger.log(`  - Modèle: ${model}`);
+      this.logger.log(
+        `✅ IA configurée pour les suivis: provider=${aiConfig.provider}, modèle=${aiConfig.model}`,
+      );
+      this.logger.log(`  - baseURL: ${aiConfig.baseURL} (${aiConfig.source})`);
     }
   }
 
   /**
-   * Appelle l'API OpenAI - COMME LA CONSULTATION
+   * Appelle le fournisseur IA configuré - COMME LA CONSULTATION
    */
   private async appellerOpenAI(prompt: string): Promise<string> {
-    const apiKey = this.configService.get('OPENAI_API_KEY');
-    const model = this.configService.get('OPENAI_MODEL') || 'gpt-5-mini';
-    const baseURL =
-      this.configService.get('OPENAI_BASE_URL') || 'https://api.openai.com/v1';
+    const aiConfig = resolveAiProviderConfig(this.configService);
+    const { apiKey, model, baseURL, provider } = aiConfig;
 
     const useGateway = await this.isAiGatewayMode();
     if (!useGateway && !apiKey) {
       throw new Error('Clé API OpenAI manquante');
     }
 
-    this.logger.log(`Appel API IA (${model})...`);
+    this.logger.log(`Appel API IA (${provider}/${model})...`);
     const startTime = Date.now();
 
     try {
-      const client = useGateway ? null : new OpenAI({ apiKey, baseURL });
+      const client = useGateway
+        ? null
+        : new OpenAI({ apiKey: apiKey || 'missing-key', baseURL });
 
-      const isGpt5Model = /^gpt-5/i.test(model);
+      // L'API `responses` n'existe que chez OpenAI : DeepSeek, Groq et les
+      // proxys compatibles n'exposent que `chat/completions`.
+      const useResponsesApi = supportsOpenAiResponsesApi(model, baseURL);
       const messages = [
         {
           role: 'system',
@@ -181,8 +191,8 @@ Réponds UNIQUEMENT au format JSON suivant:
           { module: AiUsageModule.IA_FOLLOWUPS },
         );
         reponse = gatewayResult.content;
-      } else if (isGpt5Model) {
-        // Utiliser Responses API pour gpt-5*
+      } else if (useResponsesApi) {
+        // Utiliser Responses API pour gpt-5* (OpenAI uniquement)
         const input = `SYSTEM:\n${messages[0]?.content || ''}\n\nUSER:\n${prompt}`;
         const responsesPromise = client!.responses.create({
           model,
@@ -201,13 +211,19 @@ Réponds UNIQUEMENT au format JSON suivant:
           | string
           | undefined;
       } else {
-        // Utiliser Chat Completions pour les autres modèles
-        const completion = await client!.chat.completions.create({
+        // Chat Completions : standard OpenAI + DeepSeek/Groq/proxy compatible.
+        // Les modèles de raisonnement refusent `temperature`.
+        const requestBody: any = {
           model,
           messages: messages as any,
-          temperature: 0.3,
           max_tokens: 3000,
-        });
+        };
+        if (!aiConfig.isReasoningModel) {
+          requestBody.temperature = 0.3;
+        }
+
+        const completion =
+          await client!.chat.completions.create(requestBody);
 
         reponse = completion?.choices?.[0]?.message?.content as
           | string
@@ -215,18 +231,18 @@ Réponds UNIQUEMENT au format JSON suivant:
       }
 
       if (!reponse) {
-        throw new Error("Réponse vide de l'API OpenAI");
+        throw new Error("Réponse vide de l'API IA");
       }
 
       const responseTime = Date.now() - startTime;
       this.logger.log(
-        `✅ Réponse OpenAI reçue en ${responseTime}ms (${reponse.length} caractères)`,
+        `✅ Réponse IA reçue en ${responseTime}ms (${reponse.length} caractères)`,
       );
 
       return reponse;
     } catch (error) {
       this.logger.error(
-        `❌ Erreur appel OpenAI: ${error instanceof Error ? error.message : String(error)}`,
+        `❌ Erreur appel IA (${provider}/${model}): ${describeAiError(error)}`,
       );
       throw error;
     }

@@ -1,28 +1,35 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
+import { describeAiError, resolveAiProviderConfig } from '../common/ai/ai-provider.config';
 
 @Injectable()
 export class OpenAIService {
   private readonly logger = new Logger(OpenAIService.name);
   private openai: OpenAI;
   private model: string;
+  private provider: string;
+  private baseURL: string;
 
   constructor(private configService: ConfigService) {
-    const apiKey = this.configService.get<string>('OPENAI_API_KEY');
-    const baseURL = this.configService.get<string>('OPENAI_BASE_URL', 'https://api.openai.com/v1');
-    this.model = this.configService.get<string>('OPENAI_MODEL', 'gpt-5-mini');
+    const aiConfig = resolveAiProviderConfig(this.configService);
+    this.model = aiConfig.model;
+    this.provider = aiConfig.provider;
+    this.baseURL = aiConfig.baseURL;
 
-    if (!apiKey) {
-      this.logger.warn('⚠️ OPENAI_API_KEY not found in environment variables. OpenAI features will be disabled.');
+    if (!aiConfig.apiKey) {
+      this.logger.warn('⚠️ Aucune clé API IA trouvée (OPENAI_API_KEY / AI_API_KEY / DEEPSEEK_API_KEY / GROQ_API_KEY). Les fonctionnalités IA seront désactivées.');
       this.logger.warn('   Le système utilisera le mode de secours basé sur des règles.');
     } else {
-      this.logger.log(`✅ OpenAI configuré avec le modèle: ${this.model}`);
+      this.logger.log(
+        `✅ IA configurée: provider=${aiConfig.provider}, modèle=${aiConfig.model}`,
+      );
+      this.logger.log(`  - baseURL: ${aiConfig.baseURL}`);
     }
 
     this.openai = new OpenAI({
-      apiKey: apiKey || 'dummy-key',
-      baseURL,
+      apiKey: aiConfig.apiKey || 'dummy-key',
+      baseURL: aiConfig.baseURL,
     });
   }
 
@@ -35,12 +42,23 @@ export class OpenAIService {
     },
   ): Promise<string> {
     try {
+      const isGpt5Model = /^gpt-5/i.test(this.model);
+      const isReasoningModel =
+        /reasoner|(^|[-_/])r1($|[-_/])|^o[134]/i.test(this.model);
       const requestParams: any = {
         model: this.model,
         messages,
-        temperature: options?.temperature ?? 0.7,
-        max_tokens: options?.maxTokens ?? 2000,
       };
+
+      if (isGpt5Model) {
+        requestParams.max_completion_tokens = options?.maxTokens ?? 2000;
+      } else {
+        requestParams.max_tokens = options?.maxTokens ?? 2000;
+      }
+
+      if (!isGpt5Model && !isReasoningModel) {
+        requestParams.temperature = options?.temperature ?? 0.7;
+      }
 
       if (options?.responseFormat) {
         requestParams.response_format = options.responseFormat;
@@ -50,7 +68,9 @@ export class OpenAIService {
 
       return response.choices[0]?.message?.content || '';
     } catch (error) {
-      this.logger.error('Error calling OpenAI API:', error);
+      this.logger.error(
+        `Erreur appel IA (${this.provider}/${this.model}, ${this.baseURL}): ${describeAiError(error)}`,
+      );
       throw new Error('Failed to generate AI response');
     }
   }
@@ -87,8 +107,7 @@ export class OpenAIService {
   }
 
   isAvailable(): boolean {
-    const apiKey = this.configService.get<string>('OPENAI_API_KEY');
-    return !!apiKey;
+    return !!resolveAiProviderConfig(this.configService).apiKey;
   }
 }
 

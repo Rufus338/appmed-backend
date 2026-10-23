@@ -22,6 +22,7 @@ import {
   AiGatewayRequestLog,
   AiGatewayRequestStatus,
 } from './entities/ai-gateway-request-log.entity';
+import { resolveAiProviderConfig } from '../common/ai/ai-provider.config';
 
 export interface AiCompletionRequest {
   model?: string | null;
@@ -341,7 +342,7 @@ export class AiGatewayService {
     const candidates = [
       requested,
       this.configService.get<string>('AI_GATEWAY_DEFAULT_MODEL'),
-      this.configService.get<string>('OPENAI_MODEL'),
+      resolveAiProviderConfig(this.configService).model,
     ];
 
     for (const candidate of candidates) {
@@ -376,7 +377,7 @@ export class AiGatewayService {
   private getApiKey(): string | null {
     const key =
       this.configService.get<string>('AI_GATEWAY_OPENAI_API_KEY') ||
-      this.configService.get<string>('OPENAI_API_KEY');
+      resolveAiProviderConfig(this.configService).apiKey;
     return key && key.trim() ? key.trim() : null;
   }
 
@@ -392,8 +393,7 @@ export class AiGatewayService {
 
     const baseURL =
       this.configService.get<string>('AI_GATEWAY_OPENAI_BASE_URL') ||
-      this.configService.get<string>('OPENAI_BASE_URL') ||
-      'https://api.openai.com/v1';
+      resolveAiProviderConfig(this.configService).baseURL;
 
     this.client = new OpenAI({ apiKey, baseURL });
     return this.client;

@@ -145,7 +145,7 @@ describe('IAService', () => {
       expect(service).toBeDefined();
     });
 
-    it('should throw error if GROQ_API_KEY is missing', () => {
+    it('should throw error if no AI API key is configured', () => {
       const mockConfigService = {
         get: jest.fn().mockReturnValue(undefined),
       };
@@ -153,15 +153,17 @@ describe('IAService', () => {
         incrementAndCheck: jest.fn(),
       };
 
+      const serviceWithoutKey = new IAService(
+        consultationRepo,
+        examenRepo,
+        dossierRepo,
+        patientRepo,
+        mockConfigService as any,
+        mockIaQuotaService as any,
+      );
+
       expect(() => {
-        new IAService(
-          consultationRepo,
-          examenRepo,
-          dossierRepo,
-          patientRepo,
-          mockConfigService as any,
-          mockIaQuotaService as any,
-        );
+        (serviceWithoutKey as any).initializeIA();
       }).toThrowError(/Clé API OpenAI manquante/);
     });
   });
