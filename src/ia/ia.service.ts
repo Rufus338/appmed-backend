@@ -25,6 +25,10 @@ import {
   normalizeAiBaseUrl,
   resolveAiProviderConfig,
 } from '../common/ai/ai-provider.config';
+import {
+  callChatCompletion,
+  streamChatCompletion,
+} from '../common/ai/openai-stream';
 
 @Injectable()
 export class IAService implements OnModuleInit {
@@ -264,8 +268,18 @@ ${donneesDetaillees}`;
    * Appelle l'API IA pour générer une interprétation médicale.
    * Compatible OpenAI (Chat Completions / gpt-5) et endpoints compatibles
    * OpenAI (DeepSeek, Groq, proxy interne).
+   *
+   * `onDelta` active le streaming : chaque fragment est transmis au fur et à
+   * mesure de la génération. Sans `onDelta`, le comportement historique
+   * (réponse complète en une fois) est conservé.
    */
-  private async appellerAPIIA(prompt: string): Promise<string> {
+  private async appellerAPIIA(
+    prompt: string,
+    streamOptions?: {
+      onDelta?: (text: string) => void;
+      signal?: AbortSignal;
+    },
+  ): Promise<string> {
     const useGateway = await this.isAiGatewayMode();
     const aiConfig = resolveAiProviderConfig(this.configService);
     if (!useGateway && !aiConfig.apiKey) {
@@ -274,9 +288,9 @@ ${donneesDetaillees}`;
       );
     }
     this.logger.debug(
-      `Provider IA: ${aiConfig.provider} (${aiConfig.model})`,
+      `Provider IA: ${aiConfig.provider} (${aiConfig.model})${streamOptions?.onDelta ? ' [streaming]' : ''}`,
     );
-    const rawResponse = await this.appellerOpenAI(prompt);
+    const rawResponse = await this.appellerOpenAI(prompt, streamOptions);
     return this.sanitizeAIResponse(rawResponse);
   }
 
@@ -327,9 +341,17 @@ ${donneesDetaillees}`;
    * Appelle le fournisseur IA configuré (OpenAI, DeepSeek, Groq ou proxy
    * compatible OpenAI).
    */
-  private async appellerOpenAI(prompt: string): Promise<string> {
+  private async appellerOpenAI(
+    prompt: string,
+    streamOptions?: {
+      onDelta?: (text: string) => void;
+      signal?: AbortSignal;
+    },
+  ): Promise<string> {
     const aiConfig = resolveAiProviderConfig(this.configService);
     const { apiKey, model, provider } = aiConfig;
+    const onDelta = streamOptions?.onDelta;
+    const externalSignal = streamOptions?.signal;
     const maxCompletionTokensEnv =
       this.configService.get('AI_MAX_COMPLETION_TOKENS') ||
       this.configService.get('OPENAI_MAX_COMPLETION_TOKENS');
@@ -500,38 +522,47 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
         );
       }
 
-      const completionPromise = useGateway
-        ? this.aiGatewayClient!
-            .complete(
-              {
-                model,
-                messages,
-                maxTokens,
-                temperature: requestBody.temperature,
-                metadata: { source: 'IAService' },
-              },
-              { module: AiUsageModule.IA_CONSULTATIONS },
-            )
-            .then((result) => ({
-              choices: [{ message: { content: result.content } }],
-            }))
-        : client!.chat.completions.create(requestBody);
-      const completion: any = await Promise.race([
-        completionPromise,
-        new Promise((_, reject) =>
-          setTimeout(
-            () => reject(new Error(`Timeout IA après ${timeoutMs}ms`)),
-            timeoutMs,
-          ),
-        ),
-      ]);
+      const runCompletion = async (
+        msgs: any[],
+      ): Promise<{ content: string; finishReason?: string }> => {
+        if (useGateway) {
+          const result = await this.aiGatewayClient!.complete(
+            {
+              model,
+              messages: msgs,
+              maxTokens,
+              temperature: requestBody.temperature,
+              metadata: { source: 'IAService' },
+            },
+            { module: AiUsageModule.IA_CONSULTATIONS },
+          );
+          if (onDelta && result.content) onDelta(result.content);
+          return { content: result.content || '', finishReason: undefined };
+        }
 
-      let reponse = completion?.choices?.[0]?.message?.content as
-        | string
-        | undefined;
-      let finishReason = completion?.choices?.[0]?.finish_reason as
-        | string
-        | undefined;
+        if (onDelta) {
+          return streamChatCompletion(
+            client!,
+            requestBody,
+            msgs,
+            onDelta,
+            externalSignal,
+            timeoutMs,
+          );
+        }
+
+        return callChatCompletion(
+          client!,
+          requestBody,
+          msgs,
+          externalSignal,
+          timeoutMs,
+        );
+      };
+
+      const first = await runCompletion(messages);
+      let reponse = first.content;
+      let finishReason = first.finishReason;
 
       /*
        * Certains fournisseurs/modèles coupent la génération à leur propre
@@ -576,10 +607,10 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
         reponse.trim().length > 0 &&
         (finishReason === 'length' || !isCompleteResponse(reponse)) &&
         continuations < maxContinuations &&
-        Date.now() < totalDeadline
+        Date.now() < totalDeadline &&
+        !externalSignal?.aborted
       ) {
         continuations += 1;
-        const remainingMs = Math.max(15000, totalDeadline - Date.now());
         this.logger.warn(
           `⚠️ Réponse IA incomplète (finish_reason=${finishReason ?? 'n/a'}) — continuation ${continuations}/${maxContinuations}`,
         );
@@ -594,30 +625,17 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
           },
         ];
 
-        const continuation: any = await Promise.race([
-          client.chat.completions.create({
-            ...requestBody,
-            messages: continuationMessages,
-          } as any),
-          new Promise((_, reject) =>
-            setTimeout(
-              () =>
-                reject(
-                  new Error(
-                    `Timeout IA (continuation ${continuations}) après ${remainingMs}ms`,
-                  ),
-                ),
-              remainingMs,
-            ),
-          ),
-        ]);
-
-        const chunk = continuation?.choices?.[0]?.message?.content as
-          | string
-          | undefined;
-        finishReason = continuation?.choices?.[0]?.finish_reason;
+        const continuation = await runCompletion(continuationMessages);
+        const chunk = continuation.content;
+        finishReason = continuation.finishReason;
         if (!chunk || !chunk.trim()) break;
         reponse += chunk;
+      }
+
+      if (externalSignal?.aborted) {
+        const abortError = new Error('Génération interrompue');
+        abortError.name = 'AbortError';
+        throw abortError;
       }
 
       if (!reponse) {
@@ -644,6 +662,13 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
 
       return reponse;
     } catch (error) {
+      if (
+        externalSignal?.aborted ||
+        (error instanceof Error && error.name === 'AbortError')
+      ) {
+        this.logger.log('Génération IA interrompue par le client');
+        throw error;
+      }
       this.logger.error(
         `Erreur appel IA (${provider}/${model}): ${describeAiError(error)}`,
       );
@@ -658,6 +683,42 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
     consultationId: number,
     userId: number,
     useRealIA: boolean = true,
+  ): Promise<{
+    prompt: string;
+    resultatIA: string;
+    analyseStructuree: AnalyseIA;
+  }> {
+    void useRealIA;
+    return this.runConsultationAnalysis(consultationId, userId);
+  }
+
+  /**
+   * Variante streaming : `onDelta` reçoit le texte au fur et à mesure.
+   * `signal` permet d'annuler la génération (déconnexion ou bouton Stop).
+   */
+  async analyseConsultationCompleteStream(
+    consultationId: number,
+    userId: number,
+    onDelta: (text: string) => void,
+    signal?: AbortSignal,
+  ): Promise<{
+    prompt: string;
+    resultatIA: string;
+    analyseStructuree: AnalyseIA;
+  }> {
+    return this.runConsultationAnalysis(consultationId, userId, {
+      onDelta,
+      signal,
+    });
+  }
+
+  private async runConsultationAnalysis(
+    consultationId: number,
+    userId: number,
+    options: {
+      onDelta?: (text: string) => void;
+      signal?: AbortSignal;
+    } = {},
   ): Promise<{
     prompt: string;
     resultatIA: string;
@@ -690,9 +751,17 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
       await this.iaQuotaService.incrementAndCheck(userId, 'consultation');
 
       const prompt = this.genererPromptConsultation(consultation);
-      const analyseMedicale = await this.appellerAPIIA(prompt);
+      const analyseMedicale = await this.appellerAPIIA(prompt, options);
+
+      if (options.signal?.aborted) {
+        const abortError = new Error('Génération interrompue');
+        abortError.name = 'AbortError';
+        throw abortError;
+      }
+
       // MODE BRUT: ne pas parser, conserver la réponse intégrale telle quelle
-      let analyseStructuree = this.creerAnalyseAvecContenuBrut(analyseMedicale);
+      const analyseStructuree =
+        this.creerAnalyseAvecContenuBrut(analyseMedicale);
 
       try {
         await this.consultationRepo.update(consultationId, {
@@ -724,6 +793,13 @@ Génère les 8 SECTIONS COMPLÈTES ci-dessous. Phrases courtes et denses, franç
             analyseStructuree,
           };
     } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        this.logger.log(
+          `Analyse consultation ${consultationId} interrompue par le client`,
+        );
+        throw error;
+      }
+
       this.logger.error(
         `Erreur analyse consultation ${consultationId}: ${error instanceof Error ? error.message : String(error)}`,
       );

@@ -15,6 +15,10 @@ import {
   resolveAiProviderConfig,
   supportsOpenAiResponsesApi,
 } from '../common/ai/ai-provider.config';
+import {
+  callChatCompletion,
+  streamChatCompletion,
+} from '../common/ai/openai-stream';
 
 export interface AnalyseIAContext {
   hospitalizationData: {
@@ -122,16 +126,26 @@ export class FollowUpIAService {
   /**
    * Appelle le fournisseur IA configuré - COMME LA CONSULTATION
    */
-  private async appellerOpenAI(prompt: string): Promise<string> {
+  private async appellerOpenAI(
+    prompt: string,
+    streamOptions?: {
+      onDelta?: (text: string) => void;
+      signal?: AbortSignal;
+    },
+  ): Promise<string> {
     const aiConfig = resolveAiProviderConfig(this.configService);
     const { apiKey, model, baseURL, provider } = aiConfig;
+    const onDelta = streamOptions?.onDelta;
+    const externalSignal = streamOptions?.signal;
 
     const useGateway = await this.isAiGatewayMode();
     if (!useGateway && !apiKey) {
       throw new Error('Clé API OpenAI manquante');
     }
 
-    this.logger.log(`Appel API IA (${provider}/${model})...`);
+    this.logger.log(
+      `Appel API IA (${provider}/${model})${onDelta ? ' [streaming]' : ''}...`,
+    );
     const startTime = Date.now();
 
     try {
@@ -191,8 +205,9 @@ Réponds UNIQUEMENT au format JSON suivant:
           { module: AiUsageModule.IA_FOLLOWUPS },
         );
         reponse = gatewayResult.content;
-      } else if (useResponsesApi) {
-        // Utiliser Responses API pour gpt-5* (OpenAI uniquement)
+        if (onDelta && reponse) onDelta(reponse);
+      } else if (useResponsesApi && !onDelta) {
+        // Utiliser Responses API pour gpt-5* (OpenAI uniquement, sans streaming)
         const input = `SYSTEM:\n${messages[0]?.content || ''}\n\nUSER:\n${prompt}`;
         const responsesPromise = client!.responses.create({
           model,
@@ -212,22 +227,40 @@ Réponds UNIQUEMENT au format JSON suivant:
           | undefined;
       } else {
         // Chat Completions : standard OpenAI + DeepSeek/Groq/proxy compatible.
-        // Les modèles de raisonnement refusent `temperature`.
-        const requestBody: any = {
-          model,
-          messages: messages as any,
-          max_tokens: 3000,
-        };
-        if (!aiConfig.isReasoningModel) {
+        // Les modèles de raisonnement refusent `temperature` ; gpt-5* exige
+        // `max_completion_tokens` au lieu de `max_tokens`.
+        const isGpt5Model = /^gpt-5/i.test(model);
+        const requestBody: any = isGpt5Model
+          ? { model, max_completion_tokens: 3000 }
+          : { model, max_tokens: 3000 };
+        if (!isGpt5Model && !aiConfig.isReasoningModel) {
           requestBody.temperature = 0.3;
         }
 
-        const completion =
-          await client!.chat.completions.create(requestBody);
+        const result = onDelta
+          ? await streamChatCompletion(
+              client!,
+              requestBody,
+              messages,
+              onDelta,
+              externalSignal,
+              120000,
+            )
+          : await callChatCompletion(
+              client!,
+              requestBody,
+              messages,
+              externalSignal,
+              120000,
+            );
 
-        reponse = completion?.choices?.[0]?.message?.content as
-          | string
-          | undefined;
+        reponse = result.content;
+      }
+
+      if (externalSignal?.aborted) {
+        const abortError = new Error('Génération interrompue');
+        abortError.name = 'AbortError';
+        throw abortError;
       }
 
       if (!reponse) {
@@ -241,6 +274,13 @@ Réponds UNIQUEMENT au format JSON suivant:
 
       return reponse;
     } catch (error) {
+      if (
+        externalSignal?.aborted ||
+        (error instanceof Error && error.name === 'AbortError')
+      ) {
+        this.logger.log('Génération IA interrompue par le client');
+        throw error;
+      }
       this.logger.error(
         `❌ Erreur appel IA (${provider}/${model}): ${describeAiError(error)}`,
       );
@@ -256,6 +296,30 @@ Réponds UNIQUEMENT au format JSON suivant:
   async analyzeExistingFollowup(
     followupId: number,
     userId: number,
+  ): Promise<AnalyseIA> {
+    return this.runFollowupAnalysis(followupId, userId);
+  }
+
+  /**
+   * Variante streaming : `onDelta` reçoit le texte brut (JSON) au fur et à
+   * mesure. Le contrôleur en extrait la synthèse pour un affichage lisible.
+   */
+  async analyzeExistingFollowupStream(
+    followupId: number,
+    userId: number,
+    onDelta: (text: string) => void,
+    signal?: AbortSignal,
+  ): Promise<AnalyseIA> {
+    return this.runFollowupAnalysis(followupId, userId, { onDelta, signal });
+  }
+
+  private async runFollowupAnalysis(
+    followupId: number,
+    userId: number,
+    streamOptions: {
+      onDelta?: (text: string) => void;
+      signal?: AbortSignal;
+    } = {},
   ): Promise<AnalyseIA> {
     this.logger.log(`🧠 Début de l'analyse IA pour le suivi ${followupId}`);
 
@@ -361,9 +425,17 @@ Réponds UNIQUEMENT au format JSON suivant:
     let analysis: AnalyseIA;
 
     try {
-      analysis = await this.analyzeWithContext(context, hospitalization);
+      analysis = await this.analyzeWithContext(
+        context,
+        hospitalization,
+        streamOptions,
+      );
       this.logger.log(`✅ Analyse IA générée avec succès`);
     } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        this.logger.log(`Analyse du suivi ${followupId} interrompue`);
+        throw error;
+      }
       this.logger.error(
         `❌ Erreur lors de la génération de l'analyse IA:`,
         error,
@@ -372,6 +444,12 @@ Réponds UNIQUEMENT au format JSON suivant:
     }
 
     // 5. Sauvegarder l'analyse dans le suivi
+    if (streamOptions.signal?.aborted) {
+      const abortError = new Error('Génération interrompue');
+      abortError.name = 'AbortError';
+      throw abortError;
+    }
+
     try {
       followup.analyseIA = analysis;
       await this.followUpRepo.save(followup);
@@ -464,10 +542,14 @@ Réponds UNIQUEMENT au format JSON suivant:
   private async analyzeWithContext(
     context: AnalyseIAContext,
     hospitalization: Hospitalization,
+    streamOptions: {
+      onDelta?: (text: string) => void;
+      signal?: AbortSignal;
+    } = {},
   ): Promise<AnalyseIA> {
-    // Vérifier si OpenAI est disponible
-    const apiKey = this.configService.get('OPENAI_API_KEY');
-    if (!apiKey && !(await this.isAiGatewayMode())) {
+    // Vérifier si un fournisseur IA est disponible
+    const aiConfig = resolveAiProviderConfig(this.configService);
+    if (!aiConfig.apiKey && !(await this.isAiGatewayMode())) {
       this.logger.warn(
         '⚠️ Aucun fournisseur IA disponible - utilisation du mode de secours',
       );
@@ -475,9 +557,19 @@ Réponds UNIQUEMENT au format JSON suivant:
     }
 
     try {
-      // Générer l'analyse avec GPT-5-mini ou GPT-4o-mini
-      return await this.analyzeWithAI(context, hospitalization);
+      // Générer l'analyse avec le fournisseur configuré
+      return await this.analyzeWithAI(
+        context,
+        hospitalization,
+        streamOptions,
+      );
     } catch (error) {
+      if (
+        streamOptions.signal?.aborted ||
+        (error instanceof Error && error.name === 'AbortError')
+      ) {
+        throw error;
+      }
       this.logger.error(
         `❌ Erreur génération IA, bascule sur mode règles:`,
         error,
@@ -489,12 +581,16 @@ Réponds UNIQUEMENT au format JSON suivant:
   private async analyzeWithAI(
     context: AnalyseIAContext,
     hospitalization: Hospitalization,
+    streamOptions: {
+      onDelta?: (text: string) => void;
+      signal?: AbortSignal;
+    } = {},
   ): Promise<AnalyseIA> {
     const userPrompt = this.buildAnalysisPrompt(context);
 
     try {
-      // Appeler OpenAI directement (comme la consultation)
-      const reponseIA = await this.appellerOpenAI(userPrompt);
+      // Appeler le fournisseur IA directement (comme la consultation)
+      const reponseIA = await this.appellerOpenAI(userPrompt, streamOptions);
 
       this.logger.log(`📊 Parsing de la réponse JSON...`);
 

@@ -10,7 +10,10 @@ import {
   ParseIntPipe,
   BadRequestException,
   UseGuards,
+  Res,
+  Logger,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { HospitalizationFollowUpService } from './followup.service';
 import { FollowUpIAService } from './followup-ia.service';
@@ -32,12 +35,21 @@ import {
 import { Quota } from '../quota/decorators/quota.decorator';
 import { QuotaGuard } from '../quota/guards/quota.guard';
 import { QuotaModuleType } from '../quota/quota.types';
+import {
+  endSse,
+  initSse,
+  isAbortError,
+  sendSse,
+} from '../common/ai/sse.util';
+import { extractPartialJsonStringField } from '../common/ai/json-stream.util';
 
 @ApiTags('hospitalization-followup')
 @Controller('hospitalization-followup')
 @ApiBearerAuth('JWT')
 @UseStaffGuards()
 export class HospitalizationFollowUpController {
+  private readonly logger = new Logger(HospitalizationFollowUpController.name);
+
   constructor(
     private readonly followupService: HospitalizationFollowUpService,
     private readonly iaService: FollowUpIAService,
@@ -139,6 +151,84 @@ export class HospitalizationFollowUpController {
       membership.structureId,
     );
     return this.iaService.analyzeExistingFollowup(followupId, userId);
+  }
+
+  /**
+   * Analyse IA d'un suivi en streaming (SSE).
+   *
+   * Le fournisseur renvoie du JSON ; on extrait progressivement le champ
+   * `synthese` pour afficher un texte lisible pendant la génération, puis on
+   * envoie l'analyse structurée complète dans `done`.
+   */
+  @Post('analyze/:followupId/stream')
+  @UseGuards(QuotaGuard)
+  @Quota(QuotaModuleType.IA_FOLLOWUPS)
+  @RequiredRoles(...FOLLOWUP_READ_ROLES)
+  async analyzeFollowupStream(
+    @Param('followupId', ParseIntPipe) followupId: number,
+    @GetMembership() membership: StaffMembership,
+    @Res() res: Response,
+  ) {
+    initSse(res);
+    const abortController = new AbortController();
+    const onClose = () => abortController.abort();
+    res.on('close', onClose);
+    // Maintient la connexion ouverte pendant les phases de raisonnement longues.
+    const keepAlive = setInterval(() => {
+      if (!res.writableEnded && !res.destroyed) {
+        res.write(': ping\n\n');
+      }
+    }, 15000);
+
+    let raw = '';
+    let emittedLength = 0;
+
+    try {
+      const userId = await this.legacyService.getUserIdFromStructureId(
+        membership.structureId,
+      );
+      sendSse(res, 'start', {
+        followupId,
+        at: new Date().toISOString(),
+      });
+
+      const analysis = await this.iaService.analyzeExistingFollowupStream(
+        followupId,
+        userId,
+        (text) => {
+          raw += text;
+          const synthese = extractPartialJsonStringField(raw, 'synthese');
+          if (synthese.length > emittedLength) {
+            sendSse(res, 'delta', {
+              text: synthese.slice(emittedLength),
+            });
+            emittedLength = synthese.length;
+          }
+        },
+        abortController.signal,
+      );
+
+      sendSse(res, 'done', {
+        followupId,
+        analyseIA: analysis,
+        analyseStructuree: analysis,
+      });
+    } catch (error) {
+      if (!abortController.signal.aborted && !isAbortError(error)) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Erreur lors de la génération IA";
+        this.logger.error(
+          `Streaming analyse suivi ${followupId}: ${message}`,
+        );
+        sendSse(res, 'error', { message });
+      }
+    } finally {
+      clearInterval(keepAlive);
+      res.off?.('close', onClose);
+      endSse(res);
+    }
   }
 
   @Put('update/:followupId')

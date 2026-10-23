@@ -9,7 +9,9 @@ import {
   ParseIntPipe,
   UseGuards,
   Logger,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   ApiTags,
   ApiBearerAuth,
@@ -39,6 +41,12 @@ import { User } from '../user/user.entity';
 import { Quota } from '../quota/decorators/quota.decorator';
 import { QuotaGuard } from '../quota/guards/quota.guard';
 import { QuotaModuleType } from '../quota/quota.types';
+import {
+  endSse,
+  initSse,
+  isAbortError,
+  sendSse,
+} from '../common/ai/sse.util';
 
 @ApiTags('Intelligence Artificielle')
 @ApiBearerAuth('JWT')
@@ -171,6 +179,76 @@ export class IAController {
       body.useRealIA,
     );
     return result;
+  }
+
+  /**
+   * Analyse IA en streaming (SSE).
+   *
+   * Événements : `start`, `delta` ({ text }), `done` (résultat complet),
+   * `error` ({ message }). L'annulation côté client (bouton Stop ou
+   * déconnexion) propage un AbortSignal au fournisseur IA.
+   */
+  @Post('consultation/:id/analyse/stream')
+  @UseGuards(QuotaGuard)
+  @Quota(QuotaModuleType.IA_CONSULTATIONS)
+  @RequiredRoles(...IA_ACCESS_ROLES)
+  @ApiOperation({
+    summary: 'Analyser une consultation avec IA en streaming (SSE)',
+  })
+  async analyseConsultationStream(
+    @Param('id', ParseIntPipe) id: number,
+    @GetMembership() membership: StaffMembership,
+    @Res() res: Response,
+  ) {
+    initSse(res);
+    const abortController = new AbortController();
+    const onClose = () => abortController.abort();
+    res.on('close', onClose);
+    // Maintient la connexion ouverte pendant les phases de raisonnement longues.
+    const keepAlive = setInterval(() => {
+      if (!res.writableEnded && !res.destroyed) {
+        res.write(': ping\n\n');
+      }
+    }, 15000);
+
+    try {
+      const userId = await this.getUserIdFromStructureId(
+        membership.structureId,
+      );
+      sendSse(res, 'start', {
+        consultationId: id,
+        at: new Date().toISOString(),
+      });
+
+      const result = await this.iaService.analyseConsultationCompleteStream(
+        id,
+        userId,
+        (text) => sendSse(res, 'delta', { text }),
+        abortController.signal,
+      );
+
+      sendSse(res, 'done', {
+        consultationId: id,
+        resultatIA: result.resultatIA,
+        analyseStructuree: result.analyseStructuree,
+        analyseIA: result.analyseStructuree,
+      });
+    } catch (error) {
+      if (!abortController.signal.aborted && !isAbortError(error)) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'Erreur lors de la génération IA';
+        this.logger.error(
+          `Streaming analyse consultation ${id}: ${message}`,
+        );
+        sendSse(res, 'error', { message });
+      }
+    } finally {
+      clearInterval(keepAlive);
+      res.off?.('close', onClose);
+      endSse(res);
+    }
   }
 
   // Route supprimée - Méthode analyseExamens n'existe plus dans IAService
